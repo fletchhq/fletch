@@ -1,0 +1,243 @@
+package live
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+
+	"github.com/fletchhq/fletch/crest/slot"
+)
+
+// Wire format (JSON text frames).
+//
+// Client to server:
+//
+//	{"t":"join","sid":"...","fp":"...","last":7}
+//	{"t":"evt","ref":4,"h":"3.k2.h0"}
+//	{"t":"ping"}
+//
+// Server to client: mount, diff, resume, err, pong. Envelope keys: t type,
+// seq server sequence, ref the client event ref, d payload.
+//
+// A scope payload holds its dynamic slots by position ("0", "1", ...).
+// In a diff, unchanged slots are omitted. Slot values:
+//
+//   - text: a string
+//   - attr: a string, or a bool for presence
+//   - block, component: null when empty; a full scope with "t" (template
+//     fingerprint) when it is new or its template changed; otherwise a
+//     partial scope with only the changed slots
+//   - list: {"kc": row count, "k": {"<new index>": row}}. With "t" the list
+//     is replaced and every row is full. Otherwise a missing row is the old
+//     row at the same index, unchanged; "km" names the old index of a moved
+//     row; "kn" marks a new full row, rendered with the "kt" template.
+//
+// Templates travel once per connection in the frame's "p" map:
+// {"<fp>": {"s": statics, "sk": kinds, "sn": attr names}}. "sig" holds
+// signal values by id; null deletes. A mount carries "fp", the root
+// fingerprint; a mount with only "fp" means the dead render is current.
+type encoder struct {
+	sent map[string]bool
+	p    map[string]any
+}
+
+func newEncoder() *encoder { return &encoder{sent: map[string]bool{}, p: map[string]any{}} }
+
+func (e *encoder) tpl(t *slot.Template) string {
+	if !e.sent[t.Fingerprint] {
+		e.sent[t.Fingerprint] = true
+		e.p[t.Fingerprint] = map[string]any{
+			"s":  append([]string{}, t.Statics...),
+			"sk": append([]slot.SlotKind{}, t.Kinds...),
+			"sn": append([]string{}, t.Names...),
+		}
+	}
+	return t.Fingerprint
+}
+
+// flush moves templates collected while encoding into payload d.
+func (e *encoder) flush(d map[string]any) {
+	if len(e.p) > 0 {
+		d["p"] = e.p
+		e.p = map[string]any{}
+	}
+}
+
+func (e *encoder) slots(t *slot.Template, dyn map[int]any) map[string]any {
+	out := make(map[string]any, len(t.Kinds))
+	for i, k := range t.Kinds {
+		out[strconv.Itoa(i)] = e.value(k, dyn[i])
+	}
+	return out
+}
+
+func (e *encoder) scope(r *slot.Rendered) map[string]any {
+	out := e.slots(&r.Template, r.Dynamic)
+	out["t"] = e.tpl(&r.Template)
+	return out
+}
+
+func (e *encoder) value(k slot.SlotKind, v any) any {
+	switch k {
+	case slot.Text:
+		s, _ := v.(string)
+		return s
+	case slot.Attr:
+		if b, ok := v.(bool); ok {
+			return b
+		}
+		if s, ok := v.(string); ok {
+			return s
+		}
+		return false
+	case slot.Block, slot.Component:
+		if r, ok := v.(*slot.Rendered); ok && r != nil {
+			return e.scope(r)
+		}
+		return nil
+	case slot.List:
+		l, _ := v.(*slot.Keyed)
+		return e.list(l)
+	}
+	return nil
+}
+
+func (e *encoder) list(l *slot.Keyed) map[string]any {
+	if l == nil {
+		return map[string]any{"kc": 0}
+	}
+	k := make(map[string]any, len(l.Items))
+	for i, it := range l.Items {
+		row := e.slots(&l.Template, it.Dynamic)
+		row["kn"] = 1
+		k[strconv.Itoa(i)] = row
+	}
+	return map[string]any{"t": e.tpl(&l.Template), "kc": len(l.Items), "k": k}
+}
+
+// diff returns the payload that turns prev into next on the client.
+func (e *encoder) diff(prev, next *slot.Rendered) map[string]any {
+	var d map[string]any
+	if prev.Fingerprint != next.Fingerprint {
+		d = e.slots(&next.Template, next.Dynamic)
+		d["fp"] = e.tpl(&next.Template)
+	} else {
+		d = e.diffSlots(&next.Template, prev.Dynamic, next.Dynamic)
+	}
+	if sig := signalPatch(prev.Signals, next.Signals); len(sig) > 0 {
+		d["sig"] = sig
+	}
+	e.flush(d)
+	return d
+}
+
+func (e *encoder) diffSlots(t *slot.Template, prev, next map[int]any) map[string]any {
+	out := map[string]any{}
+	for i, k := range t.Kinds {
+		nv, ok := next[i]
+		if !ok {
+			continue
+		}
+		if v, changed := e.diffValue(k, prev[i], nv); changed {
+			out[strconv.Itoa(i)] = v
+		}
+	}
+	return out
+}
+
+func (e *encoder) diffValue(k slot.SlotKind, pv, nv any) (any, bool) {
+	switch k {
+	case slot.Text, slot.Attr:
+		if pv == nv {
+			return nil, false
+		}
+		return e.value(k, nv), true
+	case slot.Block, slot.Component:
+		pr, _ := pv.(*slot.Rendered)
+		nr, _ := nv.(*slot.Rendered)
+		switch {
+		case nr == nil:
+			return nil, pr != nil
+		case pr == nil || pr.Fingerprint != nr.Fingerprint:
+			return e.scope(nr), true
+		}
+		d := e.diffSlots(&nr.Template, pr.Dynamic, nr.Dynamic)
+		return d, len(d) > 0
+	case slot.List:
+		pl, _ := pv.(*slot.Keyed)
+		nl, _ := nv.(*slot.Keyed)
+		return e.diffList(pl, nl)
+	}
+	return nil, false
+}
+
+func (e *encoder) diffList(pl, nl *slot.Keyed) (any, bool) {
+	if nl == nil {
+		if pl == nil {
+			return nil, false
+		}
+		nl = &slot.Keyed{Template: pl.Template}
+	}
+	if pl == nil || pl.Fingerprint != nl.Fingerprint {
+		return e.list(nl), true
+	}
+	old := make(map[string]int, len(pl.Items))
+	for j := len(pl.Items) - 1; j >= 0; j-- {
+		old[pl.Items[j].Key] = j
+	}
+	k := map[string]any{}
+	added := false
+	for i, it := range nl.Items {
+		j, ok := old[it.Key]
+		if !ok {
+			row := e.slots(&nl.Template, it.Dynamic)
+			row["kn"] = 1
+			k[strconv.Itoa(i)] = row
+			added = true
+			continue
+		}
+		delete(old, it.Key)
+		row := e.diffSlots(&nl.Template, pl.Items[j].Dynamic, it.Dynamic)
+		if j != i {
+			row["km"] = j
+		}
+		if len(row) > 0 {
+			k[strconv.Itoa(i)] = row
+		}
+	}
+	if len(k) == 0 && len(pl.Items) == len(nl.Items) {
+		return nil, false
+	}
+	out := map[string]any{"kc": len(nl.Items)}
+	if len(k) > 0 {
+		out["k"] = k
+	}
+	if added {
+		out["kt"] = e.tpl(&nl.Template)
+	}
+	return out, true
+}
+
+// signalPatch returns the signals whose value changed from prev to next;
+// a signal missing from next is sent as null.
+func signalPatch(prev, next map[int]any) map[string]any {
+	out := map[string]any{}
+	for id, v := range next {
+		if p, ok := prev[id]; ok && sameJSON(p, v) {
+			continue
+		}
+		out[strconv.Itoa(id)] = v
+	}
+	for id := range prev {
+		if _, ok := next[id]; !ok {
+			out[strconv.Itoa(id)] = nil
+		}
+	}
+	return out
+}
+
+func sameJSON(a, b any) bool {
+	x, err1 := json.Marshal(a)
+	y, err2 := json.Marshal(b)
+	return err1 == nil && err2 == nil && bytes.Equal(x, y)
+}
