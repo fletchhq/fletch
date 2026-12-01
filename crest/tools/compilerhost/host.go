@@ -44,7 +44,14 @@ func Main(opts ...Option) {
 const usage = `usage:
   compiler describe --json            list registered element specs
   compiler compile [flags] [dirs]     generate _crest.go files (alias: gen)
-  compiler check [--json] [dirs]      report diagnostics without writing
+  compiler check [flags] [dirs]       report diagnostics without writing
+
+check flags:
+  --json           print diagnostics as JSON
+  --go=false       skip type-checking the generated code with go build
+  --cold-plugins   rebuild plugin output twice with empty caches and report
+                   W0343 when it differs between runs or from the committed
+                   artifacts in --assets
 
 dirs default to "."; "dir/..." includes every directory below dir.`
 
@@ -64,12 +71,24 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...O
 	assets := fl.String("assets", filepath.Join(".crest", "assets"), "directory for plugin artifacts")
 	prefix := fl.String("asset-prefix", "/assets", "URL prefix the artifacts are served under")
 	cache := fl.String("cache", filepath.Join(".crest", "cache"), "plugin build cache directory")
+	typecheck := fl.Bool("go", true, "check: type-check the generated code with go build")
+	cold := fl.Bool("cold-plugins", false, "check: verify plugins are deterministic against an empty cache")
 	if err := fl.Parse(args[1:]); err != nil {
 		return 2
 	}
+	sinkDir := *assets
+	if args[0] == "check" {
+		scratch, err := os.MkdirTemp("", "crest-check-assets-")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer os.RemoveAll(scratch)
+		sinkDir = scratch
+	}
 	c := compiler.New(
 		compiler.WithPlugins(h.plugins...),
-		compiler.WithSink(plugin.DirSink(*assets, *prefix)),
+		compiler.WithSink(plugin.DirSink(sinkDir, *prefix)),
 		compiler.WithCache(plugin.FileCache(*cache)),
 	)
 	switch args[0] {
@@ -87,15 +106,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...O
 		}
 		var diags []plugin.Diagnostic
 		if args[0] == "check" {
-			for _, d := range dirs {
-				outs, err := c.CompileDir(ctx, d)
-				if err != nil {
-					fmt.Fprintln(stderr, err)
-					return 1
-				}
-				for _, o := range outs {
-					diags = append(diags, o.Diagnostics...)
-				}
+			if diags, err = check(ctx, c, dirs, *typecheck); err == nil && *cold {
+				var cd []plugin.Diagnostic
+				cd, err = coldPlugins(ctx, h.plugins, dirs, *assets, *prefix)
+				diags = append(diags, cd...)
+			}
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
 			}
 		} else if diags, err = c.Generate(ctx, dirs...); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -118,6 +136,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...O
 	}
 	fmt.Fprintln(stderr, usage)
 	return 2
+}
+
+func check(ctx context.Context, c *compiler.Compiler, dirs []string, typecheck bool) ([]plugin.Diagnostic, error) {
+	if typecheck {
+		return c.Check(ctx, dirs...)
+	}
+	var diags []plugin.Diagnostic
+	for _, d := range dirs {
+		outs, err := c.CompileDir(ctx, d)
+		if err != nil {
+			return diags, err
+		}
+		for _, o := range outs {
+			diags = append(diags, o.Diagnostics...)
+		}
+	}
+	return diags, nil
 }
 
 func writeJSON(w io.Writer, v any) int {

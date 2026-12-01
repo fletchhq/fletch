@@ -218,12 +218,16 @@ func (u *unit) forClause(src string, at ast.Pos) (string, depSet, bool) {
 	return b.String(), d, true
 }
 
-// action is a Tier 1 server action bound at an on: site.
+// action is a Tier 1 server action bound at an on: site. bare is set when
+// the handler names the method without calling it; input is then how its
+// input argument is built, if it takes one.
 type action struct {
 	method    string
 	args      []string
 	composite []bool
 	deps      depSet
+	bare      bool
+	input     *formBinding
 }
 
 // handler compiles an on: value: signal assignments become opcodes and at
@@ -282,7 +286,8 @@ func (u *unit) handler(src string, at ast.Pos) (ops string, act *action, ok bool
 func (u *unit) actionCall(x goast.Expr, fset *token.FileSet, at ast.Pos) *action {
 	fun := x
 	var args []goast.Expr
-	if call, ok := x.(*goast.CallExpr); ok {
+	call, isCall := x.(*goast.CallExpr)
+	if isCall {
 		fun, args = call.Fun, call.Args
 	}
 	sel, ok := fun.(*goast.SelectorExpr)
@@ -294,7 +299,7 @@ func (u *unit) actionCall(x goast.Expr, fset *token.FileSet, at ast.Pos) *action
 		u.report("W0304", plugin.SeverityError, at, "a server action must be a method of "+u.typ.recv+", such as "+u.typ.recv+".Save or "+u.typ.recv+".Toggle(Input{...})")
 		return nil
 	}
-	a := &action{method: sel.Sel.Name}
+	a := &action{method: sel.Sel.Name, bare: !isCall}
 	for _, arg := range args {
 		_, lit := arg.(*goast.CompositeLit)
 		a.deps.add(u.rewrite(arg, at))

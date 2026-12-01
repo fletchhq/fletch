@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	goast "go/ast"
@@ -25,10 +26,13 @@ type irNode interface{ deps() depSet }
 // irStatic is literal markup. live is the RenderSlots form when it differs.
 type irStatic struct{ plain, live string }
 
+// irText is a text slot. kind is "string" or "int" when the expression is
+// a view field of that type, which lets codegen skip boxing it.
 type irText struct {
 	expr string
 	pos  ast.Pos
 	d    depSet
+	kind string
 }
 
 type irAttr struct {
@@ -40,6 +44,7 @@ type irAttr struct {
 
 type irHandler struct {
 	event string
+	mods  []string
 	ops   string
 	act   *action
 	pos   ast.Pos
@@ -70,13 +75,29 @@ type irFor struct {
 	d           depSet
 }
 
-// irComp is a child component: a Go type with fields from attributes, or
-// a plugin RuntimeCall (expr set).
+// irComp is a child component: a Go type with fields from attributes and
+// fragments for its children and named slots, or a plugin RuntimeCall
+// (expr set).
 type irComp struct {
-	typ      string
-	fields   [][2]string
-	children []irNode
-	expr     string
+	typ    string
+	fields [][2]string
+	slots  []compSlot
+	expr   string
+	pos    ast.Pos
+	d      depSet
+}
+
+// compSlot is markup passed to a component field: Children or a named slot.
+type compSlot struct {
+	field string
+	nodes []irNode
+}
+
+// irOutlet renders a crest.Component field of the view, or fallback when
+// the field is nil.
+type irOutlet struct {
+	field    string
+	fallback []irNode
 	pos      ast.Pos
 	d        depSet
 }
@@ -103,10 +124,11 @@ func (n *irIf) deps() depSet {
 	d.add(listDeps(n.els))
 	return d
 }
-func (n *irFor) deps() depSet { d := n.d; d.add(listDeps(n.body)); return d }
-func (n *irComp) deps() depSet {
+func (n *irFor) deps() depSet  { d := n.d; d.add(listDeps(n.body)); return d }
+func (n *irComp) deps() depSet { return n.d }
+func (n *irOutlet) deps() depSet {
 	d := n.d
-	d.add(listDeps(n.children))
+	d.add(listDeps(n.fallback))
 	return d
 }
 
@@ -183,7 +205,7 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 		if !ok {
 			return nil
 		}
-		return []irNode{&irText{expr: src, pos: pos, d: d}}
+		return []irNode{&irText{expr: src, pos: pos, d: d, kind: u.textKind(n.Src)}}
 	case *ast.IfNode:
 		out := &irIf{hasElse: n.HasElse}
 		for _, b := range n.Branches {
@@ -246,11 +268,25 @@ func (u *unit) at(p ast.Pos) ast.Pos {
 	return p
 }
 
+// Events the client runtime delegates, and the modifiers on:event.mod
+// accepts: key names for keyboard events, plus prevent, stop, and self.
+var (
+	delegatedEvents = map[string]bool{"click": true, "dblclick": true, "submit": true, "change": true, "input": true, "keydown": true, "keyup": true, "focusin": true, "focusout": true}
+	eventModifiers  = map[string]bool{"escape": true, "enter": true, "tab": true, "space": true, "up": true, "down": true, "left": true, "right": true, "delete": true, "backspace": true, "prevent": true, "stop": true, "self": true}
+)
+
 func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
+	if el.Tag == "slot" {
+		return u.lowerOutlet(el, sc)
+	}
 	open := &irOpen{tag: el.Tag, void: ast.IsVoid(el.Tag)}
 	classStatic := ""
 	var classParts []string
 	var classDeps depSet
+	var text *irText
+	clientAttrs := map[string]json.RawMessage{}
+	binds := map[string]int{}
+	events := map[string]bool{}
 	for _, a := range el.Attrs {
 		pos := u.at(a.Pos)
 		vpos := u.at(a.ValuePos)
@@ -278,16 +314,39 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 			if ok {
 				classParts = append(classParts, "crest.ClassIf("+src+", "+strconv.Quote(strings.TrimPrefix(a.Name, "class:"))+")")
 				classDeps.add(d)
+				if ops, ok := u.signalOps(a.Value); ok {
+					clientAttrs[a.Name] = json.RawMessage(ops)
+				}
 			}
 		case strings.HasPrefix(a.Name, "on:"):
 			if !needExpr() {
 				continue
 			}
-			event, _, _ := strings.Cut(strings.TrimPrefix(a.Name, "on:"), ".")
-			ops, act, ok := u.handler(a.Value, vpos)
-			if ok {
-				open.handlers = append(open.handlers, &irHandler{event: event, ops: ops, act: act, pos: vpos})
+			parts := strings.Split(strings.TrimPrefix(a.Name, "on:"), ".")
+			event, mods := parts[0], parts[1:]
+			if !delegatedEvents[event] {
+				u.report("W0311", plugin.SeverityWarning, pos, fmt.Sprintf("the Live runtime does not delegate %q events", event))
 			}
+			badMod := false
+			for _, m := range mods {
+				if !eventModifiers[m] {
+					u.report("W0311", plugin.SeverityError, pos, fmt.Sprintf("unknown event modifier %q; use a key name (escape, enter, tab, space, up, down, left, right, delete, backspace), prevent, stop, or self", m))
+					badMod = true
+				}
+			}
+			if events[event] {
+				u.report("W0304", plugin.SeverityError, pos, fmt.Sprintf("<%s> has more than one on:%s handler", el.Tag, event))
+				continue
+			}
+			events[event] = true
+			ops, act, ok := u.handler(a.Value, vpos)
+			if !ok || badMod {
+				continue
+			}
+			if act != nil && act.bare && !u.bindInput(act, vpos) {
+				continue
+			}
+			open.handlers = append(open.handlers, &irHandler{event: event, mods: mods, ops: ops, act: act, pos: vpos})
 		case a.Name == "show":
 			if !needExpr() {
 				continue
@@ -300,6 +359,40 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 			if ops, ok := u.signalOps(a.Value); ok {
 				open.liveStatic += ` data-f-show="` + html.EscapeString(ops) + `"`
 			}
+		case a.Name == "text":
+			if !needExpr() {
+				continue
+			}
+			src, d, ok := u.expr(a.Value, vpos)
+			if !ok {
+				continue
+			}
+			text = &irText{expr: src, pos: vpos, d: d, kind: u.textKind(a.Value)}
+			if ops, ok := u.signalOps(a.Value); ok {
+				open.liveStatic += ` data-f-text="` + html.EscapeString(ops) + `"`
+			}
+		case strings.HasPrefix(a.Name, "bind:"):
+			prop := strings.TrimPrefix(a.Name, "bind:")
+			if prop != "value" && prop != "checked" {
+				u.report("W0309", plugin.SeverityError, pos, "bind: supports value and checked, not "+prop)
+				continue
+			}
+			if !needExpr() {
+				continue
+			}
+			s, ok := u.signalRef(a.Value, vpos)
+			if !ok {
+				continue
+			}
+			binds[prop] = s.id
+			get := u.typ.recv + "." + s.field + ".Get()"
+			var d depSet
+			d.field(s.field)
+			if prop == "value" && el.Tag == "textarea" {
+				text = &irText{expr: get, pos: vpos, d: d}
+				continue
+			}
+			open.attrs = append(open.attrs, &irAttr{name: prop, expr: get, pos: vpos, d: d})
 		case a.Kind == ast.AttrStatic:
 			open.static += " " + a.Name + `="` + html.EscapeString(a.Value) + `"`
 		case a.Kind == ast.AttrBare:
@@ -308,6 +401,9 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 			src, d, ok := u.expr(a.Value, vpos)
 			if ok {
 				open.attrs = append(open.attrs, &irAttr{name: a.Name, expr: src, pos: vpos, d: d})
+				if ops, ok := u.signalOps(a.Value); ok {
+					clientAttrs[a.Name] = json.RawMessage(ops)
+				}
 			}
 		}
 	}
@@ -317,9 +413,30 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 	} else if classStatic != "" {
 		open.static = ` class="` + html.EscapeString(classStatic) + `"` + open.static
 	}
+	if len(clientAttrs) > 0 {
+		b, _ := json.Marshal(clientAttrs)
+		open.liveStatic += ` data-f-attr="` + html.EscapeString(string(b)) + `"`
+	}
+	if len(binds) > 0 {
+		b, _ := json.Marshal(binds)
+		open.liveStatic += ` data-f-bind="` + html.EscapeString(string(b)) + `"`
+	}
+	if el.Tag == "form" {
+		u.checkFormFields(el, open)
+	}
 	out := []irNode{open}
 	if open.void {
+		if text != nil {
+			u.report("W0306", plugin.SeverityError, u.at(el.Pos), "text= needs an element with content, not <"+el.Tag+">")
+		}
 		return out
+	}
+	if text != nil {
+		if hasContent(el.Children) {
+			u.report("W0306", plugin.SeverityWarning, u.at(el.Pos), "text= replaces the children of <"+el.Tag+">")
+		}
+		out = append(out, text)
+		return append(out, irStatic{plain: "</" + el.Tag + ">", live: "</" + el.Tag + ">"})
 	}
 	children := el.Children
 	if el.Tag == "table" {
@@ -327,6 +444,40 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 	}
 	out = append(out, u.lowerIn(children, sc)...)
 	return append(out, irStatic{plain: "</" + el.Tag + ">", live: "</" + el.Tag + ">"})
+}
+
+func hasContent(nodes []ast.Node) bool {
+	for _, n := range nodes {
+		if t, ok := n.(*ast.TextNode); !ok || strings.TrimSpace(t.Value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// lowerOutlet lowers <slot /> or <slot name="x">fallback</slot>: it
+// renders the view's Children (or X) field, or the fallback when it is nil.
+func (u *unit) lowerOutlet(el *ast.Element, sc lowerScope) []irNode {
+	pos := u.at(el.Pos)
+	field := "Children"
+	if a := el.Attr("name"); a != nil {
+		if a.Kind != ast.AttrStatic || a.Value == "" {
+			u.report("W0308", plugin.SeverityError, pos, `<slot name> must be a literal, such as <slot name="header">`)
+			return nil
+		}
+		field = exportedField(a.Value)
+	}
+	if u.typ.isStruct {
+		if _, ok := u.typ.field(field); !ok {
+			d := plugin.DiagnosticAt("W0308", plugin.SeverityError, pos, fmt.Sprintf("<slot> renders %s.%s, which is not a field; declare %s crest.Component", u.typ.name, field, field))
+			d.Fix = &plugin.Fix{Kind: "none"}
+			u.diags = append(u.diags, d)
+			return nil
+		}
+	}
+	var d depSet
+	d.field(field)
+	return []irNode{&irOutlet{field: field, fallback: u.lowerIn(el.Children, sc), pos: pos, d: d}}
 }
 
 // wrapTableRows puts each {for} or {if} that yields <tr> directly under
@@ -391,7 +542,25 @@ func exportedField(attr string) string {
 
 func (u *unit) lowerComponent(el *ast.Element, sc lowerScope) []irNode {
 	c := &irComp{typ: el.Tag, pos: u.at(el.Pos)}
+	target := u.pkg.types[el.Tag]
+	if target != nil && !target.isStruct {
+		target = nil
+	}
+	checkField := func(name string, at ast.Pos, what string) bool {
+		if target == nil {
+			return true
+		}
+		if _, ok := target.field(name); ok {
+			return true
+		}
+		u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("%s: %s is not a field of %s; fields: %s", what, name, el.Tag, strings.Join(target.fieldNames(), ", ")))
+		return false
+	}
 	for _, a := range el.Attrs {
+		field := exportedField(a.Name)
+		if !checkField(field, u.at(a.Pos), "prop "+a.Name) {
+			continue
+		}
 		var v string
 		switch a.Kind {
 		case ast.AttrStatic:
@@ -406,9 +575,32 @@ func (u *unit) lowerComponent(el *ast.Element, sc lowerScope) []irNode {
 			c.d.add(d)
 			v = src
 		}
-		c.fields = append(c.fields, [2]string{exportedField(a.Name), v})
+		c.fields = append(c.fields, [2]string{field, v})
 	}
-	c.children = u.lowerIn(el.Children, sc)
+	var rest []ast.Node
+	for _, n := range el.Children {
+		ch, ok := n.(*ast.Element)
+		name, named := "", false
+		if ok {
+			name, named = strings.CutPrefix(ch.Tag, "slot:")
+		}
+		if !named {
+			rest = append(rest, n)
+			continue
+		}
+		field := exportedField(name)
+		if !checkField(field, u.at(ch.Pos), "slot "+name) {
+			continue
+		}
+		body := u.lowerIn(ch.Children, sc)
+		c.d.add(listDeps(body))
+		c.slots = append(c.slots, compSlot{field: field, nodes: body})
+	}
+	if hasContent(rest) && checkField("Children", c.pos, "children") {
+		body := u.lowerIn(rest, sc)
+		c.d.add(listDeps(body))
+		c.slots = append(c.slots, compSlot{field: "Children", nodes: body})
+	}
 	return []irNode{c}
 }
 
@@ -598,6 +790,9 @@ func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, sc lowerScop
 		return nil
 	}
 	u.assets = append(u.assets, res.Assets...)
+	for range res.Assets {
+		u.assetPos = append(u.assetPos, elPos)
+	}
 	switch {
 	case res.HTML != "":
 		return []irNode{irStatic{plain: res.HTML, live: res.HTML}}

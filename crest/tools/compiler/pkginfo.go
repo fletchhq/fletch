@@ -7,6 +7,8 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -31,6 +33,35 @@ type typeInfo struct {
 	recv    string
 	ptr     bool
 	signals []signalField
+	// isStruct is set for struct types; fields then lists every named
+	// field. methods maps a method name to its parameter types.
+	isStruct bool
+	fields   []fieldInfo
+	methods  map[string][]string
+}
+
+// fieldInfo is a struct field as written: its Go type and its tag.
+type fieldInfo struct {
+	name string
+	typ  string
+	tag  reflect.StructTag
+}
+
+func (t *typeInfo) field(name string) (fieldInfo, bool) {
+	for _, f := range t.fields {
+		if f.name == name {
+			return f, true
+		}
+	}
+	return fieldInfo{}, false
+}
+
+func (t *typeInfo) fieldNames() []string {
+	var out []string
+	for _, f := range t.fields {
+		out = append(out, f.name)
+	}
+	return out
 }
 
 type signalField struct {
@@ -55,8 +86,9 @@ func loadPackage(dir string) (*pkgInfo, error) {
 	specs := map[string]constSpec{}
 	fset := token.NewFileSet()
 	type method struct {
-		typ, recv string
-		ptr       bool
+		typ, recv, name string
+		ptr             bool
+		params          []string
 	}
 	var methods []method
 	for _, f := range files {
@@ -87,9 +119,11 @@ func loadPackage(dir string) (*pkgInfo, error) {
 					if !ok {
 						continue
 					}
-					ti := &typeInfo{name: ts.Name.Name, pos: fset.Position(ts.Pos())}
+					ti := &typeInfo{name: ts.Name.Name, pos: fset.Position(ts.Pos()), methods: map[string][]string{}}
 					if st, ok := ts.Type.(*goast.StructType); ok {
 						ti.signals = signalFields(st)
+						ti.isStruct = true
+						ti.fields = structFields(fset, st)
 					}
 					info.types[ti.name] = ti
 				}
@@ -103,7 +137,17 @@ func loadPackage(dir string) (*pkgInfo, error) {
 					t = star.X
 				}
 				if id, ok := t.(*goast.Ident); ok {
-					methods = append(methods, method{typ: id.Name, recv: d.Recv.List[0].Names[0].Name, ptr: ptr})
+					var params []string
+					for _, f := range d.Type.Params.List {
+						n := len(f.Names)
+						if n == 0 {
+							n = 1
+						}
+						for range n {
+							params = append(params, printNode(fset, f.Type))
+						}
+					}
+					methods = append(methods, method{typ: id.Name, recv: d.Recv.List[0].Names[0].Name, name: d.Name.Name, ptr: ptr, params: params})
 				}
 			}
 		}
@@ -113,6 +157,7 @@ func loadPackage(dir string) (*pkgInfo, error) {
 		if ti == nil {
 			continue
 		}
+		ti.methods[m.name] = m.params
 		if ti.recv == "" && m.recv != "_" {
 			ti.recv = m.recv
 		}
@@ -250,6 +295,33 @@ func signalFields(st *goast.StructType) []signalField {
 		}
 		for _, n := range f.Names {
 			out = append(out, signalField{field: n.Name, id: len(out)})
+		}
+	}
+	return out
+}
+
+// structFields lists the named fields of st, and the type name of each
+// embedded field as its name.
+func structFields(fset *token.FileSet, st *goast.StructType) []fieldInfo {
+	var out []fieldInfo
+	for _, f := range st.Fields.List {
+		var tag reflect.StructTag
+		if f.Tag != nil {
+			if v, err := strconv.Unquote(f.Tag.Value); err == nil {
+				tag = reflect.StructTag(v)
+			}
+		}
+		typ := printNode(fset, f.Type)
+		if len(f.Names) == 0 {
+			name := strings.TrimPrefix(typ, "*")
+			if i := strings.LastIndexByte(name, '.'); i >= 0 {
+				name = name[i+1:]
+			}
+			out = append(out, fieldInfo{name: name, typ: typ, tag: tag})
+			continue
+		}
+		for _, n := range f.Names {
+			out = append(out, fieldInfo{name: n.Name, typ: typ, tag: tag})
 		}
 	}
 	return out
