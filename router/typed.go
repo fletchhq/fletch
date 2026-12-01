@@ -146,6 +146,10 @@ func (b *binder) bind(c *Ctx, in any, v reflect.Value, body bool) error {
 		dec := json.NewDecoder(http.MaxBytesReader(c.ResponseWriter(), req.Body, maxBodyBytes))
 		if err := dec.Decode(in); err != nil && !errors.Is(err, io.EOF) {
 			return fmt.Errorf("invalid JSON body: %v", err)
+		} else if err == nil {
+			if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+				return errors.New("invalid JSON body: unexpected trailing data")
+			}
 		}
 	}
 	for _, f := range b.path {

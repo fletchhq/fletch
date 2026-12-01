@@ -466,3 +466,56 @@ func TestSourceMap(t *testing.T) {
 		t.Fatal("markers left in output")
 	}
 }
+
+func TestTableRowsGetTbody(t *testing.T) {
+	mod := writeModule(t, map[string]string{
+		"views/grid.go":    "package views\n\ntype Row struct{ ID int; Name string }\n\ntype Grid struct{ Rows []Row; Ok bool }\n",
+		"views/grid.crest": "<table>{for _, r := range g.Rows key r.ID}<tr><td>{r.Name}</td></tr>{/for}</table>\n<table><tbody>{for _, r := range g.Rows key r.ID}<tr><td>{r.Name}</td></tr>{/for}</tbody></table>\n<table>{if g.Ok}<tr><td>ok</td></tr>{/if}</table>\n",
+	})
+	outs, err := New().CompileDir(context.Background(), filepath.Join(mod, "views"))
+	if err != nil || HasErrors(outs[0].Diagnostics) {
+		t.Fatalf("%v %+v", err, outs[0].Diagnostics)
+	}
+	code := string(outs[0].Code)
+	for _, want := range []string{
+		`"<table><tbody><!--f0-->"`,
+		`"<!--/f0--></tbody></table>\n<table><tbody><!--f1-->"`,
+		`"<!--/f1--></tbody></table>\n<table><tbody><!--f2-->"`,
+		`"<!--/f2--></tbody></table>\n"`,
+		`crestCW.Raw("<table><tbody>")`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("missing %s in\n%s", want, code)
+		}
+	}
+	if strings.Contains(code, "<tbody><tbody>") {
+		t.Errorf("explicit <tbody> was wrapped again:\n%s", code)
+	}
+}
+
+func TestActionInputWithoutAuthorizeFailsBuild(t *testing.T) {
+	mod := writeModule(t, map[string]string{
+		"views/list.go": `package views
+
+import "context"
+
+type Pick struct{ ID int }
+
+type List struct{ IDs []int }
+
+func (l *List) Choose(ctx context.Context, in *Pick) error { return nil }
+`,
+		"views/list.crest": "<ul>{for _, id := range l.IDs key id}<li on:click={l.Choose(Pick{ID: id})}>{id}</li>{/for}</ul>\n",
+	})
+	diags, err := New().Generate(context.Background(), filepath.Join(mod, "views"))
+	if err != nil || HasErrors(diags) {
+		t.Fatalf("Generate: %v %+v", err, diags)
+	}
+	cmd := exec.Command("go", "build", "./...")
+	cmd.Dir = mod
+	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOFLAGS=-mod=mod")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "does not implement slot.Authorizer (missing method Authorize)") {
+		t.Fatalf("want a build error for the missing Authorize, got err=%v\n%s", err, out)
+	}
+}

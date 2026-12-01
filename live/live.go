@@ -54,6 +54,7 @@ func (c *Ctx) Request() *http.Request { return c.req }
 type Handler struct {
 	newView    func() Component
 	secret     []byte
+	binding    func(*http.Request) string
 	origins    []string
 	pendingTTL time.Duration
 	grace      time.Duration
@@ -73,6 +74,15 @@ type Option func(*Handler)
 // per-process key is used, so sessions do not survive a restart (clients
 // then remount).
 func WithSecret(key []byte) Option { return func(h *Handler) { h.secret = key } }
+
+// WithSessionBinding ties each session id to the caller's auth session.
+// fn returns the auth session key of a request (for example the value of a
+// session cookie). The dead render signs the sid together with fn(r), and a
+// join is rejected when fn of the WebSocket request does not match, so a
+// leaked sid cannot be attached by another user.
+func WithSessionBinding(fn func(*http.Request) string) Option {
+	return func(h *Handler) { h.binding = fn }
+}
 
 // WithOriginPatterns allows WebSocket upgrades from these origin host
 // patterns in addition to the request's own host.
@@ -148,7 +158,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var body bytes.Buffer
 	sig, _ := json.Marshal(signalPatch(nil, out.Signals))
-	body.WriteString(`<div data-f-live data-f-sid="` + h.sign(s.id) + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `">`)
+	body.WriteString(`<div data-f-live data-f-sid="` + h.sign(s.id, h.bindingKey(r)) + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `">`)
 	slot.WriteHTML(&body, &out)
 	body.WriteString(`</div><script type="module" src="` + html.EscapeString(h.runtimeURL) + `"></script>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -174,14 +184,24 @@ func (h *Handler) mount(r *http.Request) (*session, slot.Rendered, error) {
 	return s, out, nil
 }
 
-func (h *Handler) lookup(sid string) *session {
-	id, ok := h.verify(sid)
-	if !ok {
-		return nil
-	}
+// lookup finds the session a join names. With a session binding, a sid
+// that names a live session but does not verify for r's auth session is
+// rejected rather than remounted.
+func (h *Handler) lookup(sid string, r *http.Request) (s *session, rejected bool) {
+	id, ok := h.verify(sid, h.bindingKey(r))
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.sessions[id]
+	if !ok {
+		return nil, h.binding != nil && h.sessions[id] != nil
+	}
+	return h.sessions[id], false
+}
+
+func (h *Handler) bindingKey(r *http.Request) string {
+	if h.binding == nil {
+		return ""
+	}
+	return h.binding(r)
 }
 
 func (h *Handler) evict(s *session) {
@@ -222,7 +242,13 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s, remount := h.lookup(j.Sid), false
+	s, rejected := h.lookup(j.Sid, r)
+	if rejected {
+		writeErr(ctx, c, 0, "W6007", "session belongs to another auth session")
+		c.Close(websocket.StatusPolicyViolation, "session binding mismatch")
+		return
+	}
+	remount := false
 	if s == nil {
 		if s, _, err = h.mount(r); err != nil {
 			writeErr(ctx, c, 0, "W6003", "mount failed")

@@ -8,7 +8,6 @@ permissions:
   contents: read
 
 env:
-  CGO_ENABLED: "0"
   GOWORK: "off"
 
 jobs:
@@ -36,14 +35,31 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: false
-      - name: Confirm pure-Go build
-        run: test "$(go env CGO_ENABLED)" = "0"
-      - name: Test
+      - name: Test (pure Go)
         working-directory: ${{ matrix.module }}
-        run: go test -race ./...
-      - name: Vet
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./...
+      - name: Vet (pure Go)
         working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
         run: go vet ./...
+      - name: Build fletch CLI
+        if: matrix.module == '.'
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./cmd/fletch
+      - name: Build crest CLI
+        if: matrix.module == 'crest/tools'
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./cmd/crest
+      - name: Test (race detector)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
 
   standalone-guard:
     name: standalone modules do not depend on the root module
@@ -79,4 +95,6 @@ jobs:
           cache: false
       - name: Test with fletchdebug
         working-directory: router
+        env:
+          CGO_ENABLED: "1"
         run: go test -race -tags fletchdebug ./...

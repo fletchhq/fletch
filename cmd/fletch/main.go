@@ -2,21 +2,33 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/crest/tools/compilerhost"
 	"github.com/fletchhq/fletch/elements/icon"
 )
 
 const usage = `usage:
-  fletch ax inspect [--json]        subsystems, assets, images, and Crest elements
-  fletch inspect routes [--json]    registered routes`
+  fletch ax inspect [--json]          subsystems, assets, images, and Crest elements
+  fletch inspect routes [--json]      registered routes
+  fletch inspect components [--json]  registered components
+  fletch gen [dir...]                 compile .crest files; uses fletch.plugins.go when present`
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -26,6 +38,9 @@ func newApp() *fletch.App {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "gen" {
+		return gen(context.Background(), args[1:], stdout, stderr)
+	}
 	if len(args) < 2 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -54,6 +69,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		for _, r := range reg.Routes() {
 			fmt.Fprintf(stdout, "%-6s %s\n", r.Method, r.Pattern)
+		}
+		return 0
+	case "inspect components":
+		comps := reg.Components()
+		if *asJSON {
+			if comps == nil {
+				comps = []ax.ComponentInfo{}
+			}
+			return write(stdout, stderr, func() ([]byte, error) {
+				b, err := json.MarshalIndent(comps, "", "  ")
+				return append(b, '\n'), err
+			})
+		}
+		for _, c := range comps {
+			fmt.Fprintf(stdout, "%-24s %s\n", c.Name, c.Package)
 		}
 		return 0
 	}
@@ -102,4 +132,77 @@ func orNone(s []string) string {
 		return "none"
 	}
 	return strings.Join(s, ", ")
+}
+
+const pluginsFile = "fletch.plugins.go"
+
+// gen compiles templates. With a fletch.plugins.go in the working directory
+// it runs the app's own compiler, built into .fletch/bin and rebuilt only
+// when its inputs change; without one it uses the built-in elements.
+func gen(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
+	args := append([]string{"compile"}, dirs...)
+	if _, err := os.Stat(pluginsFile); errors.Is(err, fs.ErrNotExist) {
+		return compilerhost.Run(ctx, args, stdout, stderr, compilerhost.Elements(icon.Element()))
+	}
+	bin, err := ensureCompiler(ctx, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch gen:", err)
+		return 1
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return exit.ExitCode()
+		}
+		fmt.Fprintln(stderr, "fletch gen:", err)
+		return 1
+	}
+	return 0
+}
+
+// ensureCompiler returns the path of .fletch/bin/compiler, building it when
+// it is missing or its cache key (plugins file, go.mod, go.sum, Go version)
+// has changed.
+func ensureCompiler(ctx context.Context, stderr io.Writer) (string, error) {
+	bin := filepath.Join(".fletch", "bin", "compiler")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	key, err := compilerKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	keyFile := bin + ".key"
+	if old, err := os.ReadFile(keyFile); err == nil && string(old) == key {
+		if _, err := os.Stat(bin); err == nil {
+			return bin, nil
+		}
+	}
+	fmt.Fprintln(stderr, "fletch: building", bin)
+	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fletchbuild", "-o", bin, "./"+pluginsFile)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd.Stdout, cmd.Stderr = stderr, stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("building %s: %w", bin, err)
+	}
+	return bin, os.WriteFile(keyFile, []byte(key), 0o644)
+}
+
+func compilerKey(ctx context.Context) (string, error) {
+	ver, err := exec.CommandContext(ctx, "go", "env", "GOVERSION").Output()
+	if err != nil {
+		return "", fmt.Errorf("go env GOVERSION: %w", err)
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00", strings.TrimSpace(string(ver)))
+	for _, name := range []string{pluginsFile, "go.mod", "go.sum"} {
+		b, err := os.ReadFile(name)
+		if err != nil && !(name == "go.sum" && errors.Is(err, fs.ErrNotExist)) {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s:%d:%s\x00", name, len(b), b)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

@@ -9,9 +9,11 @@ import (
 	"go/token"
 	"image"
 	"image/png"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"testing"
 
 	"github.com/fletchhq/fletch/crest/ast"
 	"github.com/fletchhq/fletch/crest/plugin"
@@ -107,4 +109,42 @@ func (avatar) Build(ctx context.Context, bc *plugin.BuildContext, el *ast.Elemen
 			Args: []goast.Expr{goast.NewIdent("ctx"), e, &goast.BasicLit{Kind: token.INT, Value: size}},
 		},
 	}}, nil
+}
+
+func TestPackageConstsAreStaticAttributes(t *testing.T) {
+	mod := writeModule(t, map[string]string{
+		"views/page.go": `package views
+
+const IconSize = 16
+
+const (
+	Lang  = "g" + "o"
+	Theme = "dracula"
+	Big   = IconSize * 4
+	_     = iota
+	Small
+)
+
+type Page struct{ Theme string }
+`,
+		"views/page.crest": "<div><CodeShot lang={Lang} theme={Theme}>x</CodeShot><Avatar src=\"/a.png\" size={IconSize} /><Avatar src=\"/b.png\" size={Big} /><Avatar src=\"/c.png\" size={Small} /></div>\n",
+	})
+	var builds atomic.Int32
+	outs, err := newTestCompiler(t, &builds, filepath.Join(mod, "cache")).CompileDir(context.Background(), filepath.Join(mod, "views"))
+	if err != nil || HasErrors(outs[0].Diagnostics) {
+		t.Fatalf("%v %+v", err, outs[0].Diagnostics)
+	}
+	code := string(outs[0].Code)
+	for _, want := range []string{
+		`<img class=\"avatar\" src=\"/a.png\" width=\"16\" height=\"16\">`,
+		`<img class=\"avatar\" src=\"/b.png\" width=\"64\" height=\"64\">`,
+		`<img class=\"avatar\" src=\"/c.png\" width=\"4\" height=\"4\">`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("missing %s in\n%s", want, code)
+		}
+	}
+	if builds.Load() != 1 || strings.Contains(code, "avatarrt") {
+		t.Fatalf("consts must bake statically: builds = %d\n%s", builds.Load(), code)
+	}
 }

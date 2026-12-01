@@ -15,6 +15,9 @@ type Todo struct {
 
 type ToggleTodo struct{ ID int }
 
+// Authorize lets any visitor of this demo toggle a todo.
+func (ToggleTodo) Authorize(context.Context) error { return nil }
+
 // Counter is a Live view: a counter and a keyed todo list.
 type Counter struct {
 	Count int

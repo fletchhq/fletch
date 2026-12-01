@@ -331,3 +331,51 @@ func TestExpiredSessionsRemount(t *testing.T) {
 		t.Fatalf("mounts = %d, want 4", n)
 	}
 }
+
+func TestSessionBinding(t *testing.T) {
+	h := newHarness(t, live.WithSecret([]byte("test secret")), live.WithSessionBinding(func(r *http.Request) string {
+		c, err := r.Cookie("auth")
+		if err != nil {
+			return ""
+		}
+		return c.Value
+	}))
+	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/page", nil)
+	req.AddCookie(&http.Cookie{Name: "auth", Value: "alice"})
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	sid, fp := sidRE.FindStringSubmatch(string(b))[1], fpRE.FindStringSubmatch(string(b))[1]
+
+	joinAs := func(cookie string) *websocket.Conn {
+		hdr := http.Header{}
+		if cookie != "" {
+			hdr.Set("Cookie", "auth="+cookie)
+		}
+		c, _, err := h.dial(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		h.send(c, map[string]any{"t": "join", "sid": sid, "fp": fp})
+		return c
+	}
+	for _, cookie := range []string{"mallory", ""} {
+		c := joinAs(cookie)
+		h.expect(c, `{"d":{"code":"W6007","msg":"session belongs to another auth session"},"t":"err"}`)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, err := c.Read(ctx)
+		cancel()
+		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Fatalf("auth %q: close = %v, want policy violation", cookie, err)
+		}
+	}
+	if n := h.mounts.Load(); n != 1 {
+		t.Fatalf("a rejected join must not mount; mounts = %d", n)
+	}
+	c := joinAs("alice")
+	h.expect(c, `{"d":{"fp":"`+fp+`"},"seq":1,"t":"mount"}`)
+}

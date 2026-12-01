@@ -139,9 +139,8 @@ func TestElementsUseOnlyPublicPluginAPI(t *testing.T) {
 func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
 	for _, name := range []string{"standalone-crest", "standalone-live"} {
 		dir := filepath.Join("examples", name)
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
-			t.Logf("%s: no go.mod, skipped", dir)
-			continue
+		if _, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil {
+			t.Fatalf("%s: standalone example go.mod: %v", dir, err)
 		}
 		t.Run(name, func(t *testing.T) {
 			if slices.Contains(requiredModules(t, dir), root) {

@@ -76,18 +76,21 @@ func newSession(h *Handler, r *http.Request) *session {
 	}
 }
 
-func (h *Handler) sign(id string) string {
+// sign returns id plus an HMAC over id and the auth session key it is
+// bound to.
+func (h *Handler) sign(id, bind string) string {
 	mac := hmac.New(sha256.New, h.secret)
-	mac.Write([]byte(id))
+	mac.Write([]byte(id + "|" + bind))
 	return id + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func (h *Handler) verify(sid string) (string, bool) {
+// verify returns the id of sid and whether its signature matches bind.
+func (h *Handler) verify(sid, bind string) (string, bool) {
 	id, _, ok := strings.Cut(sid, ".")
-	if !ok || !hmac.Equal([]byte(h.sign(id)), []byte(sid)) {
+	if !ok {
 		return "", false
 	}
-	return id, true
+	return id, hmac.Equal([]byte(h.sign(id, bind)), []byte(sid))
 }
 
 // post delivers a control message, waiting for mailbox room.

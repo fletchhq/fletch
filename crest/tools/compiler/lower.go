@@ -3,7 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
-	goast "go/ast"
+	"go/constant"
 	"go/parser"
 	"go/token"
 	"html"
@@ -275,8 +275,55 @@ func (u *unit) lowerElement(el *ast.Element, depth int) []irNode {
 	if open.void {
 		return out
 	}
-	out = append(out, u.lower(el.Children, depth)...)
+	children := el.Children
+	if el.Tag == "table" {
+		children = wrapTableRows(children)
+	}
+	out = append(out, u.lower(children, depth)...)
 	return append(out, irStatic{plain: "</" + el.Tag + ">", live: "</" + el.Tag + ">"})
+}
+
+// wrapTableRows puts each {for} or {if} that yields <tr> directly under
+// <table> into its own <tbody>. Otherwise the HTML parser keeps the slot's
+// open anchor in <table> and moves the rows and close anchor into an
+// implied <tbody>, splitting the anchor pair.
+func wrapTableRows(nodes []ast.Node) []ast.Node {
+	out := make([]ast.Node, len(nodes))
+	for i, n := range nodes {
+		out[i] = n
+		switch n.(type) {
+		case *ast.ForNode, *ast.IfNode:
+			if yieldsRow([]ast.Node{n}) {
+				out[i] = &ast.Element{Pos: n.Position(), Tag: "tbody", Children: []ast.Node{n}}
+			}
+		}
+	}
+	return out
+}
+
+func yieldsRow(nodes []ast.Node) bool {
+	for _, n := range nodes {
+		switch n := n.(type) {
+		case *ast.Element:
+			if n.Tag == "tr" {
+				return true
+			}
+		case *ast.ForNode:
+			if yieldsRow(n.Body) {
+				return true
+			}
+		case *ast.IfNode:
+			for _, b := range n.Branches {
+				if yieldsRow(b.Body) {
+					return true
+				}
+			}
+			if yieldsRow(n.Else) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func exportedField(attr string) string {
@@ -320,8 +367,9 @@ func (u *unit) lowerComponent(el *ast.Element, depth int) []irNode {
 }
 
 // staticValue reports whether an attribute is a compile-time constant and
-// returns its value. A {expr} that is a Go basic literal counts as static.
-func staticValue(a *ast.Attribute) (string, bool) {
+// returns its value. A {expr} built from Go literals and package-level
+// consts counts as static.
+func (u *unit) staticValue(a *ast.Attribute) (string, bool) {
 	switch a.Kind {
 	case ast.AttrStatic:
 		return a.Value, true
@@ -332,17 +380,23 @@ func staticValue(a *ast.Attribute) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	switch x := e.(type) {
-	case *goast.BasicLit:
-		if x.Kind == token.STRING {
-			s, err := strconv.Unquote(x.Value)
-			return s, err == nil
-		}
-		return x.Value, true
-	case *goast.Ident:
-		if x.Name == "true" || x.Name == "false" {
-			return x.Name, true
-		}
+	v, ok := evalConst(e, -1, func(name string) (constant.Value, bool) {
+		c, ok := u.pkg.consts[name]
+		return c, ok
+	})
+	if !ok {
+		return "", false
+	}
+	switch v.Kind() {
+	case constant.String:
+		return constant.StringVal(v), true
+	case constant.Bool:
+		return strconv.FormatBool(constant.BoolVal(v)), true
+	case constant.Int:
+		return v.ExactString(), true
+	case constant.Float:
+		f, _ := constant.Float64Val(v)
+		return strconv.FormatFloat(f, 'g', -1, 64), true
 	}
 	return "", false
 }
@@ -405,7 +459,7 @@ func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, depth int) [
 			continue
 		}
 		seen[a.Name] = true
-		if v, static := staticValue(a); static {
+		if v, static := u.staticValue(a); static {
 			if msg := checkStatic(as, v); msg != "" {
 				u.report("W0331", plugin.SeverityError, u.at(a.ValuePos), fmt.Sprintf("attribute %s of <%s> %s", a.Name, el.Tag, msg))
 				ok = false

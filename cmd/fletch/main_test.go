@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -93,5 +96,139 @@ func TestUsage(t *testing.T) {
 		if code := run(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "usage:") {
 			t.Errorf("%q: exit %d, stderr %q", args, code, errOut.String())
 		}
+	}
+}
+
+func TestInspectComponentsJSON(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"inspect", "components", "--json"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	var comps []struct {
+		Name    string `json:"name"`
+		Package string `json:"package"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &comps); err != nil || comps == nil {
+		t.Fatalf("want a JSON array: %v\n%s", err, out.String())
+	}
+}
+
+const pluginsGo = `//go:build fletchbuild
+
+package main
+
+import (
+	"github.com/fletchhq/fletch/cmd/fletchbuild"
+	"github.com/fletchhq/fletch/elements/icon"
+)
+
+func main() { fletchbuild.Main(fletchbuild.Elements(icon.Element())) }
+`
+
+// genApp writes a throwaway app that depends on the local Fletch checkout
+// and makes it the working directory.
+func genApp(t *testing.T, plugins bool) string {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gomod := "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch v0.0.0\n"
+	for _, m := range []string{"", "assets", "assets/pipeline", "ax", "crest", "crest/tools", "images", "live", "router"} {
+		path := strings.TrimSuffix("github.com/fletchhq/fletch/"+m, "/")
+		gomod += "\nreplace " + path + " => " + filepath.Join(root, filepath.FromSlash(m)) + "\n"
+	}
+	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":                        gomod,
+		"go.sum":                        string(sum),
+		"assets/icons/lucide/check.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>`,
+		"views/page.go":                 "package views\n\nconst IconSize = 16\n\ntype Page struct{}\n",
+		"views/page.crest":              "<p><f:icon name=\"lucide:check\" size={IconSize} /> done</p>\n",
+	}
+	if plugins {
+		files["fletch.plugins.go"] = pluginsGo
+	}
+	for name, src := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "-mod=mod")
+	t.Chdir(dir)
+	return dir
+}
+
+func genOK(t *testing.T, dirs ...string) string {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := run(append([]string{"gen"}, dirs...), &out, &errOut); code != 0 {
+		t.Fatalf("fletch gen: exit %d\n%s%s", code, out.String(), errOut.String())
+	}
+	return errOut.String()
+}
+
+const inlinedIcon = `width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg> done`
+
+func checkGenerated(t *testing.T, dir string) {
+	t.Helper()
+	code, err := os.ReadFile(filepath.Join(dir, "views", "page_crest.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(code), inlinedIcon) {
+		t.Fatalf("icon not inlined:\n%s", code)
+	}
+}
+
+func TestGenBuildsAndCachesPluginCompiler(t *testing.T) {
+	dir := genApp(t, true)
+	bin := filepath.Join(dir, ".fletch", "bin", "compiler")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+
+	if log := genOK(t, "./views"); !strings.Contains(log, "building") {
+		t.Fatalf("first run did not build the compiler: %q", log)
+	}
+	checkGenerated(t, dir)
+	first, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	os.Remove(filepath.Join(dir, "views", "page_crest.go"))
+	if log := genOK(t, "./views"); strings.Contains(log, "building") {
+		t.Fatalf("second run rebuilt an up-to-date compiler: %q", log)
+	}
+	checkGenerated(t, dir)
+	second, err := os.Stat(bin)
+	if err != nil || !second.ModTime().Equal(first.ModTime()) {
+		t.Fatalf("compiler binary changed on a cached run: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "fletch.plugins.go"), []byte(pluginsGo+"\n// changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if log := genOK(t, "./views"); !strings.Contains(log, "building") {
+		t.Fatalf("a changed fletch.plugins.go did not rebuild: %q", log)
+	}
+}
+
+func TestGenWithoutPluginsUsesBuiltins(t *testing.T) {
+	dir := genApp(t, false)
+	genOK(t, "./views")
+	checkGenerated(t, dir)
+	if _, err := os.Stat(filepath.Join(dir, ".fletch")); err == nil {
+		t.Fatal("no fletch.plugins.go, but .fletch was created")
 	}
 }

@@ -183,15 +183,14 @@ func RenderComponent(t *Track, c any) *Rendered {
 	return &Rendered{Template: Template{Fingerprint: Fingerprint([]string{s}, nil, nil), Statics: []string{s}}}
 }
 
-// Authorizer is implemented by action inputs that check permissions.
+// Authorizer must be implemented by every server action input. Embed
+// router.Public (fletch.Public) to allow any caller on purpose.
 type Authorizer interface {
 	Authorize(ctx context.Context) error
 }
 
-// Authorize calls v.Authorize when v implements Authorizer.
-func Authorize(ctx context.Context, v any) error {
-	if a, ok := v.(Authorizer); ok {
-		return a.Authorize(ctx)
-	}
-	return nil
+// Authorize runs in.Authorize. Generated handlers call it for every action
+// argument, so an input type without Authorize fails to compile.
+func Authorize(ctx context.Context, in Authorizer) error {
+	return in.Authorize(ctx)
 }

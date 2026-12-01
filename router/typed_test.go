@@ -205,3 +205,20 @@ func TestBadInputTypesPanic(t *testing.T) {
 		GetJSON(New(), "/a", func(*Ctx, *badKind) (int, error) { return 0, nil })
 	})
 }
+
+func TestPostJSONTrailingJSONRejected(t *testing.T) {
+	r := New()
+	called := false
+	PostJSON(r, "/x", func(*Ctx, *trailingInput) (int, error) { called = true; return 1, nil })
+	if rec := post(r, "/x", `{"a":1}{"a":2}`); rec.Code != 400 {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if called {
+		t.Fatal("handler must not run")
+	}
+}
+
+type trailingInput struct {
+	Public
+	A int `json:"a"`
+}

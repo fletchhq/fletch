@@ -2,6 +2,7 @@ package compiler
 
 import (
 	goast "go/ast"
+	"go/constant"
 	"go/parser"
 	"go/token"
 	"os"
@@ -13,8 +14,15 @@ import (
 // pkgInfo is what the compiler learns from the Go files next to a template:
 // enough to bind a template to its type without type-checking.
 type pkgInfo struct {
-	name  string
-	types map[string]*typeInfo
+	name   string
+	types  map[string]*typeInfo
+	consts map[string]constant.Value
+}
+
+// constSpec is a package-level const before evaluation.
+type constSpec struct {
+	expr goast.Expr
+	iota int64
 }
 
 type typeInfo struct {
@@ -43,7 +51,8 @@ func loadPackage(dir string) (*pkgInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	info := &pkgInfo{types: map[string]*typeInfo{}}
+	info := &pkgInfo{types: map[string]*typeInfo{}, consts: map[string]constant.Value{}}
+	specs := map[string]constSpec{}
 	fset := token.NewFileSet()
 	type method struct {
 		typ, recv string
@@ -69,6 +78,10 @@ func loadPackage(dir string) (*pkgInfo, error) {
 		for _, d := range file.Decls {
 			switch d := d.(type) {
 			case *goast.GenDecl:
+				if d.Tok == token.CONST {
+					collectConsts(d, specs)
+					continue
+				}
 				for _, s := range d.Specs {
 					ts, ok := s.(*goast.TypeSpec)
 					if !ok {
@@ -110,7 +123,110 @@ func loadPackage(dir string) (*pkgInfo, error) {
 			ti.recv = string(unicode.ToLower(rune(ti.name[0])))
 		}
 	}
+	resolveConsts(specs, info.consts)
 	return info, nil
+}
+
+// collectConsts records each named const of d with its expression and
+// iota, repeating the previous expression list where a spec omits it.
+func collectConsts(d *goast.GenDecl, specs map[string]constSpec) {
+	var last []goast.Expr
+	for i, s := range d.Specs {
+		vs, ok := s.(*goast.ValueSpec)
+		if !ok {
+			continue
+		}
+		if len(vs.Values) > 0 {
+			last = vs.Values
+		}
+		for j, n := range vs.Names {
+			if n.Name != "_" && j < len(last) {
+				specs[n.Name] = constSpec{expr: last[j], iota: int64(i)}
+			}
+		}
+	}
+}
+
+// resolveConsts evaluates every spec it can; consts whose value depends on
+// anything but literals and other consts of the package are left out.
+func resolveConsts(specs map[string]constSpec, out map[string]constant.Value) {
+	visiting := map[string]bool{}
+	var lookup func(string) (constant.Value, bool)
+	lookup = func(name string) (constant.Value, bool) {
+		if v, ok := out[name]; ok {
+			return v, true
+		}
+		s, ok := specs[name]
+		if !ok || visiting[name] {
+			return nil, false
+		}
+		visiting[name] = true
+		defer delete(visiting, name)
+		v, ok := evalConst(s.expr, s.iota, lookup)
+		if ok {
+			out[name] = v
+		}
+		return v, ok
+	}
+	for name := range specs {
+		lookup(name)
+	}
+}
+
+// evalConst folds a constant expression. iota < 0 means outside a const
+// declaration.
+func evalConst(e goast.Expr, iota int64, lookup func(string) (constant.Value, bool)) (v constant.Value, ok bool) {
+	defer func() {
+		if recover() != nil {
+			v, ok = nil, false
+		}
+	}()
+	switch x := e.(type) {
+	case *goast.BasicLit:
+		v := constant.MakeFromLiteral(x.Value, x.Kind, 0)
+		return v, v.Kind() != constant.Unknown
+	case *goast.Ident:
+		switch {
+		case x.Name == "true" || x.Name == "false":
+			return constant.MakeBool(x.Name == "true"), true
+		case x.Name == "iota" && iota >= 0:
+			return constant.MakeInt64(iota), true
+		}
+		return lookup(x.Name)
+	case *goast.ParenExpr:
+		return evalConst(x.X, iota, lookup)
+	case *goast.UnaryExpr:
+		v, ok := evalConst(x.X, iota, lookup)
+		if !ok {
+			return nil, false
+		}
+		return constant.UnaryOp(x.Op, v, 0), true
+	case *goast.BinaryExpr:
+		l, ok := evalConst(x.X, iota, lookup)
+		if !ok {
+			return nil, false
+		}
+		r, ok := evalConst(x.Y, iota, lookup)
+		if !ok {
+			return nil, false
+		}
+		switch x.Op {
+		case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+			return constant.MakeBool(constant.Compare(l, x.Op, r)), true
+		case token.SHL, token.SHR:
+			n, exact := constant.Uint64Val(r)
+			if !exact {
+				return nil, false
+			}
+			return constant.Shift(l, x.Op, uint(n)), true
+		case token.QUO:
+			if l.Kind() == constant.Int && r.Kind() == constant.Int {
+				return constant.BinaryOp(l, token.QUO_ASSIGN, r), true
+			}
+		}
+		return constant.BinaryOp(l, x.Op, r), true
+	}
+	return nil, false
 }
 
 // signalFields lists struct fields whose type is Local[T] or Shared[T]
