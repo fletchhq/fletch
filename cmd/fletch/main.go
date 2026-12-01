@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
@@ -228,6 +229,9 @@ func localSources() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	bctx := build.Default
+	bctx.CgoEnabled = false
+	bctx.BuildTags = []string{"fletchbuild"}
 	seen := map[string]bool{}
 	var files []string
 	queue := []string{pluginsFile}
@@ -263,14 +267,19 @@ func localSources() ([]string, error) {
 				return nil, err
 			}
 			for _, e := range entries {
-				if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+					continue
+				}
+				match, err := bctx.MatchFile(dir, e.Name())
+				if err != nil {
+					return nil, err
+				}
+				if !match {
 					continue
 				}
 				name := filepath.Join(dir, e.Name())
 				files = append(files, name)
-				if !strings.HasSuffix(name, "_test.go") {
-					queue = append(queue, name)
-				}
+				queue = append(queue, name)
 			}
 		}
 	}

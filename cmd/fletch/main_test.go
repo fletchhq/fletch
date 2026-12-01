@@ -241,6 +241,7 @@ func main() { fletchbuild.Main(fletchbuild.Elements(icon.Element(icon.WithDir(co
 `,
 		"config/config.go":                "package config\n\nimport \"example.com/app/config/paths\"\n\nvar IconDir = paths.Assets + \"/icons\"\n",
 		"config/paths/paths.go":           "package paths\n\nconst Assets = \"assets\"\n",
+		"config/draft.go":                 "//go:build ignore\n\npackage config\nimport (\n",
 		"assets/icons2/lucide/check.svg":  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20"/></svg>`,
 		"assets2/icons2/lucide/check.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 3h18"/></svg>`,
 	}
@@ -282,6 +283,13 @@ func main() { fletchbuild.Main(fletchbuild.Elements(icon.Element(icon.WithDir(co
 			t.Fatalf("changing %s did not rebuild the compiler: %q", s.file, log)
 		}
 		expect(s.path)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "config", "draft.go"), []byte("//go:build ignore\n\npackage config\nimport (\n// edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if log := genOK(t, "./views"); strings.Contains(log, "building") {
+		t.Fatalf("changing build-excluded file rebuilt the compiler: %q", log)
 	}
 }
 
