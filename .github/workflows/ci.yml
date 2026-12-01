@@ -45,6 +45,11 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go vet ./...
+      - name: Build (pure Go)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
       - name: Build fletch CLI
         if: matrix.module == '.'
         env:
@@ -93,8 +98,13 @@ jobs:
         with:
           go-version-file: router/go.mod
           cache: false
-      - name: Test with fletchdebug
+      - name: Test with fletchdebug (pure Go)
+        working-directory: router
+        env:
+          CGO_ENABLED: "0"
+        run: go test -tags fletchdebug -count=1 ./...
+      - name: Test with fletchdebug (race detector)
         working-directory: router
         env:
           CGO_ENABLED: "1"
-        run: go test -race -tags fletchdebug ./...
+        run: go test -race -tags fletchdebug -count=1 ./...

@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	goast "go/ast"
 	"go/constant"
 	"go/parser"
 	"go/token"
@@ -119,15 +120,60 @@ func listDeps(ns []irNode) depSet {
 
 const maxPluginDepth = 8
 
+// lowerScope is the lowering context: plugin expansion depth and the names
+// bound by enclosing {for} headers, which shadow package-level consts.
+type lowerScope struct {
+	depth  int
+	locals map[string]bool
+}
+
+func (s lowerScope) bind(names []string) lowerScope {
+	if len(names) == 0 {
+		return s
+	}
+	m := make(map[string]bool, len(s.locals)+len(names))
+	for k := range s.locals {
+		m[k] = true
+	}
+	for _, n := range names {
+		m[n] = true
+	}
+	s.locals = m
+	return s
+}
+
 func (u *unit) lower(nodes []ast.Node, depth int) []irNode {
+	return u.lowerIn(nodes, lowerScope{depth: depth})
+}
+
+func (u *unit) lowerIn(nodes []ast.Node, sc lowerScope) []irNode {
 	var out []irNode
 	for _, n := range nodes {
-		out = append(out, u.lowerNode(n, depth)...)
+		out = append(out, u.lowerNode(n, sc)...)
 	}
 	return out
 }
 
-func (u *unit) lowerNode(n ast.Node, depth int) []irNode {
+// forLocals returns the identifiers a {for} clause binds.
+func forLocals(src string) []string {
+	e, err := parser.ParseExprFrom(token.NewFileSet(), "", "func(){for "+replaceSignals(src)+" {}}", parser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	rs, ok := e.(*goast.FuncLit).Body.List[0].(*goast.RangeStmt)
+	if !ok {
+		return nil
+	}
+	var names []string
+	for _, x := range []goast.Expr{rs.Key, rs.Value} {
+		if id, ok := x.(*goast.Ident); ok && id.Name != "_" {
+			names = append(names, id.Name)
+		}
+	}
+	return names
+}
+
+func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 	switch n := n.(type) {
 	case *ast.TextNode:
 		return []irNode{irStatic{plain: n.Value, live: n.Value}}
@@ -149,9 +195,9 @@ func (u *unit) lowerNode(n ast.Node, depth int) []irNode {
 			out.d.add(d)
 			out.conds = append(out.conds, cond)
 			out.pos = append(out.pos, pos)
-			out.bodies = append(out.bodies, u.lower(b.Body, depth))
+			out.bodies = append(out.bodies, u.lowerIn(b.Body, sc))
 		}
-		out.els = u.lower(n.Else, depth)
+		out.els = u.lowerIn(n.Else, sc)
 		return []irNode{out}
 	case *ast.ForNode:
 		pos := u.at(n.ClausePos)
@@ -170,16 +216,16 @@ func (u *unit) lowerNode(n ast.Node, depth int) []irNode {
 			out.key = key
 			out.d.add(kd)
 		}
-		out.body = u.lower(n.Body, depth)
+		out.body = u.lowerIn(n.Body, sc.bind(forLocals(n.Clause)))
 		return []irNode{out}
 	case *ast.Element:
 		if p := u.c.pluginFor(n.Tag); p != nil {
-			return u.lowerPlugin(n, p, depth)
+			return u.lowerPlugin(n, p, sc)
 		}
 		if isComponentTag(n.Tag) {
-			return u.lowerComponent(n, depth)
+			return u.lowerComponent(n, sc)
 		}
-		return u.lowerElement(n, depth)
+		return u.lowerElement(n, sc)
 	}
 	return nil
 }
@@ -200,7 +246,7 @@ func (u *unit) at(p ast.Pos) ast.Pos {
 	return p
 }
 
-func (u *unit) lowerElement(el *ast.Element, depth int) []irNode {
+func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 	open := &irOpen{tag: el.Tag, void: ast.IsVoid(el.Tag)}
 	classStatic := ""
 	var classParts []string
@@ -279,7 +325,7 @@ func (u *unit) lowerElement(el *ast.Element, depth int) []irNode {
 	if el.Tag == "table" {
 		children = wrapTableRows(children)
 	}
-	out = append(out, u.lower(children, depth)...)
+	out = append(out, u.lowerIn(children, sc)...)
 	return append(out, irStatic{plain: "</" + el.Tag + ">", live: "</" + el.Tag + ">"})
 }
 
@@ -343,7 +389,7 @@ func exportedField(attr string) string {
 	return b.String()
 }
 
-func (u *unit) lowerComponent(el *ast.Element, depth int) []irNode {
+func (u *unit) lowerComponent(el *ast.Element, sc lowerScope) []irNode {
 	c := &irComp{typ: el.Tag, pos: u.at(el.Pos)}
 	for _, a := range el.Attrs {
 		var v string
@@ -362,14 +408,14 @@ func (u *unit) lowerComponent(el *ast.Element, depth int) []irNode {
 		}
 		c.fields = append(c.fields, [2]string{exportedField(a.Name), v})
 	}
-	c.children = u.lower(el.Children, depth)
+	c.children = u.lowerIn(el.Children, sc)
 	return []irNode{c}
 }
 
 // staticValue reports whether an attribute is a compile-time constant and
 // returns its value. A {expr} built from Go literals and package-level
-// consts counts as static.
-func (u *unit) staticValue(a *ast.Attribute) (string, bool) {
+// consts counts as static, unless it names a loop-local variable.
+func (u *unit) staticValue(a *ast.Attribute, locals map[string]bool) (string, bool) {
 	switch a.Kind {
 	case ast.AttrStatic:
 		return a.Value, true
@@ -378,6 +424,16 @@ func (u *unit) staticValue(a *ast.Attribute) (string, bool) {
 	}
 	e, err := parser.ParseExpr(a.Value)
 	if err != nil {
+		return "", false
+	}
+	shadowed := false
+	goast.Inspect(e, func(n goast.Node) bool {
+		if id, ok := n.(*goast.Ident); ok && locals[id.Name] {
+			shadowed = true
+		}
+		return !shadowed
+	})
+	if shadowed {
 		return "", false
 	}
 	v, ok := evalConst(e, -1, func(name string) (constant.Value, bool) {
@@ -425,10 +481,10 @@ func checkStatic(spec plugin.AttrSpec, v string) string {
 
 // lowerPlugin validates el against the plugin's ElementSpec, fills in
 // defaults, runs Build, and lowers its Result.
-func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, depth int) []irNode {
+func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, sc lowerScope) []irNode {
 	spec := p.Spec()
 	elPos := u.at(el.Pos)
-	if depth >= maxPluginDepth {
+	if sc.depth >= maxPluginDepth {
 		u.report("W0342", plugin.SeverityError, elPos, fmt.Sprintf("plugin expansion of <%s> nested deeper than %d", el.Tag, maxPluginDepth))
 		return nil
 	}
@@ -459,7 +515,7 @@ func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, depth int) [
 			continue
 		}
 		seen[a.Name] = true
-		if v, static := u.staticValue(a); static {
+		if v, static := u.staticValue(a, sc.locals); static {
 			if msg := checkStatic(as, v); msg != "" {
 				u.report("W0331", plugin.SeverityError, u.at(a.ValuePos), fmt.Sprintf("attribute %s of <%s> %s", a.Name, el.Tag, msg))
 				ok = false
@@ -546,7 +602,8 @@ func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, depth int) [
 	case res.HTML != "":
 		return []irNode{irStatic{plain: res.HTML, live: res.HTML}}
 	case res.Crest != nil:
-		return u.lower(res.Crest, depth+1)
+		sc.depth++
+		return u.lowerIn(res.Crest, sc)
 	}
 	for _, imp := range res.Call.Imports {
 		u.imports[imp] = true

@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/png"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -146,5 +147,62 @@ type Page struct{ Theme string }
 	}
 	if builds.Load() != 1 || strings.Contains(code, "avatarrt") {
 		t.Fatalf("consts must bake statically: builds = %d\n%s", builds.Load(), code)
+	}
+}
+
+// iconStub is a static-only element shaped like <f:icon>.
+type iconStub struct{}
+
+func (iconStub) Spec() plugin.ElementSpec {
+	return plugin.ElementSpec{
+		Tag:     "f:icon",
+		Mode:    plugin.StaticOnly,
+		Version: "1",
+		Attrs: []plugin.AttrSpec{
+			{Name: "name", Type: plugin.String, Required: true},
+			{Name: "size", Type: plugin.Int, Default: "24"},
+		},
+	}
+}
+
+func (iconStub) Build(ctx context.Context, bc *plugin.BuildContext, el *ast.Element) (plugin.Result, error) {
+	return plugin.Result{HTML: fmt.Sprintf(`<svg data-icon="%s" width="%s"></svg>`, el.StaticAttr("name"), el.StaticAttr("size"))}, nil
+}
+
+func TestLoopVariableShadowsPackageConst(t *testing.T) {
+	const pageGo = `package views
+
+const IconSize = 16
+
+type Page struct{ Sizes []int }
+`
+	compile := func(t *testing.T, crest string) *Output {
+		t.Helper()
+		mod := writeModule(t, map[string]string{"views/page.go": pageGo, "views/page.crest": crest})
+		outs, err := New(WithPlugins(iconStub{})).CompileDir(context.Background(), filepath.Join(mod, "views"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return outs[0]
+	}
+
+	out := compile(t, `<div><f:icon name="lucide:check" size={IconSize} /></div>`+"\n")
+	if HasErrors(out.Diagnostics) || !strings.Contains(string(out.Code), `width=\"16\"`) {
+		t.Fatalf("unshadowed const must bake statically: %+v\n%s", out.Diagnostics, out.Code)
+	}
+
+	for _, src := range []string{
+		`{for _, IconSize := range p.Sizes key IconSize}<f:icon name="lucide:check" size={IconSize} />{/for}`,
+		`{for _, IconSize := range p.Sizes key IconSize}<span>{if true}<f:icon name="lucide:check" size={IconSize * 2} />{/if}</span>{/for}`,
+		`{for IconSize := range p.Sizes key IconSize}<f:icon name="lucide:check" size={IconSize} />{/for}`,
+	} {
+		out := compile(t, src+"\n")
+		var codes []string
+		for _, d := range out.Diagnostics {
+			codes = append(codes, d.Code)
+		}
+		if !slices.Contains(codes, "W0332") || strings.Contains(string(out.Code), `width=\"16\"`) {
+			t.Errorf("%s: shadowed const must be rejected with W0332, got %v\n%s", src, codes, out.Code)
+		}
 	}
 }

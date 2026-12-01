@@ -224,6 +224,67 @@ func TestGenBuildsAndCachesPluginCompiler(t *testing.T) {
 	}
 }
 
+func TestGenRebuildsWhenImportedLocalPackageChanges(t *testing.T) {
+	dir := genApp(t, false)
+	files := map[string]string{
+		"fletch.plugins.go": `//go:build fletchbuild
+
+package main
+
+import (
+	"example.com/app/config"
+	"github.com/fletchhq/fletch/cmd/fletchbuild"
+	"github.com/fletchhq/fletch/elements/icon"
+)
+
+func main() { fletchbuild.Main(fletchbuild.Elements(icon.Element(icon.WithDir(config.IconDir)))) }
+`,
+		"config/config.go":                "package config\n\nimport \"example.com/app/config/paths\"\n\nvar IconDir = paths.Assets + \"/icons\"\n",
+		"config/paths/paths.go":           "package paths\n\nconst Assets = \"assets\"\n",
+		"assets/icons2/lucide/check.svg":  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20"/></svg>`,
+		"assets2/icons2/lucide/check.svg": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 3h18"/></svg>`,
+	}
+	for name, src := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := filepath.Join(dir, "views", "page_crest.go")
+	expect := func(path string) {
+		t.Helper()
+		code, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(code), `<path d=\"`+path+`\"/>`) {
+			t.Fatalf("want icon path %q in:\n%s", path, code)
+		}
+	}
+
+	if log := genOK(t, "./views"); !strings.Contains(log, "building") {
+		t.Fatalf("first run did not build the compiler: %q", log)
+	}
+	expect("M20 6 9 17l-5-5")
+
+	steps := []struct{ file, src, path string }{
+		{"config/config.go", "package config\n\nimport \"example.com/app/config/paths\"\n\nvar IconDir = paths.Assets + \"/icons2\"\n", "M2 2h20"},
+		{"config/paths/paths.go", "package paths\n\nconst Assets = \"assets2\"\n", "M3 3h18"},
+	}
+	for _, s := range steps {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(s.file)), []byte(s.src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if log := genOK(t, "./views"); !strings.Contains(log, "building") {
+			t.Fatalf("changing %s did not rebuild the compiler: %q", s.file, log)
+		}
+		expect(s.path)
+	}
+}
+
 func TestGenWithoutPluginsUsesBuiltins(t *testing.T) {
 	dir := genApp(t, false)
 	genOK(t, "./views")

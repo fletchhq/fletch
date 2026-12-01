@@ -9,6 +9,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/fletchhq/fletch"
@@ -163,8 +166,8 @@ func gen(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
 }
 
 // ensureCompiler returns the path of .fletch/bin/compiler, building it when
-// it is missing or its cache key (plugins file, go.mod, go.sum, Go version)
-// has changed.
+// it is missing or its cache key (plugins file, the in-module packages it
+// imports, go.mod, go.sum, Go version) has changed.
 func ensureCompiler(ctx context.Context, stderr io.Writer) (string, error) {
 	bin := filepath.Join(".fletch", "bin", "compiler")
 	if runtime.GOOS == "windows" {
@@ -204,5 +207,93 @@ func compilerKey(ctx context.Context) (string, error) {
 		}
 		fmt.Fprintf(h, "%s:%d:%s\x00", name, len(b), b)
 	}
+	files, err := localSources()
+	if err != nil {
+		return "", err
+	}
+	for _, name := range files {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s:%d:%s\x00", filepath.ToSlash(name), len(b), b)
+	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// localSources lists, sorted, the .go files of every package in this module
+// that fletch.plugins.go imports directly or transitively.
+func localSources() ([]string, error) {
+	mod, err := modulePath()
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var files []string
+	queue := []string{pluginsFile}
+	for len(queue) > 0 {
+		f := queue[0]
+		queue = queue[1:]
+		parsed, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+		if err != nil {
+			return nil, err
+		}
+		for _, imp := range parsed.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				return nil, err
+			}
+			rel, ok := strings.CutPrefix(path, mod)
+			if !ok || (rel != "" && rel[0] != '/') {
+				continue
+			}
+			dir := filepath.FromSlash(strings.TrimPrefix(rel, "/"))
+			if dir == "" {
+				dir = "."
+			}
+			if seen[dir] {
+				continue
+			}
+			seen[dir] = true
+			entries, err := os.ReadDir(dir)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+					continue
+				}
+				name := filepath.Join(dir, e.Name())
+				files = append(files, name)
+				if !strings.HasSuffix(name, "_test.go") {
+					queue = append(queue, name)
+				}
+			}
+		}
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+func modulePath() (string, error) {
+	b, err := os.ReadFile("go.mod")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+			mod := strings.TrimSpace(rest)
+			if i := strings.Index(mod, "//"); i >= 0 {
+				mod = strings.TrimSpace(mod[:i])
+			}
+			if u, err := strconv.Unquote(mod); err == nil {
+				mod = u
+			}
+			return mod, nil
+		}
+	}
+	return "", errors.New("go.mod has no module directive")
 }
