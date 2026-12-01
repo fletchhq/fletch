@@ -57,6 +57,7 @@ jobs:
         run: go build ./cmd/fletch
       - name: Build crest CLI
         if: matrix.module == 'crest/tools'
+        working-directory: crest/tools
         env:
           CGO_ENABLED: "0"
         run: go build ./cmd/crest
