@@ -51,6 +51,16 @@ type AddTask struct {
 	Note    string
 }
 
+type Rename struct {
+	Name string ` + "`form:\"name\" validate:\"required\"`" + `
+}
+
+func (in *Rename) Authorize(ctx context.Context) error { return nil }
+
+type RenamePage struct{ Name string }
+
+func (p *RenamePage) Rename(ctx context.Context, in *Rename) error { p.Name = in.Name; return nil }
+
 func (in *AddTask) Authorize(ctx context.Context) error {
 	if in.BoardID == 0 {
 		return errors.New("forbidden")
@@ -275,12 +285,13 @@ func TestFastPathAllocations(t *testing.T) {
 // test on the generated package.
 func TestFullSyntaxBuildsAndRuns(t *testing.T) {
 	mod := writeModule(t, map[string]string{
-		"views/board.go":         taskBoardGo,
-		"views/card.crest":       cardCrest,
-		"views/task_board.crest": taskBoardCrest,
-		"views/static.crest":     `<p class="x">hello</p>`,
-		"views/greeting.crest":   `<h1>Hello, {g.Name}</h1>`,
-		"views/board_test.go":    taskBoardTest,
+		"views/board.go":          taskBoardGo,
+		"views/card.crest":        cardCrest,
+		"views/task_board.crest":  taskBoardCrest,
+		"views/static.crest":      `<p class="x">hello</p>`,
+		"views/greeting.crest":    `<h1>Hello, {g.Name}</h1>`,
+		"views/rename_page.crest": `<form on:submit={p.Rename}><input name="name"></form>`,
+		"views/board_test.go":     taskBoardTest,
 	})
 	diags, err := New().Generate(context.Background(), filepath.Join(mod, "views"))
 	if err != nil || HasErrors(diags) {

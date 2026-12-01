@@ -330,7 +330,6 @@ func (g *gen) validateCode(b *strings.Builder, x string, f formField) {
 	size, zero := x, x+" == 0"
 	switch {
 	case str:
-		g.u.imports["unicode/utf8"] = true
 		size, zero = "utf8.RuneCountInString("+x+")", x+` == ""`
 	case slice:
 		size, zero = "len("+x+")", "len("+x+") == 0"
@@ -344,6 +343,9 @@ func (g *gen) validateCode(b *strings.Builder, x string, f formField) {
 	var checks strings.Builder
 	omit := false
 	for _, r := range f.rules {
+		if str && (r.name == "min" || r.name == "max") {
+			g.u.imports["unicode/utf8"] = true
+		}
 		switch r.name {
 		case "omitempty":
 			omit = true
