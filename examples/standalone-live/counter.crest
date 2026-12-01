@@ -1,0 +1,12 @@
+<main>
+  <h1>Count: {c.Count}</h1>
+  <button on:click={c.Inc}>+</button>
+  <button on:click={c.Add}>add</button>
+  <button on:click={$open = !$open}>details</button>
+  <p show={$open}>note: {$note}</p>
+  <ul>
+    {for _, t := range c.Todos key t.ID}
+      <li class:done={t.Done} on:click={c.Toggle(ToggleTodo{ID: t.ID})}>{t.Title}</li>
+    {/for}
+  </ul>
+</main>

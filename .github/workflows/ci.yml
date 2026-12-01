@@ -1,0 +1,82 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: "0"
+  GOWORK: "off"
+
+jobs:
+  test:
+    name: ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - crest
+          - crest/tools
+          - router
+          - live
+          - assets
+          - assets/pipeline
+          - images
+          - ax
+          - examples/standalone-crest
+          - examples/standalone-live
+          - .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+      - name: Confirm pure-Go build
+        run: test "$(go env CGO_ENABLED)" = "0"
+      - name: Test
+        working-directory: ${{ matrix.module }}
+        run: go test -race ./...
+      - name: Vet
+        working-directory: ${{ matrix.module }}
+        run: go vet ./...
+
+  standalone-guard:
+    name: standalone modules do not depend on the root module
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - examples/standalone-crest
+          - examples/standalone-live
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+      - name: Reject root module in the module graph
+        working-directory: ${{ matrix.module }}
+        run: |
+          if go list -m all | grep -E '^github.com/fletchhq/fletch( |$)'; then
+            echo "root module found in ${{ matrix.module }}" >&2
+            exit 1
+          fi
+
+  router-fletchdebug:
+    name: router (fletchdebug tag)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: router/go.mod
+          cache: false
+      - name: Test with fletchdebug
+        working-directory: router
+        run: go test -race -tags fletchdebug ./...

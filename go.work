@@ -1,0 +1,13 @@
+go 1.27
+
+use (
+	.
+	./assets
+	./assets/pipeline
+	./ax
+	./crest
+	./crest/tools
+	./images
+	./live
+	./router
+)
