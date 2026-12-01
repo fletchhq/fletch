@@ -3,7 +3,11 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"unsafe"
 )
 
@@ -23,6 +27,7 @@ type Ctx struct {
 	r       *http.Request
 	params  [maxParams]param
 	nparams int
+	query   url.Values
 	debugState
 }
 
@@ -87,6 +92,87 @@ type errorBody struct {
 // Error writes {"error": msg} with the given status.
 func (c *Ctx) Error(status int, msg string) {
 	_ = c.JSON(status, errorBody{Error: msg})
+}
+
+// Query returns the first value of the URL query parameter name and
+// whether it was present. The query is parsed once per request.
+func (c *Ctx) Query(name string) (string, bool) {
+	v := c.QueryAll(name)
+	if len(v) == 0 {
+		return "", false
+	}
+	return v[0], true
+}
+
+// QueryAll returns every value of the URL query parameter name.
+func (c *Ctx) QueryAll(name string) []string {
+	c.check()
+	if c.query == nil {
+		c.query = c.r.URL.Query()
+	}
+	return c.query[name]
+}
+
+// ParseForm parses a urlencoded or multipart request body, at most 1 MiB.
+// It is safe to call more than once.
+func (c *Ctx) ParseForm() error {
+	c.check()
+	if c.r.PostForm != nil {
+		return nil
+	}
+	if c.r.Body != nil {
+		c.r.Body = http.MaxBytesReader(c.w, c.r.Body, maxBodyBytes)
+	}
+	ct, _, _ := mime.ParseMediaType(c.r.Header.Get("Content-Type"))
+	if ct == "multipart/form-data" {
+		return c.r.ParseMultipartForm(maxBodyBytes)
+	}
+	return c.r.ParseForm()
+}
+
+// FormValue returns the first body form value of name and whether it was
+// present. Call ParseForm first.
+func (c *Ctx) FormValue(name string) (string, bool) {
+	v := c.FormAll(name)
+	if len(v) == 0 {
+		return "", false
+	}
+	return v[0], true
+}
+
+// FormAll returns every body form value of name. Call ParseForm first.
+func (c *Ctx) FormAll(name string) []string {
+	c.check()
+	return c.r.PostForm[name]
+}
+
+// DecodeJSON decodes the request body, at most 1 MiB, into v. An empty
+// body leaves v unchanged; trailing data after the JSON value is an error.
+func (c *Ctx) DecodeJSON(v any) error {
+	c.check()
+	if c.r.Body == nil || c.r.Body == http.NoBody {
+		return nil
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, maxBodyBytes))
+	if err := dec.Decode(v); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return &BindError{Msg: "invalid JSON body: " + err.Error()}
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return &BindError{Msg: "invalid JSON body: unexpected trailing data"}
+	}
+	return nil
+}
+
+// Text writes s as text/plain with the given status.
+func (c *Ctx) Text(status int, s string) error {
+	c.check()
+	c.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	c.w.WriteHeader(status)
+	_, err := io.WriteString(c.w, s)
+	return err
 }
 
 func (c *Ctx) setPathValues() {

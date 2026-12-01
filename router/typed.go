@@ -2,21 +2,24 @@ package router
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"reflect"
-	"strconv"
+	"runtime"
+	"strings"
 )
 
 const maxBodyBytes = 1 << 20
 
-// Input is the request type of a typed route. Authorize runs after binding
-// and before the handler; a non-nil error stops the request. Implement it on
-// the value receiver.
+// Input is the request type of a typed route, implemented on the pointer.
+// Bind fills the input from the request; router/bindgen generates it from
+// struct tags (path, query, form, json, validate), and BindStruct does the
+// same by reflection. Authorize runs after Bind and before the handler; a
+// non-nil error stops the request.
 type Input interface {
+	Bind(c *Ctx) error
 	Authorize(ctx context.Context) error
 }
 
@@ -26,6 +29,11 @@ type Public struct{}
 
 // Authorize always returns nil.
 func (Public) Authorize(context.Context) error { return nil }
+
+// Renderer is a page an HTML route returns. crest.Component satisfies it.
+type Renderer interface {
+	Render(ctx context.Context, w io.Writer) error
+}
 
 // StatusError carries the HTTP status a typed route should answer with. A
 // handler or Authorize returns it to pick the status; any other error becomes
@@ -37,40 +45,107 @@ type StatusError struct {
 
 func (e *StatusError) Error() string { return e.Message }
 
-// GetJSON registers a typed GET route. Fields of In tagged path:"name" and
-// query:"name" are bound from the URL; Out is encoded as the JSON response.
-func GetJSON[In Input, Out any](r *Router, pattern string, fn func(*Ctx, *In) (Out, error), opts ...RouteOption) {
-	addJSON(r, http.MethodGet, pattern, false, fn, opts)
+// BindError is a request that does not fit its input type: a malformed
+// value or a failed validate rule. Typed routes answer it with 400.
+type BindError struct {
+	Field string
+	Msg   string
 }
 
-// PostJSON is GetJSON for POST, and also decodes the request body as JSON into
-// In. Path and query values override body fields of the same struct.
-func PostJSON[In Input, Out any](r *Router, pattern string, fn func(*Ctx, *In) (Out, error), opts ...RouteOption) {
-	addJSON(r, http.MethodPost, pattern, true, fn, opts)
+func (e *BindError) Error() string {
+	if e.Field == "" {
+		return e.Msg
+	}
+	return e.Field + ": " + e.Msg
 }
 
-func addJSON[In Input, Out any](r *Router, method, pattern string, body bool, fn func(*Ctx, *In) (Out, error), opts []RouteOption) {
-	full := r.prefix + pattern
-	names, err := parsePattern(full)
-	if err != nil {
-		panic("router: " + err.Error())
-	}
-	inType := reflect.TypeFor[In]()
-	b, err := newBinder(inType, names)
-	if err != nil {
-		panic(fmt.Sprintf("router: %s %s: %v", method, full, err))
-	}
-	typed := func(c *Ctx) {
-		in := new(In)
-		if err := b.bind(c, in, reflect.ValueOf(in).Elem(), body); err != nil {
-			c.Error(http.StatusBadRequest, err.Error())
+// GetJSON registers a typed GET route whose result is encoded as JSON. name
+// may be "" for an unnamed route.
+func GetJSON[In any, Out any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (Out, error)) {
+	addJSON(r, http.MethodGet, name, pattern, h)
+}
+
+// PostJSON is GetJSON for POST.
+func PostJSON[In any, Out any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (Out, error)) {
+	addJSON(r, http.MethodPost, name, pattern, h)
+}
+
+// PutJSON is GetJSON for PUT.
+func PutJSON[In any, Out any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (Out, error)) {
+	addJSON(r, http.MethodPut, name, pattern, h)
+}
+
+// PatchJSON is GetJSON for PATCH.
+func PatchJSON[In any, Out any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (Out, error)) {
+	addJSON(r, http.MethodPatch, name, pattern, h)
+}
+
+// DeleteJSON is GetJSON for DELETE.
+func DeleteJSON[In any, Out any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (Out, error)) {
+	addJSON(r, http.MethodDelete, name, pattern, h)
+}
+
+// GetText registers a typed GET route that answers text/plain.
+func GetText[In any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (string, error)) {
+	addText(r, http.MethodGet, name, pattern, h)
+}
+
+// PostText is GetText for POST.
+func PostText[In any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (string, error)) {
+	addText(r, http.MethodPost, name, pattern, h)
+}
+
+// GetHTML registers a typed GET route that renders the returned page as
+// text/html. The page renders into a buffer first, so a render error still
+// becomes a clean 500.
+func GetHTML[In any, P interface {
+	*In
+	Input
+}](r *Router, name, pattern string, h func(*Ctx, P) (Renderer, error)) {
+	add(r, http.MethodGet, name, pattern, "html", reflect.TypeFor[Renderer](), h, func(c *Ctx, in P) {
+		page, err := h(c, in)
+		if err != nil {
+			writeErr(c, err, http.StatusInternalServerError, "internal server error")
 			return
 		}
-		if err := (*in).Authorize(c.Context()); err != nil {
-			writeErr(c, err, http.StatusForbidden, "forbidden")
+		var b strings.Builder
+		if err := page.Render(c.Context(), &b); err != nil {
+			c.Error(http.StatusInternalServerError, "internal server error")
 			return
 		}
-		out, err := fn(c, in)
+		c.w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		c.w.WriteHeader(http.StatusOK)
+		io.WriteString(c.w, b.String())
+	})
+}
+
+func addJSON[In any, Out any, P interface {
+	*In
+	Input
+}](r *Router, method, name, pattern string, h func(*Ctx, P) (Out, error)) {
+	add(r, method, name, pattern, "json", reflect.TypeFor[Out](), h, func(c *Ctx, in P) {
+		out, err := h(c, in)
 		if err != nil {
 			writeErr(c, err, http.StatusInternalServerError, "internal server error")
 			return
@@ -78,15 +153,76 @@ func addJSON[In Input, Out any](r *Router, method, pattern string, body bool, fn
 		if err := c.JSON(http.StatusOK, out); err != nil {
 			c.Error(http.StatusInternalServerError, "internal server error")
 		}
+	})
+}
+
+func addText[In any, P interface {
+	*In
+	Input
+}](r *Router, method, name, pattern string, h func(*Ctx, P) (string, error)) {
+	add(r, method, name, pattern, "text", reflect.TypeFor[string](), h, func(c *Ctx, in P) {
+		out, err := h(c, in)
+		if err != nil {
+			writeErr(c, err, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		c.Text(http.StatusOK, out)
+	})
+}
+
+// add registers a typed route: Bind, then Authorize, then serve. The input
+// type is checked against the pattern once, here.
+func add[In any, P interface {
+	*In
+	Input
+}](r *Router, method, name, pattern, kind string, out reflect.Type, handler any, serve func(*Ctx, P)) {
+	full := r.prefix + pattern
+	names, err := parsePattern(full)
+	if err != nil {
+		panic("router: " + err.Error())
 	}
+	inType := reflect.TypeFor[In]()
+	if _, err := newBinder(inType, append([]string{}, names...)); err != nil {
+		panic(fmt.Sprintf("router: %s %s: %v", method, full, err))
+	}
+	typed := func(c *Ctx) {
+		in := P(new(In))
+		if err := in.Bind(c); err != nil {
+			writeBindErr(c, err)
+			return
+		}
+		if err := in.Authorize(c.Context()); err != nil {
+			writeErr(c, err, http.StatusForbidden, "forbidden")
+			return
+		}
+		serve(c, in)
+	}
+	opts := []RouteOption{WithName(name)}
 	r.add(&route{
 		typed: typed,
 		info: RouteInfo{
 			Method:     method,
 			InputType:  inType.String(),
-			OutputType: reflect.TypeFor[Out]().String(),
+			OutputType: out.String(),
 		},
+		kind:      kind,
+		handler:   funcName(handler),
+		authorize: authorizeInfo(inType),
 	}, pattern, opts)
+}
+
+func writeBindErr(c *Ctx, err error) {
+	var be *BindError
+	if errors.As(err, &be) {
+		_ = c.JSON(http.StatusBadRequest, bindErrorBody{Error: be.Msg, Field: be.Field})
+		return
+	}
+	writeErr(c, err, http.StatusBadRequest, err.Error())
+}
+
+type bindErrorBody struct {
+	Error string `json:"error"`
+	Field string `json:"field,omitempty"`
 }
 
 func writeErr(c *Ctx, err error, status int, msg string) {
@@ -98,142 +234,31 @@ func writeErr(c *Ctx, err error, status int, msg string) {
 	c.Error(status, msg)
 }
 
-type fieldBind struct {
-	name  string
-	index []int
+func funcName(f any) string {
+	v := reflect.ValueOf(f)
+	if v.Kind() != reflect.Func || v.IsNil() {
+		return ""
+	}
+	if fn := runtime.FuncForPC(v.Pointer()); fn != nil {
+		return fn.Name()
+	}
+	return ""
 }
 
-type binder struct {
-	path  []fieldBind
-	query []fieldBind
-}
-
-func newBinder(t reflect.Type, pathNames []string) (*binder, error) {
-	if t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("input type %s must be a struct", t)
-	}
-	b := &binder{}
-	for _, f := range reflect.VisibleFields(t) {
-		if !f.IsExported() {
-			continue
-		}
-		if name, ok := f.Tag.Lookup("path"); ok {
-			if !contains(pathNames, name) {
-				return nil, fmt.Errorf("field %s has path:%q but the pattern has no {%s}", f.Name, name, name)
-			}
-			if !scalarKind(f.Type.Kind()) {
-				return nil, fmt.Errorf("field %s: unsupported path type %s", f.Name, f.Type)
-			}
-			b.path = append(b.path, fieldBind{name, f.Index})
-		}
-		if name, ok := f.Tag.Lookup("query"); ok {
-			k := f.Type.Kind()
-			if k == reflect.Slice {
-				k = f.Type.Elem().Kind()
-			}
-			if !scalarKind(k) {
-				return nil, fmt.Errorf("field %s: unsupported query type %s", f.Name, f.Type)
-			}
-			b.query = append(b.query, fieldBind{name, f.Index})
+// authorizeInfo names the Authorize method an input type uses. An input
+// that embeds Public is reported as public.
+func authorizeInfo(t reflect.Type) *AuthorizeInfo {
+	for i := range t.NumField() {
+		if f := t.Field(i); f.Anonymous && f.Type == reflect.TypeFor[Public]() {
+			return &AuthorizeInfo{Method: "router.Public.Authorize", Public: true}
 		}
 	}
-	return b, nil
-}
-
-func (b *binder) bind(c *Ctx, in any, v reflect.Value, body bool) error {
-	req := c.Request()
-	if body && req.Body != nil && req.Body != http.NoBody {
-		dec := json.NewDecoder(http.MaxBytesReader(c.ResponseWriter(), req.Body, maxBodyBytes))
-		if err := dec.Decode(in); err != nil && !errors.Is(err, io.EOF) {
-			return fmt.Errorf("invalid JSON body: %v", err)
-		} else if err == nil {
-			if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-				return errors.New("invalid JSON body: unexpected trailing data")
-			}
-		}
+	pkg := t.PkgPath()
+	if i := strings.LastIndexByte(pkg, '/'); i >= 0 {
+		pkg = pkg[i+1:]
 	}
-	for _, f := range b.path {
-		if err := setScalar(v.FieldByIndex(f.index), c.Param(f.name)); err != nil {
-			return fmt.Errorf("path parameter %q: %v", f.name, err)
-		}
+	if _, ok := t.MethodByName("Authorize"); ok {
+		return &AuthorizeInfo{Method: pkg + "." + t.Name() + ".Authorize"}
 	}
-	if len(b.query) == 0 {
-		return nil
-	}
-	q := req.URL.Query()
-	for _, f := range b.query {
-		vals, ok := q[f.name]
-		if !ok {
-			continue
-		}
-		field := v.FieldByIndex(f.index)
-		if field.Kind() == reflect.Slice {
-			s := reflect.MakeSlice(field.Type(), len(vals), len(vals))
-			for i, raw := range vals {
-				if err := setScalar(s.Index(i), raw); err != nil {
-					return fmt.Errorf("query parameter %q: %v", f.name, err)
-				}
-			}
-			field.Set(s)
-			continue
-		}
-		if err := setScalar(field, vals[0]); err != nil {
-			return fmt.Errorf("query parameter %q: %v", f.name, err)
-		}
-	}
-	return nil
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-func scalarKind(k reflect.Kind) bool {
-	switch k {
-	case reflect.String, reflect.Bool,
-		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		return true
-	}
-	return false
-}
-
-func setScalar(v reflect.Value, s string) error {
-	switch k := v.Kind(); k {
-	case reflect.String:
-		v.SetString(s)
-	case reflect.Bool:
-		x, err := strconv.ParseBool(s)
-		if err != nil {
-			return err
-		}
-		v.SetBool(x)
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		x, err := strconv.ParseInt(s, 10, v.Type().Bits())
-		if err != nil {
-			return err
-		}
-		v.SetInt(x)
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		x, err := strconv.ParseUint(s, 10, v.Type().Bits())
-		if err != nil {
-			return err
-		}
-		v.SetUint(x)
-	case reflect.Float32, reflect.Float64:
-		x, err := strconv.ParseFloat(s, v.Type().Bits())
-		if err != nil {
-			return err
-		}
-		v.SetFloat(x)
-	default:
-		return fmt.Errorf("unsupported type %s", v.Type())
-	}
-	return nil
+	return &AuthorizeInfo{Method: pkg + ".(*" + t.Name() + ").Authorize"}
 }

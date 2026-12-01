@@ -50,7 +50,7 @@ func post(h http.Handler, target, body string) *httptest.ResponseRecorder {
 
 func TestGetJSONBinding(t *testing.T) {
 	r := New()
-	GetJSON(r, "/boards/{board}/tasks", func(c *Ctx, in *listInput) (taskOut, error) {
+	GetJSON(r, "", "/boards/{board}/tasks", func(c *Ctx, in *listInput) (taskOut, error) {
 		return taskOut{in.Board, in.Limit, in.Tags, in.Flag}, nil
 	})
 	rec := do(r, "GET", "/boards/12/tasks?limit=5&tag=a&tag=b&flag=true")
@@ -65,7 +65,7 @@ func TestGetJSONBinding(t *testing.T) {
 
 func TestGetJSONBadBinding(t *testing.T) {
 	r := New()
-	GetJSON(r, "/boards/{board}/tasks", func(*Ctx, *listInput) (taskOut, error) { return taskOut{}, nil })
+	GetJSON(r, "", "/boards/{board}/tasks", func(*Ctx, *listInput) (taskOut, error) { return taskOut{}, nil })
 	for _, target := range []string{"/boards/x/tasks", "/boards/1/tasks?limit=abc", "/boards/1/tasks?flag=maybe"} {
 		rec := do(r, "GET", target)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"error"`) {
@@ -77,7 +77,7 @@ func TestGetJSONBadBinding(t *testing.T) {
 func TestAuthorizePassAndFail(t *testing.T) {
 	r := New()
 	called := 0
-	GetJSON(r, "/secret", func(c *Ctx, in *denyInput) (string, error) {
+	GetJSON(r, "", "/secret", func(c *Ctx, in *denyInput) (string, error) {
 		called++
 		return "ok", nil
 	})
@@ -97,10 +97,10 @@ type unauthorized struct{ Public }
 
 func TestStatusErrors(t *testing.T) {
 	r := New()
-	GetJSON(r, "/missing", func(*Ctx, *unauthorized) (int, error) {
+	GetJSON(r, "", "/missing", func(*Ctx, *unauthorized) (int, error) {
 		return 0, &StatusError{Status: 404, Message: "no such thing"}
 	})
-	GetJSON(r, "/boom", func(*Ctx, *unauthorized) (int, error) { return 0, errors.New("secret detail") })
+	GetJSON(r, "", "/boom", func(*Ctx, *unauthorized) (int, error) { return 0, errors.New("secret detail") })
 	if rec := do(r, "GET", "/missing"); rec.Code != 404 || rec.Body.String() != `{"error":"no such thing"}` {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -117,7 +117,7 @@ func (needsLogin) Authorize(context.Context) error {
 
 func TestAuthorizeStatusError(t *testing.T) {
 	r := New()
-	GetJSON(r, "/me", func(*Ctx, *needsLogin) (int, error) { return 1, nil })
+	GetJSON(r, "", "/me", func(*Ctx, *needsLogin) (int, error) { return 1, nil })
 	if rec := do(r, "GET", "/me"); rec.Code != 401 {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -125,7 +125,7 @@ func TestAuthorizeStatusError(t *testing.T) {
 
 func TestPostJSONBodyPathQuery(t *testing.T) {
 	r := New()
-	PostJSON(r, "/boards/{board}/tasks", func(c *Ctx, in *createInput) (map[string]any, error) {
+	PostJSON(r, "", "/boards/{board}/tasks", func(c *Ctx, in *createInput) (map[string]any, error) {
 		return map[string]any{"board": in.Board, "title": in.Title, "dry": in.Dry}, nil
 	})
 	rec := post(r, "/boards/3/tasks?dry=true", `{"title":"write tests","Board":99}`)
@@ -145,7 +145,7 @@ func TestPostJSONBodyPathQuery(t *testing.T) {
 
 func TestPostJSONAuthorizeFail(t *testing.T) {
 	r := New()
-	PostJSON(r, "/x", func(*Ctx, *denyInput) (int, error) { t.Fatal("handler must not run"); return 0, nil })
+	PostJSON(r, "", "/x", func(*Ctx, *denyInput) (int, error) { t.Fatal("handler must not run"); return 0, nil })
 	if rec := post(r, "/x", `{}`); rec.Code != 403 {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -155,13 +155,12 @@ func TestPublicAuthorize(t *testing.T) {
 	if err := (Public{}).Authorize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	var _ Input = Public{}
-	var _ Input = listInput{}
+	var _ Input = (*listInput)(nil)
 }
 
 func TestCtxAccessorsAndErrors(t *testing.T) {
 	r := New()
-	GetJSON(r, "/ctx", func(c *Ctx, _ *unauthorized) (string, error) {
+	GetJSON(r, "", "/ctx", func(c *Ctx, _ *unauthorized) (string, error) {
 		if c.Request().URL.Path != "/ctx" || c.Context() == nil || c.ResponseWriter() == nil {
 			t.Error("accessors returned wrong values")
 		}
@@ -190,26 +189,18 @@ func TestBadInputTypesPanic(t *testing.T) {
 		}()
 		fn()
 	}
-	type unknownPath struct {
-		Public
-		X string `path:"x"`
-	}
 	check("tag without param", func() {
-		GetJSON(New(), "/a", func(*Ctx, *unknownPath) (int, error) { return 0, nil })
+		GetJSON(New(), "", "/a", func(*Ctx, *unknownPath) (int, error) { return 0, nil })
 	})
-	type badKind struct {
-		Public
-		M map[string]string `query:"m"`
-	}
 	check("unsupported kind", func() {
-		GetJSON(New(), "/a", func(*Ctx, *badKind) (int, error) { return 0, nil })
+		GetJSON(New(), "", "/a", func(*Ctx, *badKind) (int, error) { return 0, nil })
 	})
 }
 
 func TestPostJSONTrailingJSONRejected(t *testing.T) {
 	r := New()
 	called := false
-	PostJSON(r, "/x", func(*Ctx, *trailingInput) (int, error) { called = true; return 1, nil })
+	PostJSON(r, "", "/x", func(*Ctx, *trailingInput) (int, error) { called = true; return 1, nil })
 	if rec := post(r, "/x", `{"a":1}{"a":2}`); rec.Code != 400 {
 		t.Fatalf("status = %d", rec.Code)
 	}

@@ -89,8 +89,7 @@ func TestParamCapture(t *testing.T) {
 	r.Handle("GET", "/a/{x}/b/{y}", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		got[0], got[1] = req.PathValue("x"), req.PathValue("y")
 	}))
-	type in struct{ Public }
-	GetJSON(r, "/c/{k}/d/{v}", func(c *Ctx, _ *in) (string, error) {
+	GetJSON(r, "", "/c/{k}/d/{v}", func(c *Ctx, _ *publicIn) (string, error) {
 		got[2] = c.Param("k") + "|" + c.Param("v") + "|" + c.Param("zzz")
 		gotBytes = append([]byte(nil), c.ParamBytes("v")...)
 		return "ok", nil
@@ -135,12 +134,11 @@ func TestMiddlewareOrdering(t *testing.T) {
 	r.Handle("GET", "/top", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		trace = append(trace, "h")
 	}))
-	r.Group("/g", func(g *Router) {
-		g.Use(mw("c"))
-		g.Handle("GET", "/in", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			trace = append(trace, "h")
-		}))
-	})
+	g := r.Group("/g")
+	g.Use(mw("c"))
+	g.Handle("GET", "/in", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		trace = append(trace, "h")
+	}))
 	r.Use(mw("late"))
 
 	do(r, "GET", "/top")
@@ -155,10 +153,6 @@ func TestMiddlewareOrdering(t *testing.T) {
 }
 
 func TestMiddlewareWithTypedRoute(t *testing.T) {
-	type in struct {
-		Public
-		ID string `path:"id"`
-	}
 	r := New()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -166,7 +160,7 @@ func TestMiddlewareWithTypedRoute(t *testing.T) {
 			next.ServeHTTP(w, req)
 		})
 	})
-	GetJSON(r, "/t/{id}", func(c *Ctx, i *in) (string, error) { return i.ID, nil })
+	GetJSON(r, "", "/t/{id}", func(c *Ctx, i *idIn) (string, error) { return i.ID, nil })
 	rec := do(r, "GET", "/t/9")
 	if rec.Code != 200 || rec.Header().Get("X-Mw") != "1" || rec.Body.String() != `"9"` {
 		t.Fatalf("got %d %v %q", rec.Code, rec.Header(), rec.Body.String())
@@ -198,17 +192,16 @@ func TestMount(t *testing.T) {
 
 func TestMountStripAndGroupMiddleware(t *testing.T) {
 	r := New()
-	r.Group("/api", func(g *Router) {
-		g.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				w.Header().Set("X-Group", "yes")
-				next.ServeHTTP(w, req)
-			})
+	g := r.Group("/api")
+	g.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("X-Group", "yes")
+			next.ServeHTTP(w, req)
 		})
-		g.Mount("/v1", http.StripPrefix("/api/v1", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			fmt.Fprint(w, req.URL.Path)
-		})))
 	})
+	g.Mount("/v1", http.StripPrefix("/api/v1", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, req.URL.Path)
+	})))
 	rec := do(r, "GET", "/api/v1/things")
 	if rec.Body.String() != "/things" || rec.Header().Get("X-Group") != "yes" {
 		t.Fatalf("got %q %v", rec.Body.String(), rec.Header())
@@ -217,9 +210,7 @@ func TestMountStripAndGroupMiddleware(t *testing.T) {
 
 func TestNamedRoutesAndURL(t *testing.T) {
 	r := New()
-	r.Group("/api", func(g *Router) {
-		g.Handle("GET", "/boards/{board}/tasks/{task}", echo("x"), WithName("task"))
-	})
+	r.Group("/api").Handle("GET", "/boards/{board}/tasks/{task}", echo("x"), WithName("task"))
 	r.Handle("GET", "/", echo("x"), WithName("home"))
 
 	got, err := r.URL("task", "board", "a b", "task", "7")
@@ -246,17 +237,10 @@ func TestNamedRoutesAndURL(t *testing.T) {
 }
 
 func TestRoutesIntrospection(t *testing.T) {
-	type in struct {
-		Public
-		ID int `path:"id"`
-	}
-	type out struct{ Name string }
 	r := New()
 	r.Handle("GET", "/plain", echo(""), WithName("plain"))
-	GetJSON(r, "/items/{id}", func(*Ctx, *in) (out, error) { return out{}, nil }, WithName("item"))
-	r.Group("/v2", func(g *Router) {
-		PostJSON(g, "/items/{id}", func(*Ctx, *in) ([]out, error) { return nil, nil })
-	})
+	GetJSON(r, "item", "/items/{id}", func(*Ctx, *in) (out, error) { return out{}, nil })
+	PostJSON(r.Group("/v2"), "", "/items/{id}", func(*Ctx, *in) ([]out, error) { return nil, nil })
 	r.Mount("/m", echo(""))
 
 	want := []RouteInfo{
@@ -307,15 +291,11 @@ func TestRegistrationPanics(t *testing.T) {
 }
 
 func TestConcurrentRequests(t *testing.T) {
-	type in struct {
-		Public
-		ID string `path:"id"`
-	}
 	r := New()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { next.ServeHTTP(w, req) })
 	})
-	GetJSON(r, "/u/{id}", func(c *Ctx, i *in) (string, error) { return c.Param("id") + i.ID, nil })
+	GetJSON(r, "", "/u/{id}", func(c *Ctx, i *idIn) (string, error) { return c.Param("id") + i.ID, nil })
 	r.Handle("GET", "/s/{id}", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		fmt.Fprint(w, req.PathValue("id"))
 	}))

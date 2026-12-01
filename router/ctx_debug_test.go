@@ -8,10 +8,9 @@ import (
 )
 
 func TestReleasedCtxPanics(t *testing.T) {
-	type in struct{ Public }
 	var kept *Ctx
 	r := New()
-	GetJSON(r, "/x/{id}", func(c *Ctx, _ *in) (string, error) {
+	GetJSON(r, "", "/x/{id}", func(c *Ctx, _ *publicIn) (string, error) {
 		kept = c
 		return c.Param("id"), nil
 	})
