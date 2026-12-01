@@ -1,0 +1,197 @@
+// Package slot holds the rendered-tree types that Crest-generated views
+// produce and Live consumes: statics tables, slot kinds, change tracking,
+// handler refs, and signal value types.
+package slot
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"html"
+	"io"
+	"strconv"
+)
+
+// SlotKind is the compile-time kind of a dynamic slot.
+type SlotKind uint8
+
+const (
+	Text SlotKind = iota
+	Attr
+	Block
+	List
+	Component
+)
+
+var kindNames = [...]string{"text", "attr", "block", "list", "component"}
+
+func (k SlotKind) String() string {
+	if int(k) < len(kindNames) {
+		return kindNames[k]
+	}
+	return "unknown"
+}
+
+func (k SlotKind) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
+
+// Template is the static half of a rendered scope. Statics has one more
+// entry than Kinds; slot i sits between Statics[i] and Statics[i+1].
+// Names holds the attribute name of each Attr slot and "" elsewhere.
+type Template struct {
+	Fingerprint string
+	Statics     []string
+	Kinds       []SlotKind
+	Names       []string
+}
+
+// Handler is a server action bound at a handler-ref site.
+type Handler func(ctx context.Context) error
+
+// Rendered is one scope of a view: its template plus dynamic slot values.
+//
+// Dynamic values by kind: Text is a string; Attr is a string, or a bool for
+// presence; Block and Component are *Rendered (nil for an empty block);
+// List is *Keyed. A slot that is absent from Dynamic was skipped because none
+// of its inputs were dirty. Signals and Handlers are set on the root scope
+// only; handler refs are path-qualified ("h0", "2.h0", "3.k42.h1").
+type Rendered struct {
+	Template
+	Dynamic  map[int]any
+	Signals  map[int]any
+	Handlers map[string]Handler
+}
+
+// Keyed is the value of a keyed comprehension slot. Every item shares the
+// row Template.
+type Keyed struct {
+	Template
+	Items []Item
+}
+
+// Item is one keyed row.
+type Item struct {
+	Key     string
+	Dynamic map[int]any
+}
+
+// Renderer is implemented by views that Live can drive.
+type Renderer interface {
+	RenderSlots(t *Track) Rendered
+}
+
+// Fingerprint hashes a template's statics, kinds, names, and the
+// fingerprints of nested templates.
+func Fingerprint(statics []string, kinds []SlotKind, names []string, nested ...string) string {
+	h := sha256.New()
+	for _, part := range [][]string{statics, names, nested} {
+		for _, s := range part {
+			io.WriteString(h, strconv.Itoa(len(s)))
+			io.WriteString(h, ":")
+			io.WriteString(h, s)
+		}
+		h.Write([]byte{0})
+	}
+	for _, k := range kinds {
+		h.Write([]byte{byte(k)})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// Anchor comments that delimit text, block, and list slots and list rows
+// in rendered HTML. The client finds slots by these markers.
+func OpenAnchor(i int) string  { return "<!--f" + strconv.Itoa(i) + "-->" }
+func CloseAnchor(i int) string { return "<!--/f" + strconv.Itoa(i) + "-->" }
+
+const (
+	RowOpen  = "<!--fr-->"
+	RowClose = "<!--/fr-->"
+)
+
+// WriteHTML writes the anchored HTML of r.
+func WriteHTML(w io.Writer, r *Rendered) error {
+	var b bytes.Buffer
+	writeScope(&b, &r.Template, r.Dynamic)
+	_, err := w.Write(b.Bytes())
+	return err
+}
+
+func writeScope(b *bytes.Buffer, t *Template, dyn map[int]any) {
+	for i, s := range t.Statics {
+		b.WriteString(s)
+		if i < len(t.Kinds) {
+			writeValue(b, t.Kinds[i], t.Names[i], dyn[i])
+		}
+	}
+}
+
+func writeValue(b *bytes.Buffer, k SlotKind, name string, v any) {
+	switch k {
+	case Text:
+		s, _ := v.(string)
+		b.WriteString(html.EscapeString(s))
+	case Attr:
+		switch x := v.(type) {
+		case bool:
+			if x {
+				b.WriteString(" " + name)
+			}
+		case string:
+			b.WriteString(" " + name + `="` + html.EscapeString(x) + `"`)
+		}
+	case Block, Component:
+		if r, ok := v.(*Rendered); ok && r != nil {
+			writeScope(b, &r.Template, r.Dynamic)
+		}
+	case List:
+		if l, ok := v.(*Keyed); ok && l != nil {
+			for _, it := range l.Items {
+				b.WriteString(RowOpen)
+				writeScope(b, &l.Template, it.Dynamic)
+				b.WriteString(RowClose)
+			}
+		}
+	}
+}
+
+// RenderComponent renders a child component as a Component slot value. A
+// child that implements Renderer is rendered through RenderSlots with a
+// fresh all-dirty track; any other Render-only component becomes a single
+// static scope.
+func RenderComponent(t *Track, c any) *Rendered {
+	if c == nil {
+		return nil
+	}
+	if r, ok := c.(Renderer); ok {
+		child := NewTrack(t.Context())
+		child.MarkAll()
+		out := r.RenderSlots(child)
+		return &out
+	}
+	type plain interface {
+		Render(ctx context.Context, w io.Writer) error
+	}
+	p, ok := c.(plain)
+	if !ok {
+		return nil
+	}
+	var b bytes.Buffer
+	if err := p.Render(t.Context(), &b); err != nil {
+		b.Reset()
+	}
+	s := b.String()
+	return &Rendered{Template: Template{Fingerprint: Fingerprint([]string{s}, nil, nil), Statics: []string{s}}}
+}
+
+// Authorizer is implemented by action inputs that check permissions.
+type Authorizer interface {
+	Authorize(ctx context.Context) error
+}
+
+// Authorize calls v.Authorize when v implements Authorizer.
+func Authorize(ctx context.Context, v any) error {
+	if a, ok := v.(Authorizer); ok {
+		return a.Authorize(ctx)
+	}
+	return nil
+}

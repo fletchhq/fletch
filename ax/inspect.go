@@ -1,0 +1,73 @@
+package ax
+
+// InspectReport is the document `fletch ax inspect --json` returns.
+type InspectReport struct {
+	Fletch     string                   `json:"fletch"`
+	Subsystems map[string]SubsystemInfo `json:"subsystems"`
+	Assets     *AssetsInspect           `json:"assets,omitempty"`
+	Images     *ImagesInspect           `json:"images,omitempty"`
+	Elements   []ElementInspect         `json:"elements"`
+}
+
+// SubsystemInfo is one provider's redacted self-description.
+type SubsystemInfo struct {
+	Provider  string            `json:"provider"`
+	Processor string            `json:"processor,omitempty"`
+	Store     string            `json:"store,omitempty"`
+	Settings  map[string]string `json:"settings,omitempty"`
+}
+
+// AssetsInspect describes the active asset Resolver and Pipeline.
+type AssetsInspect struct {
+	Transformers []string        `json:"transformers,omitempty"`
+	CDN          string          `json:"cdn"`
+	Precompress  []string        `json:"precompress,omitempty"`
+	SRI          string          `json:"sri,omitempty"`
+	Manifest     ManifestInspect `json:"manifest"`
+}
+
+// ManifestInspect summarizes the last asset manifest.
+type ManifestInspect struct {
+	Entries int `json:"entries"`
+	// Built is the RFC 3339 build time.
+	Built string `json:"built,omitempty"`
+}
+
+// ImagesInspect describes the active image Service.
+type ImagesInspect struct {
+	Formats          []string        `json:"formats,omitempty"`
+	Sources          []string        `json:"sources,omitempty"`
+	SignedTransforms bool            `json:"signed_transforms"`
+	MaxPixels        int             `json:"max_pixels,omitempty"`
+	Presets          []PresetInspect `json:"presets,omitempty"`
+}
+
+// PresetInspect is one image preset.
+type PresetInspect struct {
+	Name        string   `json:"name"`
+	Widths      []int    `json:"widths"`
+	Aspect      string   `json:"aspect,omitempty"`
+	Fit         string   `json:"fit,omitempty"`
+	Formats     []string `json:"formats,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+}
+
+// ElementInspect is one registered Crest element and its typed attributes.
+type ElementInspect struct {
+	Tag         string        `json:"tag"`
+	Source      string        `json:"source"`
+	Mode        string        `json:"mode"`
+	RawBody     bool          `json:"raw_body"`
+	Description string        `json:"description,omitempty"`
+	Attrs       []AttrInspect `json:"attrs"`
+}
+
+// AttrInspect is one attribute of an element.
+type AttrInspect struct {
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	Required bool     `json:"required,omitempty"`
+	Enum     []string `json:"enum,omitempty"`
+	Default  string   `json:"default,omitempty"`
+	Doc      string   `json:"doc,omitempty"`
+}

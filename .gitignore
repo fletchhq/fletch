@@ -1,0 +1,20 @@
+# Fletch & Crest build artifacts and caches
+.fletch/bin/
+.fletch/cache/
+.crest/bin/
+.crest/cache/
+
+# Go build & test artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+
+# OS & editor files
+.DS_Store
+*.swp
+*~
