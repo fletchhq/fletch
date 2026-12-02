@@ -43,11 +43,15 @@ func readOnlySQLite(ctx context.Context, db *sql.DB, fn func(context.Context, *s
 		return err
 	}
 	defer conn.Close()
+	var prior int
+	if err := conn.QueryRowContext(ctx, "PRAGMA query_only").Scan(&prior); err != nil {
+		return err
+	}
 	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
 		return err
 	}
 	defer func() {
-		_, rerr := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA query_only = OFF")
+		_, rerr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA query_only = %d", prior))
 		if err == nil {
 			err = rerr
 		}

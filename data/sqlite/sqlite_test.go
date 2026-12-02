@@ -152,6 +152,30 @@ func TestReadOnlyTx(t *testing.T) {
 	}
 }
 
+func TestReadOnlyTxPreservesExistingQueryOnly(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "ro.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `PRAGMA query_only = ON`); err != nil {
+		t.Fatal(err)
+	}
+	err = data.ReadOnlyTx(ctx, db.DB, data.SQLite, func(ctx context.Context, tx *sql.Tx) error {
+		var one int
+		return tx.QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qo int
+	if err := db.QueryRowContext(ctx, `PRAGMA query_only`).Scan(&qo); err != nil || qo != 1 {
+		t.Fatalf("query_only = %d %v, want 1", qo, err)
+	}
+}
+
 func TestTemplateClonesAreIsolated(t *testing.T) {
 	ctx := context.Background()
 	tpl, err := sqlite.NewTemplate(ctx, migrations)

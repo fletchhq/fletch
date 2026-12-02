@@ -2,11 +2,13 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"time"
 )
 
@@ -20,39 +22,54 @@ func Disk(root string) Store {
 	return &diskStore{root: root}
 }
 
-func (d *diskStore) path(key string) (string, string, error) {
-	key, err := ValidateKey(key)
-	if err != nil {
-		return "", "", err
+func (d *diskStore) key(key string) (string, error) {
+	return ValidateKey(key)
+}
+
+func (d *diskStore) openRoot() (*os.Root, error) {
+	return os.OpenRoot(d.root)
+}
+
+func tempName(dir string) (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
 	}
-	p := filepath.Join(d.root, filepath.FromSlash(key))
-	rel, err := filepath.Rel(d.root, p)
-	if err != nil || rel == ".." || len(rel) >= 3 && rel[:3] == ".."+string(filepath.Separator) {
-		return "", "", ErrInvalidKey
-	}
-	return p, key, nil
+	return path.Join(dir, ".put-"+hex.EncodeToString(b[:])), nil
 }
 
 func (d *diskStore) Put(ctx context.Context, key string, r io.Reader) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	p, _, err := d.path(key)
+	key, err = d.key(key)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(d.root, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".put-*")
+	root, err := d.openRoot()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir := path.Dir(key)
+	if err := root.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	name, err := tempName(dir)
+	if err != nil {
+		return err
+	}
+	tmp, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if err != nil {
 			tmp.Close()
-			os.Remove(tmp.Name())
+			root.Remove(name)
 		}
 	}()
 	if _, err = io.Copy(tmp, &ctxReader{ctx: ctx, r: r}); err != nil {
@@ -64,10 +81,10 @@ func (d *diskStore) Put(ctx context.Context, key string, r io.Reader) (err error
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	if err = os.Chmod(tmp.Name(), 0o644); err != nil {
+	if err = root.Chmod(name, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), p)
+	return root.Rename(name, key)
 }
 
 type ctxReader struct {
@@ -86,11 +103,16 @@ func (d *diskStore) Open(ctx context.Context, key string) (io.ReadCloser, error)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	p, _, err := d.path(key)
+	key, err := d.key(key)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(p)
+	root, err := d.openRoot()
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer root.Close()
+	f, err := root.Open(key)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -105,11 +127,16 @@ func (d *diskStore) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return ObjectInfo{}, err
 	}
-	p, key, err := d.path(key)
+	key, err := d.key(key)
 	if err != nil {
 		return ObjectInfo{}, err
 	}
-	st, err := os.Stat(p)
+	root, err := d.openRoot()
+	if err != nil {
+		return ObjectInfo{}, mapErr(err)
+	}
+	defer root.Close()
+	st, err := root.Stat(key)
 	if err != nil {
 		return ObjectInfo{}, mapErr(err)
 	}
@@ -123,11 +150,19 @@ func (d *diskStore) Delete(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	p, _, err := d.path(key)
+	key, err := d.key(key)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	root, err := d.openRoot()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Remove(key); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
