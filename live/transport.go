@@ -30,8 +30,8 @@ const (
 	TransportAuto TransportMode = iota
 	// TransportWebSocket serves WebSocket only.
 	TransportWebSocket
-	// TransportSSE serves SSE+POST only: the server streams frames as
-	// text/event-stream on a GET, and the client POSTs its events.
+	// TransportSSE serves SSE+POST only: the client POSTs its join and
+	// reads the reply as text/event-stream, then POSTs its events.
 	TransportSSE
 )
 
@@ -53,9 +53,6 @@ type wsConn struct{ c *websocket.Conn }
 func (w *wsConn) write(ctx context.Context, _ int, b []byte) error { return writeRaw(ctx, w.c, b) }
 func (w *wsConn) close(code websocket.StatusCode, reason string)   { w.c.Close(code, reason) }
 func (w *wsConn) drop()                                            { w.c.CloseNow() }
-
-// joinParam is the query parameter that carries an SSE client's join frame.
-const joinParam = "f-join"
 
 // sseFrame is one frame queued for an SSE stream.
 type sseFrame struct {
@@ -160,18 +157,15 @@ func isEventStream(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/event-stream")
 }
 
-// withoutJoinParam returns r with the join parameter removed from its URL,
-// keeping the order of the others, so views see the page's own query.
-func withoutJoinParam(r *http.Request) *http.Request {
-	var keep []string
-	for _, kv := range strings.Split(r.URL.RawQuery, "&") {
-		if k, _, _ := strings.Cut(kv, "="); k != joinParam && kv != "" {
-			keep = append(keep, kv)
-		}
-	}
+// joinRequest is r as the session sees it on attach: the page's GET with
+// no body, as for a WebSocket join, since the join frame was the body.
+func joinRequest(r *http.Request) *http.Request {
 	r2 := r.Clone(r.Context())
-	r2.URL.RawQuery = strings.Join(keep, "&")
-	r2.RequestURI = r2.URL.RequestURI()
+	r2.Method = http.MethodGet
+	r2.Body = http.NoBody
+	r2.ContentLength = 0
+	r2.Header.Del("Content-Type")
+	r2.Header.Del("Content-Length")
 	return r2
 }
 
@@ -184,23 +178,27 @@ func writeSSE(w io.Writer, seq int, b []byte) error {
 	return err
 }
 
-// serveSSE attaches an SSE stream to the session its join names. A
-// Last-Event-ID header, sent by an EventSource that reconnected on its
-// own, overrides the join's last sequence number.
+// serveSSE attaches an SSE stream to the session named by the join frame
+// in the POST body; the signed sid and recovery state never go in the URL.
+// A Last-Event-ID header overrides the join's last sequence number.
 func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 	if !h.originOK(r) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		http.Error(w, "expected application/json", http.StatusUnsupportedMediaType)
+		return
+	}
 	var j clientMsg
-	if json.Unmarshal([]byte(r.URL.Query().Get(joinParam)), &j) != nil || j.T != "join" {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&j) != nil || j.T != "join" {
 		http.Error(w, "expected join", http.StatusBadRequest)
 		return
 	}
 	if last, err := strconv.Atoi(r.Header.Get("Last-Event-ID")); err == nil {
 		j.Last = &last
 	}
-	r = withoutJoinParam(r)
+	r = joinRequest(r)
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")

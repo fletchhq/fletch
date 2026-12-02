@@ -453,28 +453,41 @@ export function boot(root) {
     };
   };
 
-  // drop ends the SSE stream es, unless a newer one replaced it, and
-  // reconnects. The runtime reconnects itself rather than letting
-  // EventSource retry, so each join carries the current sid and seq.
-  const drop = (es) => {
-    if (!es || st.es !== es) return;
-    es.close();
+  // drop ends the SSE stream s, unless a newer one replaced it, and
+  // reconnects with a fresh join carrying the current sid and seq.
+  const drop = (s) => {
+    if (!s || st.es !== s) return;
+    s.abort();
     st.es = st.c = st.q = null;
     retry();
   };
+  // sse POSTs the join and reads the reply as an event stream, so the
+  // signed sid and recovery state never appear in a URL.
   const sse = () => {
-    const u = new URL(location.href);
-    u.searchParams.set("f-join", JSON.stringify(join()));
-    const es = new EventSource(u);
-    st.es = es;
-    es.onmessage = (m) => {
-      const f = JSON.parse(m.data);
-      if (f.t === "open") {
-        st.c = f.c;
-        st.retry = 0;
-      } else frame(f);
-    };
-    es.onerror = () => drop(es);
+    const s = new AbortController();
+    st.es = s;
+    fetch(here(), { method: "POST", signal: s.signal, headers: { Accept: "text/event-stream", "Content-Type": "application/json" }, body: JSON.stringify(join()) })
+      .then(async (r) => {
+        if (!r.ok) throw 0;
+        const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await rd.read();
+          if (done) throw 0;
+          const ev = (buf + value).split("\n\n");
+          buf = ev.pop();
+          for (const e of ev) {
+            const d = /^data: (.*)$/m.exec(e);
+            if (!d || st.es !== s) continue;
+            const f = JSON.parse(d[1]);
+            if (f.t === "open") {
+              st.c = f.c;
+              st.retry = 0;
+            } else frame(f);
+          }
+        }
+      })
+      .catch(() => drop(s));
   };
   const connect = () => (st.sse ? sse() : ws());
 

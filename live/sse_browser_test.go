@@ -238,6 +238,40 @@ func (v *counterView) RenderSlots(*slot.Track) slot.Rendered {
 	}
 }
 
+// urlLog records the URI of every request a test server sees, so a test
+// can check that no join, sid, signal, or form value travelled in a URL.
+type urlLog struct {
+	mu   sync.Mutex
+	uris []string
+}
+
+func (l *urlLog) wrap(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.mu.Lock()
+		l.uris = append(l.uris, r.Method+" "+r.URL.RequestURI())
+		l.mu.Unlock()
+		h.ServeHTTP(w, r)
+	})
+}
+
+func (l *urlLog) check(t *testing.T, secrets ...string) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.uris) == 0 {
+		t.Fatal("no requests recorded")
+	}
+	for _, u := range l.uris {
+		bad := strings.ContainsAny(u, "?#") || strings.Contains(u, "f-join")
+		for _, s := range secrets {
+			bad = bad || s != "" && strings.Contains(u, s)
+		}
+		if bad {
+			t.Errorf("request URL carries session or recovery data: %s", u)
+		}
+	}
+}
+
 // TestBrowserSSEFallback loads a Live page in headless Chrome with
 // WebSocket upgrades refused, so the runtime falls back to SSE+POST, then
 // drops the connection to check replay and, after eviction, remount with
@@ -258,6 +292,9 @@ func TestBrowserSSEFallback(t *testing.T) {
 			return
 		}
 		if isEventStream(r) {
+			if r.Method != http.MethodPost {
+				t.Errorf("SSE stream opened with %s, want POST", r.Method)
+			}
 			if blockSSE.Load() {
 				http.Error(w, "offline", http.StatusServiceUnavailable)
 				return
@@ -266,13 +303,15 @@ func TestBrowserSSEFallback(t *testing.T) {
 		}
 		lh.ServeHTTP(w, r)
 	}))
-	srv := httptest.NewServer(mux)
+	var urls urlLog
+	srv := httptest.NewServer(urls.wrap(mux))
 	t.Cleanup(srv.Close)
 	// Chrome is closed first, so no stream is open when the server closes.
 	page := launchChrome(t)
 
 	page.call("Page.navigate", map[string]any{"url": srv.URL + "/page"})
 	page.waitFor("dead render", `document.querySelector("#n")?.textContent`, "0")
+	sid := page.eval(`document.querySelector("[data-f-live]").dataset.fSid`)
 	waitUntil(t, "the runtime to fall back to SSE", func() bool { return sseStreams.Load() == 1 && lh.Stats().Active == 1 })
 	for range 3 {
 		page.eval(`document.querySelector("#inc").click()`)
@@ -322,6 +361,7 @@ func TestBrowserSSEFallback(t *testing.T) {
 	if n := sseStreams.Load(); n < 3 {
 		t.Fatalf("SSE streams = %d, want at least 3", n)
 	}
+	urls.check(t, sid, "offline")
 }
 
 // TestBrowserExplicitSSE: with TransportSSE the dead render tells the
@@ -339,12 +379,14 @@ func TestBrowserExplicitSSE(t *testing.T) {
 		}
 		lh.ServeHTTP(w, r)
 	}))
-	srv := httptest.NewServer(mux)
+	var urls urlLog
+	srv := httptest.NewServer(urls.wrap(mux))
 	t.Cleanup(srv.Close)
 	page := launchChrome(t)
 
 	page.call("Page.navigate", map[string]any{"url": srv.URL + "/page"})
 	page.waitFor("dead render", `document.querySelector("#n")?.textContent`, "0")
+	sid := page.eval(`document.querySelector("[data-f-live]").dataset.fSid`)
 	waitUntil(t, "the SSE stream to attach", func() bool {
 		lh.mu.Lock()
 		defer lh.mu.Unlock()
@@ -355,4 +397,5 @@ func TestBrowserExplicitSSE(t *testing.T) {
 	if n := wsAttempts.Load(); n != 0 {
 		t.Fatalf("WebSocket attempts = %d, want none in SSE mode", n)
 	}
+	urls.check(t, sid)
 }

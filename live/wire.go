@@ -41,8 +41,9 @@ import (
 // subscriptions have no ref.
 //
 // Over SSE+POST the same frames travel as SSE "data" lines. The join is the
-// GET's f-join query parameter, and a Last-Event-ID header overrides its
-// "last". The stream starts with {"t":"open","c":"<stream id>"}; events are
+// JSON body of a POST to the page with Accept: text/event-stream, and a
+// Last-Event-ID header overrides its "last"; nothing of the join goes in
+// the URL. The stream starts with {"t":"open","c":"<stream id>"}; events are
 // POSTed as JSON with "c" set to that id and are answered 202, or with an
 // err frame body (410 W6011 when the stream is gone, 403 W6007, 503 W6002).
 // Frames that carry a seq set the SSE event id to it.

@@ -26,15 +26,16 @@ type sseStream struct {
 	c      string
 }
 
-// openSSE attaches to /page over SSE with join, and reads the stream's
-// "open" event.
+// openSSE POSTs join to /page as an SSE client, and reads the stream's
+// events.
 func (h *harness) openSSE(join map[string]any, hdr http.Header) *sseStream {
 	h.t.Helper()
 	join["t"] = "join"
 	b, _ := json.Marshal(join)
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.srv.URL+"/page?x=1&"+url.QueryEscape("f-join")+"="+url.QueryEscape(string(b))+"&y=2", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.srv.URL+"/page?x=1&y=2", bytes.NewReader(b))
 	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Content-Type", "application/json")
 	for k, v := range hdr {
 		req.Header[k] = v
 	}
@@ -299,8 +300,9 @@ func TestSSECrossOriginRejected(t *testing.T) {
 	h := newHarness(t)
 	_, sid, fp := h.deadRender()
 	b, _ := json.Marshal(map[string]any{"t": "join", "sid": sid, "fp": fp})
-	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/page?f-join="+url.QueryEscape(string(b)), nil)
+	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/page", bytes.NewReader(b))
 	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://evil.example")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -314,6 +316,40 @@ func TestSSECrossOriginRejected(t *testing.T) {
 	code, _ := h.postEvt(s.c, map[string]any{"ref": 1, "h": "h0"}, http.Header{"Origin": {"http://evil.example"}})
 	if code != http.StatusForbidden {
 		t.Fatalf("cross-origin POST = %d", code)
+	}
+}
+
+// TestSSEJoinIsNeverReadFromTheURL: a join in the query string attaches
+// nothing, and a join POST must be JSON.
+func TestSSEJoinIsNeverReadFromTheURL(t *testing.T) {
+	h := newHarness(t, live.WithSecret([]byte("k")))
+	_, sid, fp := h.deadRender()
+	b, _ := json.Marshal(map[string]any{"t": "join", "sid": sid, "fp": fp})
+	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/page?f-join="+url.QueryEscape(string(b)), nil)
+	req.Header.Set("Accept", "text/event-stream")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if ct := res.Header.Get("Content-Type"); strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("a GET with f-join opened a stream: %d %q", res.StatusCode, ct)
+	}
+
+	before := h.mounts.Load()
+	req, _ = http.NewRequest(http.MethodPost, h.srv.URL+"/page", bytes.NewReader(b))
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Content-Type", "text/plain")
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain join = %d", res.StatusCode)
+	}
+	if n := h.mounts.Load(); n != before {
+		t.Fatalf("a rejected join ran Mount: %d -> %d", before, n)
 	}
 }
 

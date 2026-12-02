@@ -259,11 +259,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		h.serveSocket(w, r)
 		return
+	case sse && r.Method == http.MethodPost && isEventStream(r):
+		h.serveSSE(w, r)
+		return
 	case sse && r.Method == http.MethodPost:
 		h.servePost(w, r)
-		return
-	case sse && r.Method == http.MethodGet && isEventStream(r):
-		h.serveSSE(w, r)
 		return
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		allow := "GET, HEAD"

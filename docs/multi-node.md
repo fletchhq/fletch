@@ -15,7 +15,7 @@ Bound memory per node with `live.WithMaxSessions`, `live.WithMaxDetached`, and `
 
 ## SSE+POST fallback
 
-Where a proxy blocks WebSocket upgrades, the client falls back to server-sent events for server frames and `POST` for client events. The fallback needs HTTP/2 or newer end to end: over HTTP/1.1 each browser allows about six connections per host, and one open SSE stream per tab uses them up. Turn on HTTP/2 at the load balancer, disable response buffering for the event stream path, and use the same affinity rule as for WebSockets. A POST that reaches the wrong node is answered like a rejoin, so `Recover` applies here too.
+Where a proxy blocks WebSocket upgrades, the client falls back to server-sent events for server frames and `POST` for client events. The stream itself is opened by a `POST` to the page with `Accept: text/event-stream`, and the join (signed session ID, signals, form values) is its JSON body, so none of it reaches URLs or access logs. `fletch.MountLive` registers the `POST` next to the page's `GET`. The fallback needs HTTP/2 or newer end to end: over HTTP/1.1 each browser allows about six connections per host, and one open SSE stream per tab uses them up. Turn on HTTP/2 at the load balancer, disable response buffering for the page path's `text/event-stream` responses, and use the same affinity rule for the `POST`s as for the page and WebSockets. An event `POST` that reaches a node without its stream gets `410` (W6011); the client then rejoins, so `Recover` applies here too.
 
 ## Distributed pub/sub
 
@@ -75,13 +75,17 @@ Handlers must be idempotent on either backend: a job runs again after a crash.
 
 ## Deploy gating with `fletch state plan`
 
-A rollout restarts nodes, and open sessions move to a new build. `fletch state plan` tells you, per Live component, what happens to them:
+A Live session lives only in the memory of the process that holds it. Restarting that process, or failing over to another node, drops the session: every open tab rejoins, the node that answers has no session for it, and it runs `Mount` and then `Recover` with the client's last signals and form values. That happens on every restart, whatever class the plan below reports. Nothing resumes across a restart; `Recover` and the database are what carry state over.
+
+`fletch state plan` answers a different question: per Live component, is the new build's state and template compatible with the build in the recorded baseline? That tells you whether the state that `Recover` gets from the client still fits the page, and how large a change a rollout is for open tabs:
 
 | Class | Meaning |
 | --- | --- |
-| `resume` | State shape and template unchanged. Sessions continue. |
-| `rerender` | State shape unchanged, template changed. Sessions re-render their slots in place and keep their state. |
-| `remount` | State shape changed, or the component was added or removed. Sessions mount again (through `Recover` when the page has it). |
+| `resume` | State shape and template unchanged. `Recover` gets client state from an identical page. |
+| `rerender` | State shape unchanged, template changed. `Recover` gets compatible state; the user sees the new markup. |
+| `remount` | State shape changed, or the component was added or removed. Recovered values may not fit the new state; without a `Recover` that handles the old shape, treat open sessions as reset. |
+
+Inside one running process a reconnecting client also reports `resume` (missed frames replayed) or `rerender` (a fresh render of the same session). Those are runtime outcomes of a reconnect to the node that still holds the session; they never happen across a restart or failover.
 
 State shape is the struct's field names, types, tags, and embedded types, hashed; comments, formatting, and method bodies do not count. The template hash comes from the fingerprints in the generated `_crest.go`, or from the normalized `.crest` source when none exists.
 
@@ -104,4 +108,4 @@ state plan: 3 components: 1 resume, 1 rerender, 1 remount
   remount   pages.Profile  state shape changed
 ```
 
-The command exits 1 when any component would remount. `--json` prints the same plan for scripts and agents, `--baseline <file>` compares against another manifest, and the `state_plan` tool returns it over `fletch inspect state_plan --json` or MCP. Without a baseline every component reports `remount` and the output says to write one. Remounts are not forbidden: they are a decision. Ship them in a quiet window, or give the page a `Recover` so the reset is invisible, then record a new baseline after the rollout.
+The command exits 1 when any component would remount. `--json` prints the same plan for scripts and agents, `--baseline <file>` compares against another manifest, and the `state_plan` tool returns it over `fletch inspect state_plan --json` or MCP. Without a baseline every component reports `remount` and the output says to write one. Remounts are not forbidden: they are a decision. Ship them in a quiet window, or give the page a `Recover` that accepts the old shape so the reset is invisible, then record a new baseline after the rollout.

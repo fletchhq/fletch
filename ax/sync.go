@@ -79,7 +79,7 @@ var Topics = []Topic{
 			"Route each Live session to one node (cookie or IP affinity); a session that lands elsewhere calls `Recover`.",
 			"Fan out events across nodes with `pubsub/pgnotify` (Postgres, no extra infra) or `pubsub/nats` (JetStream, high fan-out).",
 			"Share sessions and cache through `auth/redis` and `cache/redis`; run jobs on `quiver/river` so any node can work the queue.",
-			"Before a deploy run `fletch state plan --fail-on-remount`: `resume` and `rerender` keep live sessions, `remount` resets them.",
+			"A restart or failover drops in-memory sessions; tabs rejoin through `Mount` + `Recover` whatever the plan says. `fletch state plan --fail-on-remount` flags state-shape changes that `Recover` may not handle.",
 			"After a release record the baseline with `fletch state plan --write-manifest` and commit `.fletch/state-manifest.json`.",
 		},
 	},

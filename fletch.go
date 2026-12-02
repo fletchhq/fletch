@@ -278,10 +278,13 @@ func (v *envView) CrestSignals() []any {
 	return nil
 }
 
-// MountLive registers a Live page on r as a named GET route of kind "live".
-// The page's WebSocket attaches to the same path.
+// MountLive registers a Live page on r as a named GET route of kind "live",
+// plus an unnamed POST on the same path for the SSE+POST transport's join
+// and events. The page's WebSocket attaches to the GET.
 func MountLive(r *router.Router, name, path string, fn func() live.Component, opts ...live.Option) {
-	r.Handle(http.MethodGet, path, Live(fn, opts...), router.WithName(name), router.WithKind("live"))
+	h := Live(fn, opts...)
+	r.Handle(http.MethodGet, path, h, router.WithName(name), router.WithKind("live"))
+	r.Handle(http.MethodPost, path, h, router.WithKind("live"))
 }
 
 // DB returns the database of the request that reached ctx: the one given to

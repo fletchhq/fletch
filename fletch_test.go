@@ -1,6 +1,7 @@
 package fletch
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
@@ -11,9 +12,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/auth"
@@ -310,6 +314,117 @@ func TestMountLiveRegistersANamedLiveRoute(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<!--f0-->db<!--/f0-->") {
 			t.Errorf("GET %s = %d %q", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+var clickTpl = func() slot.Template {
+	statics := []string{`<p><!--f0-->`, `<!--/f0--></p><button data-f-click="h0">+</button>`}
+	kinds := []slot.SlotKind{slot.Text}
+	names := []string{""}
+	return slot.Template{Fingerprint: slot.Fingerprint(statics, kinds, names), Statics: statics, Kinds: kinds, Names: names}
+}()
+
+type clickView struct{ n int }
+
+func (v *clickView) Mount(*live.Ctx) error { return nil }
+func (v *clickView) RenderSlots(*slot.Track) slot.Rendered {
+	return slot.Rendered{
+		Template: clickTpl,
+		Dynamic:  map[int]any{0: strconv.Itoa(v.n)},
+		Handlers: map[string]slot.Handler{"h0": func(context.Context) error { v.n++; return nil }},
+	}
+}
+
+// TestMountLiveServesSSEPost drives a MountLive page over SSE+POST through
+// the app's router: the join POST opens the stream and an action POST
+// reaches the view, neither answered 405.
+func TestMountLiveServesSSEPost(t *testing.T) {
+	app := New(WithRoutes(func(r *router.Router) {
+		MountLive(r, "counter", "/counter", func() live.Component { return &clickView{} }, live.WithTransport(live.TransportSSE))
+	}))
+	methods := map[string]bool{}
+	for _, rt := range app.Router().RouteTable() {
+		if rt.Path == "/counter" && rt.Kind == "live" {
+			methods[rt.Method] = true
+		}
+	}
+	if !methods[http.MethodGet] || !methods[http.MethodPost] || len(methods) != 2 {
+		t.Fatalf("live routes for /counter = %v, want GET and POST", methods)
+	}
+	if u, err := app.Router().URL("counter"); err != nil || u != "/counter" {
+		t.Fatalf("URL(counter) = %q %v", u, err)
+	}
+
+	srv := httptest.NewServer(app.Handler())
+	t.Cleanup(srv.Close)
+	res, err := http.Get(srv.URL + "/counter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	sid := regexp.MustCompile(`data-f-sid="([^"]+)"`).FindSubmatch(page)
+	fp := regexp.MustCompile(`data-f-fp="([^"]+)"`).FindSubmatch(page)
+	if res.StatusCode != http.StatusOK || sid == nil || fp == nil {
+		t.Fatalf("GET /counter = %d %s", res.StatusCode, page)
+	}
+
+	join, _ := json.Marshal(map[string]any{"t": "join", "sid": string(sid[1]), "fp": string(fp[1])})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/counter", bytes.NewReader(join))
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Content-Type", "application/json")
+	stream, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stream.Body.Close() })
+	if stream.StatusCode != http.StatusOK || stream.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("join POST = %d %q", stream.StatusCode, stream.Header.Get("Content-Type"))
+	}
+	events := make(chan string, 16)
+	go func() {
+		defer close(events)
+		sc := bufio.NewScanner(stream.Body)
+		for sc.Scan() {
+			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				events <- d
+			}
+		}
+	}()
+	next := func() string {
+		t.Helper()
+		select {
+		case d, ok := <-events:
+			if !ok {
+				t.Fatal("stream ended")
+			}
+			return d
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for an SSE event")
+		}
+		return ""
+	}
+	var open struct{ T, C string }
+	if d := next(); json.Unmarshal([]byte(d), &open) != nil || open.T != "open" || open.C == "" {
+		t.Fatalf("first event %s, want open", d)
+	}
+	if d := next(); !strings.Contains(d, `"t":"mount"`) {
+		t.Fatalf("second event %s, want mount", d)
+	}
+
+	evt, _ := json.Marshal(map[string]any{"t": "evt", "c": open.C, "ref": 1, "h": "h0"})
+	post, err := http.Post(srv.URL+"/counter", "application/json", bytes.NewReader(evt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post.Body.Close()
+	if post.StatusCode != http.StatusAccepted {
+		t.Fatalf("action POST = %d, want 202", post.StatusCode)
+	}
+	if d := next(); d != `{"d":{"0":"1"},"ref":1,"seq":2,"t":"diff"}` {
+		t.Fatalf("action diff = %s", d)
 	}
 }
 
