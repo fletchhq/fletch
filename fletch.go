@@ -4,17 +4,33 @@
 package fletch
 
 import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
-	"path/filepath"
 	"reflect"
+	"runtime/debug"
+	"strings"
 
 	"github.com/fletchhq/fletch/assets"
+	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cache"
 	"github.com/fletchhq/fletch/crest/plugin"
+	"github.com/fletchhq/fletch/data"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/live/client"
+	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/pubsub"
+	"github.com/fletchhq/fletch/quiver"
 	"github.com/fletchhq/fletch/router"
+	"github.com/fletchhq/fletch/storage"
 )
 
 // Version is the Fletch version reported by fletch ax inspect.
@@ -35,13 +51,14 @@ type App struct {
 	router   *router.Router
 	assets   assets.Resolver
 	images   images.Service
-	storage  StorageStore
-	cache    Cache
-	queue    Queue
-	sessions SessionStore
-	auth     Authenticator
-	pubsub   Broker
-	mailer   Mailer
+	storage  storage.Store
+	cache    cache.Cache
+	queue    quiver.Queue
+	sessions auth.SessionStore
+	auth     auth.Authenticator
+	pubsub   pubsub.Broker
+	mailer   mail.Mailer
+	db       *sql.DB
 	elements []plugin.ElementPlugin
 }
 
@@ -60,26 +77,33 @@ func WithAssets(r assets.Resolver) Option { return func(a *App) { a.assets = r }
 // WithImages sets the image Service. Default: images.New().
 func WithImages(s images.Service) Option { return func(a *App) { a.images = s } }
 
+// WithDB sets the application database. Handlers and Live sessions reach it
+// with DB(ctx). When no queue or session store is given, a SQLite database
+// also backs them: a goqite queue and database-backed sessions.
+func WithDB(db *sql.DB) Option { return func(a *App) { a.db = db } }
+
 // WithStorage sets the upload store. Default: disk under data/uploads.
-func WithStorage(s StorageStore) Option { return func(a *App) { a.storage = s } }
+func WithStorage(s storage.Store) Option { return func(a *App) { a.storage = s } }
 
 // WithCache sets the cache. Default: a 64 MiB in-process LRU.
-func WithCache(c Cache) Option { return func(a *App) { a.cache = c } }
+func WithCache(c cache.Cache) Option { return func(a *App) { a.cache = c } }
 
-// WithQuiver sets the job queue. Default: an in-process queue.
-func WithQuiver(q Queue) Option { return func(a *App) { a.queue = q } }
+// WithQuiver sets the job queue. Default: an in-process queue, or goqite
+// over the WithDB database when it is SQLite.
+func WithQuiver(q quiver.Queue) Option { return func(a *App) { a.queue = q } }
 
-// WithSessions sets the session store. Default: in process.
-func WithSessions(s SessionStore) Option { return func(a *App) { a.sessions = s } }
+// WithSessions sets the session store. Default: in process, or the WithDB
+// database.
+func WithSessions(s auth.SessionStore) Option { return func(a *App) { a.sessions = s } }
 
 // WithAuth sets the Authenticator. Default: every request is unauthenticated.
-func WithAuth(au Authenticator) Option { return func(a *App) { a.auth = au } }
+func WithAuth(au auth.Authenticator) Option { return func(a *App) { a.auth = au } }
 
 // WithPubSub sets the Live pub/sub Broker. Default: in process.
-func WithPubSub(b Broker) Option { return func(a *App) { a.pubsub = b } }
+func WithPubSub(b pubsub.Broker) Option { return func(a *App) { a.pubsub = b } }
 
 // WithMailer sets the Mailer. Default: an in-process outbox that sends nothing.
-func WithMailer(m Mailer) Option { return func(a *App) { a.mailer = m } }
+func WithMailer(m mail.Mailer) Option { return func(a *App) { a.mailer = m } }
 
 // WithElements reports Crest element plugins in fletch ax inspect. The
 // compiler itself gets its plugins from fletch.plugins.go.
@@ -101,31 +125,40 @@ func New(opts ...Option) *App {
 		a.images = images.New()
 	}
 	if a.storage == nil {
-		a.storage = newDiskStore(filepath.Join("data", "uploads"))
+		a.storage = defaultStorage()
 	}
 	if a.cache == nil {
-		a.cache = newMemoryCache(64 << 20)
+		a.cache = defaultCache()
 	}
 	if a.queue == nil {
-		a.queue = newMemoryQueue(1024)
+		a.queue = defaultQueue(a.db)
 	}
 	if a.sessions == nil {
-		a.sessions = newMemorySessions()
+		a.sessions = defaultSessions(a.db)
 	}
 	if a.auth == nil {
-		a.auth = noAuth{}
+		a.auth = defaultAuth()
 	}
 	if a.pubsub == nil {
-		a.pubsub = newMemoryBroker()
+		a.pubsub = defaultBroker()
 	}
 	if a.mailer == nil {
-		a.mailer = &outbox{}
+		a.mailer = defaultMailer()
 	}
 	a.router = router.New()
+	a.router.Use(RequestID, Recover)
+	if a.db != nil {
+		a.router.Use(dbMiddleware(a.db))
+	}
 	for _, fn := range a.routes {
 		fn(a.router)
 	}
 	a.router.Mount("/assets/", a.assets.Handler())
+	if h, ok := a.images.(interface{ Handler() http.Handler }); ok {
+		if ih := h.Handler(); ih != nil {
+			a.router.Mount("/_fletch/img/", ih)
+		}
+	}
 	a.router.Handle(http.MethodGet, client.Path(), client.Handler())
 	return a
 }
@@ -137,9 +170,118 @@ func (a *App) Router() *router.Router { return a.router }
 // Handler returns the app's HTTP handler.
 func (a *App) Handler() http.Handler { return a.router }
 
+// Storage returns the upload store.
+func (a *App) Storage() storage.Store { return a.storage }
+
+// Cache returns the cache.
+func (a *App) Cache() cache.Cache { return a.cache }
+
+// Quiver returns the job queue.
+func (a *App) Quiver() quiver.Queue { return a.queue }
+
+// Sessions returns the session store.
+func (a *App) Sessions() auth.SessionStore { return a.sessions }
+
+// Auth returns the Authenticator.
+func (a *App) Auth() auth.Authenticator { return a.auth }
+
+// PubSub returns the pub/sub Broker.
+func (a *App) PubSub() pubsub.Broker { return a.pubsub }
+
+// Mailer returns the Mailer.
+func (a *App) Mailer() mail.Mailer { return a.mailer }
+
+// Assets returns the asset Resolver.
+func (a *App) Assets() assets.Resolver { return a.assets }
+
+// Images returns the image Service.
+func (a *App) Images() images.Service { return a.images }
+
+// DB returns the database given to WithDB, or nil.
+func (a *App) DB() *sql.DB { return a.db }
+
 // Live returns the handler of one Live page.
 func Live(fn func() live.Component, opts ...live.Option) http.Handler {
 	return live.New(fn, opts...)
+}
+
+// MountLive registers a Live page on r as a named GET route of kind "live".
+// The page's WebSocket attaches to the same path.
+func MountLive(r *router.Router, name, path string, fn func() live.Component, opts ...live.Option) {
+	r.Handle(http.MethodGet, path, live.New(fn, opts...), router.WithName(name), router.WithKind("live"))
+}
+
+// DB returns the database of the request that reached ctx: the one given to
+// WithDB, or nil. In a Live view it works with the *live.Ctx of Mount and
+// of actions.
+func DB(ctx context.Context) *sql.DB {
+	if db := data.DB(ctx); db != nil {
+		return db
+	}
+	if lc, ok := ctx.(*live.Ctx); ok {
+		if r := lc.Request(); r != nil {
+			return data.DB(r.Context())
+		}
+	}
+	return nil
+}
+
+func dbMiddleware(db *sql.DB) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(data.WithDB(r.Context(), db)))
+		})
+	}
+}
+
+// inspectSections are the sections --fletch-inspect can print.
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components"}
+
+// HandleInspectFlag answers --fletch-inspect [section] (or
+// --fletch-inspect=section) in args by writing the inspect document as JSON
+// to w, and reports whether it did. A main function calls it before starting
+// the server, so an agent can read the app's configuration without running
+// it. Without a section it prints the whole report.
+func (a *App) HandleInspectFlag(args []string, w io.Writer) bool {
+	for i, arg := range args {
+		section, found := "", false
+		switch {
+		case arg == "--fletch-inspect":
+			found = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				section = args[i+1]
+			}
+		case strings.HasPrefix(arg, "--fletch-inspect="):
+			found, section = true, strings.TrimPrefix(arg, "--fletch-inspect=")
+		}
+		if !found {
+			continue
+		}
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		reg := a.Registry()
+		rep := reg.Report()
+		switch section {
+		case "":
+			enc.Encode(rep)
+		case "subsystems":
+			enc.Encode(rep.Subsystems)
+		case "assets":
+			enc.Encode(rep.Assets)
+		case "images":
+			enc.Encode(rep.Images)
+		case "elements":
+			enc.Encode(rep.Elements)
+		case "routes":
+			enc.Encode(reg.Routes())
+		case "components":
+			enc.Encode(reg.Components())
+		default:
+			enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
+		}
+		return true
+	}
+	return false
 }
 
 // Registry collects the app's routes, subsystems, assets, images, and
@@ -164,16 +306,16 @@ func (a *App) Registry() *ax.Registry {
 	reg.SetSubsystem("images", ax.SubsystemInfo{Provider: id.Provider, Processor: id.Processor, Store: id.Store})
 	reg.SetImages(imagesInspect(id))
 
-	for name, s := range map[string]interface{ Describe() ax.SubsystemInfo }{
-		"storage":  a.storage,
-		"cache":    a.cache,
-		"quiver":   a.queue,
-		"sessions": a.sessions,
-		"auth":     a.auth,
-		"pubsub":   a.pubsub,
-		"mailer":   a.mailer,
+	for name, s := range map[string]ax.SubsystemInfo{
+		"storage":  describeStorage(a.storage),
+		"cache":    describeCache(a.cache),
+		"quiver":   describeQueue(a.queue),
+		"sessions": describeSessions(a.sessions),
+		"auth":     describeAuth(a.auth),
+		"pubsub":   describeBroker(a.pubsub),
+		"mailer":   describeMailer(a.mailer),
 	} {
-		reg.SetSubsystem(name, s.Describe())
+		reg.SetSubsystem(name, s)
 	}
 
 	for _, p := range a.elements {
@@ -230,3 +372,95 @@ func pluginSource(p plugin.ElementPlugin) string {
 	}
 	return t.PkgPath()
 }
+
+type requestIDKey struct{}
+
+// RequestIDHeader carries the request ID on requests and responses.
+const RequestIDHeader = "X-Request-ID"
+
+// RequestIDFrom returns the request ID that RequestID stored in ctx.
+func RequestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
+// RequestID keeps the X-Request-ID of the request, or makes one when it is
+// missing or not a short token, sets it on the response, and stores it in
+// the request context for RequestIDFrom.
+func RequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get(RequestIDHeader)
+		if !validRequestID(id) {
+			id = rand.Text()
+		}
+		w.Header().Set(RequestIDHeader, id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+	})
+}
+
+func validRequestID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for _, c := range id {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Recover turns a panic in a handler into a 500 with a fixed body. The panic
+// and its stack go to the log with the request ID, never to the client.
+// http.ErrAbortHandler passes through, as net/http expects.
+func Recover(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sw := &statusWriter{ResponseWriter: w}
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v)
+			}
+			slog.Error("fletch: handler panicked", "panic", v, "request_id", RequestIDFrom(r.Context()),
+				"method", r.Method, "path", r.URL.Path, "stack", string(debug.Stack()))
+			if !sw.wrote {
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(sw, r)
+	})
+}
+
+// statusWriter records that a response started, and keeps the optional
+// interfaces a WebSocket upgrade and streaming need.
+type statusWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.wrote = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Flush() {
+	w.wrote = true
+	http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.wrote = true
+	return http.NewResponseController(w.ResponseWriter).Hijack()
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

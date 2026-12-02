@@ -4,10 +4,21 @@ use (
 	.
 	./assets
 	./assets/pipeline
+	./auth
 	./ax
+	./cache
 	./crest
 	./crest/tools
+	./data
+	./data/postgres
+	./data/sqlite
 	./images
 	./live
+	./mail
+	./pubsub
+	./quiver
+	./quiver/goqite
 	./router
+	./storage
+	./testkit
 )
