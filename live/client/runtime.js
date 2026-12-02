@@ -202,6 +202,22 @@ function rows(open, close) {
   return out;
 }
 
+const isDialog = (el) => el.tagName === "DIALOG" && typeof el.showModal === "function";
+
+// setShown applies show=: a <dialog> opens as a modal and closes natively,
+// so it gets :modal, the top layer, and focus handling; other elements and
+// a <dialog> without showModal toggle hidden.
+export function setShown(el, v) {
+  if (!isDialog(el)) {
+    el.hidden = !v;
+    return;
+  }
+  el.hidden = false;
+  if (v) {
+    if (!el.open) el.showModal();
+  } else if (el.open) el.close();
+}
+
 export function patcher(tpls) {
   const patchScope = (slots, d) => {
     for (const key in d) {
@@ -235,6 +251,7 @@ export function patcher(tpls) {
   };
 
   const setAttr = (el, name, v) => {
+    if (name === "hidden" && isDialog(el) && el.hasAttribute("data-f-show")) return setShown(el, !v);
     v = safeAttr(name, v);
     const on = v !== false && v != null;
     if (on) el.setAttribute(name, v === true ? "" : v);
@@ -307,6 +324,7 @@ export function boot(root) {
   };
   const setAttr = (el, name, v) => {
     if (name.startsWith("class:")) return el.classList.toggle(name.slice(6), !!v);
+    if (name === "hidden" && isDialog(el) && el.hasAttribute("data-f-show")) return setShown(el, !v);
     v = safeAttr(name, v);
     if (v === false || v == null) el.removeAttribute(name);
     else el.setAttribute(name, v === true ? "" : v);
@@ -315,7 +333,7 @@ export function boot(root) {
   const bindings = () => {
     for (const el of root.querySelectorAll("[data-f-show],[data-f-text],[data-f-attr],[data-f-bind]")) {
       const show = el.getAttribute("data-f-show");
-      if (show) el.hidden = !run(code(show), sig, setSig);
+      if (show) setShown(el, run(code(show), sig, setSig));
       const text = el.getAttribute("data-f-text");
       if (text) setText(el, run(code(text), sig, setSig));
       const attr = el.getAttribute("data-f-attr");

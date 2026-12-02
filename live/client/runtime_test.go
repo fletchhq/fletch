@@ -195,3 +195,71 @@ func TestRuntimeActionErrorAndSrcdoc(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+const runtimeDialogTest = `
+import assert from "node:assert/strict";
+import { setShown, patcher, boot } from "./runtime.js";
+
+const dialog = (extra = {}) => {
+  const d = {
+    tagName: "DIALOG", open: false, hidden: true, calls: [],
+    showModal() { this.calls.push("showModal"); this.open = true; },
+    close() { this.calls.push("close"); this.open = false; },
+    ...extra,
+  };
+  return d;
+};
+
+const d = dialog();
+setShown(d, true);
+assert.deepEqual([d.open, d.hidden, d.calls], [true, false, ["showModal"]]);
+setShown(d, true);
+assert.deepEqual(d.calls, ["showModal"]);
+setShown(d, false);
+assert.deepEqual([d.open, d.hidden, d.calls], [false, false, ["showModal", "close"]]);
+
+const old = { tagName: "DIALOG", hidden: false };
+setShown(old, false);
+assert.equal(old.hidden, true);
+const p = { tagName: "P", hidden: true };
+setShown(p, true);
+assert.equal(p.hidden, false);
+
+// show= on a <dialog> opens it modally when its signal turns true.
+const sockets = [];
+globalThis.location = { protocol: "http:", host: "h", pathname: "/p", search: "" };
+globalThis.setInterval = () => 0;
+globalThis.setTimeout = (fn) => fn();
+globalThis.WebSocket = class {
+  constructor() { this.readyState = 1; this.sent = []; sockets.push(this); }
+  send(m) { this.sent.push(JSON.parse(m)); }
+};
+const attrs = (o, a) => Object.assign(o, { getAttribute(n) { return a[n] ?? null; }, hasAttribute(n) { return n in a; }, querySelectorAll: () => [] });
+const modal = attrs(dialog(), { "data-f-show": '[["g",1]]' });
+const button = attrs({}, { "data-f-click-op": '[["c",true],["s",1]]' });
+const listeners = {};
+const root = {
+  dataset: { fSid: "s", fFp: "fp", fSig: "{}" },
+  firstChild: null,
+  querySelectorAll: () => [modal],
+  addEventListener(type, fn) { listeners[type] = fn; },
+  dispatchEvent() {},
+  contains: () => true,
+};
+boot(root);
+assert.equal(modal.open, false);
+listeners.click({ type: "click", key: "", target: { closest: () => button }, preventDefault() {}, stopPropagation() {} });
+assert.deepEqual([modal.open, modal.hidden, modal.calls], [true, false, ["showModal"]]);
+console.log("ok");
+`
+
+func TestRuntimeDialogShowModal(t *testing.T) {
+	node := nodeForTests(t)
+	dir, _ := filepath.Abs(".")
+	cmd := exec.Command(node, "--input-type=module", "-e", runtimeDialogTest)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
