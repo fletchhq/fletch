@@ -264,8 +264,13 @@ var errFull = errors.New("live: session limit reached")
 func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered, error) {
 	s := newSession(h, r)
 	registered := h.register(s)
+	started := false
+	defer func() {
+		if !started {
+			h.evict(s)
+		}
+	}()
 	if err := s.comp.Mount(s.vctx); err != nil {
-		h.evict(s)
 		return nil, slot.Rendered{}, err
 	}
 	if rv, ok := s.comp.(Recoverer); ok && rec != nil {
@@ -276,9 +281,9 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 	}
 	s.cur = s.render()
 	if !registered {
-		s.close()
 		return nil, s.cur, errFull
 	}
+	started = true
 	go s.run()
 	return s, s.cur, nil
 }

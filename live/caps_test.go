@@ -131,3 +131,19 @@ func TestMaxDetachedEvictsOldest(t *testing.T) {
 		t.Fatalf("oldest detached session should have been evicted: %s", f)
 	}
 }
+
+type panicView struct{}
+
+func (panicView) Mount(*Ctx) error                      { panic("mount bug") }
+func (panicView) RenderSlots(*slot.Track) slot.Rendered { return slot.Rendered{Template: capTpl} }
+
+func TestMountPanicDoesNotLeakSession(t *testing.T) {
+	h := New(func() Component { return panicView{} }, WithMaxSessions(1))
+	func() {
+		defer func() { recover() }()
+		h.mount(httptest.NewRequest("GET", "/", nil), nil)
+	}()
+	if s, _ := h.counts(); s != 0 {
+		t.Fatalf("sessions after a Mount panic = %d", s)
+	}
+}
