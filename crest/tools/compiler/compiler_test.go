@@ -519,3 +519,15 @@ func (l *List) Choose(ctx context.Context, in *Pick) error { return nil }
 		t.Fatalf("want a build error for the missing Authorize, got err=%v\n%s", err, out)
 	}
 }
+
+func TestForKeyedByIndexBuilds(t *testing.T) {
+	mod := writeModule(t, map[string]string{
+		"views/mail.go":    "package views\n\ntype Mail struct{ Messages []string }\n",
+		"views/mail.crest": "<div>{for i, msg := range m.Messages key i}<p>{msg}</p>{/for}</div>\n",
+	})
+	diags, err := New().Generate(context.Background(), filepath.Join(mod, "views"))
+	if err != nil || HasErrors(diags) {
+		t.Fatalf("Generate: %v %+v", err, diags)
+	}
+	goCmd(t, mod, "build", "./...")
+}

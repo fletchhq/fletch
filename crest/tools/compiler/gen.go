@@ -118,6 +118,9 @@ func (g *gen) plain(w *strings.Builder, nodes []irNode, cw string) {
 		case *irFor:
 			flush()
 			fmt.Fprintf(w, "for %s {\n", g.markExpr(n.pos, n.clause))
+			for _, v := range n.keyLocals {
+				fmt.Fprintf(w, "_ = %s\n", v)
+			}
 			g.plain(w, n.body, cw)
 			w.WriteString("}\n")
 		case *irComp:

@@ -75,6 +75,7 @@ type irIf struct {
 
 type irFor struct {
 	clause, key string
+	keyLocals   []string
 	pos         ast.Pos
 	body        []irNode
 	d           depSet
@@ -200,6 +201,22 @@ func forLocals(src string) []string {
 	return names
 }
 
+// usedIdents returns the names in names that expr refers to.
+func usedIdents(expr string, names []string) []string {
+	e, err := parser.ParseExpr(expr)
+	if err != nil {
+		return nil
+	}
+	var used []string
+	goast.Inspect(e, func(n goast.Node) bool {
+		if id, ok := n.(*goast.Ident); ok && slices.Contains(names, id.Name) && !slices.Contains(used, id.Name) {
+			used = append(used, id.Name)
+		}
+		return true
+	})
+	return used
+}
+
 func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 	switch n := n.(type) {
 	case *ast.TextNode:
@@ -241,6 +258,7 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 				return nil
 			}
 			out.key = key
+			out.keyLocals = usedIdents(key, forLocals(n.Clause))
 			out.d.add(kd)
 		}
 		out.body = u.lowerIn(n.Body, sc.bind(forLocals(n.Clause)))
