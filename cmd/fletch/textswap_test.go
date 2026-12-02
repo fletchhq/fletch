@@ -4,9 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/fletchhq/fletch/assets/pipeline"
 )
 
 func genFile(fp string, statics ...string) []byte {
@@ -98,6 +102,50 @@ func TestDevTextOnlyTemplateChangeKeepsTheApp(t *testing.T) {
 	expectEvent(t, events, "reload")
 	if _, body := get(t, ts.URL+"/", "text/html"); !strings.Contains(body, "v=3") {
 		t.Fatalf("a structural template change did not rebuild: %q", body)
+	}
+}
+
+// TestDevTextOnlyTemplateChangeNeverReloads: the asset pipeline asks for a
+// reload when a .crest file changes, but a text swap must send only statics
+// (and CSS swaps), or the browser reloads and drops its live connection.
+func TestDevTextOnlyTemplateChangeNeverReloads(t *testing.T) {
+	fa := &fakeAssets{}
+	s, ts := newTestDev(t, &fakeBuild{}, fa)
+	s.textSwap = func(_ context.Context, paths []string) ([]textPatch, []htmlPatch, bool) {
+		return []textPatch{{From: "v=1", To: "Updated", Whole: true}}, nil, true
+	}
+	events := sse(t, ts.URL)
+	s.rebuild(t.Context())
+	expectEvent(t, events, "reload")
+	fa.mu.Lock()
+	fa.events = []pipeline.DevEvent{
+		{Kind: pipeline.DevCSS, Paths: []string{"app.css"}},
+		{Kind: pipeline.DevReload, Paths: []string{"views/page.crest"}},
+	}
+	fa.mu.Unlock()
+
+	s.changed(t.Context(), []string{"views/page.crest"})
+	var got []string
+	timeout := time.After(5 * time.Second)
+	settle := (<-chan time.Time)(nil)
+	for done := false; !done; {
+		select {
+		case e := <-events:
+			got = append(got, e.Type)
+			if e.Type == "statics" {
+				settle = time.After(300 * time.Millisecond)
+			}
+		case <-settle:
+			done = true
+		case <-timeout:
+			t.Fatalf("no statics event; got %v", got)
+		}
+	}
+	if !slices.Contains(got, "statics") || slices.Contains(got, "reload") || slices.Contains(got, "error") {
+		t.Fatalf("events after a text-only edit: %v, want statics and css only", got)
+	}
+	if len(fa.changed) == 0 || !slices.Contains(got, "css") {
+		t.Fatalf("the CSS swap was dropped: %v", got)
 	}
 }
 

@@ -109,6 +109,7 @@ func (b *board) RenderSlots(t *slot.Track) slot.Rendered {
 			},
 			"h1": func(ctx context.Context) error { b.topic.Publish("from-action"); return nil },
 			"h2": func(ctx context.Context) error { b.entered <- struct{}{}; <-b.release; return nil },
+			"h3": func(ctx context.Context) error { b.Open.Set(false); return nil },
 		},
 	}
 }
@@ -183,6 +184,21 @@ func TestFormEventsAndFieldErrors(t *testing.T) {
 	// the server's values for both, though neither changed on the server.
 	h.send(c, map[string]any{"t": "evt", "ref": 3, "h": "h0", "form": map[string]any{"title": "Ops"}, "sig": map[string]any{"0": "typed", "1": true, "9": 1}})
 	h.expect(c, `{"d":{"0":"Ship,Ops","sig":{"0":"","1":false}},"ref":3,"seq":4,"t":"diff"}`)
+}
+
+// TestSharedSignalSetLocallyIsReasserted: a local op opened the dialog, so
+// the server never heard of it. The next event's "state" says so, and the
+// action's Set(false) reaches the client though the server's value did not
+// change. The Local draft in "state" is the client's own and is not sent back.
+func TestSharedSignalSetLocallyIsReasserted(t *testing.T) {
+	h := newBoardHarness(t)
+	_, sid, fp := h.deadRender()
+	c := h.join(map[string]any{"sid": sid, "fp": fp})
+	h.recv(c)
+	h.send(c, map[string]any{"t": "evt", "ref": 1, "h": "h3", "state": map[string]any{"0": "typed", "1": true, "9": 1}})
+	h.expect(c, `{"d":{"sig":{"1":false}},"ref":1,"seq":2,"t":"diff"}`)
+	h.send(c, map[string]any{"t": "evt", "ref": 2, "h": "h3", "state": map[string]any{"0": "typed", "1": false}})
+	h.expect(c, `{"d":{},"ref":2,"seq":3,"t":"diff"}`)
 }
 
 func TestSubscribe(t *testing.T) {

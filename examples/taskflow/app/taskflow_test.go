@@ -524,3 +524,24 @@ func TestValidSubmitClosesTheDialogAndInvalidKeepsItOpen(t *testing.T) {
 	s.Expect().Signal("1", false)
 	s.Expect().Signal("2", "")
 }
+
+// TestFirstValidSubmitClosesTheDialog: on a fresh board "New task" opens the
+// dialog with a local op the server never hears of, so the first submit must
+// still end with the dialog closed.
+func TestFirstValidSubmitClosesTheDialog(t *testing.T) {
+	tk := newKit(t)
+	s := tk.Live("/boards/1", cookie(t, tk, ada))
+	s.Expect().Signal("0", false)
+
+	s.SetSignal("0", true)
+	s.SetSignal("1", true)
+	s.SetSignal("2", "Fix login")
+	s.Submit("form", map[string]string{"title": "Fix login"})
+	if e := s.LastError(); e != nil {
+		t.Fatalf("valid submit failed: %v", e)
+	}
+	s.Expect().Text("Fix login")
+	s.Expect().Signal("0", false)
+	s.Expect().Signal("1", false)
+	s.Expect().Signal("2", "")
+}

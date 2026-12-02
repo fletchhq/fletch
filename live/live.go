@@ -378,15 +378,16 @@ func (h *Handler) evict(s *session) {
 
 // clientMsg is any client-to-server frame.
 type clientMsg struct {
-	T    string                     `json:"t"`
-	Sid  string                     `json:"sid,omitempty"`
-	FP   string                     `json:"fp,omitempty"`
-	Last *int                       `json:"last,omitempty"`
-	URL  string                     `json:"url,omitempty"`
-	Ref  int                        `json:"ref,omitempty"`
-	H    string                     `json:"h,omitempty"`
-	Sig  map[string]json.RawMessage `json:"sig,omitempty"`
-	Form map[string]json.RawMessage `json:"form,omitempty"`
+	T     string                     `json:"t"`
+	Sid   string                     `json:"sid,omitempty"`
+	FP    string                     `json:"fp,omitempty"`
+	Last  *int                       `json:"last,omitempty"`
+	URL   string                     `json:"url,omitempty"`
+	Ref   int                        `json:"ref,omitempty"`
+	H     string                     `json:"h,omitempty"`
+	Sig   map[string]json.RawMessage `json:"sig,omitempty"`
+	State map[string]json.RawMessage `json:"state,omitempty"`
+	Form  map[string]json.RawMessage `json:"form,omitempty"`
 }
 
 // formValues converts a frame's form, whose values are strings or string
@@ -467,7 +468,7 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 		case "ping":
 			writeFrame(ctx, c, map[string]any{"t": "pong"})
 		case "evt":
-			if !s.offer(evtMsg{conn: c, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig}) {
+			if !s.offer(evtMsg{conn: c, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}) {
 				writeErr(ctx, c, m.Ref, "W6002", "session mailbox is full")
 				c.Close(websocket.StatusTryAgainLater, "mailbox full")
 				s.post(context.Background(), detachMsg{conn: c})

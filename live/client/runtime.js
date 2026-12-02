@@ -461,6 +461,9 @@ export function boot(root) {
         m.sig = {};
         for (const id of ids) m.sig[id] = sig[id] ?? null;
       }
+      const state = {};
+      for (const id in sig) if (!ids.has(Number(id))) state[id] = sig[id];
+      if (Object.keys(state).length) m.state = state;
       if (snap.size) pending.set(m.ref, { snap, server: new Set(), acked: false });
       send(m);
     });

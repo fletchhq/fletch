@@ -263,3 +263,62 @@ func TestRuntimeDialogShowModal(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// A Shared signal a local op set travels in "state" with the next event,
+// so the server's diff can set it back: the dialog the first click opened
+// closes when the second click's action sets $open to false.
+const runtimeLocalSignalTest = `
+import assert from "node:assert/strict";
+import { boot } from "./runtime.js";
+
+const sockets = [];
+globalThis.location = { protocol: "http:", host: "h", pathname: "/p", search: "" };
+globalThis.setInterval = () => 0;
+globalThis.setTimeout = (fn) => fn();
+globalThis.WebSocket = class {
+  constructor() { this.readyState = 1; this.sent = []; sockets.push(this); }
+  send(m) { this.sent.push(JSON.parse(m)); }
+};
+const attrs = (o, a) => Object.assign(o, { getAttribute(n) { return a[n] ?? null; }, hasAttribute(n) { return n in a; }, querySelectorAll: () => [] });
+const modal = attrs({
+  tagName: "DIALOG", open: false, hidden: true,
+  showModal() { this.open = true; },
+  close() { this.open = false; },
+}, { "data-f-show": '[["g",1]]' });
+const open = attrs({}, { "data-f-click-op": '[["c",true],["s",1]]' });
+const add = attrs({}, { "data-f-click": "h0", "data-f-click-op": '[["c",true],["s",2]]' });
+const listeners = {};
+const root = {
+  dataset: { fSid: "s", fFp: "fp", fSig: '{"0":"","1":false,"2":false}' },
+  firstChild: null,
+  querySelectorAll: () => [modal],
+  addEventListener(type, fn) { listeners[type] = fn; },
+  dispatchEvent() {},
+  contains: () => true,
+};
+const click = (el) => listeners.click({ type: "click", key: "", target: { closest: () => el }, preventDefault() {}, stopPropagation() {} });
+boot(root);
+const ws = sockets[0];
+click(open);
+assert.equal(modal.open, true);
+assert.equal(ws.sent.length, 0);
+click(add);
+const evt = ws.sent.at(-1);
+assert.equal(evt.t, "evt");
+assert.deepEqual(evt.sig, { 2: true });
+assert.deepEqual(evt.state, { 0: "", 1: true });
+ws.onmessage({ data: JSON.stringify({ t: "diff", seq: 2, ref: evt.ref, d: { sig: { 1: false, 2: false } } }) });
+assert.equal(modal.open, false);
+console.log("ok");
+`
+
+func TestRuntimeSendsLocallySetSignals(t *testing.T) {
+	node := nodeForTests(t)
+	dir, _ := filepath.Abs(".")
+	cmd := exec.Command(node, "--input-type=module", "-e", runtimeLocalSignalTest)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

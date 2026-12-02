@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"sort"
@@ -95,7 +96,6 @@ type LiveSession struct {
 	root    *slot.Rendered
 	signals map[string]any
 	form    map[string]string
-	pending map[string]any
 
 	lastDiff []byte
 	lastErr  *LiveError
@@ -331,13 +331,10 @@ func (s *LiveSession) Submit(target string, values map[string]string) {
 
 // SetSignal sets a signal the way the page script does when a handler such
 // as on:click={$open = true} runs in the browser: the value is applied to the
-// mirror at once and goes to the server with the next event.
+// mirror at once, and the server hears of it only through the "state" of the
+// next event, which carries every signal of the mirror.
 func (s *LiveSession) SetSignal(id string, v any) {
 	s.pump()
-	if s.pending == nil {
-		s.pending = map[string]any{}
-	}
-	s.pending[id] = v
 	s.signals[id] = v
 }
 
@@ -354,9 +351,8 @@ func (s *LiveSession) event(typ, target string, form map[string]string) {
 	if form != nil {
 		m["form"] = form
 	}
-	if len(s.pending) > 0 {
-		m["sig"] = s.pending
-		s.pending = nil
+	if len(s.signals) > 0 {
+		m["state"] = maps.Clone(s.signals)
 	}
 	s.lastErr = nil
 	s.send(m)

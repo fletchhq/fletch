@@ -72,7 +72,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	w := newWatcher(".")
 	if assets != nil {
 		if css := stylesheets(); len(css) > 0 {
-			s.assetsChanged(ctx, css, false)
+			s.assetsChanged(ctx, css, notifyNone)
 		}
 	}
 	s.rebuild(ctx)

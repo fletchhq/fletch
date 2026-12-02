@@ -292,7 +292,11 @@ func (s *devServer) changed(ctx context.Context, paths []string) {
 		}
 	}
 	if s.assets != nil && len(assetPaths) > 0 {
-		s.assetsChanged(ctx, assetPaths, !rebuild)
+		n := notifyAll
+		if rebuild {
+			n = notifyNone
+		}
+		s.assetsChanged(ctx, assetPaths, n)
 	}
 	if rebuild {
 		s.rebuild(ctx)
@@ -320,14 +324,25 @@ func (s *devServer) swapStatics(ctx context.Context, paths []string) bool {
 	}
 	p.addRewrites(rewrites)
 	if s.assets != nil {
-		s.assetsChanged(ctx, paths, true)
+		s.assetsChanged(ctx, paths, notifyCSS)
 	}
 	s.logf("patched template text in place (%d change(s)); the app keeps running at %s", len(text), p.addr)
 	s.hub.broadcast(devEvent{Type: "statics", Paths: paths, Patches: text})
 	return true
 }
 
-func (s *devServer) assetsChanged(ctx context.Context, paths []string, notify bool) {
+// assetNotify says which asset events reach browsers.
+type assetNotify int
+
+const (
+	notifyNone assetNotify = iota
+	notifyAll
+	// notifyCSS drops reloads: a template text swap patches the page in
+	// place, and a reload would throw away its live state.
+	notifyCSS
+)
+
+func (s *devServer) assetsChanged(ctx context.Context, paths []string, notify assetNotify) {
 	events, err := s.assets.Changed(ctx, paths)
 	s.mu.Lock()
 	hadErr := s.assetDiags != nil
@@ -345,18 +360,21 @@ func (s *devServer) assetsChanged(ctx context.Context, paths []string, notify bo
 		s.hub.broadcast(devEvent{Type: "error"})
 		return
 	}
-	if !notify {
+	switch {
+	case notify == notifyNone:
 		return
-	}
-	if hadErr {
+	case hadErr && notify == notifyCSS:
+		s.hub.broadcast(devEvent{Type: "css"})
+		return
+	case hadErr:
 		s.hub.broadcast(devEvent{Type: "reload"})
 		return
 	}
 	for _, e := range events {
-		switch e.Kind {
-		case pipeline.DevCSS:
+		switch {
+		case e.Kind == pipeline.DevCSS:
 			s.hub.broadcast(devEvent{Type: "css", Paths: e.Paths})
-		default:
+		case notify == notifyAll:
 			s.hub.broadcast(devEvent{Type: "reload", Paths: e.Paths})
 		}
 	}

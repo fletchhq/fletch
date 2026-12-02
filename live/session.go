@@ -87,6 +87,10 @@ type evtMsg struct {
 	h    string
 	form url.Values
 	sig  map[string]json.RawMessage
+	// state holds the client's signals that are not in sig. Its values of
+	// Shared signals join sig, so an action's Set always reaches a client that changed a
+	// Shared signal on its own, as a local op does.
+	state map[string]json.RawMessage
 }
 
 type subMsg struct{}
@@ -352,8 +356,8 @@ func (s *session) dispatch(m evtMsg) {
 		writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h)
 		return
 	}
-	if len(m.sig) > 0 {
-		s.cur.Signals = withClientSignals(s.cur.Signals, m.sig)
+	if sig := s.clientSignals(m); len(sig) > 0 {
+		s.cur.Signals = withClientSignals(s.cur.Signals, sig)
 	}
 	s.vctx.form = m.form
 	actErr := s.call(func() error { return h(s.vctx) })
@@ -367,6 +371,33 @@ func (s *session) dispatch(m evtMsg) {
 		failed = map[string]string{"code": "W6005", "msg": "action failed"}
 	}
 	s.push(m.ref, failed)
+}
+
+// clientSignals is the event's sig plus the client's values of the view's
+// Shared signals. Local signals the event did not touch stay out: the
+// client owns them, and the server sends them only when its code changes
+// them.
+func (s *session) clientSignals(m evtMsg) map[string]json.RawMessage {
+	src, ok := s.comp.(slot.SignalSource)
+	if !ok || len(m.state) == 0 {
+		return m.sig
+	}
+	out := maps.Clone(m.sig)
+	for id, ref := range src.CrestSignals() {
+		k := strconv.Itoa(id)
+		raw, ok := m.state[k]
+		if !ok || !slot.IsShared(ref) {
+			continue
+		}
+		if _, touched := out[k]; touched {
+			continue
+		}
+		if out == nil {
+			out = map[string]json.RawMessage{}
+		}
+		out[k] = raw
+	}
+	return out
 }
 
 // withClientSignals returns cur with the client's values for known signal
