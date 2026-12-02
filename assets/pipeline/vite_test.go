@@ -334,3 +334,40 @@ func TestViteStartUsesARunningDevServer(t *testing.T) {
 		t.Fatalf("proxy: %q", rec.Body.String())
 	}
 }
+
+func TestViteCloseStopsWrappedChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix process group test")
+	}
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "wrap.sh")
+	script := "#!/bin/sh\ntrap 'exit 0' INT\n\"$FLETCH_TEST_BIN\" -test.run=^TestFakeVite$ -- \"$@\" &\nwait\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLETCH_TEST_BIN", os.Args[0])
+	t.Setenv("FLETCH_FAKE_VITE", "dev")
+	t.Setenv("FLETCH_FAKE_VITE_LOG", filepath.Join(dir, "fake-vite.log"))
+
+	addr := "127.0.0.1:" + freePort(t)
+	p := pipeline.NewVite(dir,
+		pipeline.ViteDevServer("http://"+addr),
+		pipeline.ViteDevCommand("/bin/sh", wrapper),
+	)
+	if err := p.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	p.DevHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/assets/src/main.ts", nil))
+	if rec.Code != http.StatusOK {
+		_ = p.Close()
+		t.Fatalf("proxy before close: %d %q", rec.Code, rec.Body.String())
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+		c.Close()
+		t.Fatal("wrapped child dev server still listening after Close")
+	}
+}

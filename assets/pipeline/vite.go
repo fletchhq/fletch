@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -327,12 +326,7 @@ func (p *VitePipeline) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(runCtx, command[0], args...)
 	cmd.Dir = p.root
-	cmd.Cancel = func() error {
-		if runtime.GOOS == "windows" {
-			return cmd.Process.Kill()
-		}
-		return cmd.Process.Signal(os.Interrupt)
-	}
+	prepareDevCmd(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	tail := &tailBuffer{max: 4096}
 	out := io.Writer(tail)
@@ -348,6 +342,7 @@ func (p *VitePipeline) Start(ctx context.Context) error {
 	var waitErr error
 	go func() {
 		waitErr = cmd.Wait()
+		killDevGroup(cmd)
 		close(done)
 	}()
 
