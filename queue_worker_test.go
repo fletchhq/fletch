@@ -58,11 +58,16 @@ func openMemoryDB(t *testing.T) *sqlite.DB {
 	return db
 }
 
+func hasKey(m map[string]string, k string) bool {
+	_, ok := m[k]
+	return ok
+}
+
 func TestStartRunsQueuedJobs(t *testing.T) {
 	app := New(WithQuiver(quiver.Memory(quiver.WithPollInterval(5 * time.Millisecond))))
 	ran := make(chan struct{}, 1)
 	quiver.Handle(app.Quiver(), func(context.Context, workerPing) error { ran <- struct{}{}; return nil })
-	if s := app.Inspect().Subsystems["quiver"].Settings; s["workers_enabled"] != "true" || s["workers_running"] != "false" {
+	if s := app.Inspect().Subsystems["quiver"].Settings; s["workers_enabled"] != "true" || hasKey(s, "workers_running") {
 		t.Fatalf("before Start: %v", s)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,7 +95,7 @@ func TestStartRunsQueuedJobs(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("workers did not stop when ctx was canceled")
 	}
-	if s := app.Inspect().Subsystems["quiver"].Settings; s["workers_running"] != "false" {
+	if s := app.Inspect().Subsystems["quiver"].Settings; hasKey(s, "workers_running") {
 		t.Fatalf("after stop: %v", s)
 	}
 }
@@ -111,7 +116,7 @@ func TestWithoutQueueWorker(t *testing.T) {
 	if runs.Load() != 0 {
 		t.Fatal("a job ran with WithoutQueueWorker")
 	}
-	if s := app.Inspect().Subsystems["quiver"].Settings; s["workers_enabled"] != "false" || s["workers_running"] != "false" {
+	if s := app.Inspect().Subsystems["quiver"].Settings; s["workers_enabled"] != "false" || hasKey(s, "workers_running") {
 		t.Fatalf("inspect: %v", s)
 	}
 	cancel()

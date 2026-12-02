@@ -336,3 +336,56 @@ func TestStatePlanDefaultsToLiveComponentsAndAllAddsStaticViews(t *testing.T) {
 		t.Fatalf("with a baseline, --all = %+v", plan)
 	}
 }
+
+const otherCtxGo = `package pages
+
+import (
+	"example.com/app/otherpkg"
+	"github.com/fletchhq/fletch/crest/slot"
+)
+
+type Card struct{ Title string }
+
+func (c *Card) RenderSlots(t *slot.Track) slot.Rendered { return slot.Rendered{} }
+
+func (c *Card) Mount(x *otherpkg.Ctx) error { return nil }
+`
+
+const renamedLiveGo = `package pages
+
+import flive "github.com/fletchhq/fletch/live"
+
+type Panel struct{ Open bool }
+
+func (p *Panel) Mount(c *flive.Ctx) error { return nil }
+`
+
+func TestStatePlanMountNeedsTheLiveCtx(t *testing.T) {
+	dir := stateApp(t)
+	put(t, dir, "pages/card.go", otherCtxGo)
+	put(t, dir, "pages/panel.go", renamedLiveGo)
+
+	plan, code, _ := statePlan(t, dir)
+	if code != 0 {
+		t.Fatalf("default: code %d", code)
+	}
+	kinds := map[string]ax.StateKind{}
+	for _, e := range plan.Components {
+		kinds[e.Type] = e.Kind
+	}
+	if _, ok := kinds["Card"]; ok || kinds["Panel"] != ax.KindLive || kinds["Board"] != ax.KindLive {
+		t.Fatalf("default kinds = %v", kinds)
+	}
+
+	plan, code, _ = statePlan(t, dir, "--all")
+	if code != 0 {
+		t.Fatalf("--all: code %d", code)
+	}
+	kinds = map[string]ax.StateKind{}
+	for _, e := range plan.Components {
+		kinds[e.Type] = e.Kind
+	}
+	if kinds["Card"] != ax.KindStatic || kinds["Panel"] != ax.KindLive {
+		t.Fatalf("--all kinds = %v", kinds)
+	}
+}

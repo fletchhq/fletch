@@ -187,9 +187,9 @@ func (c *cronSchedule) Next(after time.Time) time.Time {
 	for t.Before(limit) {
 		switch {
 		case c.mon&(1<<uint(t.Month())) == 0:
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
+			t = dayStart(t, t.Year(), t.Month()+1, 1)
 		case !c.dayMatches(t):
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc)
+			t = dayStart(t, t.Year(), t.Month(), t.Day()+1)
 		case c.hour&(1<<uint(t.Hour())) == 0:
 			t = nextHour(t)
 		case c.min&(1<<uint(t.Minute())) == 0, !c.hourStar && repeatedWallTime(t):
@@ -199,6 +199,27 @@ func (c *cronSchedule) Next(after time.Time) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// dayStart is the first instant of local date y-m-d that is after t. Where
+// daylight saving time starts at midnight, as in America/Havana, time.Date
+// can resolve 00:00 to the previous evening, so it steps forward a minute at
+// a time to the first instant that falls on that date.
+func dayStart(t time.Time, y int, m time.Month, d int) time.Time {
+	loc := t.Location()
+	noon := time.Date(y, m, d, 12, 0, 0, 0, loc)
+	y, m, d = noon.Date()
+	n := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	for {
+		ny, nm, nd := n.Date()
+		if ny == y && nm == m && nd == d && n.After(t) {
+			return n
+		}
+		if !n.Before(noon) {
+			return t.Truncate(time.Minute).Add(time.Minute)
+		}
+		n = n.Add(time.Minute)
+	}
 }
 
 // nextHour is the start of the wall-clock hour after t's. Going through

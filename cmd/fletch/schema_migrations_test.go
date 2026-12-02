@@ -72,17 +72,38 @@ func TestSchemaToolFromMigrations(t *testing.T) {
 func TestSchemaToolPrefersSQLiteMigrationsAndSchemaFile(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFiles(t, map[string]string{
-		"db/migrations/0001_pg.sql":            `CREATE TABLE pg_only (id uuid PRIMARY KEY DEFAULT gen_random_uuid());`,
-		"db/migrations/sqlite/0001_boards.sql": migration1,
+		"db/migrations/0001_init.sql":        `CREATE TABLE pg_only (id uuid PRIMARY KEY DEFAULT gen_random_uuid());`,
+		"db/migrations/sqlite/0001_init.sql": migration1,
 	})
 	out, _, code := runCLI(t, "inspect", "schema", "--json")
 	if code != 0 || !strings.Contains(out, `"boards"`) || strings.Contains(out, "pg_only") {
-		t.Fatalf("db/migrations/sqlite should win: exit %d %s", code, out)
+		t.Fatalf("db/migrations/sqlite/0001_init.sql should replace the shared file: exit %d %s", code, out)
 	}
 	writeFiles(t, map[string]string{"db/schema.sql": `CREATE TABLE desired (id INTEGER PRIMARY KEY);`})
 	out, _, code = runCLI(t, "inspect", "schema", "--json")
 	if code != 0 || !strings.Contains(out, `"desired"`) || strings.Contains(out, `"boards"`) {
 		t.Fatalf("db/schema.sql should win: exit %d %s", code, out)
+	}
+}
+
+func TestSchemaToolAppliesSharedAndSQLiteMigrations(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFiles(t, map[string]string{
+		"db/migrations/001.sql":        `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);`,
+		"db/migrations/sqlite/002.sql": `CREATE INDEX users_email ON users (email);`,
+	})
+	out, errOut, code := runCLI(t, "inspect", "schema", "--json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	var res schemaResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(res.Tables)
+	want := `[{"name":"users","columns":[{"name":"id","type":"INTEGER","primary_key":true},{"name":"email","type":"TEXT","not_null":true}],"indexes":[{"name":"users_email","columns":["email"]}]}]`
+	if string(b) != want {
+		t.Fatalf("tables:\n%s\nwant:\n%s", b, want)
 	}
 }
 

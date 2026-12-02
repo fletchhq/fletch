@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -225,7 +226,7 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 	types := map[string]*stateType{}
 	var order []string
 	var methods []*ast.FuncDecl
-	files := map[*ast.FuncDecl]bool{}
+	files := map[*ast.FuncDecl]*ast.File{}
 	for _, e := range entries {
 		n := e.Name()
 		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
@@ -247,7 +248,7 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 			case *ast.FuncDecl:
 				if d.Recv != nil && len(d.Recv.List) == 1 {
 					methods = append(methods, d)
-					files[d] = true
+					files[d] = f
 				}
 			}
 		}
@@ -261,7 +262,7 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 	var out []ax.StateComponent
 	for _, name := range order {
 		t := types[name]
-		kind := componentKind(t)
+		kind := componentKind(t, files)
 		if kind == "" {
 			continue
 		}
@@ -302,8 +303,8 @@ func recvName(e ast.Expr) string {
 
 // componentKind is KindLive for a type with Mount(*live.Ctx) error,
 // KindStatic for one that only has RenderSlots, and "" for any other.
-func componentKind(t *stateType) ax.StateKind {
-	if hasMount(t) {
+func componentKind(t *stateType, files map[*ast.FuncDecl]*ast.File) ax.StateKind {
+	if hasMount(t, files) {
 		return ax.KindLive
 	}
 	if _, ok := t.methods["RenderSlots"]; ok {
@@ -312,7 +313,9 @@ func componentKind(t *stateType) ax.StateKind {
 	return ""
 }
 
-func hasMount(t *stateType) bool {
+const livePkgPath = "github.com/fletchhq/fletch/live"
+
+func hasMount(t *stateType, files map[*ast.FuncDecl]*ast.File) bool {
 	m, ok := t.methods["Mount"]
 	if !ok {
 		return false
@@ -325,12 +328,40 @@ func hasMount(t *stateType) bool {
 	if !ok {
 		return false
 	}
-	sel, ok := star.X.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Ctx" {
+	res, ok := ft.Results.List[0].Type.(*ast.Ident)
+	if !ok || res.Name != "error" {
 		return false
 	}
-	res, ok := ft.Results.List[0].Type.(*ast.Ident)
-	return ok && res.Name == "error"
+	switch x := star.X.(type) {
+	case *ast.SelectorExpr:
+		q, ok := x.X.(*ast.Ident)
+		return ok && x.Sel.Name == "Ctx" && importsLiveAs(files[m], q.Name)
+	case *ast.Ident:
+		return x.Name == "Ctx" && importsLiveAs(files[m], ".")
+	}
+	return false
+}
+
+// importsLiveAs reports whether f imports the live package under the
+// local name name, "." for a dot import.
+func importsLiveAs(f *ast.File, name string) bool {
+	if f == nil {
+		return false
+	}
+	for _, imp := range f.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || p != livePkgPath {
+			continue
+		}
+		local := path.Base(p)
+		if imp.Name != nil {
+			local = imp.Name.Name
+		}
+		if local == name {
+			return true
+		}
+	}
+	return false
 }
 
 func exprString(e ast.Expr) (string, error) {

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,28 +21,21 @@ func loadSchema(ctx context.Context, only string) (schemaResult, error) {
 	if _, err := os.Stat(file); err == nil {
 		return readSchema(file, only)
 	}
-	dir := migrationsDir(filepath.Join("db", "migrations"))
-	if dir == "" {
+	dir := filepath.Join("db", "migrations")
+	if !hasMigrations(dir) {
 		return schemaResult{}, &ax.ToolError{Code: "no_schema", Message: "neither db/schema.sql nor db/migrations/*.sql exists", Hint: "write the desired schema to db/schema.sql or add migrations to db/migrations"}
 	}
 	return schemaFromMigrations(ctx, dir, only)
 }
 
-// migrationsDir returns db/migrations/sqlite when it holds .sql files, else
-// db/migrations when it does, else "".
-func migrationsDir(base string) string {
-	for _, d := range []string{filepath.Join(base, "sqlite"), base} {
-		entries, err := os.ReadDir(d)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
-				return d
-			}
-		}
+// hasMigrations reports whether data.MigrateDir would find any SQLite
+// migration under base: shared files at its root or files in base/sqlite.
+func hasMigrations(base string) bool {
+	migs, err := data.DialectMigrations(os.DirFS(base), data.SQLite)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
 	}
-	return ""
+	return len(migs) > 0
 }
 
 func schemaFromMigrations(ctx context.Context, dir, only string) (schemaResult, error) {

@@ -96,6 +96,54 @@ func TestOpenMemoryReadWhileTxIsOpen(t *testing.T) {
 	}
 }
 
+func TestOpenSharedCacheMemoryURIsArePooled(t *testing.T) {
+	for _, dsn := range []string{"file::memory:?cache=shared", "file:dogfood_shared?mode=memory&cache=shared"} {
+		t.Run(dsn, func(t *testing.T) {
+			db, err := sqlite.Open(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if got := db.Stats().MaxOpenConnections; got != sqlite.MemoryConns {
+				t.Fatalf("MaxOpenConnections = %d, want %d", got, sqlite.MemoryConns)
+			}
+			ctx := noHang(t)
+			if _, err := db.ExecContext(ctx, `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+				INSERT INTO items (name) VALUES ('a'), ('b');`); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := db.QueryContext(ctx, `SELECT id FROM items ORDER BY id`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id int
+				if err := rows.Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				var name string
+				if err := db.QueryRowContext(ctx, `SELECT name FROM items WHERE id = ?`, id).Scan(&name); err != nil {
+					t.Fatalf("nested query while rows are open: %v", err)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+
+			other, err := sqlite.Open(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			var n int
+			if err := other.QueryRowContext(ctx, `SELECT COUNT(*) FROM items`).Scan(&n); err != nil || n != 2 {
+				t.Fatalf("a second Open of the shared DSN sees %d rows, err %v", n, err)
+			}
+		})
+	}
+}
+
 func TestOpenFileReadWhileTxAndRowsAreOpen(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {

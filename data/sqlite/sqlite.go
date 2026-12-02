@@ -71,8 +71,25 @@ func privateMemory(dsn string) (query string, ok bool) {
 	return "", false
 }
 
+// sharedMemory reports whether dsn names an in-memory database with
+// cache=shared, such as "file::memory:?cache=shared" or
+// "file:name?mode=memory&cache=shared", whose connections all see one
+// database, so it can use a pool like ":memory:" does.
+func sharedMemory(dsn string) bool {
+	_, q, ok := strings.Cut(dsn, "?")
+	if !ok || !isMemory(dsn) {
+		return false
+	}
+	for _, kv := range strings.Split(q, "&") {
+		if kv == "cache=shared" {
+			return true
+		}
+	}
+	return false
+}
+
 // MemoryConns is how many connections an in-memory database opened with
-// ":memory:" may use at once.
+// ":memory:" or a shared-cache memory URI may use at once.
 const MemoryConns = 4
 
 // DefaultTimeFormat is the modernc _time_format Open sets when the DSN has
@@ -110,7 +127,9 @@ func Open(dsn string) (*DB, error) { return OpenWithOptions(dsn) }
 // on, so a query can run while *sql.Rows are open or while a transaction is
 // open on another connection; such a query sees the transaction's
 // uncommitted rows. A write outside that transaction still waits for it to
-// end. Other in-memory DSNs are used as given, with one connection.
+// end. A shared-cache memory URI ("file::memory:?cache=shared" or
+// "file:name?mode=memory&cache=shared") keeps its name and is pooled the
+// same way. Other in-memory DSNs are used as given, with one connection.
 //
 // A file database does no I/O until first use. An in-memory one holds a
 // connection from Open to Close, since SQLite frees it with its last
@@ -122,6 +141,7 @@ func OpenWithOptions(dsn string, opts ...Option) (*DB, error) {
 	}
 	mem := isMemory(dsn)
 	memQuery, private := privateMemory(dsn)
+	pooled := private || sharedMemory(dsn)
 	target := dsn
 	switch {
 	case private:
@@ -136,7 +156,7 @@ func OpenWithOptions(dsn string, opts ...Option) (*DB, error) {
 	if !mem {
 		pragmas = append(pragmas, "journal_mode(WAL)")
 	}
-	if private {
+	if pooled && !strings.Contains(dsn, "read_uncommitted") {
 		pragmas = append(pragmas, "read_uncommitted(1)")
 	}
 	var params []string
@@ -167,7 +187,7 @@ func OpenWithOptions(dsn string, opts ...Option) (*DB, error) {
 		"time_format":  timeFormatSetting(target, cfg.timeFormat),
 	}
 	switch {
-	case private:
+	case pooled:
 		keep, err := db.Driver().Open(full)
 		if err != nil {
 			db.Close()

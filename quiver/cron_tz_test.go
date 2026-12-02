@@ -69,3 +69,24 @@ func TestCronInStringAndDefaults(t *testing.T) {
 		t.Fatal("never-firing expression accepted")
 	}
 }
+
+func TestCronInHandlesMidnightSpringForward(t *testing.T) {
+	hav, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Skipf("no tzdata: %v", err)
+	}
+	s, err := quiver.CronIn("0 5 9 3 *", hav)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan time.Time, 1)
+	go func() { done <- s.Next(time.Date(2026, time.March, 7, 12, 0, 0, 0, hav)) }()
+	select {
+	case got := <-done:
+		if want := time.Date(2026, time.March, 9, 5, 0, 0, 0, hav); !got.Equal(want) {
+			t.Fatalf("Next = %v, want %v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Next did not return: midnight DST gap loops forever")
+	}
+}

@@ -678,14 +678,18 @@ func (a *App) Registry() *ax.Registry {
 }
 
 // describeQueue adds whether Start runs the queue's workers
-// (workers_enabled) and whether they are running now (workers_running).
+// (workers_enabled). workers_running appears only while this process runs
+// them: fletch ax inspect reads a cold --fletch-inspect process, where
+// "false" would wrongly describe a deployed app whose workers are running.
 func (a *App) describeQueue() ax.SubsystemInfo {
 	qi := describeQueue(a.queue)
 	if qi.Settings == nil {
 		qi.Settings = map[string]string{}
 	}
 	qi.Settings["workers_enabled"] = strconv.FormatBool(!a.noWorker)
-	qi.Settings["workers_running"] = strconv.FormatBool(a.working.Load())
+	if a.working.Load() {
+		qi.Settings["workers_running"] = "true"
+	}
 	return qi
 }
 
