@@ -48,7 +48,7 @@ func TestAxInspectJSON(t *testing.T) {
 	want := map[string]string{
 		"assets": "assets.default", "images": "images.local", "storage": "storage.disk",
 		"cache": "cache.memory", "quiver": "quiver.memory", "sessions": "auth.memorysessions",
-		"auth": "auth.none", "pubsub": "pubsub.memory", "mailer": "mail.outbox",
+		"auth": "auth.noauth", "pubsub": "pubsub.memory", "mailer": "mail.outbox",
 	}
 	if len(rep.Subsystems) != len(want) {
 		t.Errorf("subsystems = %+v", rep.Subsystems)

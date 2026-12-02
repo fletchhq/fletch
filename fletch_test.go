@@ -3,27 +3,45 @@ package fletch
 import (
 	"bytes"
 	"context"
-	"errors"
+	"database/sql"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/crest/slot"
+	"github.com/fletchhq/fletch/data/sqlite"
 	"github.com/fletchhq/fletch/images"
+	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/live/client"
+	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/quiver"
 	"github.com/fletchhq/fletch/router"
 )
 
 type fakeMailer struct{}
 
-func (fakeMailer) Send(context.Context, Message) error { return nil }
-func (fakeMailer) Describe() ax.SubsystemInfo {
-	return ax.SubsystemInfo{Provider: "mail.fake", Settings: map[string]string{"token": "[redacted]"}}
+func (fakeMailer) Send(context.Context, mail.Message) error { return nil }
+func (fakeMailer) Describe() mail.Description {
+	return mail.Description{Provider: "mail.fake", Settings: map[string]string{"token": "[redacted]", "password": "hunter2", "host": "smtp.example.com"}}
+}
+
+func get(app *App, path string, hdr ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	return rec
 }
 
 func TestInspectReportsConfiguredProviders(t *testing.T) {
@@ -41,8 +59,12 @@ func TestInspectReportsConfiguredProviders(t *testing.T) {
 	if rep.Fletch != Version || len(rep.Subsystems) != 9 {
 		t.Fatalf("report = %+v", rep)
 	}
-	if m := rep.Subsystems["mailer"]; m.Provider != "mail.fake" || m.Settings["token"] != "[redacted]" {
+	m := rep.Subsystems["mailer"]
+	if m.Provider != "mail.fake" || m.Settings["token"] != "[redacted]" || m.Settings["host"] != "smtp.example.com" {
 		t.Errorf("mailer = %+v", m)
+	}
+	if m.Settings["password"] != "[redacted]" {
+		t.Errorf("a provider that leaks a secret setting is not redacted: %+v", m.Settings)
 	}
 	if rep.Assets.CDN != "https://cdn.example.com" || rep.Assets.Manifest.Entries != 1 {
 		t.Errorf("assets = %+v", rep.Assets)
@@ -56,6 +78,35 @@ func TestInspectReportsConfiguredProviders(t *testing.T) {
 	}
 	if rep.Elements == nil {
 		t.Error("elements must be an empty list, not null")
+	}
+}
+
+func TestDefaultsAreTheLeafModuleProviders(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	app := New()
+	want := map[string]string{
+		"storage": "storage.disk", "cache": "cache.memory", "quiver": "quiver.memory",
+		"sessions": "auth.memorysessions", "auth": "auth.noauth", "pubsub": "pubsub.memory", "mailer": "mail.outbox",
+	}
+	subs := app.Inspect().Subsystems
+	for name, provider := range want {
+		if p := subs[name].Provider; p != provider {
+			t.Errorf("%s provider = %q, want %s", name, p, provider)
+		}
+	}
+	if subs["cache"].Settings["max_bytes"] != "67108864" || subs["storage"].Settings["root"] != filepath.Join("data", "uploads") {
+		t.Errorf("default settings: cache %v, storage %v", subs["cache"].Settings, subs["storage"].Settings)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("New did I/O: %v", entries)
+	}
+	if app.Storage() == nil || app.Cache() == nil || app.Quiver() == nil || app.Sessions() == nil || app.Auth() == nil ||
+		app.PubSub() == nil || app.Mailer() == nil || app.Assets() == nil || app.Images() == nil {
+		t.Error("an accessor returned nil")
+	}
+	if app.DB() != nil {
+		t.Error("DB must be nil without WithDB")
 	}
 }
 
@@ -76,100 +127,246 @@ func TestHandlerServesRoutesAssetsAndRuntime(t *testing.T) {
 		"/assets/app.1234.css": "body{}",
 		client.Path():          "",
 	} {
-		rec := httptest.NewRecorder()
-		app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		rec := get(app, path)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("GET %s = %d %q", path, rec.Code, rec.Body.String())
 		}
 	}
 }
 
-func TestDiskStoreStaysInsideRoot(t *testing.T) {
-	ctx := context.Background()
-	s := newDiskStore(t.TempDir())
-	if err := s.Put(ctx, "a/b.txt", strings.NewReader("hello")); err != nil {
-		t.Fatal(err)
+type imagesWithHandler struct {
+	images.Service
+}
+
+func (imagesWithHandler) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "img:"+r.URL.Path) })
+}
+
+func TestImagesHandlerIsMounted(t *testing.T) {
+	app := New(WithImages(imagesWithHandler{images.New()}))
+	rec := get(app, "/_fletch/img/avatar/a.webp")
+	if rec.Code != http.StatusOK || rec.Body.String() != "img:/_fletch/img/avatar/a.webp" {
+		t.Errorf("GET image = %d %q", rec.Code, rec.Body.String())
 	}
-	f, err := s.Open(ctx, "a/b.txt")
+	if rec := get(New(), "/_fletch/img/x"); rec.Code != http.StatusNotFound {
+		t.Errorf("without a handler: %d", rec.Code)
+	}
+}
+
+func TestRequestID(t *testing.T) {
+	var seen string
+	app := New(WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/id", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen = RequestIDFrom(r.Context())
+		}))
+	}))
+
+	rec := get(app, "/id", RequestIDHeader, "abc-123")
+	if rec.Header().Get(RequestIDHeader) != "abc-123" || seen != "abc-123" {
+		t.Errorf("propagated id: header %q, context %q", rec.Header().Get(RequestIDHeader), seen)
+	}
+
+	for _, bad := range []string{"", "has space", "bad\x01id", strings.Repeat("a", 129)} {
+		rec = get(app, "/id", RequestIDHeader, bad)
+		got := rec.Header().Get(RequestIDHeader)
+		if got == "" || got == bad || got != seen {
+			t.Errorf("id for %q = header %q, context %q", bad, got, seen)
+		}
+	}
+	a, b := get(app, "/id").Header().Get(RequestIDHeader), get(app, "/id").Header().Get(RequestIDHeader)
+	if a == b {
+		t.Errorf("generated ids repeat: %q", a)
+	}
+}
+
+func TestRecoverAnswers500WithoutLeaking(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slogDefault(&logs)
+	defer prev()
+	app := New(WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/boom", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			panic("secret-detail")
+		}))
+		r.Handle(http.MethodGet, "/late", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "partial")
+			panic("late")
+		}))
+		r.Handle(http.MethodGet, "/abort", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			panic(http.ErrAbortHandler)
+		}))
+	}))
+
+	rec := get(app, "/boom", RequestIDHeader, "req-1")
+	body := rec.Body.String()
+	if rec.Code != http.StatusInternalServerError || strings.Contains(body, "secret-detail") || strings.Contains(body, "goroutine") || strings.Contains(body, ".go:") {
+		t.Errorf("panic response = %d %q", rec.Code, body)
+	}
+	if rec.Header().Get(RequestIDHeader) != "req-1" {
+		t.Errorf("request id lost on panic: %v", rec.Header())
+	}
+	if l := logs.String(); !strings.Contains(l, "secret-detail") || !strings.Contains(l, "req-1") {
+		t.Errorf("panic not logged with its request id: %s", l)
+	}
+
+	if rec := get(app, "/late"); rec.Code != http.StatusOK || rec.Body.String() != "partial" {
+		t.Errorf("a panic after the response started must not rewrite it: %d %q", rec.Code, rec.Body.String())
+	}
+
+	func() {
+		defer func() {
+			if recover() != http.ErrAbortHandler {
+				t.Error("http.ErrAbortHandler must pass through")
+			}
+		}()
+		get(app, "/abort")
+	}()
+}
+
+func TestWithDBBacksHandlersAndDefaults(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := io.ReadAll(f)
-	f.Close()
-	if string(b) != "hello" {
-		t.Fatalf("read %q", b)
+	t.Cleanup(func() { db.Close() })
+
+	var got *sql.DB
+	app := New(WithDB(db.DB), WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/db", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = DB(r.Context())
+		}))
+	}))
+	get(app, "/db")
+	if got != db.DB || app.DB() != db.DB {
+		t.Errorf("DB(ctx) = %p, App.DB = %p, want %p", got, app.DB(), db.DB)
 	}
-	if err := s.Put(ctx, "../escape.txt", strings.NewReader("x")); err == nil {
-		t.Fatal("a key outside the root was written")
+	subs := app.Inspect().Subsystems
+	if p := subs["quiver"].Provider; p != "quiver.goqite" {
+		t.Errorf("queue with a SQLite DB = %q", p)
 	}
-	if err := s.Delete(ctx, "a/b.txt"); err != nil {
+	if p := subs["sessions"].Provider; p != "auth.dbsessions" {
+		t.Errorf("sessions with a DB = %q", p)
+	}
+
+	if DB(context.Background()) != nil {
+		t.Error("DB without a configured database must be nil")
+	}
+
+	explicit := New(WithDB(db.DB), WithSessions(auth.MemorySessions()), WithQuiver(quiver.Memory()))
+	esubs := explicit.Inspect().Subsystems
+	if esubs["sessions"].Provider != "auth.memorysessions" || esubs["quiver"].Provider != "quiver.memory" {
+		t.Errorf("explicit providers must win over the DB defaults: %+v", esubs)
+	}
+}
+
+// dbView shows what fletch.DB finds in Mount, as a Live view would.
+type dbView struct{ found string }
+
+var dbViewTpl = slot.Template{
+	Statics: []string{`<p><!--f0-->`, `<!--/f0--></p>`}, Kinds: []slot.SlotKind{slot.Text}, Names: []string{""},
+	Fingerprint: slot.Fingerprint([]string{`<p><!--f0-->`, `<!--/f0--></p>`}, []slot.SlotKind{slot.Text}, []string{""}),
+}
+
+func (v *dbView) Mount(c *live.Ctx) error {
+	v.found = "none"
+	if DB(c) != nil {
+		v.found = "db"
+	}
+	return nil
+}
+
+func (v *dbView) RenderSlots(*slot.Track) slot.Rendered {
+	return slot.Rendered{Template: dbViewTpl, Dynamic: map[int]any{0: v.found}}
+}
+
+func TestMountLiveRegistersANamedLiveRoute(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Open(ctx, "a/b.txt"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("after delete: %v", err)
+	t.Cleanup(func() { db.Close() })
+
+	app := New(WithDB(db.DB), WithRoutes(func(r *router.Router) {
+		MountLive(r, "home", "/", func() live.Component { return &dbView{} })
+		r.Handle(http.MethodGet, "/plain", Live(func() live.Component { return &dbView{} }))
+	}))
+	if u, err := app.Router().URL("home"); err != nil || u != "/" {
+		t.Errorf("URL(home) = %q %v", u, err)
+	}
+	var kind string
+	for _, rt := range app.Router().RouteTable() {
+		if rt.Path == "/" {
+			kind = rt.Kind
+		}
+	}
+	if kind != "live" {
+		t.Errorf("route kind = %q, want live", kind)
+	}
+	for _, path := range []string{"/", "/plain"} {
+		rec := get(app, path)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<!--f0-->db<!--/f0-->") {
+			t.Errorf("GET %s = %d %q", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
-func TestMemoryCacheEvictsLeastRecentlyUsedAndExpires(t *testing.T) {
-	ctx := context.Background()
-	now := time.Unix(0, 0)
-	c := newMemoryCache(10)
-	c.now = func() time.Time { return now }
-	c.Set(ctx, "a", []byte("aaaa"), 0)
-	c.Set(ctx, "b", []byte("bbbb"), time.Second)
-	c.Get(ctx, "a")
-	c.Set(ctx, "c", []byte("cccc"), 0)
-	if _, ok, _ := c.Get(ctx, "b"); ok {
-		t.Error("b should have been evicted as least recently used")
+func TestHandleInspectFlag(t *testing.T) {
+	app := New(WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/x", http.NotFoundHandler(), router.WithName("x"))
+	}))
+
+	var out bytes.Buffer
+	if app.HandleInspectFlag([]string{"--addr", ":8080"}, &out) || out.Len() != 0 {
+		t.Fatalf("handled args without the flag: %q", out.String())
 	}
-	if v, ok, _ := c.Get(ctx, "a"); !ok || string(v) != "aaaa" {
-		t.Errorf("a = %q %v", v, ok)
+
+	out.Reset()
+	if !app.HandleInspectFlag([]string{"--fletch-inspect"}, &out) {
+		t.Fatal("flag not handled")
 	}
-	c.Set(ctx, "d", []byte("dd"), time.Second)
-	now = now.Add(time.Second)
-	if _, ok, _ := c.Get(ctx, "d"); ok {
-		t.Error("d should have expired")
+	var rep struct {
+		Fletch     string
+		Subsystems map[string]struct{ Provider string }
 	}
-	if c.size != 8 {
-		t.Errorf("size = %d, want 8", c.size)
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.Fletch != Version || len(rep.Subsystems) != 9 {
+		t.Errorf("full report = %v %+v\n%s", err, rep, out.String())
+	}
+
+	for args, key := range map[string]string{"subsystems": "mailer", "routes": `"/x"`} {
+		for _, argv := range [][]string{{"--fletch-inspect", args}, {"--fletch-inspect=" + args}} {
+			out.Reset()
+			if !app.HandleInspectFlag(argv, &out) || !strings.Contains(out.String(), key) {
+				t.Errorf("%v = %q", argv, out.String())
+			}
+		}
+	}
+
+	out.Reset()
+	app.HandleInspectFlag([]string{"--fletch-inspect", "nope"}, &out)
+	if !strings.Contains(out.String(), "unknown section") {
+		t.Errorf("unknown section = %q", out.String())
 	}
 }
 
-func TestInProcessDefaults(t *testing.T) {
-	ctx := context.Background()
+func TestNewDoesNoIO(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	db, err := sqlite.Open(filepath.Join(dir, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	New(WithDB(db.DB))
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("New touched the file system: %v", names)
+	}
+}
 
-	q := newMemoryQueue(1)
-	q.Enqueue(ctx, Job{Kind: "email", Payload: []byte("1")})
-	if j, err := q.Dequeue(ctx); err != nil || j.Kind != "email" {
-		t.Errorf("dequeue = %+v %v", j, err)
-	}
-	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
-	defer cancel()
-	if _, err := q.Dequeue(short); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("empty dequeue = %v", err)
-	}
-
-	s := newMemorySessions()
-	s.Save(ctx, "sid", []byte("data"), 0)
-	if b, err := s.Load(ctx, "sid"); err != nil || string(b) != "data" {
-		t.Errorf("load = %q %v", b, err)
-	}
-	s.Delete(ctx, "sid")
-	if _, err := s.Load(ctx, "sid"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("load after delete = %v", err)
-	}
-
-	b := newMemoryBroker()
-	var got bytes.Buffer
-	stop, _ := b.Subscribe(ctx, "t", func(m []byte) { got.Write(m) })
-	b.Publish(ctx, "t", []byte("one"))
-	stop()
-	b.Publish(ctx, "t", []byte("two"))
-	if got.String() != "one" || len(b.subs) != 0 {
-		t.Errorf("broker delivered %q, subs %v", got.String(), b.subs)
-	}
-
-	if _, err := (noAuth{}).Authenticate(httptest.NewRequest(http.MethodGet, "/", nil)); !errors.Is(err, ErrUnauthenticated) {
-		t.Errorf("auth = %v", err)
-	}
+func slogDefault(w io.Writer) (restore func()) {
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(w, nil)))
+	return func() { slog.SetDefault(prev) }
 }

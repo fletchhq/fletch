@@ -1,93 +1,75 @@
 package fletch
 
 import (
-	"context"
-	"errors"
-	"io"
-	"net/http"
-	"time"
+	"maps"
+	"regexp"
 
+	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cache"
+	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/pubsub"
+	"github.com/fletchhq/fletch/quiver"
+	"github.com/fletchhq/fletch/storage"
 )
 
-// These are the Phase 0 seams of the pluggable subsystems. Each moves to its
-// own module (storage, cache, quiver, auth, pubsub, mail) in v0.1; until then
-// the app holds them here so fletch.New and fletch ax inspect work end to end.
-// Constructors of every provider must do no I/O, and Describe must return
-// redacted settings only.
+// Each subsystem lives in its own module and has its own Description type;
+// these turn them into the ax.SubsystemInfo of fletch ax inspect. Providers
+// redact their own settings, and redactSettings is a second guard for
+// providers that forget a secret.
 
-// ErrNotFound is returned by StorageStore.Open and SessionStore.Load for a
-// missing key.
-var ErrNotFound = errors.New("fletch: not found")
+const redacted = "[redacted]"
 
-// ErrUnauthenticated is returned by Authenticator.Authenticate when the
-// request carries no valid credentials.
-var ErrUnauthenticated = errors.New("fletch: unauthenticated")
+var secretName = regexp.MustCompile(`(?i)secret|passw|token|credential|api[_-]?key|private|signing|(^|[_-])key$`)
 
-// StorageStore holds uploaded files by key.
-type StorageStore interface {
-	Put(ctx context.Context, key string, r io.Reader) error
-	Open(ctx context.Context, key string) (io.ReadCloser, error)
-	Delete(ctx context.Context, key string) error
-	Describe() ax.SubsystemInfo
+func redactSettings(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := maps.Clone(in)
+	for k := range out {
+		if secretName.MatchString(k) {
+			out[k] = redacted
+		}
+	}
+	return out
 }
 
-// Cache is a byte cache. A ttl of zero means no expiry.
-type Cache interface {
-	Get(ctx context.Context, key string) ([]byte, bool, error)
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-	Delete(ctx context.Context, key string) error
-	Describe() ax.SubsystemInfo
+func info(provider string, settings map[string]string) ax.SubsystemInfo {
+	return ax.SubsystemInfo{Provider: provider, Settings: redactSettings(settings)}
 }
 
-// Job is one unit of background work.
-type Job struct {
-	Kind    string
-	Payload []byte
+func describeStorage(s storage.Store) ax.SubsystemInfo {
+	d := s.Describe()
+	return info(d.Provider, d.Settings)
 }
 
-// Queue is the Quiver job queue. Dequeue blocks until a job is ready or ctx
-// is done.
-type Queue interface {
-	Enqueue(ctx context.Context, job Job) error
-	Dequeue(ctx context.Context) (Job, error)
-	Describe() ax.SubsystemInfo
+func describeCache(c cache.Cache) ax.SubsystemInfo {
+	d := c.Describe()
+	return info(d.Provider, d.Settings)
 }
 
-// SessionStore keeps server-side session data by session ID.
-type SessionStore interface {
-	Load(ctx context.Context, id string) ([]byte, error)
-	Save(ctx context.Context, id string, data []byte, ttl time.Duration) error
-	Delete(ctx context.Context, id string) error
-	Describe() ax.SubsystemInfo
+func describeQueue(q quiver.Queue) ax.SubsystemInfo {
+	d := q.Describe()
+	return info(d.Provider, d.Settings)
 }
 
-// Authenticator identifies the caller of a request and returns a stable
-// subject ID, or ErrUnauthenticated.
-type Authenticator interface {
-	Authenticate(r *http.Request) (subject string, err error)
-	Describe() ax.SubsystemInfo
+func describeSessions(s auth.SessionStore) ax.SubsystemInfo {
+	d := s.Describe()
+	return info(d.Provider, d.Settings)
 }
 
-// Broker carries pub/sub messages between Live sessions. The returned cancel
-// function ends the subscription.
-type Broker interface {
-	Publish(ctx context.Context, topic string, msg []byte) error
-	Subscribe(ctx context.Context, topic string, fn func(msg []byte)) (cancel func(), err error)
-	Describe() ax.SubsystemInfo
+func describeAuth(a auth.Authenticator) ax.SubsystemInfo {
+	d := a.Describe()
+	return info(d.Provider, d.Settings)
 }
 
-// Message is one outgoing email.
-type Message struct {
-	From    string
-	To      []string
-	Subject string
-	Text    string
-	HTML    string
+func describeBroker(b pubsub.Broker) ax.SubsystemInfo {
+	d := b.Describe()
+	return info(d.Provider, d.Settings)
 }
 
-// Mailer sends email.
-type Mailer interface {
-	Send(ctx context.Context, m Message) error
-	Describe() ax.SubsystemInfo
+func describeMailer(m mail.Mailer) ax.SubsystemInfo {
+	d := m.Describe()
+	return info(d.Provider, d.Settings)
 }
