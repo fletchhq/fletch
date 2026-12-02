@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -381,5 +382,25 @@ func TestFakesAreWiredIntoTheApp(t *testing.T) {
 	}
 	if tk.App.DB() != nil {
 		t.Error("DB must be nil without migrations")
+	}
+}
+
+func TestServerIsSafeForConcurrentFirstCalls(t *testing.T) {
+	tk := testkit.New(t)
+	const n = 16
+	urls := make([]string, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			urls[i] = tk.Server().URL
+		}()
+	}
+	wg.Wait()
+	for _, u := range urls {
+		if u == "" || u != urls[0] {
+			t.Fatalf("Server() started more than one server: %v", urls)
+		}
 	}
 }
