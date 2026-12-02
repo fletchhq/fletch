@@ -641,14 +641,14 @@ func sitesCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 const proxyUsage = `usage:
-  fletch proxy [--http-addr :80] [--https-addr :443] [--dns-addr 127.0.0.1:53535] [--tld test] [--store-dir <dir>] [--json]`
+  fletch proxy [--http-addr 127.0.0.1:80] [--https-addr 127.0.0.1:443] [--dns-addr 127.0.0.1:53535] [--tld test] [--store-dir <dir>] [--json]`
 
 // proxyCmd runs the local HTTPS reverse proxy and DNS responder for the
 // linked sites until ctx is done.
 func proxyCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("proxy", stderr)
-	httpAddr := fl.String("http-addr", ":80", "address that redirects HTTP to HTTPS (empty: off)")
-	httpsAddr := fl.String("https-addr", ":443", "address of the HTTPS proxy")
+	httpAddr := fl.String("http-addr", "127.0.0.1:80", "address that redirects HTTP to HTTPS (empty: off)")
+	httpsAddr := fl.String("https-addr", "127.0.0.1:443", "address of the HTTPS proxy")
 	dnsAddr := fl.String("dns-addr", "127.0.0.1:"+strconv.Itoa(devtls.DefaultDNSPort), "UDP address of the DNS responder (empty: off)")
 	tld := fl.String("tld", "test", "the development TLD")
 	storeFlag := fl.String("store-dir", "", "directory of the local CA and sites.json (default $FLETCH_TLS_DIR, else ~/.fletch)")
@@ -672,7 +672,7 @@ func proxyCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch proxy:", err)
 		if strings.Contains(err.Error(), "permission denied") {
-			fmt.Fprintln(stderr, "hint: binding a port below 1024 needs root on this OS; use --http-addr :8080 --https-addr :8443")
+			fmt.Fprintln(stderr, "hint: binding a loopback port below 1024 needs root; run sudo fletch proxy, or use --http-addr 127.0.0.1:8080 --https-addr 127.0.0.1:8443")
 		}
 		return 1
 	}

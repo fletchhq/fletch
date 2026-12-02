@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -31,8 +32,8 @@ type ProxyServer struct {
 	Sites SiteLookup
 	// TLD of the sites; empty means "test".
 	TLD string
-	// HTTPAddr, HTTPSAddr, and DNSAddr are where to listen, such as :80,
-	// :443, and 127.0.0.1:53535; port 0 picks a free port. An empty
+	// HTTPAddr, HTTPSAddr, and DNSAddr are where to listen, such as 127.0.0.1:80,
+	// 127.0.0.1:443, and 127.0.0.1:53535; port 0 picks a free port. An empty
 	// HTTPAddr or DNSAddr turns that listener off.
 	HTTPAddr  string
 	HTTPSAddr string
@@ -192,6 +193,10 @@ func (p *ProxyServer) Handler() http.Handler {
 		}
 		addr := site.AppAddr
 		if target == TargetDashboard {
+			if ap, err := netip.ParseAddrPort(r.RemoteAddr); err != nil || !ap.Addr().Unmap().IsLoopback() {
+				http.Error(w, "the dev dashboard answers on loopback only", http.StatusForbidden)
+				return
+			}
 			addr = site.DashAddr
 		}
 		rp := &httputil.ReverseProxy{

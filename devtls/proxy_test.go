@@ -193,3 +193,29 @@ func TestProxy(t *testing.T) {
 	}
 	t.Error("the proxy still listens after ctx ended")
 }
+
+func TestProxyDashboardLoopbackPeersOnly(t *testing.T) {
+	reg := NewRegistry(t.TempDir(), "test")
+	app, dash := backend(t, "app"), backend(t, "dash")
+	reg.Link(Site{Name: "shop", AppAddr: app.Listener.Addr().String(), DashAddr: dash.Listener.Addr().String()})
+	h := (&ProxyServer{Sites: reg}).Handler()
+	for _, tc := range []struct {
+		host, remote string
+		want         int
+	}{
+		{"dashboard.shop.test", "192.168.1.20:51000", http.StatusForbidden},
+		{"dashboard.shop.test", "[2001:db8::1]:51000", http.StatusForbidden},
+		{"dashboard.shop.test", "garbage", http.StatusForbidden},
+		{"dashboard.shop.test", "127.0.0.1:51000", http.StatusOK},
+		{"dashboard.shop.test", "[::1]:51000", http.StatusOK},
+		{"shop.test", "192.168.1.20:51000", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "https://"+tc.host+"/api/overview", nil)
+		req.RemoteAddr = tc.remote
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s from %s = %d, want %d: %s", tc.host, tc.remote, rec.Code, tc.want, rec.Body)
+		}
+	}
+}

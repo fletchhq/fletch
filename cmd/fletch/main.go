@@ -48,7 +48,7 @@ const usage = `usage:
                                            register this app for fletch proxy (https://<name>.test)
   fletch unlink [name]                     remove a linked app
   fletch sites [--json]                    list the linked apps
-  fletch proxy [--http-addr :80] [--https-addr :443] [--dns-addr 127.0.0.1:53535] [--tld test]
+  fletch proxy [--http-addr 127.0.0.1:80] [--https-addr 127.0.0.1:443] [--dns-addr 127.0.0.1:53535] [--tld test]
                                            local HTTPS proxy and DNS for the linked apps
   fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
   fletch check [--json] [--cold-plugins] [--go=false]

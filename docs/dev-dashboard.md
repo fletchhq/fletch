@@ -73,7 +73,7 @@ fletch dev --https        # https://shop.localhost:3000
 ```sh
 fletch tls trust
 sudo fletch dns setup     # once: *.test -> loopback
-fletch proxy              # leave running
+sudo fletch proxy         # leave running; loopback :80 and :443
 fletch dev                # in each app, then:
 fletch link               # https://shop.test and https://dashboard.shop.test
 ```
@@ -83,7 +83,7 @@ fletch link               # https://shop.test and https://dashboard.shop.test
 | | Mode A | Mode B |
 | --- | --- | --- |
 | URL | `https://shop.localhost:3000` | `https://shop.test` |
-| Needs root | No | Once, for `dns setup` (and for low ports on Linux) |
+| Needs root | No | Once for `dns setup`, and for `fletch proxy` on ports 80 and 443 |
 | Extra process | No | `fletch proxy` |
 | Several apps on one port | No | Yes |
 | Dashboard URL | `http://localhost:4000` | `https://dashboard.shop.test` |
