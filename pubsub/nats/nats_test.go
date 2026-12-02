@@ -2,6 +2,7 @@ package nats
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -130,9 +131,23 @@ func (c *firingCtx) Err() error {
 }
 
 func (c *firingCtx) AfterFunc(f func()) func() bool {
-	c.fired.Store(true)
-	go f()
-	return func() bool { return false }
+	pcs := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		fr, more := frames.Next()
+		if !strings.HasPrefix(fr.Function, "context.") {
+			if strings.Contains(fr.Function, ").Subscribe") {
+				c.fired.Store(true)
+				go f()
+				return func() bool { return false }
+			}
+			break
+		}
+		if !more {
+			break
+		}
+	}
+	return func() bool { return true }
 }
 
 func TestSubscribeConcurrentCancelNoRace(t *testing.T) {
