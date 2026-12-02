@@ -177,8 +177,7 @@ func TestFormEventsAndFieldErrors(t *testing.T) {
 	h.send(c, map[string]any{"t": "evt", "ref": 1, "h": "h0", "form": map[string]any{"title": "Ship"}})
 	h.expect(c, `{"d":{"0":"Ship"},"ref":1,"seq":2,"t":"diff"}`)
 	h.send(c, map[string]any{"t": "evt", "ref": 2, "h": "h0", "form": map[string]any{"title": ""}})
-	h.expect(c, `{"d":{},"ref":2,"seq":3,"t":"diff"}`)
-	h.expect(c, `{"d":{"code":"W6010","field":"title","msg":"is required"},"ref":2,"t":"err"}`)
+	h.expect(c, `{"d":{},"err":{"code":"W6010","field":"title","msg":"is required"},"ref":2,"seq":3,"t":"diff"}`)
 
 	// The client set Open optimistically and typed a draft: the diff carries
 	// the server's values for both, though neither changed on the server.
@@ -210,8 +209,7 @@ func TestSubscribe(t *testing.T) {
 	h.expect(c, `{"d":{"0":"early,a,from-action"},"seq":4,"t":"diff"}`)
 
 	h.topic.Publish("fail")
-	h.expect(c, `{"d":{},"seq":5,"t":"diff"}`)
-	h.expect(c, `{"d":{"code":"W6008","msg":"subscription handler failed"},"t":"err"}`)
+	h.expect(c, `{"d":{},"err":{"code":"W6008","msg":"subscription handler failed"},"seq":5,"t":"diff"}`)
 
 	// Messages while detached land in the replay ring.
 	c.Close(websocket.StatusNormalClosure, "")
@@ -250,18 +248,35 @@ func TestSubscriptionOverflowEvicts(t *testing.T) {
 	eventually(t, "the flooded session to unsubscribe", func() bool { return h.topic.count() == 0 })
 }
 
-// A client that misses a failed action's frames must get the err after the
-// diff on replay, or it never rolls back its optimistic ops.
+// A client that misses a failed action's diff must get its err on replay,
+// or it never rolls back its optimistic ops.
 func TestReplayKeepsActionErrors(t *testing.T) {
 	h := newBoardHarness(t, live.WithSecret([]byte("k")), live.WithGrace(time.Minute))
 	_, sid, fp := h.deadRender()
 	c := h.join(map[string]any{"sid": sid, "fp": fp})
 	h.recv(c)
 	h.send(c, map[string]any{"t": "evt", "ref": 1, "h": "h0", "form": map[string]any{"title": ""}})
-	diff := h.expect(c, `{"d":{},"ref":1,"seq":2,"t":"diff"}`)
-	fail := h.expect(c, `{"d":{"code":"W6010","field":"title","msg":"is required"},"ref":1,"t":"err"}`)
+	diff := h.expect(c, `{"d":{},"err":{"code":"W6010","field":"title","msg":"is required"},"ref":1,"seq":2,"t":"diff"}`)
 	c.Close(websocket.StatusNormalClosure, "")
 
 	c = h.join(map[string]any{"sid": sid, "fp": fp, "last": 1})
-	h.expect(c, `{"frames":[`+diff+`,`+fail+`],"rec":"replay","seq":2,"t":"resume"}`)
+	h.expect(c, `{"frames":[`+diff+`],"rec":"replay","seq":2,"t":"resume"}`)
+}
+
+// A client that applies a failed action's diff and drops before reading
+// anything else must already hold the err: rejoining with that seq replays
+// nothing.
+func TestActionErrorArrivesWithItsDiff(t *testing.T) {
+	h := newBoardHarness(t, live.WithSecret([]byte("k")), live.WithGrace(time.Minute))
+	_, sid, fp := h.deadRender()
+	c := h.join(map[string]any{"sid": sid, "fp": fp})
+	h.recv(c)
+	h.send(c, map[string]any{"t": "evt", "ref": 1, "h": "h0", "form": map[string]any{"title": ""}})
+	if f := h.recv(c); !strings.Contains(f, `"seq":2`) || !strings.Contains(f, `"W6010"`) {
+		t.Fatalf("frame with seq 2 lacks the action's err: %s", f)
+	}
+	c.Close(websocket.StatusNormalClosure, "")
+
+	c = h.join(map[string]any{"sid": sid, "fp": fp, "last": 2})
+	h.expect(c, `{"frames":[],"rec":"replay","seq":2,"t":"resume"}`)
 }

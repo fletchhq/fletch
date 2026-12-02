@@ -30,9 +30,11 @@ import (
 // render), or absent after a dead render that is still current. A remount
 // carries "sid", the signed id of the new session, which replaces the one
 // the client joins with. A resume with "rec":"replay" carries the missed
-// frames. An event whose action fails gets its diff, then an err with the
-// same ref, which tells the client to roll back the optimistic ops it ran
-// for that ref. Diffs pushed by subscriptions have no ref.
+// frames. An event whose action fails gets its diff with "err" set to the
+// error payload, in the same frame so a reconnect can never split them; it
+// tells the client to roll back the optimistic ops it ran for that ref. A
+// subscription batch that fails also sets "err". Diffs pushed by
+// subscriptions have no ref.
 //
 // A scope payload holds its dynamic slots by position ("0", "1", ...).
 // In a diff, unchanged slots are omitted. Slot values:

@@ -404,6 +404,8 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 			open.static += " " + a.Name
 		case isEventAttr(a.Name):
 			u.report("W0313", plugin.SeverityError, pos, fmt.Sprintf("dynamic %s is not allowed: inline event handlers run as script; use on:%s={...}", a.Name, strings.ToLower(a.Name[2:])))
+		case strings.EqualFold(a.Name, "srcdoc"):
+			u.report("W0313", plugin.SeverityError, pos, "dynamic "+a.Name+" is not allowed: its document runs its own scripts; use a static srcdoc or src")
 		default:
 			src, d, ok := u.expr(a.Value, vpos)
 			if ok {

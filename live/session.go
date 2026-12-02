@@ -63,12 +63,10 @@ type session struct {
 	closeOnce sync.Once
 }
 
-// ringFrame is what one sequence number sent: a diff, and the err that
-// follows it when its action failed.
+// ringFrame is the diff frame one sequence number sent.
 type ringFrame struct {
-	seq    int
-	frames []json.RawMessage
-	size   int
+	seq   int
+	frame json.RawMessage
 }
 
 type attachMsg struct {
@@ -310,7 +308,7 @@ func (s *session) attach(m attachMsg) {
 		frames := []json.RawMessage{}
 		for _, f := range s.ring {
 			if f.seq > *j.Last {
-				frames = append(frames, f.frames...)
+				frames = append(frames, f.frame)
 			}
 		}
 		s.write(mustJSON(map[string]any{"t": "resume", "rec": "replay", "seq": s.seq, "frames": frames}))
@@ -345,9 +343,9 @@ func (s *session) sendMount(rec, sid string) {
 	s.write(mustJSON(f))
 }
 
-// dispatch runs one event's action and sends the diff, then an err frame
-// for the same ref when the action failed, so the client rolls back the
-// optimistic ops it ran for that ref.
+// dispatch runs one event's action and sends the diff, carrying the err
+// when the action failed, so the client rolls back the optimistic ops it
+// ran for that ref.
 func (s *session) dispatch(m evtMsg) {
 	h, ok := s.cur.Handlers[m.h]
 	if !ok {
@@ -408,14 +406,12 @@ func (s *session) push(ref int, failed map[string]string) {
 	if ref != 0 {
 		f["ref"] = ref
 	}
-	frames := []json.RawMessage{mustJSON(f)}
 	if failed != nil {
-		frames = append(frames, errFrame(ref, failed))
+		f["err"] = failed
 	}
-	s.remember(frames)
-	for _, b := range frames {
-		s.write(b)
-	}
+	b := mustJSON(f)
+	s.remember(b)
+	s.write(b)
 }
 
 func (s *session) call(fn func() error) (err error) {
@@ -433,15 +429,11 @@ func (s *session) render() slot.Rendered {
 	return s.comp.RenderSlots(t)
 }
 
-func (s *session) remember(frames []json.RawMessage) {
-	f := ringFrame{seq: s.seq, frames: frames}
-	for _, b := range frames {
-		f.size += len(b)
-	}
-	s.ring = append(s.ring, f)
-	s.ringSize += f.size
+func (s *session) remember(b json.RawMessage) {
+	s.ring = append(s.ring, ringFrame{seq: s.seq, frame: b})
+	s.ringSize += len(b)
 	for len(s.ring) > 1 && (len(s.ring) > s.h.replay || s.ringSize > replayBytes) {
-		s.ringSize -= s.ring[0].size
+		s.ringSize -= len(s.ring[0].frame)
 		s.ring = s.ring[1:]
 	}
 }

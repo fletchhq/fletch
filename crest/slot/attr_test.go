@@ -56,3 +56,11 @@ func TestWriteHTMLNeutralizesUnsafeAttrs(t *testing.T) {
 		t.Fatal("unsafe value leaked")
 	}
 }
+
+func TestSafeAttrDropsSrcdoc(t *testing.T) {
+	for _, name := range []string{"srcdoc", "SrcDoc", "SRCDOC"} {
+		if got := SafeAttr(name, `<script>alert(1)</script>`); got != false {
+			t.Errorf("SafeAttr(%q) = %v, want false", name, got)
+		}
+	}
+}

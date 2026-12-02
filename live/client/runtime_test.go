@@ -135,3 +135,63 @@ func TestRuntimeSafetyAndRemount(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+const runtimeActionErrorTest = `
+import assert from "node:assert/strict";
+import { safeAttr, renderScope, boot } from "./runtime.js";
+
+assert.equal(safeAttr("srcdoc", "<script>alert(1)</script>"), false);
+assert.equal(safeAttr("SrcDoc", "<p>x</p>"), false);
+const tpls = { f: { s: ["<iframe", "></iframe>"], sk: ["attr"], sn: ["srcdoc"] } };
+assert.equal(renderScope(tpls, "f", { 0: "<script>alert(1)</script>" }), "<iframe></iframe>");
+
+// The client applies the failed action's diff (seq 2) and drops before
+// reading anything else: it must still roll back and report the error.
+const sockets = [];
+globalThis.location = { protocol: "http:", host: "h", pathname: "/p", search: "" };
+globalThis.setInterval = () => 0;
+globalThis.setTimeout = (fn) => fn();
+globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+globalThis.WebSocket = class {
+  constructor() { this.readyState = 1; this.sent = []; sockets.push(this); }
+  send(m) { this.sent.push(JSON.parse(m)); }
+};
+const attrs = (a) => ({ ...a, getAttribute(n) { return a[n] ?? null; }, querySelectorAll: () => [] });
+const shown = attrs({ "data-f-show": '[["g",1]]' });
+shown.hidden = true;
+const button = attrs({ "data-f-click": "h0", "data-f-click-op": '[["c",true],["s",1]]' });
+const listeners = {};
+const errors = [];
+const root = {
+  dataset: { fSid: "s", fFp: "fp", fSig: "{}" },
+  firstChild: null,
+  querySelectorAll: () => [shown],
+  addEventListener(type, fn) { listeners[type] = fn; },
+  dispatchEvent(e) { errors.push(e.detail); },
+  contains: () => true,
+};
+boot(root);
+sockets[0].onopen();
+sockets[0].onmessage({ data: JSON.stringify({ t: "mount", seq: 1, d: { fp: "fp" } }) });
+listeners.click({ type: "click", key: "", target: { closest: () => button }, preventDefault() {}, stopPropagation() {} });
+assert.equal(shown.hidden, false);
+assert.deepEqual(sockets[0].sent[1], { t: "evt", ref: 1, h: "h0", sig: { 1: true } });
+sockets[0].onmessage({ data: JSON.stringify({ t: "diff", seq: 2, ref: 1, d: {}, err: { code: "W6010", field: "title", msg: "is required" } }) });
+sockets[0].onclose();
+assert.equal(shown.hidden, true);
+assert.deepEqual(errors, [{ t: "err", ref: 1, d: { code: "W6010", field: "title", msg: "is required" } }]);
+sockets[1].onopen();
+assert.equal(sockets[1].sent[0].last, 2);
+console.log("ok");
+`
+
+func TestRuntimeActionErrorAndSrcdoc(t *testing.T) {
+	node := nodeForTests(t)
+	dir, _ := filepath.Abs(".")
+	cmd := exec.Command(node, "--input-type=module", "-e", runtimeActionErrorTest)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

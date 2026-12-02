@@ -12,13 +12,14 @@ var urlAttrs = map[string]bool{
 }
 
 // SafeAttr returns the value to render for a dynamic attribute: false (the
-// attribute is left out) for inline event handlers such as onclick, and
+// attribute is left out) for inline event handlers such as onclick and for
+// iframe srcdoc, whose value is a document that runs its own scripts, and
 // UnsafeURL for a URL attribute with a javascript:, vbscript:, or
 // non-image data: URL. Other values pass through. The Live client runtime
 // applies the same rules.
 func SafeAttr(name string, v any) any {
 	n := strings.ToLower(name)
-	if len(n) > 2 && strings.HasPrefix(n, "on") {
+	if len(n) > 2 && strings.HasPrefix(n, "on") || n == "srcdoc" {
 		return false
 	}
 	if s, ok := v.(string); ok && urlAttrs[n] && !SafeURL(s) {

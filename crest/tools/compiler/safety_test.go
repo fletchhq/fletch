@@ -100,3 +100,16 @@ func TestDynamicEventAttrRejected(t *testing.T) {
 		t.Fatalf("static handler attribute flagged: %+v", d)
 	}
 }
+
+func TestDynamicSrcdocRejected(t *testing.T) {
+	for _, src := range []string{`<iframe srcdoc={b.Name}></iframe>`, `<iframe SrcDoc={b.Name}></iframe>`} {
+		diags := compileOne(t, taskBoardGo, "task_board.crest", src)
+		d := findDiag(diags, "W0313")
+		if d == nil || !strings.Contains(d.Message, "srcdoc") {
+			t.Fatalf("%s: diags = %+v", src, diags)
+		}
+	}
+	if d := findDiag(compileOne(t, taskBoardGo, "task_board.crest", `<iframe srcdoc="<p>hi</p>"></iframe>`), "W0313"); d != nil {
+		t.Fatalf("static srcdoc flagged: %+v", d)
+	}
+}

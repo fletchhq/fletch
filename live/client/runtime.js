@@ -25,10 +25,10 @@ export function safeURL(u) {
 }
 
 // safeAttr returns false (leave the attribute out) for on* handlers and
-// UNSAFE_URL for a URL attribute with a script-capable URL.
+// srcdoc, and UNSAFE_URL for a URL attribute with a script-capable URL.
 export function safeAttr(name, v) {
   const n = String(name).toLowerCase();
-  if (n.length > 2 && n.startsWith("on")) return false;
+  if (n.length > 2 && n.startsWith("on") || n === "srcdoc") return false;
   if (typeof v === "string" && URL_ATTRS.has(n) && !safeURL(v)) return UNSAFE_URL;
   return v;
 }
@@ -339,10 +339,20 @@ export function boot(root) {
   const send = (m) => { if (st.ws && st.ws.readyState === 1) st.ws.send(JSON.stringify(m)); };
 
   // Optimistic ops by event ref. The server answers an event with a diff
-  // and, when the action failed, an err for the same ref right after it.
+  // that carries "err" when the action failed.
   const pending = new Map();
   const settle = (ref) => {
     for (const [r, p] of pending) if (p.acked && r !== ref) pending.delete(r);
+  };
+
+  const fail = (e) => {
+    const p = pending.get(e.ref);
+    if (p) {
+      rollback(sig, p.snap, p.server);
+      pending.delete(e.ref);
+      bindings();
+    }
+    root.dispatchEvent(new CustomEvent("fletch:error", { detail: e }));
   };
 
   const frame = (f) => {
@@ -361,22 +371,16 @@ export function boot(root) {
           for (const id in f.d.sig || {}) p.server.add(id);
         }
         bindings();
+        if (f.err) fail({ t: "err", ref: f.ref, d: f.err });
         break;
       }
       case "resume":
         for (const x of f.frames) frame(x);
         st.last = f.seq;
         break;
-      case "err": {
-        const p = pending.get(f.ref);
-        if (p) {
-          rollback(sig, p.snap, p.server);
-          pending.delete(f.ref);
-          bindings();
-        }
-        root.dispatchEvent(new CustomEvent("fletch:error", { detail: f }));
+      case "err":
+        fail(f);
         break;
-      }
     }
   };
 

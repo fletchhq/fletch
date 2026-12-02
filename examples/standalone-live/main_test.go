@@ -109,8 +109,7 @@ func TestLiveEndToEnd(t *testing.T) {
 	}
 
 	send(t, c, `{"t":"evt","ref":4,"h":"`+submit[1]+`","form":{"title":""},"sig":{"3":true}}`)
-	recv(t, c)
-	if got, want := recv(t, c), `{"d":{"code":"W6010","field":"title","msg":"is required"},"ref":4,"t":"err"}`; got != want {
+	if got, want := recv(t, c), `"err":{"code":"W6010","field":"title","msg":"is required"},"ref":4,`; !strings.Contains(got, want) {
 		t.Fatalf("validation error\n got: %s\nwant: %s", got, want)
 	}
 }

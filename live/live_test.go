@@ -249,8 +249,7 @@ func TestEndToEnd(t *testing.T) {
 	f6 := h.expect(c, `{"d":{"3":false,"sig":{"0":true}},"ref":5,"seq":6,"t":"diff"}`)
 
 	h.send(c, map[string]any{"t": "evt", "ref": 6, "h": "h3"})
-	f7 := h.expect(c, `{"d":{},"ref":6,"seq":7,"t":"diff"}`)
-	f7err := h.expect(c, `{"d":{"code":"W6005","msg":"action failed"},"ref":6,"t":"err"}`)
+	f7 := h.expect(c, `{"d":{},"err":{"code":"W6005","msg":"action failed"},"ref":6,"seq":7,"t":"diff"}`)
 
 	h.send(c, map[string]any{"t": "evt", "ref": 7, "h": "nope"})
 	h.expect(c, `{"d":{"code":"W6004","msg":"unknown handler nope"},"ref":7,"t":"err"}`)
@@ -259,10 +258,10 @@ func TestEndToEnd(t *testing.T) {
 	h.expect(c, `{"t":"pong"}`)
 
 	// Drop the socket; the client last applied seq 5, so 6 and 7 replay,
-	// with 7's err.
+	// 7 with its err.
 	c.Close(websocket.StatusNormalClosure, "")
 	c = h.join(map[string]any{"sid": sid, "fp": fp, "last": 5})
-	h.expect(c, `{"frames":[`+f6+`,`+f7+`,`+f7err+`],"rec":"replay","seq":7,"t":"resume"}`)
+	h.expect(c, `{"frames":[`+f6+`,`+f7+`],"rec":"replay","seq":7,"t":"resume"}`)
 	h.send(c, map[string]any{"t": "evt", "ref": 1, "h": "h0"})
 	h.expect(c, `{"d":{"0":"2"},"ref":1,"seq":8,"t":"diff"}`)
 
