@@ -310,7 +310,11 @@ export function boot(root) {
   const sig = [];
   const ops = new Map();
   const code = (s) => { if (!ops.has(s)) ops.set(s, JSON.parse(s)); return ops.get(s); };
-  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null };
+  // mode is "ws" or "sse" when the server fixed the transport; without it
+  // the runtime falls back to SSE+POST once a WebSocket fails to open.
+  const mode = root.dataset.fTransport;
+  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, sse: mode === "sse" || typeof WebSocket === "undefined" };
+  const here = () => location.pathname + location.search;
 
   const setSig = (id, v) => { sig[id] = v; };
   const setText = (el, v) => {
@@ -354,7 +358,16 @@ export function boot(root) {
   signals(JSON.parse(root.dataset.fSig || "{}"));
   bindings();
 
-  const send = (m) => { if (st.ws && st.ws.readyState === 1) st.ws.send(JSON.stringify(m)); };
+  // SSE+POST events go out one at a time so the server sees them in order.
+  const send = (m) => {
+    if (st.ws && st.ws.readyState === 1) return st.ws.send(JSON.stringify(m));
+    if (!st.c || m.t !== "evt") return;
+    const es = st.es;
+    m.c = st.c;
+    const post = () => fetch(here(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(m) })
+      .then((r) => { if (!r.ok) drop(es); }, () => drop(es));
+    st.q = st.q ? st.q.then(post) : post();
+  };
 
   // Optimistic ops by event ref. The server answers an event with a diff
   // that carries "err" when the action failed.
@@ -414,23 +427,56 @@ export function boot(root) {
     }
   };
 
-  const connect = () => {
-    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + location.pathname + location.search);
+  const join = () => {
+    const j = { t: "join", sid: st.sid, fp: st.fp, url: here() };
+    if (st.last) j.last = st.last;
+    recovery(j);
+    return j;
+  };
+  const retry = () => setTimeout(connect, Math.min(5000, 200 * 2 ** st.retry++));
+
+  const ws = () => {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + here());
+    let opened = false;
     st.ws = ws;
     ws.onopen = () => {
+      opened = true;
       st.retry = 0;
-      const join = { t: "join", sid: st.sid, fp: st.fp, url: location.pathname + location.search };
-      if (st.last) join.last = st.last;
-      recovery(join);
-      ws.send(JSON.stringify(join));
+      ws.send(JSON.stringify(join()));
     };
     ws.onmessage = (m) => frame(JSON.parse(m.data));
     ws.onclose = () => {
       if (st.ws !== ws) return;
       st.ws = null;
-      setTimeout(connect, Math.min(5000, 200 * 2 ** st.retry++));
+      if (!opened && mode !== "ws") st.sse = true;
+      retry();
     };
   };
+
+  // drop ends the SSE stream es, unless a newer one replaced it, and
+  // reconnects. The runtime reconnects itself rather than letting
+  // EventSource retry, so each join carries the current sid and seq.
+  const drop = (es) => {
+    if (!es || st.es !== es) return;
+    es.close();
+    st.es = st.c = st.q = null;
+    retry();
+  };
+  const sse = () => {
+    const u = new URL(location.href);
+    u.searchParams.set("f-join", JSON.stringify(join()));
+    const es = new EventSource(u);
+    st.es = es;
+    es.onmessage = (m) => {
+      const f = JSON.parse(m.data);
+      if (f.t === "open") {
+        st.c = f.c;
+        st.retry = 0;
+      } else frame(f);
+    };
+    es.onerror = () => drop(es);
+  };
+  const connect = () => (st.sse ? sse() : ws());
 
   for (const type of EVENTS) {
     root.addEventListener(type, (ev) => {

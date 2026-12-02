@@ -178,7 +178,7 @@ func TestAxSyncDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 9 {
+	if len(files) != 10 {
 		t.Fatalf("generated %d Markdown files", len(files))
 	}
 	for _, err := range ax.CheckDrift(files, &app.report) {

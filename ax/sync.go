@@ -71,6 +71,19 @@ var Topics = []Topic{
 		},
 	},
 	{
+		Name:    "multi-node",
+		Trigger: "Use when running Fletch on more than one node, choosing a pub/sub or session backend, or gating a deploy on Live state changes.",
+		Docs:    []string{"multi-node", "live-components"},
+		Tools:   []string{"state_plan", "live_state", "jobs"},
+		Rules: []string{
+			"Route each Live session to one node (cookie or IP affinity); a session that lands elsewhere calls `Recover`.",
+			"Fan out events across nodes with `pubsub/pgnotify` (Postgres, no extra infra) or `pubsub/nats` (JetStream, high fan-out).",
+			"Share sessions and cache through `auth/redis` and `cache/redis`; run jobs on `quiver/river` so any node can work the queue.",
+			"Before a deploy run `fletch state plan --fail-on-remount`: `resume` and `rerender` keep live sessions, `remount` resets them.",
+			"After a release record the baseline with `fletch state plan --write-manifest` and commit `.fletch/state-manifest.json`.",
+		},
+	},
+	{
 		Name:    "data-and-migrations",
 		Trigger: "Use when changing the database schema, writing migrations, or querying data.",
 		Docs:    []string{"data-and-migrations"},
@@ -179,7 +192,7 @@ func RenderAgentsBlock(in SyncInput) string {
 		"`app/jobs/`: Quiver job args and workers; `app/presets/`: image presets",
 		"`db/schema.sql`, `db/migrations/`, `db/models/` (generated)",
 		"`assets/` (`app.css`, `js/`, `img/`, `icons/`, `static/`, `gen/`); `fletch.plugins.go`: Crest plugins",
-		"`.fletch/`: local cache, gitignored; `data/`: local SQLite and uploads, gitignored",
+		"`.fletch/`: local cache, gitignored except `state-manifest.json`; `data/`: local SQLite and uploads, gitignored",
 	} {
 		line("- %s", l)
 	}
@@ -203,6 +216,7 @@ func RenderAgentsBlock(in SyncInput) string {
 		"`fletch gen`: Crest, binders, and models",
 		"`fletch check --json`: route, auth, template, and asset checks",
 		"`fletch db diff <name>`, `fletch db migrate`",
+		"`fletch state plan [--fail-on-remount]`: what a deploy does to live sessions (see `multi-node` docs)",
 		"`fletch docs search \"<query>\"`: bundled docs for this version",
 		"`fletch ax inspect [section] --json`, `fletch ax sync`",
 	} {

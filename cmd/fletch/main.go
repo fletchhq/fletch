@@ -39,6 +39,8 @@ const usage = `usage:
                                            run one agent tool (fletch ax sync lists them)
   fletch ax inspect [section] [--json]     subsystems, assets, images, and elements; or one section
   fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
+  fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--write-manifest[=<file>]]
+                                           classify each Live component on deploy: resume, rerender, or remount
   fletch mcp                               serve the agent tools over stdio MCP
   fletch docs path                         the docs directory of this app's Fletch version
   fletch docs search <query> [--json]      search the bundled docs`
@@ -72,6 +74,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return mcpCmd(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "docs":
 		return docsCmd(ctx, args[1:], stdout, stderr)
+	case "state":
+		return stateCmd(ctx, args[1:], stdout, stderr)
 	case "ax":
 		if len(args) > 1 {
 			switch args[1] {

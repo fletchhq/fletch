@@ -62,3 +62,5 @@ After a restart or a lost connection, the client rejoins. A page that implements
 
 - `fletch inspect components --json` lists components.
 - With `fletch dev` running, the `live_state` and `last_error` tools show a session and the last failure.
+
+On more than one node, see multi-node for sticky routing, shared pub/sub, and `fletch state plan`, which reports whether a deploy resumes, re-renders, or remounts each component.

@@ -1,0 +1,308 @@
+package live
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// TransportMode selects how browsers attach to a session.
+type TransportMode int
+
+const (
+	// TransportAuto serves WebSocket and SSE+POST. The runtime tries a
+	// WebSocket first and falls back to SSE+POST when it cannot connect; a
+	// page served over HTTP/2 or later starts with SSE+POST, which shares
+	// the page's connection.
+	TransportAuto TransportMode = iota
+	// TransportWebSocket serves WebSocket only.
+	TransportWebSocket
+	// TransportSSE serves SSE+POST only: the server streams frames as
+	// text/event-stream on a GET, and the client POSTs its events.
+	TransportSSE
+)
+
+// WithTransport sets the transports the handler serves. Default TransportAuto.
+func WithTransport(m TransportMode) Option { return func(h *Handler) { h.transport = m } }
+
+// transport is one client connection as the session goroutine sees it.
+type transport interface {
+	// write sends one frame; seq is the session's sequence number after it.
+	write(ctx context.Context, seq int, b []byte) error
+	// close ends the connection after the frames already written.
+	close(code websocket.StatusCode, reason string)
+	// drop ends the connection at once.
+	drop()
+}
+
+type wsConn struct{ c *websocket.Conn }
+
+func (w *wsConn) write(ctx context.Context, _ int, b []byte) error { return writeRaw(ctx, w.c, b) }
+func (w *wsConn) close(code websocket.StatusCode, reason string)   { w.c.Close(code, reason) }
+func (w *wsConn) drop()                                            { w.c.CloseNow() }
+
+// joinParam is the query parameter that carries an SSE client's join frame.
+const joinParam = "f-join"
+
+// sseFrame is one frame queued for an SSE stream.
+type sseFrame struct {
+	seq int
+	b   []byte
+}
+
+// sseConn is an SSE stream plus the POSTs that carry its client's events.
+// The session goroutine queues frames on out; the GET handler that owns
+// the stream writes them.
+type sseConn struct {
+	id   string
+	bind string
+	s    *session
+	out  chan sseFrame
+	done chan struct{}
+	once sync.Once
+}
+
+func newSSEConn(bind string) *sseConn {
+	id := make([]byte, 16)
+	rand.Read(id)
+	return &sseConn{
+		id:   base64.RawURLEncoding.EncodeToString(id),
+		bind: bind,
+		out:  make(chan sseFrame, 64),
+		done: make(chan struct{}),
+	}
+}
+
+var errStreamClosed = errors.New("live: stream closed")
+
+func (c *sseConn) write(ctx context.Context, seq int, b []byte) error {
+	t := time.NewTimer(5 * time.Second)
+	defer t.Stop()
+	select {
+	case c.out <- sseFrame{seq, b}:
+		return nil
+	case <-c.done:
+		return errStreamClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return errStreamClosed
+	}
+}
+
+func (c *sseConn) close(websocket.StatusCode, string) { c.drop() }
+
+func (c *sseConn) drop() { c.once.Do(func() { close(c.done) }) }
+
+// joinError is why a join got no session.
+type joinError struct {
+	code, msg, reason string
+	status            websocket.StatusCode
+}
+
+// joinSession finds the session a join names, or remounts one with the
+// join's recovery state.
+func (h *Handler) joinSession(r *http.Request, j clientMsg) (s *session, remount bool, jerr *joinError) {
+	s, rejected := h.lookup(j.Sid, r)
+	if rejected {
+		return nil, false, &joinError{"W6007", "session belongs to another auth session", "session binding mismatch", websocket.StatusPolicyViolation}
+	}
+	if s != nil {
+		return s, false, nil
+	}
+	rec := &Recovery{URL: j.URL, signals: j.Sig, form: formValues(j.Form)}
+	s, _, err := h.mount(r, rec)
+	switch {
+	case errors.Is(err, errFull):
+		return nil, false, &joinError{"W6001", "session limit reached", "session limit reached", websocket.StatusTryAgainLater}
+	case err != nil:
+		return nil, false, &joinError{"W6003", "mount failed", "mount failed", websocket.StatusInternalError}
+	}
+	return s, true, nil
+}
+
+// originOK applies the WebSocket origin rule to SSE and POST requests: no
+// Origin header, the request's own host, or a WithOriginPatterns match.
+func (h *Handler) originOK(r *http.Request) bool {
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	for _, p := range h.origins {
+		if ok, _ := path.Match(strings.ToLower(p), strings.ToLower(u.Host)); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func isEventStream(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+}
+
+// withoutJoinParam returns r with the join parameter removed from its URL,
+// keeping the order of the others, so views see the page's own query.
+func withoutJoinParam(r *http.Request) *http.Request {
+	var keep []string
+	for _, kv := range strings.Split(r.URL.RawQuery, "&") {
+		if k, _, _ := strings.Cut(kv, "="); k != joinParam && kv != "" {
+			keep = append(keep, kv)
+		}
+	}
+	r2 := r.Clone(r.Context())
+	r2.URL.RawQuery = strings.Join(keep, "&")
+	r2.RequestURI = r2.URL.RequestURI()
+	return r2
+}
+
+func writeSSE(w io.Writer, seq int, b []byte) error {
+	var head string
+	if seq > 0 {
+		head = "id: " + strconv.Itoa(seq) + "\n"
+	}
+	_, err := io.WriteString(w, head+"data: "+string(b)+"\n\n")
+	return err
+}
+
+// serveSSE attaches an SSE stream to the session its join names. A
+// Last-Event-ID header, sent by an EventSource that reconnected on its
+// own, overrides the join's last sequence number.
+func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
+	if !h.originOK(r) {
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return
+	}
+	var j clientMsg
+	if json.Unmarshal([]byte(r.URL.Query().Get(joinParam)), &j) != nil || j.T != "join" {
+		http.Error(w, "expected join", http.StatusBadRequest)
+		return
+	}
+	if last, err := strconv.Atoi(r.Header.Get("Last-Event-ID")); err == nil {
+		j.Last = &last
+	}
+	r = withoutJoinParam(r)
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	s, remount, jerr := h.joinSession(r, j)
+	if jerr != nil {
+		writeSSE(w, 0, errFrame(0, map[string]string{"code": jerr.code, "msg": jerr.msg}))
+		rc.Flush()
+		return
+	}
+	ctx := r.Context()
+	c := newSSEConn(h.bindingKey(r))
+	c.s = s
+	h.mu.Lock()
+	h.streams[c.id] = c
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.streams, c.id)
+		h.mu.Unlock()
+	}()
+	// The attach is queued before the client learns the stream id, so its
+	// first POST reaches the session after the attach.
+	if !s.post(ctx, attachMsg{conn: c, req: r, join: j, remount: remount}) {
+		return
+	}
+	defer s.post(context.Background(), detachMsg{conn: c})
+	if writeSSE(w, 0, mustJSON(map[string]any{"t": "open", "c": c.id})) != nil || rc.Flush() != nil {
+		c.drop()
+		return
+	}
+	beat := time.NewTicker(25 * time.Second)
+	defer beat.Stop()
+	for {
+		select {
+		case f := <-c.out:
+			if writeSSE(w, f.seq, f.b) != nil || rc.Flush() != nil {
+				c.drop()
+				return
+			}
+		case <-c.done:
+			for {
+				select {
+				case f := <-c.out:
+					writeSSE(w, f.seq, f.b)
+				default:
+					rc.Flush()
+					return
+				}
+			}
+		case <-ctx.Done():
+			c.drop()
+			return
+		case <-beat.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil || rc.Flush() != nil {
+				c.drop()
+				return
+			}
+		}
+	}
+}
+
+// servePost hands an SSE client's event to its session. The frame names
+// its stream in "c"; the stream is the session's connection, as a socket
+// is for WebSocket clients.
+func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
+	if !h.originOK(r) {
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		http.Error(w, "expected application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	var m clientMsg
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&m) != nil || m.T != "evt" {
+		http.Error(w, "expected evt", http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	c := h.streams[m.C]
+	h.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if c == nil {
+		w.WriteHeader(http.StatusGone)
+		w.Write(errFrame(m.Ref, map[string]string{"code": "W6011", "msg": "stream closed"}))
+		return
+	}
+	if h.binding != nil && h.bindingKey(r) != c.bind {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write(errFrame(m.Ref, map[string]string{"code": "W6007", "msg": "session belongs to another auth session"}))
+		return
+	}
+	if !c.s.offer(evtMsg{conn: c, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}) {
+		b := errFrame(m.Ref, map[string]string{"code": "W6002", "msg": "session mailbox is full"})
+		c.write(r.Context(), 0, b)
+		c.drop()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write(b)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}

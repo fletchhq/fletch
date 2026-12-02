@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -49,6 +50,21 @@ type Ctx struct {
 	req  *http.Request
 	s    *session
 	form url.Values
+	// span is the Observer's context while Mount or an action runs. Its
+	// values (a trace span, say) override the session's; cancellation stays
+	// the session's.
+	span atomic.Pointer[spanCtx]
+}
+
+type spanCtx struct{ context.Context }
+
+// Value looks key up in the Observer's context while one is active, and in
+// the session's context otherwise.
+func (c *Ctx) Value(key any) any {
+	if sp := c.span.Load(); sp != nil {
+		return sp.Value(key)
+	}
+	return c.Context.Value(key)
 }
 
 // Request is the HTTP request that created or last attached the session.
@@ -117,8 +133,9 @@ func Subscribe[T any](c *Ctx, src interface {
 }
 
 // Handler serves one Live page. A plain GET gets the dead render; a
-// WebSocket upgrade on the same URL attaches to a session. Mount it on any
-// http.ServeMux, and mount client.Handler() at client.Path().
+// WebSocket upgrade, or an SSE GET (Accept: text/event-stream) with its
+// events POSTed back, on the same URL attaches to a session. Mount it on
+// any http.ServeMux, and mount client.Handler() at client.Path().
 type Handler struct {
 	newView    func() Component
 	secret     []byte
@@ -130,6 +147,8 @@ type Handler struct {
 	replay     int
 	runtimeURL string
 	layout     func(w io.Writer, r *http.Request, root []byte) error
+	transport  TransportMode
+	observer   Observer
 
 	maxSessions int
 	maxDetached int
@@ -138,6 +157,10 @@ type Handler struct {
 	sessions map[string]*session
 	// detached holds detached sessions, least recently detached first.
 	detached *list.List
+	// streams holds the open SSE streams by id.
+	streams   map[string]*sseConn
+	memBytes  int64
+	evictions int64
 }
 
 // Option configures a Handler.
@@ -206,6 +229,7 @@ func New(newView func() Component, opts ...Option) *Handler {
 		runtimeURL: client.Path(),
 		sessions:   map[string]*session{},
 		detached:   list.New(),
+		streams:    map[string]*sseConn{},
 	}
 	for _, o := range opts {
 		o(h)
@@ -226,12 +250,27 @@ func defaultLayout(w io.Writer, _ *http.Request, root []byte) error {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+	sse := h.transport != TransportWebSocket
+	switch {
+	case strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):
+		if h.transport == TransportSSE {
+			http.Error(w, "websocket transport is disabled", http.StatusForbidden)
+			return
+		}
 		h.serveSocket(w, r)
 		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+	case sse && r.Method == http.MethodPost:
+		h.servePost(w, r)
+		return
+	case sse && r.Method == http.MethodGet && isEventStream(r):
+		h.serveSSE(w, r)
+		return
+	case r.Method != http.MethodGet && r.Method != http.MethodHead:
+		allow := "GET, HEAD"
+		if sse {
+			allow += ", POST"
+		}
+		w.Header().Set("Allow", allow)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -246,7 +285,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var body bytes.Buffer
 	sig, _ := json.Marshal(signalPatch(nil, out.Signals))
-	body.WriteString(`<div data-f-live data-f-sid="` + sid + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `">`)
+	body.WriteString(`<div data-f-live data-f-sid="` + sid + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `"`)
+	switch {
+	case h.transport == TransportWebSocket:
+		body.WriteString(` data-f-transport="ws"`)
+	case h.transport == TransportSSE || r.ProtoMajor >= 2:
+		body.WriteString(` data-f-transport="sse"`)
+	}
+	body.WriteString(`>`)
 	slot.WriteHTML(&body, &out)
 	body.WriteString(`</div><script type="module" src="` + html.EscapeString(h.runtimeURL) + `"></script>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -267,17 +313,23 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 	started := false
 	defer func() {
 		if !started {
-			h.evict(s)
+			h.end(s, "")
 		}
 	}()
-	if err := s.comp.Mount(s.vctx); err != nil {
-		return nil, slot.Rendered{}, err
-	}
-	if rv, ok := s.comp.(Recoverer); ok && rec != nil {
-		if src, ok := s.comp.(slot.SignalSource); ok {
-			rec.refs = src.CrestSignals()
+	err := s.observe(h.startMount(r.Context(), s.view), func() error {
+		if err := s.comp.Mount(s.vctx); err != nil {
+			return err
 		}
-		s.recoverErr = rv.Recover(s.vctx, *rec)
+		if rv, ok := s.comp.(Recoverer); ok && rec != nil {
+			if src, ok := s.comp.(slot.SignalSource); ok {
+				rec.refs = src.CrestSignals()
+			}
+			s.recoverErr = rv.Recover(s.vctx, *rec)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, slot.Rendered{}, err
 	}
 	first := s.render()
 	s.cur = first
@@ -285,6 +337,8 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		return nil, first, errFull
 	}
 	started = true
+	h.changed(s, SessionOpen)
+	s.updateMemory()
 	go s.run()
 	return s, first, nil
 }
@@ -306,7 +360,7 @@ func (h *Handler) register(s *session) bool {
 	h.sessions[s.id] = s
 	h.mu.Unlock()
 	if victim != nil {
-		victim.close()
+		h.evicted(victim)
 	}
 	return true
 }
@@ -316,7 +370,9 @@ func (h *Handler) register(s *session) bool {
 func (h *Handler) detach(s *session) {
 	h.mu.Lock()
 	var victim *session
+	detached := false
 	if h.sessions[s.id] == s && s.elem == nil {
+		detached = true
 		s.elem = h.detached.PushBack(s)
 		if h.maxDetached > 0 && h.detached.Len() > h.maxDetached {
 			victim = h.detached.Front().Value.(*session)
@@ -324,8 +380,11 @@ func (h *Handler) detach(s *session) {
 		}
 	}
 	h.mu.Unlock()
+	if detached {
+		h.changed(s, SessionDetach)
+	}
 	if victim != nil {
-		victim.close()
+		h.evicted(victim)
 	}
 }
 
@@ -337,11 +396,14 @@ func (h *Handler) attach(s *session) {
 		s.elem = nil
 	}
 	h.mu.Unlock()
+	h.changed(s, SessionAttach)
 }
 
 func (h *Handler) removeLocked(s *session) {
 	if h.sessions[s.id] == s {
 		delete(h.sessions, s.id)
+		h.memBytes -= s.mem
+		s.mem = 0
 	}
 	if s.elem != nil {
 		h.detached.Remove(s.elem)
@@ -369,11 +431,29 @@ func (h *Handler) bindingKey(r *http.Request) string {
 	return h.binding(r)
 }
 
-func (h *Handler) evict(s *session) {
+// end removes s and closes it. change is reported to the Observer: a
+// SessionExpire or SessionEvict, or "" for a session that never opened.
+func (h *Handler) end(s *session, change string) {
 	h.mu.Lock()
+	live := h.sessions[s.id] == s
 	h.removeLocked(s)
+	if live && change == SessionEvict {
+		h.evictions++
+	}
 	h.mu.Unlock()
 	s.close()
+	if live && change != "" {
+		h.changed(s, change)
+	}
+}
+
+// evicted closes a session that was already removed to make room.
+func (h *Handler) evicted(s *session) {
+	h.mu.Lock()
+	h.evictions++
+	h.mu.Unlock()
+	s.close()
+	h.changed(s, SessionEvict)
 }
 
 // clientMsg is any client-to-server frame.
@@ -384,6 +464,7 @@ type clientMsg struct {
 	Last  *int                       `json:"last,omitempty"`
 	URL   string                     `json:"url,omitempty"`
 	Ref   int                        `json:"ref,omitempty"`
+	C     string                     `json:"c,omitempty"`
 	H     string                     `json:"h,omitempty"`
 	Sig   map[string]json.RawMessage `json:"sig,omitempty"`
 	State map[string]json.RawMessage `json:"state,omitempty"`
@@ -428,28 +509,14 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s, rejected := h.lookup(j.Sid, r)
-	if rejected {
-		writeErr(ctx, c, 0, "W6007", "session belongs to another auth session")
-		c.Close(websocket.StatusPolicyViolation, "session binding mismatch")
+	wc := &wsConn{c}
+	s, remount, jerr := h.joinSession(r, j)
+	if jerr != nil {
+		writeErr(ctx, wc, 0, jerr.code, jerr.msg)
+		c.Close(jerr.status, jerr.reason)
 		return
 	}
-	remount := false
-	if s == nil {
-		rec := &Recovery{URL: j.URL, signals: j.Sig, form: formValues(j.Form)}
-		if s, _, err = h.mount(r, rec); err != nil {
-			if errors.Is(err, errFull) {
-				writeErr(ctx, c, 0, "W6001", "session limit reached")
-				c.Close(websocket.StatusTryAgainLater, "session limit reached")
-				return
-			}
-			writeErr(ctx, c, 0, "W6003", "mount failed")
-			c.Close(websocket.StatusInternalError, "mount failed")
-			return
-		}
-		remount = true
-	}
-	if !s.post(ctx, attachMsg{conn: c, req: r, join: j, remount: remount}) {
+	if !s.post(ctx, attachMsg{conn: wc, req: r, join: j, remount: remount}) {
 		c.Close(websocket.StatusGoingAway, "session closed")
 		return
 	}
@@ -457,7 +524,7 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 	for {
 		_, data, err := c.Read(ctx)
 		if err != nil {
-			s.post(context.Background(), detachMsg{conn: c})
+			s.post(context.Background(), detachMsg{conn: wc})
 			return
 		}
 		var m clientMsg
@@ -468,10 +535,10 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 		case "ping":
 			writeFrame(ctx, c, map[string]any{"t": "pong"})
 		case "evt":
-			if !s.offer(evtMsg{conn: c, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}) {
-				writeErr(ctx, c, m.Ref, "W6002", "session mailbox is full")
+			if !s.offer(evtMsg{conn: wc, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}) {
+				writeErr(ctx, wc, m.Ref, "W6002", "session mailbox is full")
 				c.Close(websocket.StatusTryAgainLater, "mailbox full")
-				s.post(context.Background(), detachMsg{conn: c})
+				s.post(context.Background(), detachMsg{conn: wc})
 				return
 			}
 		}
@@ -492,12 +559,8 @@ func writeRaw(ctx context.Context, c *websocket.Conn, b []byte) error {
 	return c.Write(ctx, websocket.MessageText, b)
 }
 
-func writeErr(ctx context.Context, c *websocket.Conn, ref int, code, msg string) error {
-	return writeErrData(ctx, c, ref, map[string]string{"code": code, "msg": msg})
-}
-
-func writeErrData(ctx context.Context, c *websocket.Conn, ref int, d map[string]string) error {
-	return writeRaw(ctx, c, errFrame(ref, d))
+func writeErr(ctx context.Context, c transport, ref int, code, msg string) error {
+	return c.write(ctx, 0, errFrame(ref, map[string]string{"code": code, "msg": msg}))
 }
 
 func errFrame(ref int, d map[string]string) []byte {

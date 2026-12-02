@@ -16,7 +16,7 @@ import (
 )
 
 func TestCanonicalTools(t *testing.T) {
-	want := []string{"app_info", "routes", "components", "live_state", "schema", "query", "jobs", "logs", "last_error", "check", "docs_search", "ax_inspect"}
+	want := []string{"app_info", "routes", "components", "live_state", "schema", "query", "jobs", "logs", "last_error", "check", "state_plan", "docs_search", "ax_inspect"}
 	reg := NewRegistry("0.1.0")
 	var got []string
 	for _, tool := range reg.Tools() {
@@ -283,7 +283,7 @@ func TestSyncWritesEveryFile(t *testing.T) {
 
 func skillPaths() []string {
 	var out []string
-	for _, topic := range []string{"live-components", "data-and-migrations", "auth-and-inputs", "jobs-and-schedule", "testing", "assets-and-styles", "images-and-uploads", "crest-plugins"} {
+	for _, topic := range []string{"live-components", "data-and-migrations", "auth-and-inputs", "jobs-and-schedule", "testing", "assets-and-styles", "images-and-uploads", "crest-plugins", "multi-node"} {
 		out = append(out, ".agents/skills/"+topic+"/SKILL.md")
 	}
 	return out
@@ -361,7 +361,7 @@ func TestDriftGeneratedFiles(t *testing.T) {
 				refs += len(ToolRefs(text))
 			}
 		}
-		if len(files) != 9 || refs < len(Tools()) {
+		if len(files) != 10 || refs < len(Tools()) {
 			t.Fatalf("checked %d files with %d tool references", len(files), refs)
 		}
 		for _, err := range CheckDrift(files, rep) {

@@ -87,6 +87,22 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 			return nil, badArgs(err)
 		}
 		return runCheck(ctx, e.stderr, checkOptions{coldPlugins: a.ColdPlugins})
+	case "state_plan":
+		var a struct {
+			Baseline string `json:"baseline"`
+		}
+		if err := json.Unmarshal(args, &a); err != nil {
+			return nil, badArgs(err)
+		}
+		cur, err := scanStateManifest(".")
+		if err != nil {
+			return nil, err
+		}
+		base, explicit := a.Baseline, true
+		if base == "" {
+			base, explicit = filepath.FromSlash(ax.StateManifestFile), false
+		}
+		return planAgainst(cur, base, explicit)
 	case "docs_search":
 		var a struct {
 			Query string `json:"query"`
