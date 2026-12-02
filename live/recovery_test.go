@@ -249,3 +249,19 @@ func TestSubscriptionOverflowEvicts(t *testing.T) {
 	h.expect(c, `{"d":{"code":"W6002","msg":"subscription backlog overflowed"},"t":"err"}`)
 	eventually(t, "the flooded session to unsubscribe", func() bool { return h.topic.count() == 0 })
 }
+
+// A client that misses a failed action's frames must get the err after the
+// diff on replay, or it never rolls back its optimistic ops.
+func TestReplayKeepsActionErrors(t *testing.T) {
+	h := newBoardHarness(t, live.WithSecret([]byte("k")), live.WithGrace(time.Minute))
+	_, sid, fp := h.deadRender()
+	c := h.join(map[string]any{"sid": sid, "fp": fp})
+	h.recv(c)
+	h.send(c, map[string]any{"t": "evt", "ref": 1, "h": "h0", "form": map[string]any{"title": ""}})
+	diff := h.expect(c, `{"d":{},"ref":1,"seq":2,"t":"diff"}`)
+	fail := h.expect(c, `{"d":{"code":"W6010","field":"title","msg":"is required"},"ref":1,"t":"err"}`)
+	c.Close(websocket.StatusNormalClosure, "")
+
+	c = h.join(map[string]any{"sid": sid, "fp": fp, "last": 1})
+	h.expect(c, `{"frames":[`+diff+`,`+fail+`],"rec":"replay","seq":2,"t":"resume"}`)
+}

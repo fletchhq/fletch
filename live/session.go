@@ -63,9 +63,12 @@ type session struct {
 	closeOnce sync.Once
 }
 
+// ringFrame is what one sequence number sent: a diff, and the err that
+// follows it when its action failed.
 type ringFrame struct {
-	seq  int
-	data json.RawMessage
+	seq    int
+	frames []json.RawMessage
+	size   int
 }
 
 type attachMsg struct {
@@ -269,16 +272,13 @@ func (s *session) drain() bool {
 	if len(q) == 0 {
 		return true
 	}
-	var failed error
+	var failed map[string]string
 	for _, fn := range q {
 		if err := s.call(fn); err != nil && failed == nil {
-			failed = err
+			failed = map[string]string{"code": "W6008", "msg": "subscription handler failed"}
 		}
 	}
-	s.push(0)
-	if failed != nil && s.conn != nil {
-		writeErr(s.ctx, s.conn, 0, "W6008", "subscription handler failed")
-	}
+	s.push(0, failed)
 	return true
 }
 
@@ -310,7 +310,7 @@ func (s *session) attach(m attachMsg) {
 		frames := []json.RawMessage{}
 		for _, f := range s.ring {
 			if f.seq > *j.Last {
-				frames = append(frames, f.data)
+				frames = append(frames, f.frames...)
 			}
 		}
 		s.write(mustJSON(map[string]any{"t": "resume", "rec": "replay", "seq": s.seq, "frames": frames}))
@@ -360,14 +360,15 @@ func (s *session) dispatch(m evtMsg) {
 	s.vctx.form = m.form
 	actErr := s.call(func() error { return h(s.vctx) })
 	s.vctx.form = nil
-	s.push(m.ref)
+	var failed map[string]string
 	var fe *slot.FieldError
 	switch {
 	case errors.As(actErr, &fe):
-		writeErrData(s.ctx, s.conn, m.ref, map[string]string{"code": "W6010", "msg": fe.Msg, "field": fe.Field})
+		failed = map[string]string{"code": "W6010", "msg": fe.Msg, "field": fe.Field}
 	case actErr != nil:
-		writeErr(s.ctx, s.conn, m.ref, "W6005", "action failed")
+		failed = map[string]string{"code": "W6005", "msg": "action failed"}
 	}
+	s.push(m.ref, failed)
 }
 
 // withClientSignals returns cur with the client's values for known signal
@@ -390,10 +391,11 @@ func withClientSignals(cur map[int]any, client map[string]json.RawMessage) map[i
 	return out
 }
 
-// push renders the view and sends the diff from the last render, keeping
-// it in the replay ring. Before the first attach there is no client to
+// push renders the view and sends the diff from the last render, then an
+// err frame with failed when it is set, keeping both in the replay ring
+// under one sequence number. Before the first attach there is no client to
 // diff against: the new render replaces the dead render's state.
-func (s *session) push(ref int) {
+func (s *session) push(ref int, failed map[string]string) {
 	next := s.render()
 	if s.enc == nil {
 		s.cur, s.stale = next, true
@@ -406,9 +408,14 @@ func (s *session) push(ref int) {
 	if ref != 0 {
 		f["ref"] = ref
 	}
-	b := mustJSON(f)
-	s.remember(b)
-	s.write(b)
+	frames := []json.RawMessage{mustJSON(f)}
+	if failed != nil {
+		frames = append(frames, errFrame(ref, failed))
+	}
+	s.remember(frames)
+	for _, b := range frames {
+		s.write(b)
+	}
 }
 
 func (s *session) call(fn func() error) (err error) {
@@ -426,11 +433,15 @@ func (s *session) render() slot.Rendered {
 	return s.comp.RenderSlots(t)
 }
 
-func (s *session) remember(data []byte) {
-	s.ring = append(s.ring, ringFrame{seq: s.seq, data: data})
-	s.ringSize += len(data)
+func (s *session) remember(frames []json.RawMessage) {
+	f := ringFrame{seq: s.seq, frames: frames}
+	for _, b := range frames {
+		f.size += len(b)
+	}
+	s.ring = append(s.ring, f)
+	s.ringSize += f.size
 	for len(s.ring) > 1 && (len(s.ring) > s.h.replay || s.ringSize > replayBytes) {
-		s.ringSize -= len(s.ring[0].data)
+		s.ringSize -= s.ring[0].size
 		s.ring = s.ring[1:]
 	}
 }

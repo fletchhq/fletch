@@ -496,9 +496,13 @@ func writeErr(ctx context.Context, c *websocket.Conn, ref int, code, msg string)
 }
 
 func writeErrData(ctx context.Context, c *websocket.Conn, ref int, d map[string]string) error {
+	return writeRaw(ctx, c, errFrame(ref, d))
+}
+
+func errFrame(ref int, d map[string]string) []byte {
 	f := map[string]any{"t": "err", "d": d}
 	if ref != 0 {
 		f["ref"] = ref
 	}
-	return writeFrame(ctx, c, f)
+	return mustJSON(f)
 }
