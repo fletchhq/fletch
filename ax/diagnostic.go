@@ -30,12 +30,15 @@ const (
 // Fix is a machine-applicable repair for a Diagnostic.
 type Fix struct {
 	Kind FixKind `json:"kind"`
-	// File and Line locate an edit; Insert is added before Line, or Replace
-	// substitutes the text on it.
+	// File, Line, and Col locate an edit; Insert is added there, or Replace
+	// is the text there, swapped for With (or, with no With, the line).
 	File    string `json:"file,omitempty"`
 	Line    int    `json:"line,omitempty"`
+	Col     int    `json:"col,omitempty"`
 	Insert  string `json:"insert,omitempty"`
 	Replace string `json:"replace,omitempty"`
+	// With is the replacement for Replace when an edit names the old text.
+	With string `json:"with,omitempty"`
 	// Command is the command for a FixCommand.
 	Command string `json:"command,omitempty"`
 }
@@ -49,7 +52,9 @@ type Diagnostic struct {
 	Line     int      `json:"line"`
 	Col      int      `json:"col"`
 	Message  string   `json:"message"`
-	Fix      *Fix     `json:"fix,omitempty"`
+	// Hint is one line on what to do next, for a person or an agent.
+	Hint string `json:"hint,omitempty"`
+	Fix  *Fix   `json:"fix,omitempty"`
 	// Doc is a bundled doc id, such as "routing/params", not a URL.
 	Doc string `json:"doc,omitempty"`
 }
