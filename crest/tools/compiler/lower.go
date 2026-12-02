@@ -33,6 +33,9 @@ type irText struct {
 	pos  ast.Pos
 	d    depSet
 	kind string
+	// value marks the content of a <textarea>: raw text, where an anchor
+	// comment would be literal text. Live patches it as the element's value.
+	value bool
 }
 
 type irAttr struct {
@@ -57,6 +60,8 @@ type irOpen struct {
 	attrs      []*irAttr
 	handlers   []*irHandler
 	void       bool
+	// value is set when the element's content is an irText with value set.
+	value bool
 }
 
 type irIf struct {
@@ -434,6 +439,9 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 	if text != nil {
 		if hasContent(el.Children) {
 			u.report("W0306", plugin.SeverityWarning, u.at(el.Pos), "text= replaces the children of <"+el.Tag+">")
+		}
+		if el.Tag == "textarea" {
+			text.value, open.value = true, true
 		}
 		out = append(out, text)
 		return append(out, irStatic{plain: "</" + el.Tag + ">", live: "</" + el.Tag + ">"})

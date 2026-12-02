@@ -273,9 +273,13 @@ func (g *gen) live(s *scope, nodes []irNode) {
 			s.cur.WriteString(n.live)
 		case *irText:
 			i := len(s.kinds)
-			s.cur.WriteString(slot.OpenAnchor(i))
-			s.push(slot.Text, "")
-			s.cur.WriteString(slot.CloseAnchor(i))
+			if n.value {
+				s.push(slot.Text, "")
+			} else {
+				s.cur.WriteString(slot.OpenAnchor(i))
+				s.push(slot.Text, "")
+				s.cur.WriteString(slot.CloseAnchor(i))
+			}
 			val := "crest.Stringify(" + g.mark(n.pos) + n.expr + ")"
 			switch n.kind {
 			case "string":
@@ -394,10 +398,13 @@ func (g *gen) liveOpen(s *scope, n *irOpen) {
 			s.cur.WriteString(" data-f-" + h.event + `="` + s.prefixConst + ref + `"`)
 		}
 	}
-	if len(attrs) > 0 {
+	if len(attrs) > 0 || n.value {
 		var marker []string
 		for k, a := range attrs {
 			marker = append(marker, strconv.Itoa(len(s.kinds)+k)+":"+a.name)
+		}
+		if n.value {
+			marker = append(marker, strconv.Itoa(len(s.kinds)+len(attrs))+":value")
 		}
 		s.cur.WriteString(` data-fa="` + strings.Join(marker, " ") + `"`)
 	}
