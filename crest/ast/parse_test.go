@@ -3,6 +3,7 @@ package ast
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const board = `<ul class="list">
@@ -149,5 +150,37 @@ func TestConstructors(t *testing.T) {
 	el := Elem("img", ExprAttr("src", AssetCall("gen/a.1234.png")), Attr("alt", "x"), Text("t"))
 	if len(el.Attrs) != 2 || len(el.Children) != 1 || el.Attrs[0].Value != `asset("gen/a.1234.png")` || el.StaticAttr("alt") != "x" {
 		t.Fatalf("elem = %+v", el)
+	}
+}
+
+func TestMalformedTagsTerminate(t *testing.T) {
+	inputs := []string{
+		"<x</div>",
+		"<x/",
+		"<x /",
+		"<x / y>",
+		"<x a=1 /b>",
+		"<x a /c d>",
+		"<div</div><p>ok</p>",
+		"<x</",
+		"<a b=\"c\"/d/e>",
+	}
+	raw := func(string) bool { return true }
+	for _, src := range inputs {
+		done := make(chan *File, 2)
+		go func() {
+			done <- Parse("m.crest", []byte(src))
+			done <- Parse("m.crest", []byte(src), WithRawTags(raw))
+		}()
+		for range 2 {
+			select {
+			case f := <-done:
+				if len(f.Errors) == 0 {
+					t.Errorf("%q: no errors reported", src)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("Parse(%q) did not terminate", src)
+			}
+		}
 	}
 }

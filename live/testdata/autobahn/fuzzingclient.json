@@ -1,0 +1,7 @@
+{
+  "outdir": "/reports",
+  "servers": [{ "agent": "fletch-live", "url": "ws://SERVER_ADDR" }],
+  "cases": ["*"],
+  "exclude-cases": [],
+  "exclude-agent-cases": {}
+}

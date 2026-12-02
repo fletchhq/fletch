@@ -97,7 +97,16 @@ func (c *SessionCookie) cookie(value string, expires time.Time, maxAge int) *htt
 }
 
 // Login creates a session for subject, stores it, and sets the cookie on w.
+// The session the request's cookie names, if any, is deleted: a login never
+// leaves an earlier session usable by whoever else holds its cookie.
 func (c *SessionCookie) Login(w http.ResponseWriter, r *http.Request, subject string, data map[string]string) error {
+	if ck, err := r.Cookie(c.name); err == nil {
+		if old, ok := c.unsign(ck.Value); ok {
+			if err := c.store.Delete(r.Context(), old); err != nil {
+				return err
+			}
+		}
+	}
 	id, err := NewSessionID()
 	if err != nil {
 		return err

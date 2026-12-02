@@ -176,10 +176,17 @@ func (h *Handler) sign(id, bind string) string {
 // verify returns the id of sid and whether its signature matches bind.
 func (h *Handler) verify(sid, bind string) (string, bool) {
 	id, _, ok := strings.Cut(sid, ".")
-	if !ok {
+	if !ok || !validID(id) {
 		return "", false
 	}
 	return id, hmac.Equal([]byte(h.sign(id, bind)), []byte(sid))
+}
+
+// validID reports whether id is a session id as newSession makes them, so
+// an id can never contain the "|" that separates it from the binding.
+func validID(id string) bool {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(id)
+	return err == nil && len(b) == 16
 }
 
 // post delivers a control message, waiting for mailbox room.
@@ -232,8 +239,12 @@ func (s *session) run() {
 func (s *session) handle(m any) (alive bool) {
 	defer func() {
 		if r := recover(); r != nil {
+			code, msg := "W6006", "session crashed"
+			if r == errTooManyHandlers {
+				code, msg = "W6012", "render bound too many handler refs"
+			}
 			if s.conn != nil {
-				writeErr(s.ctx, s.conn, 0, "W6006", "session crashed")
+				writeErr(s.ctx, s.conn, 0, code, msg)
 				s.conn.close(websocket.StatusInternalError, "session crashed")
 			}
 			s.h.end(s, SessionEvict)
@@ -437,7 +448,10 @@ func withClientSignals(cur map[int]any, client map[string]json.RawMessage) map[i
 // under one sequence number. Before the first attach there is no client to
 // diff against: the new render replaces the dead render's state.
 func (s *session) push(ref int, failed map[string]string) {
-	next := s.render()
+	next, err := s.render()
+	if err != nil {
+		panic(err)
+	}
 	defer s.updateMemory()
 	if s.enc == nil {
 		s.cur, s.stale = next, true
@@ -467,10 +481,18 @@ func (s *session) call(fn func() error) (err error) {
 	return fn()
 }
 
-func (s *session) render() slot.Rendered {
+var errTooManyHandlers = errors.New("live: render bound more handler refs than WithMaxHandlers allows")
+
+// render renders the whole view. A render over the handler cap is refused,
+// so a runaway list cannot grow the session's handler table without bound.
+func (s *session) render() (slot.Rendered, error) {
 	t := slot.NewTrack(s.vctx)
 	t.MarkAll()
-	return s.comp.RenderSlots(t)
+	r := s.comp.RenderSlots(t)
+	if m := s.h.maxHandlers; m > 0 && len(r.Handlers) > m {
+		return slot.Rendered{}, errTooManyHandlers
+	}
+	return r, nil
 }
 
 func (s *session) remember(b json.RawMessage) {

@@ -279,6 +279,9 @@ func cleanKey(key string) (string, error) {
 	if key == "" {
 		return "", fmt.Errorf("%w: empty key", ErrNotFound)
 	}
+	if strings.ContainsRune(key, '\\') {
+		return "", fmt.Errorf("%w: invalid key %q", ErrNotFound, key)
+	}
 	for seg := range strings.SplitSeq(key, "/") {
 		if seg == "." || seg == ".." {
 			return "", fmt.Errorf("%w: invalid key %q", ErrNotFound, key)

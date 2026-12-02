@@ -29,8 +29,8 @@ var devLive *liveSessions
 const queryRowLimit = 200
 
 // mountDevAX registers the runtime AX tools fletch dev forwards to the app:
-// POST /_fletch/ax/{live_state,query,jobs}. They answer loopback callers
-// only.
+// POST /_fletch/ax/{live_state,query,jobs}. They answer only a local,
+// direct, non-browser caller (see devAXCaller).
 func mountDevAX(a *App) {
 	tools := map[string]func(*http.Request, json.RawMessage) (any, *ax.ToolError){
 		"live_state": func(_ *http.Request, args json.RawMessage) (any, *ax.ToolError) { return devLive.state(args) },
@@ -39,8 +39,8 @@ func mountDevAX(a *App) {
 	}
 	for name, fn := range tools {
 		a.router.Handle(http.MethodPost, "/_fletch/ax/"+name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !loopback(r.RemoteAddr) {
-				writeDevAX(w, http.StatusForbidden, nil, &ax.ToolError{Code: "forbidden", Message: "runtime AX tools answer loopback callers only"})
+			if why := devAXCaller(r); why != "" {
+				writeDevAX(w, http.StatusForbidden, nil, &ax.ToolError{Code: "forbidden", Message: "runtime AX tools answer local callers only: " + why})
 				return
 			}
 			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
@@ -60,6 +60,35 @@ func mountDevAX(a *App) {
 			writeDevAX(w, http.StatusOK, v, nil)
 		}))
 	}
+}
+
+// devAXCaller returns why r may not call a runtime AX tool, or "". The peer
+// must be loopback; the Host must name a loopback address, which defeats DNS
+// rebinding; and requests from browsers (Origin, fetch metadata) or relayed
+// by a proxy or tunnel on the same machine (forwarding headers) are refused,
+// since fletch dev calls the tools directly.
+func devAXCaller(r *http.Request) string {
+	switch {
+	case !loopback(r.RemoteAddr):
+		return "the peer is not a loopback address"
+	case !loopbackHost(r.Host):
+		return "the Host header is not a loopback name"
+	case r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "":
+		return "browser requests are refused"
+	}
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip"} {
+		if r.Header.Get(h) != "" {
+			return "proxied requests are refused"
+		}
+	}
+	return ""
+}
+
+func loopbackHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.EqualFold(host, "localhost") || loopback(host)
 }
 
 func loopback(remote string) bool {

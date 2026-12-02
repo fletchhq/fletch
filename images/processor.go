@@ -133,6 +133,16 @@ func (p *pureGo) decode(ctx context.Context, r io.Reader) (image.Image, Info, er
 	if err != nil {
 		return nil, Info{}, fmt.Errorf("images: decoding %s: %w", info.Format, err)
 	}
+	// A GIF's first frame can be smaller than, or offset inside, the logical
+	// screen that probe reads, so all later work uses the decoded bounds.
+	b := img.Bounds()
+	if b.Empty() {
+		return nil, Info{}, fmt.Errorf("images: decoded %s is empty", info.Format)
+	}
+	if int64(b.Dx())*int64(b.Dy()) > int64(p.limits.MaxPixels) {
+		return nil, Info{}, fmt.Errorf("%w: decoded %dx%d is over the %d pixel limit", ErrTooLarge, b.Dx(), b.Dy(), p.limits.MaxPixels)
+	}
+	info.Width, info.Height = b.Dx(), b.Dy()
 	info.Size = int64(len(data))
 	return img, info, nil
 }
