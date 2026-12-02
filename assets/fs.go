@@ -19,10 +19,14 @@ import (
 const urlPrefix = "/assets/"
 
 type config struct {
-	cdn string
+	cdn       string
+	viteRoot  string
+	viteFS    fs.FS
+	devServer string
 }
 
-// Option configures NewFSResolver.
+// Option configures NewFSResolver, ImportMap, and Vite. Each ignores the
+// options that do not apply to it.
 type Option func(*config)
 
 // WithCDN prefixes every resolved URL with prefix, such as

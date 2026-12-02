@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -538,5 +539,92 @@ func TestDevRuntimeToolsNeedJSON(t *testing.T) {
 		if resp.StatusCode != http.StatusNotFound || strings.Contains(string(b), "read_only") {
 			t.Fatalf("POST %s through the proxy: %d %s", p, resp.StatusCode, b)
 		}
+	}
+}
+
+func TestSelectAssetPipeline(t *testing.T) {
+	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "vite "+r.URL.Path)
+	}))
+	defer vite.Close()
+	root := t.TempDir()
+	p := selectAssetPipeline(ax.SubsystemInfo{Provider: "vite", Settings: map[string]string{"root": root, "mode": "dev", "dev_server": vite.URL}}, true)
+	vp, ok := p.(*pipeline.VitePipeline)
+	if !ok {
+		t.Fatalf("vite provider: pipeline %T, want *pipeline.VitePipeline", p)
+	}
+	rec := httptest.NewRecorder()
+	vp.DevHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/src/main.ts", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "vite /assets/src/main.ts" {
+		t.Fatalf("DevHandler did not proxy to the reported dev server: %d %q", rec.Code, rec.Body.String())
+	}
+	a, err := vp.Emit(t.Context(), "icon", ".svg", []byte("<svg/>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(a.Logical))); err != nil {
+		t.Fatalf("Emit did not write under the reported root: %+v %v", a, err)
+	}
+
+	if p := selectAssetPipeline(ax.SubsystemInfo{Provider: "assets.default"}, true); func() bool { _, ok := p.(*pipeline.Default); return !ok }() {
+		t.Fatalf("default provider: pipeline %T, want *pipeline.Default", p)
+	}
+	if p := selectAssetPipeline(ax.SubsystemInfo{}, true); func() bool { _, ok := p.(*pipeline.Default); return !ok }() {
+		t.Fatalf("uninspectable app: pipeline %T, want *pipeline.Default", p)
+	}
+	if p := selectAssetPipeline(ax.SubsystemInfo{Provider: "assets.default"}, false); p != nil {
+		t.Fatalf("no assets dir: pipeline %T, want nil", p)
+	}
+}
+
+// TestDevReadsViteFromTheApp: fletch dev asks the built app for its assets
+// subsystem and gets the Vite root and dev server it was configured with.
+func TestDevReadsViteFromTheApp(t *testing.T) {
+	main := strings.Replace(appMain, `"github.com/fletchhq/fletch/router"`, "\"github.com/fletchhq/fletch/assets\"\n\t\"github.com/fletchhq/fletch/router\"", 1)
+	main = strings.Replace(main, "fletch.New(", `fletch.New(fletch.WithAssets(assets.Vite(assets.ViteRoot("web"), assets.ViteDevServer("http://localhost:5199"))), `, 1)
+	fletchApp(t, map[string]string{"main.go": main})
+	info := appAssets(t.Context(), testLog{t})
+	if info.Provider != "vite" || info.Settings["root"] != "web" || info.Settings["dev_server"] != "http://localhost:5199" {
+		t.Fatalf("assets subsystem = %+v", info)
+	}
+	if _, ok := selectAssetPipeline(info, false).(*pipeline.VitePipeline); !ok {
+		t.Fatal("the app's Vite resolver did not select the Vite pipeline")
+	}
+}
+
+// TestDevStartsTheViteDevServer: for a Vite app, fletch dev runs the Vite
+// dev server itself and proxies /assets/ to it. The stub app stands in for
+// Vite: it listens on FLETCH_ADDR.
+func TestDevStartsTheViteDevServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	t.Setenv("FLETCH_ADDR", addr)
+	t.Setenv("STUB_VERSION", "vite")
+
+	info := ax.SubsystemInfo{Provider: "vite", Settings: map[string]string{"root": t.TempDir(), "mode": "dev", "dev_server": "http://" + addr}}
+	p := selectAssetPipeline(info, false, pipeline.ViteDevCommand(stubApp), pipeline.ViteDevLog(testLog{t}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop, err := startAssets(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	s := newDevServer(testLog{t}, (&fakeBuild{}).build, p)
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	if code, body := get(t, ts.URL+"/assets/src/main.ts", ""); code != http.StatusOK || body != "stub vite asset /assets/src/main.ts" {
+		t.Fatalf("GET /assets/src/main.ts through fletch dev = %d %q", code, body)
+	}
+
+	stop()
+	if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+		c.Close()
+		t.Fatal("Vite dev server still listening after stop")
 	}
 }

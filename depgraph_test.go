@@ -182,10 +182,74 @@ func TestElementsUseOnlyPublicPluginAPI(t *testing.T) {
 	}
 }
 
+// TestAdaptersDependOnlyOnTheirContract: each 1% provider requires, from
+// Fletch, only the contract module it implements, tests included. The
+// stdlib-only adapters require nothing else at all. images/vips is checked
+// with cgo off, its build everywhere.
+func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
+	for _, c := range []struct {
+		dir        string
+		contracts  []string
+		stdlibOnly bool
+	}{
+		{"storage/s3", []string{"storage"}, true},
+		{"mail/postmark", []string{"mail"}, true},
+		{"mail/resend", []string{"mail"}, true},
+		{"auth/oidc", []string{"auth"}, false},
+		{"auth/redis", []string{"auth"}, false},
+		{"cache/redis", []string{"cache"}, false},
+		{"images/prewarm", []string{"images", "quiver"}, false},
+		{"images/vips", []string{"images"}, false},
+	} {
+		t.Run(c.dir, func(t *testing.T) {
+			t.Setenv("CGO_ENABLED", "0")
+			self := modulePath(t, c.dir)
+			allowed := []string{self}
+			for _, m := range c.contracts {
+				allowed = append(allowed, root+"/"+m)
+			}
+			for _, m := range requiredModules(t, c.dir) {
+				if (c.stdlibOnly || isFletch(m)) && !slices.Contains(allowed, m) {
+					t.Errorf("%s requires %s", self, m)
+				}
+			}
+			for _, p := range deps(t, c.dir, true, "./...") {
+				if p.std || slices.Contains(allowed, p.module) {
+					continue
+				}
+				if c.stdlibOnly || isFletch(p.path) {
+					t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
+				}
+			}
+		})
+	}
+}
+
+// TestCrestShotUsesOnlyThePublicPluginAPI: the third-party <CodeShot>
+// plugin imports only crest/ast and crest/plugin from Fletch.
+func TestCrestShotUsesOnlyThePublicPluginAPI(t *testing.T) {
+	dir := filepath.Join("examples", "crestshot")
+	allowed := []string{root + "/crest/ast", root + "/crest/plugin"}
+	pkgs := deps(t, dir, false, ".")
+	self := modulePath(t, dir)
+	for _, p := range pkgs {
+		if p.path != self {
+			continue
+		}
+		for _, imp := range p.imports {
+			if isFletch(imp) && !slices.Contains(allowed, imp) {
+				t.Errorf("%s imports %s; a plugin may import only %v from Fletch", self, imp, allowed)
+			}
+		}
+		return
+	}
+	t.Fatalf("go list did not list %s", self)
+}
+
 // TestStandaloneExamplesSkipMetaModule: the standalone examples build with
 // no fletch meta-module in their graph.
 func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
-	for _, name := range []string{"standalone-crest", "standalone-live"} {
+	for _, name := range []string{"standalone-crest", "standalone-live", "crestshot"} {
 		dir := filepath.Join("examples", name)
 		if _, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil {
 			t.Fatalf("%s: standalone example go.mod: %v", dir, err)

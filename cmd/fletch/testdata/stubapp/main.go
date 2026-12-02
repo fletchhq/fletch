@@ -23,6 +23,9 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, "<html><body><p>v=%s</p></body></html>", ver)
 	})
+	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "stub %s asset %s", ver, r.URL.Path)
+	})
 	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(150 * time.Millisecond)
 		fmt.Fprintf(w, "v=%s", ver)

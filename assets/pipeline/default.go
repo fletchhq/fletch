@@ -491,6 +491,10 @@ var validKind = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // Emit implements Pipeline. The artifact is written to root/gen as
 // <kind>.<sha8>.<ext>; identical bytes give the identical Asset.
 func (p *Default) Emit(ctx context.Context, kind, ext string, data []byte) (assets.Asset, error) {
+	return emit(ctx, p.root, &p.emitMu, kind, ext, data)
+}
+
+func emit(ctx context.Context, srcRoot string, mu *sync.Mutex, kind, ext string, data []byte) (assets.Asset, error) {
 	if err := ctx.Err(); err != nil {
 		return assets.Asset{}, err
 	}
@@ -501,12 +505,12 @@ func (p *Default) Emit(ctx context.Context, kind, ext string, data []byte) (asse
 	sum := sha256.Sum256(data)
 	logical := genDir + "/" + kind + "." + hex.EncodeToString(sum[:4]) + "." + ext
 
-	p.emitMu.Lock()
-	defer p.emitMu.Unlock()
-	if err := os.MkdirAll(p.root, 0o755); err != nil {
+	mu.Lock()
+	defer mu.Unlock()
+	if err := os.MkdirAll(srcRoot, 0o755); err != nil {
 		return assets.Asset{}, err
 	}
-	root, err := os.OpenRoot(p.root)
+	root, err := os.OpenRoot(srcRoot)
 	if err != nil {
 		return assets.Asset{}, err
 	}

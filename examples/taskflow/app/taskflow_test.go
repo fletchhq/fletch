@@ -54,17 +54,37 @@ func seed(t *testing.T, db *sql.DB) {
 	}
 }
 
-// newKit is the TaskFlow app on testkit's fakes: its database, clock,
-// sessions, queue, broker, and mailer.
-func newKit(t *testing.T, liveOpts ...live.Option) *testkit.TK {
+// kit is the TaskFlow app under test with the services of its profile.
+// Its testkit fields hold the services the app runs on, so the tests read
+// sent mail and stored sessions the same way in every profile.
+type kit struct {
+	*testkit.TK
+	signIn func(t *testing.T, user int64) string
+}
+
+// newKit is the TaskFlow app on testkit's fakes, the database, clock,
+// sessions, queue, broker, and mailer, with p's swaps applied.
+func newKit(t *testing.T, p profile, liveOpts ...live.Option) *kit {
 	t.Helper()
-	tk := testkit.New(t, testkit.WithTemplate(template))
+	tk := &kit{TK: testkit.New(t, testkit.WithTemplate(template))}
 	seed(t, tk.DB.DB)
-	a, err := app.New(app.Deps{
+	tk.signIn = func(t *testing.T, user int64) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		if err := tk.App.Auth().(*policy.Authenticator).Login(rec, httptest.NewRequest(http.MethodGet, "/", nil), user); err != nil {
+			t.Fatal(err)
+		}
+		return onlyCookie(t, rec.Result())
+	}
+	d := app.Deps{
 		DB: tk.DB.DB, Sessions: tk.Sessions, Queue: tk.Quiver, PubSub: tk.PubSub, Mailer: tk.Mail,
 		Storage: tk.Storage, Cache: tk.Cache, Now: tk.Clock.Now,
 		Secret: []byte(secret), InsecureCookie: true, Live: liveOpts,
-	})
+	}
+	if p.swap != nil {
+		p.swap(t, tk, &d)
+	}
+	a, err := app.New(d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,29 +92,30 @@ func newKit(t *testing.T, liveOpts ...live.Option) *testkit.TK {
 	return tk
 }
 
-// cookie signs user in the way a login page does and returns the Cookie
-// header of the next request.
-func cookie(t *testing.T, tk *testkit.TK, user int64) testkit.LiveOption {
+func onlyCookie(t *testing.T, res *http.Response) string {
 	t.Helper()
-	return testkit.WithHeader("Cookie", cookieValue(t, tk, user))
-}
-
-func cookieValue(t *testing.T, tk *testkit.TK, user int64) string {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	if err := tk.App.Auth().(*policy.Authenticator).Login(rec, httptest.NewRequest(http.MethodGet, "/", nil), user); err != nil {
-		t.Fatal(err)
-	}
-	c := rec.Result().Cookies()
+	c := res.Cookies()
 	if len(c) != 1 {
 		t.Fatalf("login set %d cookies", len(c))
 	}
 	return c[0].Name + "=" + c[0].Value
 }
 
+// cookie signs user in the way a login page does and returns the Cookie
+// header of the next request.
+func cookie(t *testing.T, tk *kit, user int64) testkit.LiveOption {
+	t.Helper()
+	return testkit.WithHeader("Cookie", cookieValue(t, tk, user))
+}
+
+func cookieValue(t *testing.T, tk *kit, user int64) string {
+	t.Helper()
+	return tk.signIn(t, user)
+}
+
 // bearer makes an API token for user: a session the Authorization header
 // names.
-func bearer(t *testing.T, tk *testkit.TK, user int64) string {
+func bearer(t *testing.T, tk *kit, user int64) string {
 	t.Helper()
 	id, err := auth.NewSessionID()
 	if err != nil {
@@ -108,7 +129,7 @@ func bearer(t *testing.T, tk *testkit.TK, user int64) string {
 	return "Bearer " + id
 }
 
-func count(t *testing.T, tk *testkit.TK, query string, args ...any) (n int) {
+func count(t *testing.T, tk *kit, query string, args ...any) (n int) {
 	t.Helper()
 	if err := tk.DB.QueryRow(query, args...).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -117,7 +138,11 @@ func count(t *testing.T, tk *testkit.TK, query string, args ...any) (n int) {
 }
 
 func TestBoardRendersWithIconsImagesAndAssets(t *testing.T) {
-	tk := newKit(t)
+	eachProfile(t, testBoardRendersWithIconsImagesAndAssets)
+}
+
+func testBoardRendersWithIconsImagesAndAssets(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	s := tk.Live("/boards/1", cookie(t, tk, ada))
 
 	s.Expect().Text("Launch week")
@@ -129,14 +154,14 @@ func TestBoardRendersWithIconsImagesAndAssets(t *testing.T) {
 	s.Expect().Text("New task")
 
 	html := s.HTML()
-	for _, want := range []string{"<svg ", `aria-hidden="true"`, "<img ", `srcset="/assets/gen/logo-32.`, `alt="TaskFlow"`, "<dialog", "<form"} {
+	for _, want := range []string{"<svg ", `aria-hidden="true"`, "<img ", `srcset="` + p.assetOrigin + `/assets/gen/logo-32.`, `alt="TaskFlow"`, "<dialog", "<form"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the board markup lacks %q:\n%s", want, html)
 		}
 	}
 
 	dead := s.DeadRender()
-	m := regexp.MustCompile(`<link rel="stylesheet" href="(/assets/app\.[0-9a-f]+\.css)">`).FindStringSubmatch(dead)
+	m := regexp.MustCompile(`<link rel="stylesheet" href="` + regexp.QuoteMeta(p.assetOrigin) + `(/assets/app\.[0-9a-f]+\.css)">`).FindStringSubmatch(dead)
 	if m == nil {
 		t.Fatalf("the page does not link the fingerprinted stylesheet:\n%s", dead)
 	}
@@ -144,7 +169,7 @@ func TestBoardRendersWithIconsImagesAndAssets(t *testing.T) {
 	if ct := css.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/css") || !strings.Contains(css.Text(), ".board") {
 		t.Errorf("stylesheet: content type %q, body %.40q", ct, css.Text())
 	}
-	src := regexp.MustCompile(`src="(/assets/gen/logo-64\.[0-9a-f]+\.png)"`).FindStringSubmatch(html)
+	src := regexp.MustCompile(`src="` + regexp.QuoteMeta(p.assetOrigin) + `(/assets/gen/logo-64\.[0-9a-f]+\.png)"`).FindStringSubmatch(html)
 	if src == nil {
 		t.Fatalf("no 64px logo variant in:\n%s", html)
 	}
@@ -156,8 +181,10 @@ func TestBoardRendersWithIconsImagesAndAssets(t *testing.T) {
 	}
 }
 
-func TestTogglingATaskSendsATinyDiff(t *testing.T) {
-	tk := newKit(t)
+func TestTogglingATaskSendsATinyDiff(t *testing.T) { eachProfile(t, testTogglingATaskSendsATinyDiff) }
+
+func testTogglingATaskSendsATinyDiff(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	s := tk.Live("/boards/1", cookie(t, tk, ada))
 
 	s.Click("text=Write ADR")
@@ -181,7 +208,11 @@ func TestTogglingATaskSendsATinyDiff(t *testing.T) {
 }
 
 func TestOptimisticAddParsesTheQuickLine(t *testing.T) {
-	tk := newKit(t)
+	eachProfile(t, testOptimisticAddParsesTheQuickLine)
+}
+
+func testOptimisticAddParsesTheQuickLine(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	s := tk.Live("/boards/1", cookie(t, tk, ada))
 
 	s.Fill("title", "Fix login @bo #bug due:fri")
@@ -224,8 +255,10 @@ func TestOptimisticAddParsesTheQuickLine(t *testing.T) {
 	}
 }
 
-func TestPermissionsOfTheBoardPage(t *testing.T) {
-	tk := newKit(t)
+func TestPermissionsOfTheBoardPage(t *testing.T) { eachProfile(t, testPermissionsOfTheBoardPage) }
+
+func testPermissionsOfTheBoardPage(t *testing.T, p profile) {
+	tk := newKit(t, p)
 
 	tk.Get("/boards/1").RequireStatus(http.StatusUnauthorized)
 	tk.Get("/boards/1", "Cookie", "fletch_session=forged").RequireStatus(http.StatusUnauthorized)
@@ -253,8 +286,10 @@ func TestPermissionsOfTheBoardPage(t *testing.T) {
 	}
 }
 
-func TestTwoTabsFollowEachOther(t *testing.T) {
-	tk := newKit(t)
+func TestTwoTabsFollowEachOther(t *testing.T) { eachProfile(t, testTwoTabsFollowEachOther) }
+
+func testTwoTabsFollowEachOther(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	s1 := tk.Live("/boards/1", cookie(t, tk, ada))
 	s2 := tk.Live("/boards/1", cookie(t, tk, bo))
 
@@ -293,7 +328,11 @@ func TestTwoTabsFollowEachOther(t *testing.T) {
 }
 
 func TestReconnectReplaysWhatWasMissed(t *testing.T) {
-	tk := newKit(t, live.WithGrace(time.Minute), live.WithReplay(16))
+	eachProfile(t, testReconnectReplaysWhatWasMissed)
+}
+
+func testReconnectReplaysWhatWasMissed(t *testing.T, p profile) {
+	tk := newKit(t, p, live.WithGrace(time.Minute), live.WithReplay(16))
 	s1 := tk.Live("/boards/1", cookie(t, tk, ada))
 	s2 := tk.Live("/boards/1", cookie(t, tk, bo))
 
@@ -315,7 +354,11 @@ func TestReconnectReplaysWhatWasMissed(t *testing.T) {
 }
 
 func TestExpiredSessionRemountsAndRecovers(t *testing.T) {
-	tk := newKit(t, live.WithGrace(20*time.Millisecond))
+	eachProfile(t, testExpiredSessionRemountsAndRecovers)
+}
+
+func testExpiredSessionRemountsAndRecovers(t *testing.T, p profile) {
+	tk := newKit(t, p, live.WithGrace(20*time.Millisecond))
 	s1 := tk.Live("/boards/1", cookie(t, tk, ada))
 	s2 := tk.Live("/boards/1", cookie(t, tk, bo))
 	s1.Expect().NoText("Reconnected")
@@ -336,7 +379,11 @@ func TestExpiredSessionRemountsAndRecovers(t *testing.T) {
 }
 
 func TestDailyDigestEmailsEachAssignee(t *testing.T) {
-	tk := newKit(t)
+	eachProfile(t, testDailyDigestEmailsEachAssignee)
+}
+
+func testDailyDigestEmailsEachAssignee(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	ctx := context.Background()
 	if _, err := tk.DB.Exec(`UPDATE tasks SET due_on = '2026-01-05' WHERE title = 'Write ADR'`); err != nil {
 		t.Fatal(err)
@@ -386,8 +433,10 @@ func TestDailyDigestEmailsEachAssignee(t *testing.T) {
 
 type taskJSON = api.TaskDTO
 
-func TestJSONAPI(t *testing.T) {
-	tk := newKit(t)
+func TestJSONAPI(t *testing.T) { eachProfile(t, testJSONAPI) }
+
+func testJSONAPI(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	const path = "/api/v1/boards/1/tasks"
 	owner := []string{"Authorization", bearer(t, tk, ada)}
 	assignee := []string{"Authorization", bearer(t, tk, bo)}
@@ -441,8 +490,10 @@ func TestJSONAPI(t *testing.T) {
 	}
 }
 
-func TestInspectReportsTheWholeApp(t *testing.T) {
-	tk := newKit(t)
+func TestInspectReportsTheWholeApp(t *testing.T) { eachProfile(t, testInspectReportsTheWholeApp) }
+
+func testInspectReportsTheWholeApp(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	rep := tk.App.Inspect()
 
 	for _, name := range []string{"assets", "images", "storage", "cache", "quiver", "sessions", "auth", "pubsub", "mailer"} {
@@ -453,15 +504,20 @@ func TestInspectReportsTheWholeApp(t *testing.T) {
 	if len(rep.Subsystems) != 9 {
 		t.Errorf("%d subsystems, want 9", len(rep.Subsystems))
 	}
-	if got := rep.Subsystems["auth"]; got.Provider != "taskflow.policy" || got.Settings["secret"] != "[redacted]" {
+	if got := rep.Subsystems["auth"]; got.Provider != p.auth || got.Settings[p.authSecret] != "[redacted]" {
 		t.Errorf("auth = %+v", got)
+	}
+	for name, want := range p.providers {
+		if got := rep.Subsystems[name].Provider; got != want {
+			t.Errorf("subsystem %q: provider %q, want %q", name, got, want)
+		}
 	}
 	if rep.Assets == nil || rep.Assets.Manifest.Entries < 4 {
 		t.Errorf("assets = %+v", rep.Assets)
 	}
 	var presets []string
-	for _, p := range rep.Images.Presets {
-		presets = append(presets, p.Name)
+	for _, preset := range rep.Images.Presets {
+		presets = append(presets, preset.Name)
 	}
 	if strings.Join(presets, ",") != "avatar,card,hero" {
 		t.Errorf("image presets = %v", presets)
@@ -490,7 +546,7 @@ func TestInspectReportsTheWholeApp(t *testing.T) {
 
 	all, _ := json.Marshal(rep)
 	all = append(all, flag.Bytes()...)
-	for _, leak := range []string{secret, "tok-", "Bearer"} {
+	for _, leak := range append([]string{secret, "tok-", "Bearer"}, p.secrets...) {
 		if bytes.Contains(all, []byte(leak)) {
 			t.Errorf("the inspect output contains %q", leak)
 		}
@@ -498,7 +554,11 @@ func TestInspectReportsTheWholeApp(t *testing.T) {
 }
 
 func TestValidSubmitClosesTheDialogAndInvalidKeepsItOpen(t *testing.T) {
-	tk := newKit(t)
+	eachProfile(t, testValidSubmitClosesTheDialogAndInvalidKeepsItOpen)
+}
+
+func testValidSubmitClosesTheDialogAndInvalidKeepsItOpen(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	s := tk.Live("/boards/1", cookie(t, tk, ada))
 
 	// What the page script does on "New task" and on submit.
@@ -529,7 +589,11 @@ func TestValidSubmitClosesTheDialogAndInvalidKeepsItOpen(t *testing.T) {
 // dialog with a local op the server never hears of, so the first submit must
 // still end with the dialog closed.
 func TestFirstValidSubmitClosesTheDialog(t *testing.T) {
-	tk := newKit(t)
+	eachProfile(t, testFirstValidSubmitClosesTheDialog)
+}
+
+func testFirstValidSubmitClosesTheDialog(t *testing.T, p profile) {
+	tk := newKit(t, p)
 	s := tk.Live("/boards/1", cookie(t, tk, ada))
 	s.Expect().Signal("0", false)
 
