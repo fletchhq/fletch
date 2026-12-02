@@ -131,7 +131,7 @@ func writeValue(b *bytes.Buffer, k SlotKind, name string, v any) {
 		s, _ := v.(string)
 		b.WriteString(html.EscapeString(s))
 	case Attr:
-		switch x := v.(type) {
+		switch x := SafeAttr(name, v).(type) {
 		case bool:
 			if x {
 				b.WriteString(" " + name)

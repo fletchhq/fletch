@@ -402,6 +402,8 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 			open.static += " " + a.Name + `="` + html.EscapeString(a.Value) + `"`
 		case a.Kind == ast.AttrBare:
 			open.static += " " + a.Name
+		case isEventAttr(a.Name):
+			u.report("W0313", plugin.SeverityError, pos, fmt.Sprintf("dynamic %s is not allowed: inline event handlers run as script; use on:%s={...}", a.Name, strings.ToLower(a.Name[2:])))
 		default:
 			src, d, ok := u.expr(a.Value, vpos)
 			if ok {
@@ -452,6 +454,12 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 	}
 	out = append(out, u.lowerIn(children, sc)...)
 	return append(out, irStatic{plain: "</" + el.Tag + ">", live: "</" + el.Tag + ">"})
+}
+
+// isEventAttr reports whether name is an inline event handler attribute
+// such as onclick.
+func isEventAttr(name string) bool {
+	return len(name) > 2 && strings.EqualFold(name[:2], "on")
 }
 
 func hasContent(nodes []ast.Node) bool {
