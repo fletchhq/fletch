@@ -1,0 +1,509 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fletchhq/fletch/assets"
+	"github.com/fletchhq/fletch/assets/pipeline"
+	"github.com/fletchhq/fletch/ax"
+)
+
+var stubApp string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "fletch-stubapp-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	stubApp = filepath.Join(dir, exeName("stubapp"))
+	cmd := exec.Command("go", "build", "-o", stubApp, "./testdata/stubapp")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "building the stub app: %v\n%s", err, out)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// fakeBuild "builds" the stub app: each good build is a new STUB_VERSION.
+type fakeBuild struct {
+	mu   sync.Mutex
+	n    int
+	fail []ax.Diagnostic
+	env  []string
+}
+
+func (f *fakeBuild) set(fail []ax.Diagnostic, env ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail, f.env = fail, env
+}
+
+func (f *fakeBuild) build(context.Context) (launch, []ax.Diagnostic, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return launch{}, f.fail, nil
+	}
+	f.n++
+	return launch{path: stubApp, env: append([]string{"STUB_VERSION=" + strconv.Itoa(f.n)}, f.env...)}, nil, nil
+}
+
+// fakeAssets is a dev pipeline whose Changed returns fixed events.
+type fakeAssets struct {
+	mu      sync.Mutex
+	events  []pipeline.DevEvent
+	err     error
+	changed [][]string
+}
+
+func (a *fakeAssets) Changed(_ context.Context, paths []string) ([]pipeline.DevEvent, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.changed = append(a.changed, paths)
+	return a.events, a.err
+}
+
+func (a *fakeAssets) Build(context.Context, string) (*assets.Manifest, error) { return nil, nil }
+
+func (a *fakeAssets) Emit(context.Context, string, string, []byte) (assets.Asset, error) {
+	return assets.Asset{}, nil
+}
+
+func (a *fakeAssets) DevHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		io.WriteString(w, "body{color:red}")
+	})
+}
+
+type testLog struct{ t *testing.T }
+
+func (l testLog) Write(b []byte) (int, error) {
+	l.t.Log(strings.TrimRight(string(b), "\n"))
+	return len(b), nil
+}
+
+func newTestDev(t *testing.T, fb *fakeBuild, fa *fakeAssets) (*devServer, *httptest.Server) {
+	t.Helper()
+	s := newDevServer(testLog{t}, fb.build, fa)
+	s.stopTimeout = 2 * time.Second
+	s.startTimeout = 10 * time.Second
+	ts := httptest.NewServer(s)
+	t.Cleanup(func() {
+		ts.CloseClientConnections()
+		ts.Close()
+		s.shutdown()
+	})
+	return s, ts
+}
+
+func get(t *testing.T, url, accept string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// sse subscribes to /_fletch/dev and returns its events.
+func sse(t *testing.T, base string) <-chan devEvent {
+	t.Helper()
+	resp, err := http.Get(base + "/_fletch/dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("content type %q", ct)
+	}
+	ch := make(chan devEvent, 32)
+	go func() {
+		defer resp.Body.Close()
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			data, ok := strings.CutPrefix(sc.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var e devEvent
+			if json.Unmarshal([]byte(data), &e) == nil {
+				ch <- e
+			}
+		}
+	}()
+	t.Cleanup(func() { resp.Body.Close() })
+	return ch
+}
+
+func expectEvent(t *testing.T, ch <-chan devEvent, typ string) devEvent {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case e := <-ch:
+			if e.Type == typ {
+				return e
+			}
+		case <-timeout:
+			t.Fatalf("no %q event", typ)
+		}
+	}
+}
+
+func current(s *devServer) *appProc {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur
+}
+
+func TestDevHoldsRequestsUntilTheFirstBuild(t *testing.T) {
+	fb := &fakeBuild{}
+	s, ts := newTestDev(t, fb, nil)
+	got := make(chan string, 1)
+	go func() {
+		code, body := get(t, ts.URL+"/", "text/html")
+		got <- strconv.Itoa(code) + " " + body
+	}()
+	time.Sleep(100 * time.Millisecond)
+	s.rebuild(t.Context())
+	select {
+	case res := <-got:
+		if !strings.HasPrefix(res, "200 <html><body><p>v=1</p>"+devScriptTag+"</body></html>") {
+			t.Fatalf("held request got %q", res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("held request never finished")
+	}
+}
+
+func TestDevSwapsUpstreamWithoutDroppingRequests(t *testing.T) {
+	fb := &fakeBuild{}
+	s, ts := newTestDev(t, fb, nil)
+	events := sse(t, ts.URL)
+	s.rebuild(t.Context())
+	expectEvent(t, events, "reload")
+	first := current(s)
+
+	var failures atomic.Int32
+	var served atomic.Int32
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				resp, err := http.Get(ts.URL + "/slow")
+				if err != nil {
+					failures.Add(1)
+					continue
+				}
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					failures.Add(1)
+				}
+				served.Add(1)
+			}
+		}()
+	}
+	time.Sleep(200 * time.Millisecond)
+	s.rebuild(t.Context())
+	expectEvent(t, events, "reload")
+	time.Sleep(300 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+
+	if n := failures.Load(); n != 0 {
+		t.Fatalf("%d of %d requests failed across the swap", n, served.Load())
+	}
+	if _, body := get(t, ts.URL+"/", ""); !strings.Contains(body, "v=2") {
+		t.Fatalf("after swap: %q", body)
+	}
+	select {
+	case <-first.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old process was not stopped")
+	}
+	if runtime.GOOS != "windows" && !slices.Contains(s.logs.tail(100, ""), "stub 1 stopped") {
+		t.Errorf("old process did not shut down gracefully: %q", s.logs.tail(20, ""))
+	}
+}
+
+func TestDevErrorOverlayAndRecovery(t *testing.T) {
+	fb := &fakeBuild{}
+	fa := &fakeAssets{}
+	s, ts := newTestDev(t, fb, fa)
+	events := sse(t, ts.URL)
+	s.rebuild(t.Context())
+	expectEvent(t, events, "reload")
+	running := current(s)
+
+	broken := ax.Diagnostic{Code: "GO", Severity: ax.SeverityError, File: "app/pages/board.crest", Line: 3, Col: 5,
+		Message: "b.Nmae undefined (type *TaskBoard has no field or method Nmae)", Fix: &ax.Fix{Kind: ax.FixNone}}
+	fb.set([]ax.Diagnostic{broken})
+	s.changed(t.Context(), []string{"app/pages/board.crest"})
+	expectEvent(t, events, "error")
+
+	code, page := get(t, ts.URL+"/boards/1", "text/html,application/xhtml+xml")
+	if code != http.StatusInternalServerError || !strings.Contains(page, "app/pages/board.crest:3:5") ||
+		!strings.Contains(page, "b.Nmae undefined") || !strings.Contains(page, devScriptTag) {
+		t.Fatalf("HTML overlay %d:\n%s", code, page)
+	}
+	code, body := get(t, ts.URL+"/api/tasks", "application/json")
+	var res struct {
+		Error       string          `json:"error"`
+		Diagnostics []ax.Diagnostic `json:"diagnostics"`
+	}
+	if code != http.StatusInternalServerError || json.Unmarshal([]byte(body), &res) != nil || res.Error != "build_failed" ||
+		len(res.Diagnostics) != 1 || res.Diagnostics[0].File != broken.File || res.Diagnostics[0].Line != 3 {
+		t.Fatalf("JSON overlay %d: %s", code, body)
+	}
+	if current(s) != running || running.exited() {
+		t.Fatal("a failed build replaced or stopped the running app")
+	}
+	if code, css := get(t, ts.URL+"/assets/app.css", ""); code != 200 || css != "body{color:red}" {
+		t.Fatalf("assets during a broken build: %d %q", code, css)
+	}
+
+	fb.set(nil)
+	s.changed(t.Context(), []string{"app/pages/board.crest"})
+	expectEvent(t, events, "reload")
+	if code, body := get(t, ts.URL+"/", "text/html"); code != 200 || !strings.Contains(body, "v=2") {
+		t.Fatalf("after recovery: %d %q", code, body)
+	}
+	if len(fa.changed) != 2 {
+		t.Errorf("template changes should also rebuild CSS: %v", fa.changed)
+	}
+
+	fb.set(nil, "STUB_FAIL=1")
+	s.rebuild(t.Context())
+	expectEvent(t, events, "error")
+	if code, body := get(t, ts.URL+"/", "application/json"); code != 500 || !strings.Contains(body, "exited before it accepted connections") || !strings.Contains(body, "stub 3 crashing") {
+		t.Fatalf("crashing build: %d %s", code, body)
+	}
+}
+
+func TestDevCSSSwapKeepsTheApp(t *testing.T) {
+	fb := &fakeBuild{}
+	fa := &fakeAssets{events: []pipeline.DevEvent{{Kind: pipeline.DevCSS, Paths: []string{"app.css"}}}}
+	s, ts := newTestDev(t, fb, fa)
+	events := sse(t, ts.URL)
+	s.rebuild(t.Context())
+	expectEvent(t, events, "reload")
+	running := current(s)
+
+	s.changed(t.Context(), []string{"assets/app.css"})
+	if e := expectEvent(t, events, "css"); !slices.Equal(e.Paths, []string{"app.css"}) {
+		t.Fatalf("css event %+v", e)
+	}
+	if current(s) != running || fb.n != 1 {
+		t.Fatal("a CSS change restarted the app")
+	}
+
+	fa.mu.Lock()
+	fa.err = errors.New("tailwind: unexpected token")
+	fa.mu.Unlock()
+	s.changed(t.Context(), []string{"assets/app.css"})
+	expectEvent(t, events, "error")
+	if code, body := get(t, ts.URL+"/", "application/json"); code != 500 || !strings.Contains(body, `"code":"W0402"`) || !strings.Contains(body, "unexpected token") {
+		t.Fatalf("asset failure: %d %s", code, body)
+	}
+	fa.mu.Lock()
+	fa.err = nil
+	fa.mu.Unlock()
+	s.changed(t.Context(), []string{"assets/app.css"})
+	expectEvent(t, events, "reload")
+	if code, _ := get(t, ts.URL+"/", ""); code != 200 {
+		t.Fatalf("after the asset fix: %d", code)
+	}
+
+	s.changed(t.Context(), []string{"main.go"})
+	expectEvent(t, events, "reload")
+	if _, body := get(t, ts.URL+"/", ""); !strings.Contains(body, "v=2") {
+		t.Fatalf(".go change did not rebuild: %q", body)
+	}
+}
+
+func TestDevRuntimeAXSocket(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := callDev(t.Context(), dir, "logs", []byte(`{}`)); !errors.Is(err, error(errNoDev)) {
+		t.Fatalf("no dev server: %v", err)
+	}
+	fb := &fakeBuild{}
+	s, ts := newTestDev(t, fb, nil)
+	closeAX, err := s.listenAX(dir, ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.rebuild(t.Context())
+
+	call := func(tool, args string) (string, error) {
+		out, err := callDev(t.Context(), dir, tool, json.RawMessage(args))
+		return string(out), err
+	}
+	if out, err := call("logs", `{"n":50,"contains":"stub 1"}`); err != nil || !strings.Contains(out, `"stub 1 starting"`) {
+		t.Fatalf("logs: %s %v", out, err)
+	}
+	if out, err := call("last_error", `{}`); err != nil || out != "null" {
+		t.Fatalf("last_error with no error: %s %v", out, err)
+	}
+	if out, err := call("query", `{"sql":"select 1"}`); err != nil || !strings.Contains(out, `"read_only":true`) {
+		t.Fatalf("query forwarded to the app: %s %v", out, err)
+	}
+	var te *ax.ToolError
+	if _, err := call("live_state", `{"session":"x"}`); !errors.As(err, &te) || te.Code != "unsupported" {
+		t.Fatalf("live_state on an app without it: %v", err)
+	}
+	if _, err := call("routes", `{}`); !errors.As(err, &te) || te.Code != "unknown_tool" {
+		t.Fatalf("static tool on the socket: %v", err)
+	}
+
+	fb.set([]ax.Diagnostic{{Code: "W0300", Severity: ax.SeverityError, File: "a.crest", Line: 1, Col: 2, Message: "unclosed {if}"}})
+	s.rebuild(t.Context())
+	out, err := call("last_error", `{}`)
+	var d ax.Diagnostic
+	if err != nil || json.Unmarshal([]byte(out), &d) != nil || d.Code != "W0300" || d.File != "a.crest" {
+		t.Fatalf("last_error: %s %v", out, err)
+	}
+
+	t.Chdir(dir)
+	var stdout, stderr strings.Builder
+	if code := inspectTool(t.Context(), []string{"last_error", "--json"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), `"code": "W0300"`) {
+		t.Fatalf("fletch inspect last_error: %d %s %s", code, stdout.String(), stderr.String())
+	}
+
+	closeAX()
+	if _, err := call("logs", `{}`); !errors.Is(err, error(errNoDev)) {
+		t.Fatalf("after shutdown: %v", err)
+	}
+}
+
+func TestAddScript(t *testing.T) {
+	for in, want := range map[string]string{
+		"<html><BODY>x</BODY></html>": "<html><BODY>x" + devScriptTag + "</BODY></html>",
+		"<p>fragment</p>":             "<p>fragment</p>" + devScriptTag,
+	} {
+		if got := string(addScript([]byte(in))); got != want {
+			t.Errorf("addScript(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestWatcher(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("main.go", "package main")
+	write("views/page.crest", "<p></p>")
+	write("assets/app.css", "a{}")
+	write("README.md", "x")
+	w := newWatcher(dir)
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("first scan after setup: %v", got)
+	}
+
+	write("main.go", "package main // edit")
+	write("views/page_crest.go", "generated")
+	write("views/page_bind.go", "generated")
+	write("views/page_test.go", "test")
+	write("assets/gen/icon.abc.svg", "artifact")
+	write(".fletch/bin/app", "binary")
+	write("data/app.db", "db")
+	write("README.md", "y")
+	write("assets/img/new.png", "png")
+	os.Remove(filepath.Join(dir, "views", "page.crest"))
+	if got := w.scan(); !slices.Equal(got, []string{"assets/img/new.png", "main.go", "views/page.crest"}) {
+		t.Fatalf("scan = %v", got)
+	}
+
+	later := time.Now().Add(time.Minute)
+	os.Chtimes(filepath.Join(dir, "assets", "app.css"), later, later)
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("a touch without a content change was reported: %v", got)
+	}
+	write("go.sum", "x")
+	if got := w.scan(); !slices.Equal(got, []string{"go.sum"}) {
+		t.Fatalf("scan = %v", got)
+	}
+}
+
+// TestDevBuilderRealApp runs the real build on a generated app: it serves
+// through the proxy, and template and Go errors come back as diagnostics
+// at their source positions.
+func TestDevBuilderRealApp(t *testing.T) {
+	viewsMain := strings.Replace(appMain, `"github.com/fletchhq/fletch/router"`, "\"github.com/fletchhq/fletch/router\"\n\n\t\"example.com/app/views\"", 1)
+	viewsMain = strings.Replace(viewsMain, "func main() {", "var _ = (*views.Page).Render\n\nfunc main() {", 1)
+	dir := fletchApp(t, map[string]string{
+		"main.go":          viewsMain,
+		"views/page.go":    "package views\n\ntype Page struct{ Title string }\n\nfunc (p *Page) Noop() {}\n",
+		"views/page.crest": "<main>\n  <h1>{p.Title}</h1>\n</main>\n",
+	})
+	b := newDevBuilder(testLog{t})
+	s, ts := newTestDev(t, &fakeBuild{}, nil)
+	s.build = b.build
+	s.rebuild(t.Context())
+	if code, body := get(t, ts.URL+"/hello", ""); code != 200 || body != "hello" {
+		t.Fatalf("GET /hello through fletch dev: %d %q", code, body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "views", "page_crest.go")); err != nil {
+		t.Fatalf("templates were not generated: %v", err)
+	}
+
+	os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>\n  <h1>{p.Title}</h1>\n  <p>{p.Missing}</p>\n</main>\n"), 0o644)
+	_, diags, err := b.build(t.Context())
+	if err != nil || len(diags) != 1 || diags[0].Code != "GO" || diags[0].File != "views/page.crest" || diags[0].Line != 3 || !strings.Contains(diags[0].Message, "Missing") {
+		t.Fatalf("Go error in a template: %+v %v", diags, err)
+	}
+
+	os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>\n  {if p.Title != \"\"}\n</main>\n"), 0o644)
+	_, diags, err = b.build(t.Context())
+	if err != nil || len(diags) == 0 || diags[0].Code != "W0300" || diags[0].File != filepath.Join("views", "page.crest") {
+		t.Fatalf("template syntax error: %+v %v", diags, err)
+	}
+
+	os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>{p.Title}</main>\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte(strings.Replace(viewsMain, `w.Write([]byte("hello"))`, `w.Write(hello)`, 1)), 0o644)
+	_, diags, err = b.build(t.Context())
+	if err != nil || len(diags) != 1 || diags[0].Code != "GO" || diags[0].File != "main.go" || diags[0].Line != 18 || diags[0].Message != "undefined: hello" {
+		t.Fatalf("Go error: %+v %v", diags, err)
+	}
+}

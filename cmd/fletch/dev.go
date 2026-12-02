@@ -1,0 +1,264 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/fletchhq/fletch/assets/pipeline"
+	"github.com/fletchhq/fletch/ax"
+)
+
+func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("dev", stderr)
+	addr := fl.String("addr", "127.0.0.1:3000", "address the dev proxy listens on")
+	poll := fl.Duration("poll", 100*time.Millisecond, "how often to look for changed files")
+	if err := fl.Parse(args); err != nil || fl.NArg() > 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if detectApp() == noApp {
+		fmt.Fprintln(stderr, "fletch dev: run it in the app root, next to go.mod and main.go")
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+
+	var assets pipeline.Pipeline
+	if st, err := os.Stat("assets"); err == nil && st.IsDir() {
+		assets = pipeline.New("assets")
+	}
+	s := newDevServer(stderr, newDevBuilder(stderr).build, assets)
+
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch dev:", err)
+		return 1
+	}
+	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	closeAX, err := s.listenAX(".", "http://"+ln.Addr().String())
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch dev: runtime AX endpoint:", err)
+		return 1
+	}
+	defer closeAX()
+
+	fmt.Fprintf(stdout, "fletch dev: http://%s\n", ln.Addr())
+	w := newWatcher(".")
+	if assets != nil {
+		if css := stylesheets(); len(css) > 0 {
+			s.assetsChanged(ctx, css, false)
+		}
+	}
+	s.rebuild(ctx)
+	s.watch(ctx, w, *poll)
+	s.shutdown()
+	return 0
+}
+
+// stylesheets lists the .css sources under assets/, so the first build
+// fetches and verifies Tailwind before any page asks for CSS.
+func stylesheets() []string {
+	var out []string
+	filepath.WalkDir("assets", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".css") && !strings.HasPrefix(filepath.ToSlash(p), "assets/gen/") {
+			out = append(out, filepath.ToSlash(p))
+		}
+		return nil
+	})
+	return out
+}
+
+// watch polls for changes until ctx is done. A burst of saves is handled
+// once: changes are collected until a poll finds nothing new.
+func (s *devServer) watch(ctx context.Context, w *watcher, interval time.Duration) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	var pending []string
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		changed := w.scan()
+		for _, p := range changed {
+			if !slices.Contains(pending, p) {
+				pending = append(pending, p)
+			}
+		}
+		if len(changed) > 0 || len(pending) == 0 {
+			continue
+		}
+		s.logf("changed: %s", strings.Join(pending, ", "))
+		s.changed(ctx, pending)
+		pending = nil
+	}
+}
+
+// listenAX serves the runtime AX endpoint on a local socket and records
+// its address in .fletch/dev/ax.json for fletch mcp. The socket is a Unix
+// domain socket, which Windows 10 and later support too; it is never a
+// TCP port.
+func (s *devServer) listenAX(root, proxyURL string) (func(), error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(abs))
+	sock := filepath.Join(os.TempDir(), "fletch-dev-"+hex.EncodeToString(sum[:6])+".sock")
+	os.Remove(sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return nil, err
+	}
+	srv := &http.Server{Handler: s.axHandler(), ReadHeaderTimeout: 10 * time.Second}
+	go srv.Serve(ln)
+	info := filepath.Join(root, devInfoFile)
+	b, _ := json.Marshal(devInfo{Network: "unix", Address: sock, Proxy: proxyURL, PID: os.Getpid()})
+	if err := os.MkdirAll(filepath.Dir(info), 0o755); err != nil {
+		srv.Close()
+		return nil, err
+	}
+	if err := os.WriteFile(info, b, 0o644); err != nil {
+		srv.Close()
+		return nil, err
+	}
+	return func() {
+		srv.Close()
+		os.Remove(info)
+		os.Remove(sock)
+	}, nil
+}
+
+// devBuilder is the real build: codegen, then go build into a fresh binary
+// per build, since the previous one may still be running.
+type devBuilder struct {
+	log io.Writer
+	n   int
+}
+
+func newDevBuilder(log io.Writer) *devBuilder { return &devBuilder{log: log} }
+
+func (b *devBuilder) build(ctx context.Context) (launch, []ax.Diagnostic, error) {
+	if err := genBinders([]string{"./..."}); err != nil {
+		return launch{}, nil, fmt.Errorf("fletch gen (binders): %w", err)
+	}
+	var out, errOut bytes.Buffer
+	code, err := runCompiler(ctx, []string{"compile", "--json", "./..."}, &out, &errOut, b.log)
+	if err != nil {
+		return launch{}, nil, err
+	}
+	var diags []ax.Diagnostic
+	if jerr := json.Unmarshal(out.Bytes(), &diags); jerr != nil {
+		return launch{}, nil, fmt.Errorf("fletch gen (templates, exit %d): %s", code, strings.TrimSpace(errOut.String()))
+	}
+	if hasError(diags) {
+		return launch{}, diags, nil
+	}
+	if err := genModels(ctx, b.log, b.log); err != nil {
+		return launch{}, nil, err
+	}
+
+	dir := filepath.Join(".fletch", "dev", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return launch{}, nil, err
+	}
+	b.n++
+	bin, err := filepath.Abs(filepath.Join(dir, exeName("app-"+strconv.Itoa(b.n))))
+	if err != nil {
+		return launch{}, nil, err
+	}
+	b.prune(dir, bin)
+	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fletchdev", "-o", bin, ".")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	buildOut, err := cmd.CombinedOutput()
+	if err == nil {
+		return launch{path: bin}, diags, nil
+	}
+	goDiags, err := b.goBuildDiags(ctx, buildOut)
+	if err != nil {
+		return launch{}, nil, err
+	}
+	return launch{}, append(diags, goDiags...), nil
+}
+
+func hasError(diags []ax.Diagnostic) bool {
+	return slices.ContainsFunc(diags, func(d ax.Diagnostic) bool { return d.Severity == ax.SeverityError })
+}
+
+// prune removes binaries of builds before the previous one; the previous
+// one may still be serving.
+func (b *devBuilder) prune(dir, keep string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		name := strings.TrimSuffix(e.Name(), ".exe")
+		n, err := strconv.Atoi(strings.TrimPrefix(name, "app-"))
+		if err == nil && n < b.n-1 {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// goBuildDiags turns go build output into diagnostics. Errors in generated
+// _crest.go files are re-derived with the Crest checker, which reports
+// them at their .crest line and column.
+func (b *devBuilder) goBuildDiags(ctx context.Context, out []byte) ([]ax.Diagnostic, error) {
+	var diags []ax.Diagnostic
+	var crestDirs []string
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		m := goErrRE.FindStringSubmatch(strings.TrimSpace(sc.Text()))
+		if m == nil {
+			continue
+		}
+		file := strings.TrimPrefix(filepath.ToSlash(m[1]), "./")
+		if strings.HasSuffix(file, "_crest.go") {
+			if d := filepath.Dir(filepath.FromSlash(file)); !slices.Contains(crestDirs, d) {
+				crestDirs = append(crestDirs, d)
+			}
+			continue
+		}
+		line, _ := strconv.Atoi(m[2])
+		col, _ := strconv.Atoi(m[3])
+		diags = append(diags, diag("GO", ax.SeverityError, file, line, col, m[4], ""))
+	}
+	if len(crestDirs) > 0 {
+		var cout, cerr bytes.Buffer
+		if _, err := runCompiler(ctx, append([]string{"check", "--json"}, crestDirs...), &cout, &cerr, b.log); err != nil {
+			return nil, err
+		}
+		var mapped []ax.Diagnostic
+		if err := json.Unmarshal(cout.Bytes(), &mapped); err != nil {
+			return nil, fmt.Errorf("crest check: %s", strings.TrimSpace(cerr.String()))
+		}
+		for i := range mapped {
+			mapped[i].File = filepath.ToSlash(mapped[i].File)
+		}
+		diags = append(diags, mapped...)
+	}
+	if len(diags) == 0 {
+		return nil, errors.New("go build failed:\n" + strings.TrimSpace(string(out)))
+	}
+	return diags, nil
+}
