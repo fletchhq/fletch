@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +36,7 @@ func urlEscape(s string) string { return url.QueryEscape(s) }
 // TK is a test app and its fakes.
 type TK struct {
 	tb  testing.TB
+	mu  sync.Mutex
 	srv *httptest.Server
 
 	// Clock drives the cache, queue, and session fakes.
@@ -148,6 +150,8 @@ func New(tb testing.TB, opts ...Option) *TK {
 	}
 	tk.App = fletch.New(append(appOpts, cfg.appOpts...)...)
 	tb.Cleanup(func() {
+		tk.mu.Lock()
+		defer tk.mu.Unlock()
 		if tk.srv != nil {
 			tk.srv.Close()
 		}
@@ -162,6 +166,8 @@ func (tk *TK) Handler() http.Handler { return tk.App.Handler() }
 // closed when the test ends. Live needs it for WebSockets; plain requests
 // go through Get and PostJSON without a socket.
 func (tk *TK) Server() *httptest.Server {
+	tk.mu.Lock()
+	defer tk.mu.Unlock()
 	if tk.srv == nil {
 		tk.srv = httptest.NewServer(tk.Handler())
 	}

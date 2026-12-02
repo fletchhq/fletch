@@ -17,8 +17,10 @@ import (
 
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/data/sqlite"
+	imgrt "github.com/fletchhq/fletch/elements/img/rt"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/live/client"
@@ -369,4 +371,112 @@ func slogDefault(w io.Writer) (restore func()) {
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(w, nil)))
 	return func() { slog.SetDefault(prev) }
+}
+
+type fakeImages struct{ images.Service }
+
+func (fakeImages) Picture(_ context.Context, ref images.Ref, preset string) (images.Picture, error) {
+	return images.Picture{Src: "/img/" + preset + "/" + ref.Key(), Type: "image/jpeg"}, nil
+}
+func (fakeImages) Describe() images.Description { return images.Description{Provider: "images.fake"} }
+func (fakeImages) Handler() http.Handler        { return nil }
+
+func renderEnvApp(extra func(r *router.Router)) *App {
+	return New(
+		WithAssets(assets.NewFSResolver(fstest.MapFS{}, assets.Manifest{Entries: map[string]assets.Asset{
+			"app.css": {Logical: "app.css", URL: "https://cdn.example.com/assets/app.1234.css"},
+		}})),
+		WithImages(fakeImages{}),
+		WithRoutes(extra),
+	)
+}
+
+func renderBoth(ctx context.Context) string {
+	var b strings.Builder
+	b.WriteString(crest.AssetURL(ctx, "app.css"))
+	b.WriteString("|")
+	if err := imgrt.Picture(images.Static("a.jpg"), imgrt.Options{Preset: "hero"}, "x").Render(ctx, &b); err != nil {
+		b.WriteString("ERR:" + err.Error())
+	}
+	return b.String()
+}
+
+func TestRenderContextReachesHTTPHandlers(t *testing.T) {
+	app := renderEnvApp(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/page", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, renderBoth(r.Context()))
+		}))
+	})
+	body := get(app, "/page").Body.String()
+	if !strings.Contains(body, "https://cdn.example.com/assets/app.1234.css|") || !strings.Contains(body, "/img/hero/a.jpg") || strings.Contains(body, "ERR:") {
+		t.Errorf("body = %q", body)
+	}
+}
+
+type envViewT struct{ out string }
+
+func (v *envViewT) Mount(c *live.Ctx) error { v.out = renderBoth(c); return nil }
+func (v *envViewT) RenderSlots(*slot.Track) slot.Rendered {
+	return slot.Rendered{Template: dbViewTpl, Dynamic: map[int]any{0: v.out}}
+}
+
+func TestRenderContextReachesLiveRenders(t *testing.T) {
+	app := renderEnvApp(func(r *router.Router) {
+		MountLive(r, "home", "/", func() live.Component { return &envViewT{} })
+		r.Handle(http.MethodGet, "/plain", Live(func() live.Component { return &envViewT{} }))
+	})
+	for _, path := range []string{"/", "/plain"} {
+		body := get(app, path).Body.String()
+		if !strings.Contains(body, "https://cdn.example.com/assets/app.1234.css|") || !strings.Contains(body, "/img/hero/a.jpg") || strings.Contains(body, "ERR:") {
+			t.Errorf("GET %s = %q", path, body)
+		}
+	}
+}
+
+func TestRecoverAfterEarlyHintsAnswers500(t *testing.T) {
+	var logs bytes.Buffer
+	defer slogDefault(&logs)()
+	app := New(WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/hints", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Add("Link", "</a.css>; rel=preload; as=style")
+			w.WriteHeader(http.StatusEarlyHints)
+			panic("after hints")
+		}))
+	}))
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/hints")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", resp.StatusCode)
+	}
+}
+
+type leakyAssets struct{ assets.Resolver }
+
+func (leakyAssets) Handler() http.Handler { return http.NotFoundHandler() }
+
+func (leakyAssets) Describe() assets.Description {
+	return assets.Description{
+		Provider: "assets.leaky",
+		Settings: map[string]string{"api_token": "tok-123", "bucket": "b"},
+		CDN:      "https://user:pa55@cdn.example.com/p?sig=zzz#frag",
+	}
+}
+
+func TestInspectRedactsAssetSettingsAndCDN(t *testing.T) {
+	app := New(WithAssets(leakyAssets{}))
+	rep := app.Inspect()
+	b, _ := json.Marshal(rep)
+	for _, secret := range []string{"tok-123", "pa55", "user:", "sig=zzz", "frag"} {
+		if strings.Contains(string(b), secret) {
+			t.Errorf("inspect leaks %q: %s", secret, b)
+		}
+	}
+	if rep.Assets.CDN != "https://cdn.example.com/p" || rep.Subsystems["assets"].Settings["bucket"] != "b" {
+		t.Errorf("assets inspect = %+v %+v", rep.Assets, rep.Subsystems["assets"])
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"reflect"
 	"runtime/debug"
 	"strings"
@@ -21,8 +22,11 @@ import (
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cache"
+	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/plugin"
+	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/data"
+	imgrt "github.com/fletchhq/fletch/elements/img/rt"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/live/client"
@@ -146,7 +150,7 @@ func New(opts ...Option) *App {
 		a.mailer = defaultMailer()
 	}
 	a.router = router.New()
-	a.router.Use(RequestID, Recover)
+	a.router.Use(RequestID, Recover, renderEnvMiddleware(a.assets, a.images))
 	if a.db != nil {
 		a.router.Use(dbMiddleware(a.db))
 	}
@@ -201,14 +205,73 @@ func (a *App) Images() images.Service { return a.images }
 func (a *App) DB() *sql.DB { return a.db }
 
 // Live returns the handler of one Live page.
+//
+// The view renders with the app's asset resolver and image service, so
+// crest.AssetURL and <f:img> work in Mount, actions, and re-renders.
 func Live(fn func() live.Component, opts ...live.Option) http.Handler {
-	return live.New(fn, opts...)
+	return live.New(func() live.Component { return &envView{Component: fn()} }, opts...)
+}
+
+type renderEnv struct {
+	assets assets.Resolver
+	images images.Service
+}
+
+type renderEnvKey struct{}
+
+func renderEnvMiddleware(a assets.Resolver, i images.Service) func(http.Handler) http.Handler {
+	env := &renderEnv{assets: a, images: i}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(withRenderEnv(r.Context(), env)))
+		})
+	}
+}
+
+func withRenderEnv(ctx context.Context, env *renderEnv) context.Context {
+	ctx = context.WithValue(ctx, renderEnvKey{}, env)
+	ctx = imgrt.WithService(ctx, env.images)
+	return crest.WithAssetResolver(ctx, crest.AssetResolverFunc(func(logical string) string {
+		if asset, err := env.assets.Resolve(ctx, logical); err == nil && asset.URL != "" {
+			return asset.URL
+		}
+		return logical
+	}))
+}
+
+// envView installs the app's render context into the Live session's
+// context when the view mounts, since a session outlives its request.
+type envView struct {
+	live.Component
+}
+
+func (v *envView) Mount(c *live.Ctx) error {
+	if r := c.Request(); r != nil {
+		if env, _ := r.Context().Value(renderEnvKey{}).(*renderEnv); env != nil {
+			c.Context = withRenderEnv(c.Context, env)
+		}
+	}
+	return v.Component.Mount(c)
+}
+
+func (v *envView) Recover(c *live.Ctx, rec live.Recovery) error {
+	if rv, ok := v.Component.(live.Recoverer); ok {
+		return rv.Recover(c, rec)
+	}
+	return nil
+}
+
+func (v *envView) CrestSignals() []any {
+	if src, ok := v.Component.(slot.SignalSource); ok {
+		return src.CrestSignals()
+	}
+	return nil
 }
 
 // MountLive registers a Live page on r as a named GET route of kind "live".
 // The page's WebSocket attaches to the same path.
 func MountLive(r *router.Router, name, path string, fn func() live.Component, opts ...live.Option) {
-	r.Handle(http.MethodGet, path, live.New(fn, opts...), router.WithName(name), router.WithKind("live"))
+	r.Handle(http.MethodGet, path, Live(fn, opts...), router.WithName(name), router.WithKind("live"))
 }
 
 // DB returns the database of the request that reached ctx: the one given to
@@ -293,10 +356,10 @@ func (a *App) Registry() *ax.Registry {
 	}
 
 	ad := a.assets.Describe()
-	reg.SetSubsystem("assets", ax.SubsystemInfo{Provider: ad.Provider, Settings: ad.Settings})
+	reg.SetSubsystem("assets", info(ad.Provider, ad.Settings))
 	reg.SetAssets(ax.AssetsInspect{
 		Transformers: ad.Transformers,
-		CDN:          ad.CDN,
+		CDN:          sanitizeURL(ad.CDN),
 		Precompress:  ad.Precompress,
 		SRI:          ad.SRI,
 		Manifest:     ax.ManifestInspect{Entries: ad.ManifestEntries},
@@ -326,6 +389,15 @@ func (a *App) Registry() *ax.Registry {
 
 // Inspect returns the fletch ax inspect document.
 func (a *App) Inspect() ax.InspectReport { return a.Registry().Report() }
+
+func sanitizeURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
+}
 
 func imagesInspect(d images.Description) ax.ImagesInspect {
 	out := ax.ImagesInspect{Sources: d.Sources, SignedTransforms: d.SignedTransforms, MaxPixels: d.MaxPixels}
@@ -444,7 +516,9 @@ type statusWriter struct {
 }
 
 func (w *statusWriter) WriteHeader(code int) {
-	w.wrote = true
+	if code >= 200 || code == http.StatusSwitchingProtocols {
+		w.wrote = true
+	}
 	w.ResponseWriter.WriteHeader(code)
 }
 
