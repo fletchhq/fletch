@@ -404,3 +404,33 @@ func TestServerIsSafeForConcurrentFirstCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestServerIsInMemoryAndBindsNoPort(t *testing.T) {
+	tk := testkit.New(t, testkit.WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "pong") }))
+	}))
+	srv := tk.Server()
+	if strings.Contains(srv.URL, "127.0.0.1") || strings.Contains(srv.URL, "localhost") || strings.Contains(srv.URL, "[::1]") {
+		t.Fatalf("Server().URL = %q: it must not name a loopback address", srv.URL)
+	}
+	res, err := srv.Client().Get(srv.URL + "/ping")
+	if err != nil {
+		t.Fatalf("GET through the in-memory client: %v", err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if string(body) != "pong" {
+		t.Fatalf("body = %q, want pong", body)
+	}
+	other := &http.Client{Timeout: 2 * time.Second}
+	if r, err := other.Get(srv.URL + "/ping"); err == nil {
+		r.Body.Close()
+		t.Fatal("an ordinary client reached the server, so it listens on a real socket")
+	}
+	srv.Close()
+	srv.Close()
+	if r, err := srv.Client().Get(srv.URL + "/ping"); err == nil {
+		r.Body.Close()
+		t.Fatal("the server still answers after Close")
+	}
+}

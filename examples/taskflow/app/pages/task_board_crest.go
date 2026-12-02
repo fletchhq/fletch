@@ -7,7 +7,6 @@ import (
 	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/slot"
 	"io"
-	"unicode/utf8"
 )
 
 var crestTplTaskBoard0 = slot.Template{
@@ -216,12 +215,6 @@ func (b *TaskBoard) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestF := slot.Form(ctx)
 			crestIn.BoardID = b.ID
 			crestIn.Title = crestF.Get("title")
-			if crestIn.Title == "" {
-				return &slot.FieldError{Field: "title", Msg: "is required"}
-			}
-			if utf8.RuneCountInString(crestIn.Title) > 200 {
-				return &slot.FieldError{Field: "title", Msg: "must be at most 200 characters"}
-			}
 			if err := slot.Authorize(ctx, crestIn); err != nil {
 				return err
 			}
