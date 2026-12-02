@@ -69,3 +69,38 @@ func TestRaw(t *testing.T) {
 		}
 	}
 }
+
+type countingStringer struct {
+	calls  int
+	values []string
+}
+
+func (s *countingStringer) String() string {
+	v := s.values[min(s.calls, len(s.values)-1)]
+	s.calls++
+	return v
+}
+
+// The plain writer and a Live slot each evaluate an optional value once and
+// agree on it, even for a Stringer that answers differently each call.
+func TestOptionalAttrStringsOnce(t *testing.T) {
+	for _, values := range [][]string{{"first", "second", "third"}, {"", "late", "later"}} {
+		plain := &countingStringer{values: values}
+		var b bytes.Buffer
+		w := NewWriter(&b)
+		w.OptionalAttr("title", plain)
+
+		live := &countingStringer{values: values}
+		v := OptionalAttrValue("title", live)
+		var lb bytes.Buffer
+		lw := NewWriter(&lb)
+		lw.Attr("title", v)
+
+		if plain.calls != 1 || live.calls != 1 {
+			t.Errorf("%v: String called %d times plain, %d times Live; want 1", values, plain.calls, live.calls)
+		}
+		if b.String() != lb.String() {
+			t.Errorf("%v: plain %q, Live %q", values, b.String(), lb.String())
+		}
+	}
+}

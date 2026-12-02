@@ -130,19 +130,19 @@ func NamedAttrValue(name string, v any) any {
 }
 
 // OptionalAttrValue is the slot value of an attr?={v} attribute: false
-// (left out) when v is false or renders as "", else NamedAttrValue.
+// (left out) when v is false or renders as "", else NamedAttrValue. It
+// converts v once, so a Stringer is called once.
 func OptionalAttrValue(name string, v any) any {
-	switch x := AttrValue(v).(type) {
-	case bool:
-		if !x {
+	if b, ok := v.(bool); ok {
+		if !b {
 			return false
 		}
-	case string:
-		if x == "" {
-			return false
-		}
+		return NamedAttrValue(name, b)
 	}
-	return NamedAttrValue(name, v)
+	if s := Stringify(v); s != "" {
+		return s
+	}
+	return false
 }
 
 // ClassIf returns name when on is true, else "".
@@ -209,10 +209,11 @@ func (w *Writer) Attr(name string, v any) {
 
 // OptionalAttr writes v as Attr does, or nothing when v is false or "".
 func (w *Writer) OptionalAttr(name string, v any) {
-	if x, ok := OptionalAttrValue(name, v).(bool); ok && !x {
+	x := OptionalAttrValue(name, v)
+	if b, ok := x.(bool); ok && !b {
 		return
 	}
-	w.Attr(name, v)
+	w.Attr(name, x)
 }
 
 // Component renders c in place.
