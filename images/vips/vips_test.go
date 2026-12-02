@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -171,6 +172,14 @@ func TestProcessUsesOpLimits(t *testing.T) {
 	}
 	if err := run(images.Op{Width: 200, Height: 200, Fit: images.Contain, MaxPixels: 100*100 + 1}); !errors.Is(err, images.ErrTooLarge) {
 		t.Errorf("output over op.MaxPixels: err = %v", err)
+	}
+
+	if err := run(images.Op{Width: 8, MaxBytes: math.MaxInt64}); err != nil {
+		t.Errorf("op.MaxBytes = MaxInt64: %v", err)
+	}
+	huge := newProc(t, vips.WithMaxBytes(math.MaxInt64))
+	if _, err := huge.Process(ctx, bytes.NewReader(imagestest.Photo(t, "png", 16, 16)), images.Op{Width: 8, Format: images.PNG}, &bytes.Buffer{}); err != nil {
+		t.Errorf("WithMaxBytes(MaxInt64) on a 16x16 PNG: %v", err)
 	}
 
 	small := newProc(t, vips.WithMaxPixels(100), vips.WithMaxBytes(16))

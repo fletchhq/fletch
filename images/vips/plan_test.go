@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"strings"
 	"testing"
 
@@ -62,6 +63,9 @@ func TestReadLimited(t *testing.T) {
 	}
 	if _, err := readLimited(strings.NewReader("123456"), 5); !errors.Is(err, images.ErrTooLarge) {
 		t.Errorf("over the limit: err = %v", err)
+	}
+	if b, err := readLimited(strings.NewReader("12345"), math.MaxInt64); err != nil || string(b) != "12345" {
+		t.Errorf("MaxInt64 limit: %q, %v", b, err)
 	}
 }
 

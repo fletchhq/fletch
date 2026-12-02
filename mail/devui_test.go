@@ -163,6 +163,8 @@ func TestDevMailboxClearRequiresToken(t *testing.T) {
 		{"cross-scheme without token", clear(""), map[string]string{"Origin": "https://example.com"}},
 		{"cross-origin with token", clear(token), map[string]string{"Origin": "https://evil.example"}},
 		{"cross-site fetch with token", clear(token), map[string]string{"Sec-Fetch-Site": "cross-site"}},
+		{"cross-scheme with token", clear(token), map[string]string{"Origin": "https://example.com"}},
+		{"null Origin with token", clear(token), map[string]string{"Origin": "null"}},
 	}
 	for _, c := range refused {
 		o.Send(context.Background(), devMsg("keep"))
@@ -173,6 +175,16 @@ func TestDevMailboxClearRequiresToken(t *testing.T) {
 	}
 	if rec := post(url.Values{"action": {"nope"}, "csrf": {token}}, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad action with token: %d", rec.Code)
+	}
+	o.Send(context.Background(), devMsg("keep"))
+	tlsReq := httptest.NewRequest(http.MethodPost, "https://example.com/dev/mail", strings.NewReader(clear(token).Encode()))
+	tlsReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tlsReq.Header.Set("Origin", "http://example.com")
+	if rec := httptest.NewRecorder(); true {
+		h.ServeHTTP(rec, tlsReq)
+		if rec.Code != http.StatusForbidden || len(o.Messages()) == 0 {
+			t.Errorf("http Origin on a TLS request: %d, %d messages (want 403, kept)", rec.Code, len(o.Messages()))
+		}
 	}
 	rec := post(clear(token), map[string]string{"Origin": "http://example.com", "Sec-Fetch-Site": "same-origin"})
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "?" || len(o.Messages()) != 0 {

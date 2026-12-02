@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -362,7 +363,7 @@ func (s *local) load(ctx context.Context, ref Ref) ([]byte, original, error) {
 		return nil, original{}, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, s.cfg.maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(rc, min(s.cfg.maxBytes, math.MaxInt64-1)+1))
 	if err != nil {
 		return nil, original{}, err
 	}

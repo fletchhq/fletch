@@ -78,7 +78,7 @@ func (l *limitedReader) Read(b []byte) (int, error) {
 	if l.n < 0 {
 		return 0, fmt.Errorf("%w: over the byte limit", ErrTooLarge)
 	}
-	if int64(len(b)) > l.n+1 {
+	if int64(len(b))-1 > l.n {
 		b = b[:l.n+1]
 	}
 	n, err := l.r.Read(b)

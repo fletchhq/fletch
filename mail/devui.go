@@ -5,7 +5,9 @@ import (
 	"crypto/subtle"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -57,7 +59,7 @@ func (d *devUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 	switch r.Method {
 	case http.MethodPost:
-		if err := d.cop.Check(r); err != nil {
+		if err := d.cop.Check(r); err != nil || !sameOrigin(r) {
 			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
@@ -88,6 +90,25 @@ func (d *devUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Allow", "GET, HEAD, POST")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	}
+}
+
+// sameOrigin reports whether r's Origin header, when present, has the
+// request's scheme and host. CrossOriginProtection compares only the host,
+// so an http page could otherwise post to the https mailbox on that host.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return strings.EqualFold(u.Scheme, scheme) && strings.EqualFold(u.Host, r.Host)
 }
 
 var devTemplate = template.Must(template.New("dev").Funcs(template.FuncMap{

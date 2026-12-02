@@ -176,13 +176,16 @@ func hasScheme(s string) bool {
 
 var (
 	tailwindAtRule = regexp.MustCompile(`@(?:tailwind|apply|theme|plugin|source|config|utility|custom-variant|reference)\b`)
-	cssImportRef   = regexp.MustCompile(`@import\s+(?:"#(\d+)"|url\(\s*(?:"#(\d+)"|([^\s"'()]+))\s*\))`)
+	cssNewlines    = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\f", "\n")
+	cssImportRef   = regexp.MustCompile(`@import\s+(?:"#(\d+)"|(?i:url)\(\s*(?:"#(\d+)"|([^\s"'()]+))\s*\))`)
 )
 
 // cssStrip drops comments from css and replaces each quoted string with
 // "#N", where N indexes the string's contents in strs, so at-rules are
-// matched only in code.
+// matched only in code. Newlines are normalized first, as CSS does, so a
+// backslash before CRLF continues the string.
 func cssStrip(css string) (code string, strs []string) {
+	css = cssNewlines.Replace(css)
 	var b strings.Builder
 	for i := 0; i < len(css); i++ {
 		c := css[i]

@@ -82,7 +82,7 @@ func (c config) forOp(op images.Op) config {
 
 // readLimited reads all of r, or fails with images.ErrTooLarge past n bytes.
 func readLimited(r io.Reader, n int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, n+1))
+	data, err := io.ReadAll(io.LimitReader(r, min(n, math.MaxInt64-1)+1))
 	if err != nil {
 		return nil, err
 	}

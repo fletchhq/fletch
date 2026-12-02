@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"io"
 	"io/fs"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -229,6 +230,26 @@ func TestOpLimitsOverrideTheProcessor(t *testing.T) {
 	}
 	if _, err := small.Process(ctx, bytes.NewReader(data), Op{Width: 8, Format: PNG, MaxBytes: 1 << 20, MaxPixels: 1 << 20}, io.Discard); err != nil {
 		t.Errorf("a larger per-op limit was refused: %v", err)
+	}
+}
+
+func TestMaxInt64ByteLimit(t *testing.T) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for name, p := range map[string]Processor{
+		"op":        NewProcessor(Limits{}),
+		"processor": NewProcessor(Limits{MaxBytes: math.MaxInt64}),
+	} {
+		info, err := p.Process(ctx, bytes.NewReader(b.Bytes()), Op{Width: 8, Format: PNG, MaxBytes: math.MaxInt64}, io.Discard)
+		if err != nil || info.Width != 8 {
+			t.Errorf("%s: Process with a MaxInt64 byte limit: %+v, %v", name, info, err)
+		}
+		if _, err := p.Probe(ctx, bytes.NewReader(b.Bytes())); err != nil {
+			t.Errorf("%s: Probe: %v", name, err)
+		}
 	}
 }
 

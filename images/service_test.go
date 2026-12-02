@@ -3,6 +3,7 @@ package images_test
 import (
 	"context"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -38,6 +39,18 @@ func TestCacheControlByRefKind(t *testing.T) {
 				t.Errorf("%s %s: Cache-Control = %q, want %q", method, tt.kind, got, tt.want)
 			}
 		}
+	}
+}
+
+func TestServiceMaxInt64ByteLimit(t *testing.T) {
+	svc := images.New(
+		images.WithMaxBytes(math.MaxInt64),
+		images.WithPresets(images.Preset{Name: "p", Widths: []int{8}, Formats: []images.Format{images.PNG}}),
+		images.WithVariants(images.MemoryVariants()),
+		images.WithSource(images.KindStatic, images.StaticSource(fstest.MapFS{"a.png": {Data: imagestest.Photo(t, "png", 16, 16)}})),
+	)
+	if rec := fetch(svc.Handler(), "/_fletch/img/p/p/8/png/static/a.png"); rec.Code != http.StatusOK {
+		t.Fatalf("GET with a MaxInt64 byte limit = %d: %s", rec.Code, rec.Body)
 	}
 }
 
