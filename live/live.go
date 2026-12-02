@@ -152,6 +152,7 @@ type Handler struct {
 	observer   Observer
 	now        func() time.Time
 	requestID  func(*http.Request) string
+	csrfToken  func(*http.Request) string
 	devErrors  bool
 
 	eventLimit int
@@ -224,6 +225,16 @@ func WithMaxHandlers(n int) Option { return func(h *Handler) { h.maxHandlers = n
 
 // WithRuntimeURL sets the script URL the dead render loads. Default client.Path().
 func WithRuntimeURL(url string) Option { return func(h *Handler) { h.runtimeURL = url } }
+
+// WithCSRFToken sets how the dead render finds the request's CSRF token.
+// A non-empty token is written to the live root as data-f-csrf, and the
+// runtime sends it as the X-CSRF-Token header on its SSE join and event
+// POSTs, so CSRF middleware in front of the page accepts them. Without it,
+// or when the page has no root token, the runtime reads
+// <meta name="csrf-token">.
+func WithCSRFToken(fn func(*http.Request) string) Option {
+	return func(h *Handler) { h.csrfToken = fn }
+}
 
 // WithLayout wraps the dead render in a page. root is the live root element
 // followed by the runtime script tag. The default writes a minimal HTML
@@ -302,6 +313,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body bytes.Buffer
 	sig, _ := json.Marshal(signalPatch(nil, out.Signals))
 	body.WriteString(`<div data-f-live data-f-sid="` + sid + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `"`)
+	if h.csrfToken != nil {
+		if tok := h.csrfToken(r); tok != "" {
+			body.WriteString(` data-f-csrf="` + html.EscapeString(tok) + `"`)
+		}
+	}
 	switch {
 	case h.transport == TransportWebSocket:
 		body.WriteString(` data-f-transport="ws"`)

@@ -337,3 +337,29 @@ func TestParseFormLimit(t *testing.T) {
 		t.Fatalf("default 1 MiB limit: %d", rec.Code)
 	}
 }
+
+func TestDeleteFormBindsTheBody(t *testing.T) {
+	r := New()
+	var got string
+	DeleteForm(r, "", "/items", func(c *Ctx, in *plainFormIn) (*PageResult, error) {
+		got = in.Name
+		return SeeOther("/"), nil
+	})
+	send := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("DELETE", "/items?q=1", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := send("name=widget"); rec.Code != http.StatusSeeOther || got != "widget" {
+		t.Fatalf("DELETE form: %d %q, bound %q", rec.Code, rec.Body.String(), got)
+	}
+	got = ""
+	if rec := send("name=" + strings.Repeat("x", 2<<20)); rec.Code != 400 || got != "" {
+		t.Fatalf("oversized DELETE form: %d, bound %d bytes", rec.Code, len(got))
+	}
+	if rec := send("name=%zz"); rec.Code != 400 {
+		t.Fatalf("malformed DELETE form: %d", rec.Code)
+	}
+}

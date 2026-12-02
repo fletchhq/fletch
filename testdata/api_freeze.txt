@@ -570,6 +570,7 @@ quiver: type Schedule interface
 quiver: var ErrNoPeriodic error
 auth: const DefaultCSRFField untyped string = "_csrf"
 auth: const DefaultCSRFHeader untyped string = "X-CSRF-Token"
+auth: const DefaultCSRFMaxBodyBytes untyped int = 1048576
 auth: const MinSecretLen untyped int = 32
 auth: const Redacted untyped string = "[redacted]"
 auth: field Description.Provider string `json:"provider"`
@@ -600,6 +601,7 @@ auth: func WithCSRFCookie(string) CSRFOption
 auth: func WithCSRFErrorHandler(net/http.Handler) CSRFOption
 auth: func WithCSRFField(string) CSRFOption
 auth: func WithCSRFHeader(string) CSRFOption
+auth: func WithCSRFMaxBodyBytes(int64) CSRFOption
 auth: func WithCSRFPath(string) CSRFOption
 auth: func WithCSRFSecure(bool) CSRFOption
 auth: func WithCSRFToken(context.Context, string) context.Context

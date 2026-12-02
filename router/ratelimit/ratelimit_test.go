@@ -189,3 +189,49 @@ func TestNewPanicsOnBadLimits(t *testing.T) {
 		}()
 	}
 }
+
+func TestMaxKeysBoundsDistinctKeyFlood(t *testing.T) {
+	now := time.Unix(0, 0)
+	s := NewMemoryStore(WithClock(func() time.Time { return now }), WithMaxKeys(50))
+	ctx := context.Background()
+	for i := range 10_000 {
+		now = now.Add(time.Millisecond)
+		if _, err := s.Allow(ctx, strconv.Itoa(i), 1, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(s.entries); n > 50 {
+			t.Fatalf("after %d keys the store holds %d, max 50", i+1, n)
+		}
+	}
+	res, _ := s.Allow(ctx, "9999", 1, time.Hour)
+	if res.Allowed {
+		t.Fatal("the newest key was evicted instead of the oldest")
+	}
+	res, _ = s.Allow(ctx, "0", 1, time.Hour)
+	if !res.Allowed {
+		t.Fatal("the oldest key was kept past capacity")
+	}
+}
+
+func TestMaxKeysPrefersExpiredEntries(t *testing.T) {
+	now := time.Unix(0, 0)
+	s := NewMemoryStore(WithClock(func() time.Time { return now }), WithMaxKeys(3))
+	ctx := context.Background()
+	s.Allow(ctx, "long", 1, time.Hour)
+	s.Allow(ctx, "short1", 1, time.Second)
+	s.Allow(ctx, "short2", 1, time.Second)
+	now = now.Add(2 * time.Second)
+	s.Allow(ctx, "new", 1, time.Hour)
+	if res, _ := s.Allow(ctx, "long", 1, time.Hour); res.Allowed {
+		t.Fatal("a live window was evicted while expired ones remained")
+	}
+	if n := len(s.entries); n > 3 {
+		t.Fatalf("entries = %d", n)
+	}
+}
+
+func TestDefaultMaxKeys(t *testing.T) {
+	if s := NewMemoryStore(); s.maxKeys != DefaultMaxKeys {
+		t.Fatalf("maxKeys = %d", s.maxKeys)
+	}
+}

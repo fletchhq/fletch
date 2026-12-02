@@ -751,3 +751,102 @@ func TestWithObservabilityWiresRouterLiveQueueAndMetrics(t *testing.T) {
 		t.Fatal("an app without WithObservability reports an observability subsystem")
 	}
 }
+
+// TestRouterCSRFLetsLiveSSEThrough installs CSRF router-wide, as its doc
+// says, and drives a Live page over SSE+POST the way the runtime does:
+// with the token from the dead render's root in X-CSRF-Token.
+func TestRouterCSRFLetsLiveSSEThrough(t *testing.T) {
+	mw, err := CSRF([]byte("0123456789abcdef0123456789abcdef"), auth.WithCSRFSecure(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(WithRoutes(func(r *router.Router) {
+		r.Use(mw)
+		MountLive(r, "counter", "/counter", func() live.Component { return &clickView{} }, live.WithTransport(live.TransportSSE))
+	}))
+	srv := httptest.NewServer(app.Handler())
+	t.Cleanup(srv.Close)
+	res, err := http.Get(srv.URL + "/counter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	sid := regexp.MustCompile(`data-f-sid="([^"]+)"`).FindSubmatch(page)
+	fp := regexp.MustCompile(`data-f-fp="([^"]+)"`).FindSubmatch(page)
+	tok := regexp.MustCompile(`data-f-csrf="([^"]+)"`).FindSubmatch(page)
+	cks := res.Cookies()
+	if res.StatusCode != http.StatusOK || sid == nil || fp == nil || tok == nil || len(cks) != 1 || !strings.HasPrefix(cks[0].Value, string(tok[1])+".") {
+		t.Fatalf("GET /counter = %d, cookies %v: %s", res.StatusCode, cks, page)
+	}
+
+	do := func(ctx context.Context, body map[string]any, withToken bool) *http.Response {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/counter", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		if body["t"] == "join" {
+			req.Header.Set("Accept", "text/event-stream")
+		}
+		if withToken {
+			req.Header.Set("X-CSRF-Token", string(tok[1]))
+		}
+		req.AddCookie(cks[0])
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	join := map[string]any{"t": "join", "sid": string(sid[1]), "fp": string(fp[1])}
+	if res := do(context.Background(), join, false); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("join without the token = %d, want 403", res.StatusCode)
+	} else {
+		res.Body.Close()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	stream := do(ctx, join, true)
+	t.Cleanup(func() { stream.Body.Close() })
+	if stream.StatusCode != http.StatusOK {
+		t.Fatalf("join with the token = %d", stream.StatusCode)
+	}
+	events := make(chan string, 16)
+	go func() {
+		defer close(events)
+		sc := bufio.NewScanner(stream.Body)
+		for sc.Scan() {
+			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				events <- d
+			}
+		}
+	}()
+	next := func() string {
+		t.Helper()
+		select {
+		case d := <-events:
+			return d
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for an SSE event")
+		}
+		return ""
+	}
+	var open struct{ T, C string }
+	if d := next(); json.Unmarshal([]byte(d), &open) != nil || open.T != "open" {
+		t.Fatalf("first event %s, want open", d)
+	}
+	if d := next(); !strings.Contains(d, `"t":"mount"`) {
+		t.Fatalf("second event %s, want mount", d)
+	}
+	evt := map[string]any{"t": "evt", "c": open.C, "ref": 1, "h": "h0"}
+	if res := do(context.Background(), evt, false); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("event without the token = %d, want 403", res.StatusCode)
+	}
+	if res := do(context.Background(), evt, true); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("event with the token = %d, want 202", res.StatusCode)
+	}
+	if d := next(); d != `{"d":{"0":"1"},"ref":1,"seq":2,"t":"diff"}` {
+		t.Fatalf("action diff = %s", d)
+	}
+}

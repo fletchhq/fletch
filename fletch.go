@@ -297,6 +297,7 @@ func Live(fn func() live.Component, opts ...live.Option) http.Handler {
 		live.WithObserver(fwd),
 		live.WithRequestID(func(r *http.Request) string { return RequestIDFrom(r.Context()) }),
 		live.WithDevErrors(os.Getenv("FLETCH_DEV") == "1"),
+		live.WithCSRFToken(func(r *http.Request) string { return csrfrt.Token(r.Context()) }),
 	}, opts...)
 	return live.New(func() live.Component {
 		c := fn()
@@ -455,7 +456,10 @@ func MountLive(r *router.Router, name, path string, fn func() live.Component, op
 // CSRF returns the auth.CSRF middleware with the token also installed where
 // <f:csrf /> reads it, in the request context and in the context of a Live
 // view mounted by that request. Install it with Router.Use after
-// auth.OriginProtection; opts are those of auth.CSRF.
+// auth.OriginProtection; opts are those of auth.CSRF. Live pages served by
+// Live or MountLive carry the token on their root, and the Live runtime
+// sends it in the X-CSRF-Token header, so keep the default header name when
+// the app has Live pages.
 func CSRF(secret []byte, opts ...auth.CSRFOption) (func(http.Handler) http.Handler, error) {
 	opts = append(opts, auth.WithCSRFContext(csrfrt.WithToken))
 	return auth.CSRF(secret, opts...)

@@ -158,3 +158,61 @@ func TestRequireSignature(t *testing.T) {
 		t.Fatalf("custom: %d %v", rec.Code, why)
 	}
 }
+
+func TestRepeatedValueOrderIsSigned(t *testing.T) {
+	s, _ := setup(t)
+	link, _ := s.Sign("/grant?role=viewer&role=admin", time.Hour)
+	if err := s.VerifyURL(link); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(link)
+	q := u.Query()
+	q["role"] = []string{"admin", "viewer"}
+	u.RawQuery = q.Encode()
+	if err := s.VerifyURL(u.String()); !errors.Is(err, signedurl.ErrInvalidSignature) {
+		t.Fatalf("reordered repeated values: err = %v", err)
+	}
+}
+
+func TestDuplicateSignatureParams(t *testing.T) {
+	s, _ := setup(t)
+	link, _ := s.Sign("/p?a=1", time.Hour)
+	u, _ := url.Parse(link)
+	q := u.Query()
+	for name, raw := range map[string]string{
+		"two sigs":     link + "&sig=" + url.QueryEscape(q.Get("sig")),
+		"two expires":  link + "&expires=" + q.Get("expires"),
+		"other sig":    link + "&sig=AAAA",
+		"later expiry": link + "&expires=9999999999",
+	} {
+		if err := s.VerifyURL(raw); !errors.Is(err, signedurl.ErrInvalidSignature) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		r := httptest.NewRequest("GET", raw, nil)
+		if err := s.Verify(r); !errors.Is(err, signedurl.ErrInvalidSignature) {
+			t.Errorf("%s (request): err = %v", name, err)
+		}
+	}
+}
+
+func TestMalformedQuery(t *testing.T) {
+	s, _ := setup(t)
+	link, _ := s.Sign("/p?a=1", time.Hour)
+	for name, raw := range map[string]string{
+		"bad escape":  link + "&b=%zz",
+		"semicolon":   link + "&b=1;c=2",
+		"bad key esc": link + "&%zz=1",
+	} {
+		if err := s.VerifyURL(raw); !errors.Is(err, signedurl.ErrInvalidSignature) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		r := httptest.NewRequest("GET", "/", nil)
+		r.URL, _ = url.Parse(raw)
+		if err := s.Verify(r); !errors.Is(err, signedurl.ErrInvalidSignature) {
+			t.Errorf("%s (request): err = %v", name, err)
+		}
+	}
+	if _, err := s.Sign("/p?a=%zz", time.Hour); err == nil {
+		t.Error("signed a malformed query")
+	}
+}

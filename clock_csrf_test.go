@@ -1,6 +1,7 @@
 package fletch
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/fletchhq/fletch/auth"
 	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
+	"github.com/fletchhq/fletch/router"
 )
 
 func TestWithClockIsSharedByDefaultSessionsAndCookie(t *testing.T) {
@@ -80,5 +82,48 @@ func TestCSRFFeedsTheElementRuntime(t *testing.T) {
 	}
 	if post(token) != http.StatusNoContent || post("bad") != http.StatusForbidden {
 		t.Fatal("token not enforced")
+	}
+}
+
+type csrfNoteIn struct {
+	router.Public
+	Body string `form:"body"`
+}
+
+func (in *csrfNoteIn) Bind(c *router.Ctx) error { return router.BindStruct(c, in) }
+
+func TestRouterCSRFKeepsTheFormBodyLimit(t *testing.T) {
+	mw, err := CSRF([]byte("0123456789abcdef0123456789abcdef"), auth.WithCSRFSecure(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := router.New()
+	r.Use(mw)
+	r.Handle(http.MethodGet, "/note", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, csrfrt.Token(r.Context()))
+	}))
+	var saved int
+	router.PostForm(r, "", "/note", func(c *router.Ctx, in *csrfNoteIn) (*router.PageResult, error) {
+		saved = len(in.Body)
+		return router.SeeOther("/note"), nil
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest("GET", "/note", nil))
+	ck, tok := rec.Result().Cookies()[0], rec.Body.String()
+
+	post := func(body string) int {
+		req := httptest.NewRequest("POST", "/note", strings.NewReader(url.Values{"_csrf": {tok}, "body": {body}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(ck)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	if got := post("hi"); got != http.StatusSeeOther || saved != 2 {
+		t.Fatalf("small form: %d, saved %d", got, saved)
+	}
+	saved = 0
+	if got := post(strings.Repeat("x", 2<<20)); got != http.StatusRequestEntityTooLarge || saved != 0 {
+		t.Fatalf("oversized form on a CSRF route: %d, saved %d", got, saved)
 	}
 }

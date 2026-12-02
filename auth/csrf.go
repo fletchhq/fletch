@@ -8,16 +8,26 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
 // DefaultCSRFField is the form field CSRF reads the token from.
 const DefaultCSRFField = "_csrf"
 
-// DefaultCSRFHeader is the request header CSRF reads the token from when the
-// form field is absent.
+// DefaultCSRFHeader is the request header CSRF reads the token from. It is
+// checked before the form field, and a request that sends it has its body
+// left unread.
 const DefaultCSRFHeader = "X-CSRF-Token"
+
+// DefaultCSRFMaxBodyBytes is the largest form body CSRF parses to find the
+// token field, the same as the router's default form limit.
+const DefaultCSRFMaxBodyBytes = 1 << 20
+
+const csrfMultipartMemory = 32 << 20
 
 // ErrCSRF is the reason an unsafe request was rejected.
 var ErrCSRF = errors.New("auth: invalid csrf token")
@@ -40,6 +50,7 @@ func WithCSRFToken(ctx context.Context, token string) context.Context {
 
 type csrfConfig struct {
 	cookie   string
+	maxBody  int64
 	field    string
 	header   string
 	path     string
@@ -60,6 +71,19 @@ func WithCSRFField(name string) CSRFOption { return func(c *csrfConfig) { c.fiel
 
 // WithCSRFHeader sets the request header. The default is "X-CSRF-Token".
 func WithCSRFHeader(name string) CSRFOption { return func(c *csrfConfig) { c.header = name } }
+
+// WithCSRFMaxBodyBytes sets the largest urlencoded or multipart body CSRF
+// parses when the token comes in the form field; a larger body is answered
+// 413. The default is DefaultCSRFMaxBodyBytes. The parsed form is what the
+// handler sees, so this limit replaces a route's own form limit: raise it,
+// or send the token in the header, for larger uploads.
+func WithCSRFMaxBodyBytes(n int64) CSRFOption {
+	return func(c *csrfConfig) {
+		if n > 0 {
+			c.maxBody = n
+		}
+	}
+}
 
 // WithCSRFSecure sets the Secure attribute of the cookie. It defaults to
 // true; turn it off only for plain-HTTP local development.
@@ -111,6 +135,7 @@ func CSRF(secret []byte, opts ...CSRFOption) (func(http.Handler) http.Handler, e
 	c := csrfConfig{
 		cookie: "fletch_csrf", field: DefaultCSRFField, header: DefaultCSRFHeader,
 		path: "/", secure: true, sameSite: http.SameSiteLaxMode,
+		maxBody: DefaultCSRFMaxBodyBytes,
 	}
 	for _, o := range opts {
 		o(&c)
@@ -164,8 +189,13 @@ func CSRF(secret []byte, opts ...CSRFOption) (func(http.Handler) http.Handler, e
 			case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
 			default:
 				got := r.Header.Get(c.header)
-				if got == "" {
-					got = r.PostFormValue(c.field)
+				if got == "" && ok {
+					var status int
+					got, status = c.formToken(w, r)
+					if status != 0 {
+						http.Error(w, http.StatusText(status), status)
+						return
+					}
 				}
 				if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
 					r = r.WithContext(context.WithValue(r.Context(), csrfErrKey{}, ErrCSRF))
@@ -176,4 +206,56 @@ func CSRF(secret []byte, opts ...CSRFOption) (func(http.Handler) http.Handler, e
 			next.ServeHTTP(w, r)
 		})
 	}, nil
+}
+
+// formToken reads the token field from a urlencoded or multipart body of at
+// most c.maxBody bytes. It answers a status when the body is too large or
+// malformed, and "" for any other content type.
+func (c *csrfConfig) formToken(w http.ResponseWriter, r *http.Request) (string, int) {
+	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if ct != "application/x-www-form-urlencoded" && ct != "multipart/form-data" {
+		return "", 0
+	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, c.maxBody)
+	}
+	var err error
+	if ct == "multipart/form-data" {
+		err = r.ParseMultipartForm(min(c.maxBody, csrfMultipartMemory))
+	} else if err = r.ParseForm(); err == nil && r.Method == http.MethodDelete {
+		err = parseDeleteBody(r)
+	}
+	if err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return "", http.StatusRequestEntityTooLarge
+		}
+		return "", http.StatusBadRequest
+	}
+	return r.PostForm.Get(c.field), 0
+}
+
+// parseDeleteBody parses a urlencoded DELETE body into r.PostForm and r.Form,
+// which net/http does only for POST, PUT and PATCH. Body values come before
+// query values in r.Form, as net/http orders them.
+func parseDeleteBody(r *http.Request) error {
+	if r.Body == nil {
+		return nil
+	}
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	body, err := url.ParseQuery(string(b))
+	if err != nil {
+		return err
+	}
+	form := make(url.Values, len(body)+len(r.Form))
+	for k, v := range body {
+		form[k] = append([]string(nil), v...)
+	}
+	for k, v := range r.Form {
+		form[k] = append(form[k], v...)
+	}
+	r.PostForm, r.Form = body, form
+	return nil
 }

@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -147,5 +148,100 @@ func TestCSRFContextHook(t *testing.T) {
 func TestCSRFRejectsShortSecret(t *testing.T) {
 	if _, err := auth.CSRF([]byte("short")); err == nil {
 		t.Fatal("short secret accepted")
+	}
+}
+
+func TestCSRFFormBodyLimit(t *testing.T) {
+	big := strings.Repeat("x", 2<<20)
+	for name, tc := range map[string]struct {
+		opts []auth.CSRFOption
+		want int
+	}{
+		"default 1 MiB": {nil, http.StatusRequestEntityTooLarge},
+		"raised limit":  {[]auth.CSRFOption{auth.WithCSRFMaxBodyBytes(4 << 20)}, http.StatusNoContent},
+	} {
+		h, seen := csrfHandler(t, tc.opts...)
+		ck, tok := csrfStart(t, h, seen)
+		if got := post(h, ck, url.Values{"_csrf": {tok}, "blob": {big}}, nil); got != tc.want {
+			t.Errorf("%s: urlencoded status = %d, want %d", name, got, tc.want)
+		}
+		var b strings.Builder
+		b.WriteString("--B\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n" + tok + "\r\n")
+		b.WriteString("--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f\"\r\n\r\n" + big + "\r\n--B--\r\n")
+		r := httptest.NewRequest("POST", "/form", strings.NewReader(b.String()))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=B")
+		r.AddCookie(ck)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != tc.want {
+			t.Errorf("%s: multipart status = %d, want %d", name, rec.Code, tc.want)
+		}
+	}
+}
+
+func TestCSRFMalformedFormRejected(t *testing.T) {
+	h, seen := csrfHandler(t)
+	ck, tok := csrfStart(t, h, seen)
+	r := httptest.NewRequest("POST", "/form", strings.NewReader("_csrf="+tok+"&x=%zz"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(ck)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestCSRFHeaderLeavesBodyUnread(t *testing.T) {
+	mw, err := auth.CSRF(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.PostForm != nil {
+			t.Error("CSRF parsed the body although the header carried the token")
+		}
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	ck := rec.Result().Cookies()[0]
+	tok := ck.Value[:strings.LastIndexByte(ck.Value, '.')]
+	big := "blob=" + strings.Repeat("x", 2<<20)
+	r := httptest.NewRequest("POST", "/upload", strings.NewReader(big))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("X-CSRF-Token", tok)
+	r.AddCookie(ck)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNoContent || got != big {
+		t.Fatalf("status %d, body len %d", rec.Code, len(got))
+	}
+}
+
+func TestCSRFDeleteFormField(t *testing.T) {
+	mw, err := auth.CSRF(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name = r.PostForm.Get("name")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	ck := rec.Result().Cookies()[0]
+	tok := ck.Value[:strings.LastIndexByte(ck.Value, '.')]
+	r := httptest.NewRequest("DELETE", "/items?x=1", strings.NewReader(url.Values{"_csrf": {tok}, "name": {"widget"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(ck)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNoContent || name != "widget" {
+		t.Fatalf("DELETE form: %d, name %q", rec.Code, name)
 	}
 }

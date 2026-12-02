@@ -4,6 +4,7 @@
 package ratelimit
 
 import (
+	"container/heap"
 	"context"
 	"math"
 	"net"
@@ -129,18 +130,50 @@ func ClientIP(r *http.Request) string {
 
 const sweepEvery = time.Minute
 
+// DefaultMaxKeys is the most keys a MemoryStore holds unless WithMaxKeys
+// says otherwise.
+const DefaultMaxKeys = 65_536
+
 // MemoryStore is a Store for one process. Expired windows are swept at most
-// once a minute, during Allow, so memory follows the keys seen recently.
+// once a minute, during Allow, so memory follows the keys seen recently. It
+// holds at most WithMaxKeys keys: a new key at capacity first drops expired
+// windows, then the window closest to its reset, whose key starts over.
 type MemoryStore struct {
 	mu        sync.Mutex
 	now       func() time.Time
-	entries   map[string]window
+	maxKeys   int
+	entries   map[string]*window
+	byReset   resetHeap
 	nextSweep time.Time
 }
 
 type window struct {
+	key   string
 	count int
 	reset time.Time
+	index int
+}
+
+type resetHeap []*window
+
+func (h resetHeap) Len() int           { return len(h) }
+func (h resetHeap) Less(i, j int) bool { return h[i].reset.Before(h[j].reset) }
+func (h resetHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].index = i
+	h[j].index = j
+}
+func (h *resetHeap) Push(x any) {
+	w := x.(*window)
+	w.index = len(*h)
+	*h = append(*h, w)
+}
+func (h *resetHeap) Pop() any {
+	old := *h
+	w := old[len(old)-1]
+	old[len(old)-1] = nil
+	*h = old[:len(old)-1]
+	return w
 }
 
 // MemoryOption configures NewMemoryStore.
@@ -151,9 +184,19 @@ func WithClock(now func() time.Time) MemoryOption {
 	return func(s *MemoryStore) { s.now = now }
 }
 
+// WithMaxKeys caps how many keys the store holds, so a flood of distinct
+// keys cannot grow it without bound. Default: DefaultMaxKeys.
+func WithMaxKeys(n int) MemoryOption {
+	return func(s *MemoryStore) {
+		if n > 0 {
+			s.maxKeys = n
+		}
+	}
+}
+
 // NewMemoryStore returns an empty MemoryStore.
 func NewMemoryStore(opts ...MemoryOption) *MemoryStore {
-	s := &MemoryStore{now: time.Now, entries: map[string]window{}}
+	s := &MemoryStore{now: time.Now, maxKeys: DefaultMaxKeys, entries: map[string]*window{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -167,8 +210,15 @@ func (s *MemoryStore) Allow(_ context.Context, key string, limit int, d time.Dur
 	defer s.mu.Unlock()
 	s.sweep(now)
 	e, ok := s.entries[key]
-	if !ok || !now.Before(e.reset) {
-		e = window{reset: now.Add(d)}
+	switch {
+	case !ok:
+		s.makeRoom(now)
+		e = &window{key: key, reset: now.Add(d)}
+		s.entries[key] = e
+		heap.Push(&s.byReset, e)
+	case !now.Before(e.reset):
+		e.count, e.reset = 0, now.Add(d)
+		heap.Fix(&s.byReset, e.index)
 	}
 	res := Result{Limit: limit, Reset: e.reset}
 	if e.count < limit {
@@ -178,18 +228,28 @@ func (s *MemoryStore) Allow(_ context.Context, key string, limit int, d time.Dur
 		res.RetryAfter = e.reset.Sub(now)
 	}
 	res.Remaining = limit - e.count
-	s.entries[key] = e
 	return res, nil
+}
+
+func (s *MemoryStore) makeRoom(now time.Time) {
+	for len(s.entries) >= s.maxKeys {
+		oldest := heap.Pop(&s.byReset).(*window)
+		delete(s.entries, oldest.key)
+		if now.Before(oldest.reset) {
+			return
+		}
+	}
+	for len(s.byReset) > 0 && !now.Before(s.byReset[0].reset) {
+		delete(s.entries, heap.Pop(&s.byReset).(*window).key)
+	}
 }
 
 func (s *MemoryStore) sweep(now time.Time) {
 	if now.Before(s.nextSweep) {
 		return
 	}
-	for k, e := range s.entries {
-		if !now.Before(e.reset) {
-			delete(s.entries, k)
-		}
+	for len(s.byReset) > 0 && !now.Before(s.byReset[0].reset) {
+		delete(s.entries, heap.Pop(&s.byReset).(*window).key)
 	}
 	s.nextSweep = now.Add(sweepEvery)
 }

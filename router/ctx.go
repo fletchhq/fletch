@@ -140,7 +140,39 @@ func (c *Ctx) ParseFormLimit(maxBytes int64) error {
 	if ct == "multipart/form-data" {
 		return c.r.ParseMultipartForm(min(maxBytes, maxMultipartMemory))
 	}
-	return c.r.ParseForm()
+	if err := c.r.ParseForm(); err != nil {
+		return err
+	}
+	if c.r.Method == http.MethodDelete && ct == "application/x-www-form-urlencoded" {
+		return parseDeleteBody(c.r)
+	}
+	return nil
+}
+
+// parseDeleteBody parses a urlencoded DELETE body into r.PostForm and r.Form,
+// which net/http does only for POST, PUT and PATCH. Body values come before
+// query values in r.Form, as net/http orders them.
+func parseDeleteBody(r *http.Request) error {
+	if r.Body == nil {
+		return nil
+	}
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	body, err := url.ParseQuery(string(b))
+	if err != nil {
+		return err
+	}
+	form := make(url.Values, len(body)+len(r.Form))
+	for k, v := range body {
+		form[k] = append([]string(nil), v...)
+	}
+	for k, v := range r.Form {
+		form[k] = append(form[k], v...)
+	}
+	r.PostForm, r.Form = body, form
+	return nil
 }
 
 // FormValue returns the first body form value of name and whether it was

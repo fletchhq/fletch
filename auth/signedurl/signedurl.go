@@ -66,19 +66,23 @@ func New(secret []byte, opts ...Option) (*Signer, error) {
 	return s, nil
 }
 
-// canonical is the escaped path and the sorted, escaped query pairs without
-// sig.
+// canonical is the escaped path and the escaped query pairs without sig,
+// sorted by key. Repeated values of one key keep their order, since
+// handlers read them in order.
 func canonical(path string, q url.Values) string {
-	var pairs []string
-	for k, vs := range q {
-		if k == "sig" {
-			continue
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		if k != "sig" {
+			keys = append(keys, k)
 		}
-		for _, v := range vs {
+	}
+	sort.Strings(keys)
+	var pairs []string
+	for _, k := range keys {
+		for _, v := range q[k] {
 			pairs = append(pairs, url.QueryEscape(k)+"="+url.QueryEscape(v))
 		}
 	}
-	sort.Strings(pairs)
 	return path + "?" + strings.Join(pairs, "&")
 }
 
@@ -102,7 +106,10 @@ func (s *Signer) SignAt(rawURL string, expires time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	q := u.Query()
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", err
+	}
 	q.Del("sig")
 	q.Set("expires", strconv.FormatInt(expires.Unix(), 10))
 	sig := base64.RawURLEncoding.EncodeToString(s.mac(canonical(u.EscapedPath(), q)))
@@ -110,7 +117,14 @@ func (s *Signer) SignAt(rawURL string, expires time.Time) (string, error) {
 	return u.String(), nil
 }
 
-func (s *Signer) verify(escapedPath string, q url.Values) error {
+func (s *Signer) verify(escapedPath, rawQuery string) error {
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return ErrInvalidSignature
+	}
+	if len(q["sig"]) > 1 || len(q["expires"]) > 1 {
+		return ErrInvalidSignature
+	}
 	sig, exp := q.Get("sig"), q.Get("expires")
 	if sig == "" || exp == "" {
 		return ErrMissingSignature
@@ -131,7 +145,7 @@ func (s *Signer) verify(escapedPath string, q url.Values) error {
 
 // Verify checks the signature and expiry of the request's URL.
 func (s *Signer) Verify(r *http.Request) error {
-	return s.verify(r.URL.EscapedPath(), r.URL.Query())
+	return s.verify(r.URL.EscapedPath(), r.URL.RawQuery)
 }
 
 // VerifyURL checks the signature and expiry of rawURL.
@@ -140,7 +154,7 @@ func (s *Signer) VerifyURL(rawURL string) error {
 	if err != nil {
 		return ErrInvalidSignature
 	}
-	return s.verify(u.EscapedPath(), u.Query())
+	return s.verify(u.EscapedPath(), u.RawQuery)
 }
 
 // RequireSignature returns middleware that serves only requests with a valid,
