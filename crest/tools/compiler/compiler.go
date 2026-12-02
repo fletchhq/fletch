@@ -114,10 +114,13 @@ type unit struct {
 	diags []plugin.Diagnostic
 	// imports maps an import path the generated code needs to its name,
 	// "" when the path's own name serves.
-	imports  map[string]string
-	assets   []plugin.AssetRef
-	assetPos []ast.Pos
-	fallback ast.Pos
+	imports map[string]string
+	// importIdent is the identifier of each component import recorded
+	// without an alias.
+	importIdent map[string]string
+	assets      []plugin.AssetRef
+	assetPos    []ast.Pos
+	fallback    ast.Pos
 	// recvDirective is set when {receiver} chose typ.recv.
 	recvDirective bool
 }

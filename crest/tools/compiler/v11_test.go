@@ -261,3 +261,26 @@ func TestPropFieldMapping(t *testing.T) {
 		}
 	}
 }
+
+// One import path under two names in two Go files must compile to a single
+// import used by every qualified tag.
+func TestSamePackageImportedUnderTwoNames(t *testing.T) {
+	for name, aImport := range map[string]string{
+		"named":   `ui "example.com/app/ui"`,
+		"unnamed": `"example.com/app/ui"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			mod := writeModule(t, map[string]string{
+				"ui/ui.go":         uiGo,
+				"views/a.go":       "package views\n\nimport " + aImport + "\n\nvar _ ui.Badge\n\ntype Page struct{ Tone string }\n",
+				"views/b.go":       "package views\n\nimport kit \"example.com/app/ui\"\n\nvar _ kit.Card\n",
+				"views/page.crest": "<ui.Badge tone={p.Tone}>a</ui.Badge><kit.Badge tone=\"x\">b</kit.Badge><kit.Card title=\"t\" />",
+			})
+			diags, err := New().Generate(context.Background(), filepath.Join(mod, "views"))
+			if err != nil || HasErrors(diags) {
+				t.Fatalf("Generate: %v %+v", err, diags)
+			}
+			goCmd(t, mod, "build", "./...")
+		})
+	}
+}

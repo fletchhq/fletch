@@ -675,32 +675,55 @@ func propField(t *typeInfo, attr string) (string, []string) {
 
 // componentType resolves a component tag, Name or pkg.Name, to the struct
 // it builds, following aliases, and records the import a qualified tag
-// needs. t is nil when the struct is not visible; ok is false after an error.
-func (u *unit) componentType(tag string, at ast.Pos) (t *typeInfo, ok bool) {
+// needs. goType is the tag as generated code must spell it. t is nil when
+// the struct is not visible; ok is false after an error.
+func (u *unit) componentType(tag string, at ast.Pos) (t *typeInfo, goType string, ok bool) {
 	q, name, qualified := strings.Cut(tag, ".")
 	if !qualified {
-		return structType(u.pkg.resolve(u.pkg.types[tag])), true
+		return structType(u.pkg.resolve(u.pkg.types[tag])), tag, true
 	}
 	im, found := u.pkg.importFor(q)
 	if !found {
 		u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("<%s>: no Go file of package %s imports a package named %s; import it in a .go file next to the template (a blank import _ \"path\" is enough)", tag, u.pkg.name, q))
-		return nil, false
+		return nil, "", false
 	}
 	alias := ""
 	if im.name != "" && im.name != "_" {
 		alias = im.name
 	}
-	u.imports[im.path] = alias
+	goType = u.addImport(im.path, alias, q) + "." + name
 	dep := u.pkg.dep(im.path)
 	if dep == nil {
-		return nil, true
+		return nil, goType, true
 	}
 	ti := dep.types[name]
 	if ti == nil {
 		u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("<%s>: package %s (%s) has no type %s; exported struct types: %s", tag, dep.name, im.path, name, strings.Join(dep.exportedStructs(), ", ")))
-		return nil, false
+		return nil, "", false
 	}
-	return structType(dep.resolve(ti)), true
+	return structType(dep.resolve(ti)), goType, true
+}
+
+// addImport records path under alias ("" for the package's own name, which
+// is ident) unless an earlier tag recorded it, and returns the identifier the
+// generated file refers to the package by. Two Go files may import one path
+// under different names; the generated file has one import of it.
+func (u *unit) addImport(path, alias, ident string) string {
+	if prev, ok := u.imports[path]; ok {
+		if prev == "" {
+			return u.importIdent[path]
+		}
+		return prev
+	}
+	u.imports[path] = alias
+	if alias != "" {
+		return alias
+	}
+	if u.importIdent == nil {
+		u.importIdent = map[string]string{}
+	}
+	u.importIdent[path] = ident
+	return ident
 }
 
 func structType(t *typeInfo) *typeInfo {
@@ -711,11 +734,12 @@ func structType(t *typeInfo) *typeInfo {
 }
 
 func (u *unit) lowerComponent(el *ast.Element, sc lowerScope) []irNode {
-	c := &irComp{typ: el.Tag, pos: u.at(el.Pos)}
-	target, ok := u.componentType(el.Tag, c.pos)
+	c := &irComp{pos: u.at(el.Pos)}
+	target, goType, ok := u.componentType(el.Tag, c.pos)
 	if !ok {
 		return nil
 	}
+	c.typ = goType
 	checkField := func(name string, at ast.Pos, what string) (string, bool) {
 		field, hits := propField(target, name)
 		switch {
