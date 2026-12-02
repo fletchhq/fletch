@@ -150,3 +150,34 @@ func TestLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessUsesOpLimits(t *testing.T) {
+	ctx := context.Background()
+	p := newProc(t)
+	src := imagestest.Photo(t, "png", 100, 100)
+	run := func(op images.Op) error {
+		op.Format = images.PNG
+		_, err := p.Process(ctx, bytes.NewReader(src), op, &bytes.Buffer{})
+		return err
+	}
+	if err := run(images.Op{MaxBytes: int64(len(src)) - 1}); !errors.Is(err, images.ErrTooLarge) {
+		t.Errorf("input over op.MaxBytes: err = %v", err)
+	}
+	if err := run(images.Op{MaxPixels: 100*100 - 1}); !errors.Is(err, images.ErrTooLarge) {
+		t.Errorf("input over op.MaxPixels: err = %v", err)
+	}
+	if err := run(images.Op{Width: 50, Height: 50, MaxPixels: 100 * 100}); err != nil {
+		t.Errorf("within op limits: %v", err)
+	}
+	if err := run(images.Op{Width: 200, Height: 200, Fit: images.Contain, MaxPixels: 100*100 + 1}); !errors.Is(err, images.ErrTooLarge) {
+		t.Errorf("output over op.MaxPixels: err = %v", err)
+	}
+
+	small := newProc(t, vips.WithMaxPixels(100), vips.WithMaxBytes(16))
+	if err := func() error {
+		_, err := small.Process(ctx, bytes.NewReader(src), images.Op{Format: images.PNG, MaxPixels: 100 * 100, MaxBytes: int64(len(src))}, &bytes.Buffer{})
+		return err
+	}(); err != nil {
+		t.Errorf("op limits above the processor's should apply: %v", err)
+	}
+}

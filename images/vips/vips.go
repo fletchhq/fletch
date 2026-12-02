@@ -68,6 +68,18 @@ func newConfig(opts []Option) config {
 	return c
 }
 
+// forOp applies op.MaxBytes and op.MaxPixels over the configured limits, as
+// the pure-Go processor does.
+func (c config) forOp(op images.Op) config {
+	if op.MaxBytes > 0 {
+		c.maxBytes = op.MaxBytes
+	}
+	if op.MaxPixels > 0 {
+		c.maxPixels = int(min(op.MaxPixels, math.MaxInt))
+	}
+	return c
+}
+
 // readLimited reads all of r, or fails with images.ErrTooLarge past n bytes.
 func readLimited(r io.Reader, n int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, n+1))

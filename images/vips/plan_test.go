@@ -64,3 +64,18 @@ func TestReadLimited(t *testing.T) {
 		t.Errorf("over the limit: err = %v", err)
 	}
 }
+
+func TestConfigForOp(t *testing.T) {
+	base := newConfig([]Option{WithMaxPixels(1000), WithMaxBytes(500)})
+	if got := base.forOp(images.Op{}); got != base {
+		t.Errorf("zero op limits changed the config: %+v", got)
+	}
+	got := base.forOp(images.Op{MaxPixels: 40, MaxBytes: 30})
+	if got.maxPixels != 40 || got.maxBytes != 30 {
+		t.Errorf("smaller op limits: %+v", got)
+	}
+	got = base.forOp(images.Op{MaxPixels: 1 << 40, MaxBytes: 1 << 30})
+	if got.maxPixels != 1<<40 || got.maxBytes != 1<<30 {
+		t.Errorf("larger op limits: %+v", got)
+	}
+}

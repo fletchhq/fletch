@@ -221,27 +221,27 @@ func onThread(data []byte, fn func(buf unsafe.Pointer, n C.size_t) error) error 
 	return fn(buf, C.size_t(len(data)))
 }
 
-func (p *processor) read(ctx context.Context, r io.Reader) ([]byte, error) {
+func read(ctx context.Context, r io.Reader, lim config) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := readLimited(r, p.cfg.maxBytes)
+	data, err := readLimited(r, lim.maxBytes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: over the %d byte limit", err, p.cfg.maxBytes)
+		return nil, fmt.Errorf("%w: over the %d byte limit", err, lim.maxBytes)
 	}
 	return data, nil
 }
 
 func (p *processor) Probe(ctx context.Context, r io.Reader) (images.Info, error) {
-	data, err := p.read(ctx, r)
+	data, err := read(ctx, r, p.cfg)
 	if err != nil {
 		return images.Info{}, err
 	}
-	return p.probe(data)
+	return probe(data, p.cfg)
 }
 
-func (p *processor) probe(data []byte) (images.Info, error) {
-	if err := checkStdlibHeader(data, p.cfg.maxPixels); err != nil {
+func probe(data []byte, lim config) (images.Info, error) {
+	if err := checkStdlibHeader(data, lim.maxPixels); err != nil {
 		return images.Info{}, err
 	}
 	var hdr C.fletch_header
@@ -277,8 +277,8 @@ func (p *processor) probe(data []byte) (images.Info, error) {
 	if w <= 0 || h <= 0 {
 		return images.Info{}, fmt.Errorf("vips: header declares %dx%d", w, h)
 	}
-	if int64(w)*int64(h) > int64(p.cfg.maxPixels) {
-		return images.Info{}, fmt.Errorf("%w: %dx%d is over the %d pixel limit", images.ErrTooLarge, w, h, p.cfg.maxPixels)
+	if int64(w)*int64(h) > int64(lim.maxPixels) {
+		return images.Info{}, fmt.Errorf("%w: %dx%d is over the %d pixel limit", images.ErrTooLarge, w, h, lim.maxPixels)
 	}
 	return images.Info{Format: f, Width: w, Height: h, Size: int64(len(data))}, nil
 }
@@ -315,11 +315,12 @@ func renderUnchecked(data []byte, w, h int, cover bool, blur float64, suffix str
 }
 
 func (p *processor) Process(ctx context.Context, r io.Reader, op images.Op, w io.Writer) (images.Info, error) {
-	data, err := p.read(ctx, r)
+	lim := p.cfg.forOp(op)
+	data, err := read(ctx, r, lim)
 	if err != nil {
 		return images.Info{}, err
 	}
-	in, err := p.probe(data)
+	in, err := probe(data, lim)
 	if err != nil {
 		return images.Info{}, err
 	}
@@ -331,8 +332,8 @@ func (p *processor) Process(ctx context.Context, r io.Reader, op images.Op, w io
 		return images.Info{}, fmt.Errorf("%w: cannot encode %q", images.ErrUnsupported, format)
 	}
 	dw, dh, cover := plan(in.Width, in.Height, op)
-	if int64(dw)*int64(dh) > int64(p.cfg.maxPixels) {
-		return images.Info{}, fmt.Errorf("%w: output %dx%d is over the %d pixel limit", images.ErrTooLarge, dw, dh, p.cfg.maxPixels)
+	if int64(dw)*int64(dh) > int64(lim.maxPixels) {
+		return images.Info{}, fmt.Errorf("%w: output %dx%d is over the %d pixel limit", images.ErrTooLarge, dw, dh, lim.maxPixels)
 	}
 	if err := ctx.Err(); err != nil {
 		return images.Info{}, err
@@ -355,11 +356,11 @@ func (p *processor) Placeholder(ctx context.Context, r io.Reader, spec images.Pl
 	if spec.Kind != images.Blur {
 		return "", fmt.Errorf("vips: unknown placeholder %q", spec.Kind)
 	}
-	data, err := p.read(ctx, r)
+	data, err := read(ctx, r, p.cfg)
 	if err != nil {
 		return "", err
 	}
-	in, err := p.probe(data)
+	in, err := probe(data, p.cfg)
 	if err != nil {
 		return "", err
 	}
