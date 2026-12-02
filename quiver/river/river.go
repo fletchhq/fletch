@@ -86,8 +86,9 @@ type Queue struct {
 }
 
 var (
-	_ quiver.Queue    = (*Queue)(nil)
-	_ quiver.Periodic = (*Queue)(nil)
+	_ quiver.Queue     = (*Queue)(nil)
+	_ quiver.Periodic  = (*Queue)(nil)
+	_ quiver.Inspector = (*Queue)(nil)
 )
 
 // New returns a queue on pool. It does no I/O: River's migrations and the
@@ -191,6 +192,12 @@ func (q *Queue) EveryRaw(name string, s quiver.Schedule, fn func(context.Context
 func (q *Queue) BackoffRaw(kind string, fn func(attempt int) time.Duration) {
 	q.Queue.(quiver.KindBackoff).BackoffRaw(kind, fn)
 }
+
+// Kinds implements quiver.Inspector.
+func (q *Queue) Kinds() []string { return q.Queue.(quiver.Inspector).Kinds() }
+
+// Schedules implements quiver.Inspector.
+func (q *Queue) Schedules() []quiver.ScheduleInfo { return q.Queue.(quiver.Inspector).Schedules() }
 
 // Start runs River's migrations and creates the schedules table, if that has
 // not happened yet. Calling it is optional: the first operation does the same.

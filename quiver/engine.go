@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -323,6 +324,26 @@ func (e *engine) kinds() []string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return slices.Sorted(maps.Keys(e.handlers))
+}
+
+func (e *engine) Kinds() []string {
+	var out []string
+	for _, k := range e.kinds() {
+		if !strings.HasPrefix(k, periodicPrefix) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func (e *engine) Schedules() []ScheduleInfo {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]ScheduleInfo, 0, len(e.periodic))
+	for _, name := range slices.Sorted(maps.Keys(e.periodic)) {
+		out = append(out, ScheduleInfo{Name: name, Spec: e.periodic[name].String()})
+	}
+	return out
 }
 
 func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
