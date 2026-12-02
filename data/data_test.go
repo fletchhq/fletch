@@ -3,6 +3,8 @@ package data_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -70,5 +72,66 @@ func TestReadOnlyTxUnknownDialect(t *testing.T) {
 	err := data.ReadOnlyTx(context.Background(), nil, "mysql", func(context.Context, *sql.Tx) error { return nil })
 	if err == nil {
 		t.Fatal("unknown dialect accepted")
+	}
+}
+
+func TestDialectMigrations(t *testing.T) {
+	fsys := fstest.MapFS{
+		"0001_init.sql":            {Data: []byte("shared init")},
+		"0002_users.sql":           {Data: []byte("shared users")},
+		"postgres/0001_init.sql":   {Data: []byte("pg init")},
+		"postgres/0003_jsonb.sql":  {Data: []byte("pg jsonb")},
+		"sqlite/0002_users.sql":    {Data: []byte("lite users")},
+		"sqlite/README.md":         {Data: []byte("ignored")},
+		"postgres/nested/0009.sql": {Data: []byte("nested is ignored")},
+	}
+	got := func(d data.Dialect) string {
+		t.Helper()
+		ms, err := data.DialectMigrations(fsys, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parts []string
+		for _, m := range ms {
+			parts = append(parts, m.Version+"="+m.SQL)
+		}
+		return strings.Join(parts, ",")
+	}
+	if g, w := got(data.Postgres), "0001_init=pg init,0002_users=shared users,0003_jsonb=pg jsonb"; g != w {
+		t.Errorf("postgres: %s, want %s", g, w)
+	}
+	if g, w := got(data.SQLite), "0001_init=shared init,0002_users=lite users"; g != w {
+		t.Errorf("sqlite: %s, want %s", g, w)
+	}
+	if g, w := got(""), "0001_init=shared init,0002_users=shared users"; g != w {
+		t.Errorf("no dialect: %s, want %s", g, w)
+	}
+
+	flat := fstest.MapFS{"0001_a.sql": {Data: []byte("a")}}
+	if ms, err := data.DialectMigrations(flat, data.Postgres); err != nil || len(ms) != 1 || ms[0].SQL != "a" {
+		t.Fatalf("flat dir without dialect subdir: %+v %v", ms, err)
+	}
+	onlyDialect := fstest.MapFS{"sqlite/0001_a.sql": {Data: []byte("a")}}
+	if ms, err := data.DialectMigrations(onlyDialect, data.SQLite); err != nil || len(ms) != 1 || ms[0].Version != "0001_a" {
+		t.Fatalf("dialect subdir only: %+v %v", ms, err)
+	}
+	bad := fstest.MapFS{"sqlite/x;y.sql": {Data: []byte("x")}}
+	if _, err := data.DialectMigrations(bad, data.SQLite); err == nil {
+		t.Fatal("unsafe file name in dialect subdir accepted")
+	}
+}
+
+type unknownDriver struct{}
+
+func (unknownDriver) Open(string) (driver.Conn, error) { return nil, errors.New("no connections") }
+
+func TestDialectOfUnknownDriver(t *testing.T) {
+	sql.Register("fletch-unknown", unknownDriver{})
+	db, err := sql.Open("fletch-unknown", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := data.DialectOf(db); d != "" {
+		t.Fatalf("DialectOf(unknown driver) = %q", d)
 	}
 }

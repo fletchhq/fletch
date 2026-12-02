@@ -3,9 +3,11 @@ package data
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,7 +26,46 @@ type Migration struct {
 
 // Migrations reads the *.sql files at the root of fsys in file-name order.
 func Migrations(fsys fs.FS) ([]Migration, error) {
-	entries, err := fs.ReadDir(fsys, ".")
+	out, err := readMigrations(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	sortMigrations(out)
+	return out, nil
+}
+
+// DialectMigrations reads the *.sql files at the root of fsys, shared by
+// every dialect, together with those of the dialect's subdirectory
+// (sqlite/ or postgres/), in version order. A dialect file replaces the
+// shared file of the same version, so 0001_init.sql at the root can hold
+// portable SQL while postgres/0001_init.sql overrides it on Postgres. A
+// missing subdirectory, or an empty dialect, gives the root files alone;
+// subdirectories of other dialects are never read.
+func DialectMigrations(fsys fs.FS, dialect Dialect) ([]Migration, error) {
+	out, err := readMigrations(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	if dialect != "" {
+		own, err := readMigrations(fsys, string(dialect))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		for _, m := range own {
+			i := slices.IndexFunc(out, func(x Migration) bool { return x.Version == m.Version })
+			if i >= 0 {
+				out[i] = m
+			} else {
+				out = append(out, m)
+			}
+		}
+	}
+	sortMigrations(out)
+	return out, nil
+}
+
+func readMigrations(fsys fs.FS, dir string) ([]Migration, error) {
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil, fmt.Errorf("data: read migrations: %w", err)
 	}
@@ -37,14 +78,39 @@ func Migrations(fsys fs.FS) ([]Migration, error) {
 		if !versionRe.MatchString(version) {
 			return nil, fmt.Errorf("data: migration file name %q has characters outside [A-Za-z0-9_.-]", e.Name())
 		}
-		b, err := fs.ReadFile(fsys, e.Name())
+		name := path.Join(dir, e.Name())
+		b, err := fs.ReadFile(fsys, name)
 		if err != nil {
-			return nil, fmt.Errorf("data: read migration %s: %w", e.Name(), err)
+			return nil, fmt.Errorf("data: read migration %s: %w", name, err)
 		}
 		out = append(out, Migration{Version: version, SQL: string(b)})
 	}
-	slices.SortFunc(out, func(a, b Migration) int { return strings.Compare(a.Version, b.Version) })
 	return out, nil
+}
+
+func sortMigrations(ms []Migration) {
+	slices.SortFunc(ms, func(a, b Migration) int { return strings.Compare(a.Version, b.Version) })
+}
+
+// DialectOf reports the dialect of db from the package of its driver:
+// SQLite for modernc.org/sqlite and other sqlite drivers, Postgres for pgx
+// and lib/pq, and "" for anything else. It does no I/O.
+func DialectOf(db *sql.DB) Dialect {
+	t := reflect.TypeOf(db.Driver())
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil {
+		return ""
+	}
+	p := strings.ToLower(t.PkgPath())
+	switch {
+	case strings.Contains(p, "sqlite"):
+		return SQLite
+	case strings.Contains(p, "pgx"), strings.Contains(p, "lib/pq"), strings.Contains(p, "postgres"):
+		return Postgres
+	}
+	return ""
 }
 
 // MigrateDir applies the not-yet-applied *.sql files of fsys in file-name
@@ -53,10 +119,13 @@ func Migrations(fsys fs.FS) ([]Migration, error) {
 // Postgres. A file that has already been applied is never re-run, even if its
 // contents changed. It returns the versions it applied.
 //
+// The files are those of DialectMigrations for DialectOf(db): the root of
+// fsys plus its sqlite/ or postgres/ subdirectory, when there is one.
+//
 // Concurrent MigrateDir calls against one database are not coordinated; run
 // it from one process at startup or from `fletch db migrate`.
 func MigrateDir(ctx context.Context, db *sql.DB, fsys fs.FS) ([]string, error) {
-	migs, err := Migrations(fsys)
+	migs, err := DialectMigrations(fsys, DialectOf(db))
 	if err != nil {
 		return nil, err
 	}

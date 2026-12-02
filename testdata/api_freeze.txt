@@ -523,7 +523,9 @@ quiver: field Job.MaxAttempts int
 quiver: field Job.Payload []byte
 quiver: field Job.Trace string
 quiver: func At(time.Time) EnqueueOption
+quiver: func Backoff[T JobArgs](Queue, func(int) time.Duration) error
 quiver: func Cron(string) (Schedule, error)
+quiver: func CronIn(string, *time.Location) (Schedule, error)
 quiver: func DefaultBackoff(int) time.Duration
 quiver: func Enqueue[T JobArgs](context.Context, Queue, T, ...EnqueueOption) error
 quiver: func Every(Queue, string, Schedule, func(context.Context) error) error
@@ -552,6 +554,7 @@ quiver: imethod Backend.Enqueue(context.Context, Job, time.Time) error
 quiver: imethod Backend.RegisterSchedule(context.Context, string, string, time.Time) error
 quiver: imethod Backend.Retry(context.Context, Job, time.Time) error
 quiver: imethod JobArgs.Kind() string
+quiver: imethod KindBackoff.BackoffRaw(string, func(int) time.Duration)
 quiver: imethod Observer.StartEnqueue(context.Context, string) (context.Context, string, func(error))
 quiver: imethod Observer.StartJob(context.Context, Job) (context.Context, func(error))
 quiver: imethod Periodic.EveryRaw(string, Schedule, func(context.Context) error) error
@@ -572,11 +575,13 @@ quiver: type EnqueueOptions struct
 quiver: type HandlerFunc func(context.Context, Job) error
 quiver: type Job struct
 quiver: type JobArgs interface
+quiver: type KindBackoff interface
 quiver: type Observer interface
 quiver: type Option func(*Config)
 quiver: type Periodic interface
 quiver: type Queue interface
 quiver: type Schedule interface
+quiver: var ErrNoKindBackoff error
 quiver: var ErrNoPeriodic error
 auth: const DefaultCSRFField untyped string = "_csrf"
 auth: const DefaultCSRFHeader untyped string = "X-CSRF-Token"
@@ -747,18 +752,30 @@ data: field Description.Provider string `json:"provider"`
 data: field Description.Settings map[string]string `json:"settings,omitempty"`
 data: field Migration.SQL string
 data: field Migration.Version string
+data: field NullTime.Time time.Time
+data: field NullTime.Valid bool
+data: field Time embeds time.Time
 data: func DB(context.Context) *database/sql.DB
+data: func DialectMigrations(io/fs.FS, Dialect) ([]Migration, error)
+data: func DialectOf(*database/sql.DB) Dialect
 data: func MigrateDir(context.Context, *database/sql.DB, io/fs.FS) ([]string, error)
 data: func Migrations(io/fs.FS) ([]Migration, error)
 data: func ObserveConnector(database/sql/driver.Connector, Observer) database/sql/driver.Connector
 data: func OpenObserved(string, string, Observer) (*database/sql.DB, error)
 data: func ReadOnlyTx(context.Context, *database/sql.DB, Dialect, func(context.Context, *database/sql.Tx) error) error
 data: func RedactDSN(string) string
+data: func ScanTime(any) (time.Time, error)
 data: func WithDB(context.Context, *database/sql.DB) context.Context
 data: imethod Describer.Describe() Description
 data: imethod Observer.StartQuery(context.Context, string, string) (context.Context, func(error))
+data: method (*NullTime) Scan(any) error
+data: method (*Time) Scan(any) error
+data: method (NullTime) Value() (database/sql/driver.Value, error)
+data: method (Time) Value() (database/sql/driver.Value, error)
 data: type Describer interface
 data: type Description struct
 data: type Dialect string
 data: type Migration struct
+data: type NullTime struct
 data: type Observer interface
+data: type Time struct

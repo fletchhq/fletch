@@ -73,3 +73,27 @@ type AttrInspect struct {
 	Default  string   `json:"default,omitempty"`
 	Doc      string   `json:"doc,omitempty"`
 }
+
+// PropInfo is one exported field of a component's props struct.
+type PropInfo struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Embedded bool   `json:"embedded,omitempty"`
+	Tag      string `json:"tag,omitempty"`
+	Doc      string `json:"doc,omitempty"`
+}
+
+// ComponentDetail is one component found in the source tree: its Go type,
+// its Crest template, and, when asked for, its props.
+type ComponentDetail struct {
+	Name     string `json:"name"`
+	Package  string `json:"package"`
+	Kind     string `json:"kind"`
+	File     string `json:"file"`
+	Template string `json:"template,omitempty"`
+	// AliasOf is the type a `type Name = pkg.Type` alias stands for.
+	AliasOf string `json:"alias_of,omitempty"`
+	// Props are the exported fields; nil when the caller did not ask for
+	// them or the type lives outside the module.
+	Props []PropInfo `json:"props,omitempty"`
+}

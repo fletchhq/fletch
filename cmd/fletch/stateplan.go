@@ -25,7 +25,7 @@ import (
 )
 
 const stateUsage = `usage:
-  fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount]
+  fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all]
   fletch state plan [dir] --write-manifest[=<file>]`
 
 var crestFingerprint = regexp.MustCompile(`Fingerprint:\s*"([^"]*)"`)
@@ -60,10 +60,11 @@ func stateCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	manifest := fl.String("manifest", "", "manifest path for --write-manifest")
 	asJSON := fl.Bool("json", false, "print JSON")
 	failOnRemount := fl.Bool("fail-on-remount", false, "exit 1 when any component would remount")
+	all := fl.Bool("all", false, "include static Crest views, not only Live components")
 	var write writeManifestFlag
 	fl.Var(&write, "write-manifest", "write the current manifest and exit")
 	fl.Var(&write, "write", "alias of --write-manifest")
-	if err := fl.Parse(interspersed(args[1:], "json", "fail-on-remount", "write-manifest", "write")); err != nil || fl.NArg() > 1 {
+	if err := fl.Parse(interspersed(args[1:], "json", "fail-on-remount", "all", "write-manifest", "write")); err != nil || fl.NArg() > 1 {
 		fmt.Fprintln(stderr, stateUsage)
 		return 2
 	}
@@ -104,6 +105,9 @@ func stateCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch state plan:", err)
 		return 1
+	}
+	if !*all {
+		plan = plan.LiveOnly()
 	}
 	if *asJSON {
 		if code := writeValue(stdout, stderr, plan); code != 0 {
@@ -152,7 +156,11 @@ func printStatePlan(w io.Writer, plan ax.StatePlan) {
 		fmt.Fprintln(w, "note:", plan.Note)
 	}
 	for _, e := range plan.Components {
-		fmt.Fprintf(w, "  %-9s %s.%s  %s\n", e.Class, path.Base(e.Package), e.Type, e.Reason)
+		kind := ""
+		if e.Kind == ax.KindStatic {
+			kind = " (static)"
+		}
+		fmt.Fprintf(w, "  %-9s %s.%s%s  %s\n", e.Class, path.Base(e.Package), e.Type, kind, e.Reason)
 	}
 }
 
@@ -253,7 +261,8 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 	var out []ax.StateComponent
 	for _, name := range order {
 		t := types[name]
-		if !isLiveComponent(t) {
+		kind := componentKind(t)
+		if kind == "" {
 			continue
 		}
 		stateHash, err := hashStateShape(t.spec)
@@ -264,6 +273,7 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 			Package:      strings.TrimPrefix(pkgPath, "/"),
 			Type:         name,
 			File:         path.Join(rel, t.file),
+			Kind:         kind,
 			StateHash:    stateHash,
 			TemplateHash: hashTemplate(dir, t.file, name),
 		})
@@ -290,10 +300,19 @@ func recvName(e ast.Expr) string {
 	}
 }
 
-func isLiveComponent(t *stateType) bool {
-	if _, ok := t.methods["RenderSlots"]; ok {
-		return true
+// componentKind is KindLive for a type with Mount(*live.Ctx) error,
+// KindStatic for one that only has RenderSlots, and "" for any other.
+func componentKind(t *stateType) ax.StateKind {
+	if hasMount(t) {
+		return ax.KindLive
 	}
+	if _, ok := t.methods["RenderSlots"]; ok {
+		return ax.KindStatic
+	}
+	return ""
+}
+
+func hasMount(t *stateType) bool {
 	m, ok := t.methods["Mount"]
 	if !ok {
 		return false

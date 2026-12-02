@@ -28,6 +28,8 @@ import (
 )
 
 const usage = `usage:
+  fletch new <name> [--dir <path>] [--module <path>] [--fletch-path <checkout>]
+                                           write a runnable app
   fletch dev [--addr 127.0.0.1:3000]       run the app with rebuilds, CSS swap, and an error overlay
   fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
   fletch check [--json] [--cold-plugins] [--go=false]
@@ -37,9 +39,11 @@ const usage = `usage:
                                            apply migrations
   fletch inspect <tool> [--json] [--args '{...}']
                                            run one agent tool (fletch ax sync lists them)
+  fletch inspect components --props [--json]
+                                           every Crest component in source with its props
   fletch ax inspect [section] [--json]     subsystems, assets, images, and elements; or one section
   fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
-  fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--write-manifest[=<file>]]
+  fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all] [--write-manifest[=<file>]]
                                            classify each Live component on deploy: resume, rerender, or remount
   fletch mcp                               serve the agent tools over stdio MCP
   fletch lsp [--gopls path] [--no-gopls] [--compiler path] [--log file]
@@ -63,6 +67,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "new":
+		return newCmd(args[1:], stdout, stderr)
 	case "gen":
 		return gen(ctx, args[1:], stdout, stderr)
 	case "check":

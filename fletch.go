@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"reflect"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -71,6 +73,10 @@ type App struct {
 	elements []plugin.ElementPlugin
 	obs      Observability
 	now      func() time.Time
+	noWorker bool
+
+	started atomic.Bool
+	working atomic.Bool
 }
 
 // devAX mounts the runtime AX tools; it is set only in fletchdev builds.
@@ -150,13 +156,14 @@ type Observability interface {
 	Describe() (provider string, settings map[string]string)
 }
 
-// WithClock sets the clock of the app. The default session store and
-// App.SessionCookie read it, so a session's expiry in the store and in its
-// cookie never disagree, and App.Clock hands it to anything else that needs
-// the same time (live.WithClock, a quiver queue). A store or cookie you
-// build yourself reads its own clock: give it the same one
-// (auth.WithClock, auth.WithCookieClock) or sessions can look expired right
-// after login.
+// WithClock sets the clock of the app. The default session store, the
+// default job queue, and App.SessionCookie read it, so a session's expiry in
+// the store and in its cookie never disagree and delayed jobs and schedules
+// run on the same time as the app. App.Clock hands it to anything else that
+// needs the same time (live.WithClock, a queue given to WithQuiver). A store,
+// cookie, or queue you build yourself reads its own clock: give it the same
+// one (auth.WithClock, auth.WithCookieClock, quiver.WithClock) or sessions
+// can look expired right after login.
 func WithClock(now func() time.Time) Option {
 	return func(a *App) {
 		if now != nil {
@@ -164,6 +171,11 @@ func WithClock(now func() time.Time) Option {
 		}
 	}
 }
+
+// WithoutQueueWorker keeps Start and ListenAndServe from running the job
+// queue's workers, for a web process whose jobs run elsewhere or a main that
+// calls Quiver().Run itself.
+func WithoutQueueWorker() Option { return func(a *App) { a.noWorker = true } }
 
 // WithObservability traces and measures the app with o: every request the
 // router serves, every Live page made with Live or MountLive, and the
@@ -198,15 +210,15 @@ func New(opts ...Option) *App {
 	if a.cache == nil {
 		a.cache = defaultCache()
 	}
+	if a.now == nil {
+		a.now = time.Now
+	}
 	if a.queue == nil {
-		var qopts []quiver.Option
+		qopts := []quiver.Option{quiver.WithClock(a.now)}
 		if a.obs != nil {
 			qopts = append(qopts, quiver.WithObserver(a.obs.QuiverObserver()))
 		}
 		a.queue = defaultQueue(a.db, qopts...)
-	}
-	if a.now == nil {
-		a.now = time.Now
 	}
 	if a.sessions == nil {
 		a.sessions = defaultSessions(a.db, a.now)
@@ -249,6 +261,75 @@ func New(opts ...Option) *App {
 	}
 	a.router.Handle(http.MethodGet, client.Path(), client.Handler())
 	return a
+}
+
+// Start runs the app's background work until ctx is done: the job queue's
+// workers (Quiver().Run), unless WithoutQueueWorker. It returns at once with
+// a channel that is closed once that work has stopped, after in-flight jobs
+// finish. An App starts once; a second call is an error.
+func (a *App) Start(ctx context.Context) (<-chan struct{}, error) {
+	if !a.started.CompareAndSwap(false, true) {
+		return nil, errors.New("fletch: App.Start called twice")
+	}
+	done := make(chan struct{})
+	if a.noWorker {
+		go func() {
+			<-ctx.Done()
+			close(done)
+		}()
+		return done, nil
+	}
+	a.working.Store(true)
+	go func() {
+		defer close(done)
+		defer a.working.Store(false)
+		if err := a.queue.Run(ctx); err != nil {
+			slog.Error("fletch: job queue stopped", "error", err)
+		}
+	}()
+	return done, nil
+}
+
+// shutdownGrace is how long ListenAndServe gives open requests once ctx is
+// done.
+const shutdownGrace = 10 * time.Second
+
+// ListenAndServe serves the app on addr and runs its background work (see
+// Start) until ctx is done. It then stops accepting requests, gives open
+// ones up to 10 seconds, and waits for in-flight jobs before it returns.
+func (a *App) ListenAndServe(ctx context.Context, addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return a.serve(ctx, ln)
+}
+
+func (a *App) serve(ctx context.Context, ln net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done, err := a.Start(ctx)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	srv := &http.Server{Handler: a.router, ReadHeaderTimeout: 10 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case <-ctx.Done():
+		shutdown, stop := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+		defer stop()
+		err = srv.Shutdown(shutdown)
+		<-served
+	case err = <-served:
+		cancel()
+	}
+	<-done
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 // Router returns the app's router, with the routes from WithRoutes, the
@@ -577,7 +658,7 @@ func (a *App) Registry() *ax.Registry {
 	for name, s := range map[string]ax.SubsystemInfo{
 		"storage":  describeStorage(a.storage),
 		"cache":    describeCache(a.cache),
-		"quiver":   describeQueue(a.queue),
+		"quiver":   a.describeQueue(),
 		"sessions": describeSessions(a.sessions),
 		"auth":     describeAuth(a.auth),
 		"pubsub":   describeBroker(a.pubsub),
@@ -594,6 +675,18 @@ func (a *App) Registry() *ax.Registry {
 		reg.AddElement(elementInspect(p))
 	}
 	return reg
+}
+
+// describeQueue adds whether Start runs the queue's workers
+// (workers_enabled) and whether they are running now (workers_running).
+func (a *App) describeQueue() ax.SubsystemInfo {
+	qi := describeQueue(a.queue)
+	if qi.Settings == nil {
+		qi.Settings = map[string]string{}
+	}
+	qi.Settings["workers_enabled"] = strconv.FormatBool(!a.noWorker)
+	qi.Settings["workers_running"] = strconv.FormatBool(a.working.Load())
+	return qi
 }
 
 // Inspect returns the fletch ax inspect document.

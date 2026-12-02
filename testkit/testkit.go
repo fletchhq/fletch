@@ -106,6 +106,54 @@ func NewTemplate(ctx context.Context, migrations fs.FS) (*sqlite.Template, error
 // ends.
 func New(tb testing.TB, opts ...Option) *TK {
 	tb.Helper()
+	tk, appOpts := build(tb, opts)
+	tk.App = fletch.New(appOpts...)
+	return tk
+}
+
+// Deps is what testkit hands to the constructor of NewFor: the fakes, on the
+// test's virtual clock.
+type Deps struct {
+	Clock    *Clock
+	Mailer   *mail.OutboxMailer
+	Storage  storage.Store
+	Cache    cache.Cache
+	PubSub   pubsub.Broker
+	Quiver   quiver.Queue
+	Sessions auth.SessionStore
+	Images   images.Service
+	// DB is nil unless WithMigrations or WithTemplate was given.
+	DB *sqlite.DB
+
+	opts []fletch.Option
+}
+
+// Options returns fletch.New options that wire every fake of Deps, then the
+// routes and app options given to NewFor. A constructor that builds its own
+// fletch.App passes them to fletch.New; one that needs other options appends
+// them after these.
+func (d Deps) Options() []fletch.Option { return append([]fletch.Option(nil), d.opts...) }
+
+// NewFor is New for an app that builds its own fletch.App: build gets the
+// fakes and returns the app, which becomes TK.App. A build error fails the
+// test.
+func NewFor(tb testing.TB, build_ func(Deps) (*fletch.App, error), opts ...Option) *TK {
+	tb.Helper()
+	tk, appOpts := build(tb, opts)
+	app, err := build_(Deps{
+		Clock: tk.Clock, Mailer: tk.Mail, Storage: tk.Storage, Cache: tk.Cache,
+		PubSub: tk.PubSub, Quiver: tk.Quiver, Sessions: tk.Sessions, Images: tk.Images,
+		DB: tk.DB, opts: appOpts,
+	})
+	if err != nil {
+		tb.Fatalf("testkit: building the app: %v", err)
+	}
+	tk.App = app
+	return tk
+}
+
+func build(tb testing.TB, opts []Option) (*TK, []fletch.Option) {
+	tb.Helper()
 	cfg := config{start: Epoch}
 	for _, o := range opts {
 		o(&cfg)
@@ -147,7 +195,7 @@ func New(tb testing.TB, opts ...Option) *TK {
 	for _, fn := range cfg.routes {
 		appOpts = append(appOpts, fletch.WithRoutes(fn))
 	}
-	tk.App = fletch.New(append(appOpts, cfg.appOpts...)...)
+	appOpts = append(appOpts, cfg.appOpts...)
 	tb.Cleanup(func() {
 		tk.mu.Lock()
 		defer tk.mu.Unlock()
@@ -155,7 +203,7 @@ func New(tb testing.TB, opts ...Option) *TK {
 			tk.srv.Close()
 		}
 	})
-	return tk
+	return tk, appOpts
 }
 
 // Handler returns the app's HTTP handler.

@@ -52,3 +52,26 @@ func TestParseStateManifest(t *testing.T) {
 		t.Fatal("unknown version accepted")
 	}
 }
+
+func TestStatePlanLiveOnlyDropsStaticViewsAndCounts(t *testing.T) {
+	static := comp("Badge", "s", "t")
+	static.Kind = KindStatic
+	live := comp("Board", "s", "t")
+	live.Kind = KindLive
+	plan := DiffState(nil, StateManifest{Components: []StateComponent{static, live, comp("Legacy", "s", "t")}})
+	if len(plan.Components) != 3 || plan.Remount != 3 {
+		t.Fatalf("full plan = %+v", plan)
+	}
+	only := plan.LiveOnly()
+	if len(only.Components) != 2 || only.Remount != 2 {
+		t.Fatalf("live-only plan = %+v", only)
+	}
+	for _, e := range only.Components {
+		if e.Type == "Badge" {
+			t.Fatalf("static view kept: %+v", e)
+		}
+	}
+	if len(plan.Components) != 3 {
+		t.Fatal("LiveOnly changed the plan it was called on")
+	}
+}

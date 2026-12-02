@@ -290,3 +290,49 @@ func TestDocsSearchFindsMultiNode(t *testing.T) {
 		}
 	}
 }
+
+const badgeGo = `package pages
+
+import "github.com/fletchhq/fletch/crest/slot"
+
+type Badge struct{ Label string }
+
+func (b *Badge) RenderSlots(t *slot.Track) slot.Rendered { return slot.Rendered{} }
+`
+
+func TestStatePlanDefaultsToLiveComponentsAndAllAddsStaticViews(t *testing.T) {
+	dir := stateApp(t)
+	put(t, dir, "pages/badge.go", badgeGo)
+
+	plan, code, _ := statePlan(t, dir)
+	if code != 0 || len(plan.Components) != 1 || plan.Components[0].Type != "Board" || plan.Components[0].Kind != ax.KindLive || plan.Remount != 1 {
+		t.Fatalf("default: code %d plan %+v", code, plan)
+	}
+
+	plan, code, _ = statePlan(t, dir, "--all")
+	if code != 0 || len(plan.Components) != 2 || plan.Remount != 2 {
+		t.Fatalf("--all: code %d plan %+v", code, plan)
+	}
+	for _, e := range plan.Components {
+		want := ax.KindStatic
+		if e.Type == "Board" {
+			want = ax.KindLive
+		}
+		if e.Kind != want {
+			t.Errorf("%s kind = %q, want %q", e.Type, e.Kind, want)
+		}
+	}
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"state", "plan", dir, "--write-manifest"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	plan, _, _ = statePlan(t, dir)
+	if len(plan.Components) != 1 || plan.Resume != 1 {
+		t.Fatalf("with a baseline written without --all, the default plan = %+v", plan)
+	}
+	plan, _, _ = statePlan(t, dir, "--all")
+	if len(plan.Components) != 2 || plan.Resume != 2 {
+		t.Fatalf("with a baseline, --all = %+v", plan)
+	}
+}

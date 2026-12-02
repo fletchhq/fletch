@@ -54,9 +54,13 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 	case "app_info", "routes", "components", "ax_inspect":
 		var a struct {
 			Section string `json:"section"`
+			Props   bool   `json:"props"`
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return nil, badArgs(err)
+		}
+		if name == "components" && a.Props {
+			return scanComponents(".", true)
 		}
 		app, err := loadApp(ctx, e.stderr)
 		if err != nil {
@@ -78,7 +82,7 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 		if err := json.Unmarshal(args, &a); err != nil {
 			return nil, badArgs(err)
 		}
-		return readSchema(filepath.Join("db", "schema.sql"), a.Table)
+		return loadSchema(ctx, a.Table)
 	case "check":
 		var a struct {
 			ColdPlugins bool `json:"cold_plugins"`
@@ -90,6 +94,7 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 	case "state_plan":
 		var a struct {
 			Baseline string `json:"baseline"`
+			All      bool   `json:"all"`
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return nil, badArgs(err)
@@ -102,7 +107,11 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 		if base == "" {
 			base, explicit = filepath.FromSlash(ax.StateManifestFile), false
 		}
-		return planAgainst(cur, base, explicit)
+		plan, err := planAgainst(cur, base, explicit)
+		if err == nil && !a.All {
+			plan = plan.LiveOnly()
+		}
+		return plan, err
 	case "docs_search":
 		var a struct {
 			Query string `json:"query"`
@@ -237,9 +246,26 @@ func inspectTool(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	fl := newFlags("inspect "+name, stderr)
 	asJSON := fl.Bool("json", false, "print JSON")
 	raw := fl.String("args", "{}", "tool arguments as a JSON object")
+	props := fl.Bool("props", false, "components: scan the source and list each component's props")
+	all := fl.Bool("all", false, "state_plan: include static views")
 	if err := fl.Parse(args[1:]); err != nil || fl.NArg() > 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if *props || *all {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(*raw), &m); err != nil || m == nil {
+			fmt.Fprintln(stderr, "fletch: --args must be a JSON object")
+			return 2
+		}
+		if *props {
+			m["props"] = true
+		}
+		if *all {
+			m["all"] = true
+		}
+		b, _ := json.Marshal(m)
+		*raw = string(b)
 	}
 	if _, ok := ax.LookupTool(name); !ok {
 		fmt.Fprintf(stderr, "fletch: unknown tool %q; tools: %s\n", name, ax.ToolNames())
@@ -267,6 +293,12 @@ func inspectTool(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			}
 			return 0
 		case "components":
+			if *props {
+				var details []ax.ComponentDetail
+				json.Unmarshal(out, &details)
+				printComponentDetails(stdout, details)
+				return 0
+			}
 			var comps []ax.ComponentInfo
 			json.Unmarshal(out, &comps)
 			for _, c := range comps {

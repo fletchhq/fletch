@@ -18,6 +18,10 @@ const Redacted = "[redacted]"
 // ErrNoPeriodic is returned by Every when the queue cannot run periodic jobs.
 var ErrNoPeriodic = errors.New("quiver: queue does not support periodic jobs")
 
+// ErrNoKindBackoff is returned by Backoff when the queue cannot set a retry
+// backoff per job kind.
+var ErrNoKindBackoff = errors.New("quiver: queue does not support per-kind backoff")
+
 // Description is what a Queue reports about itself for `fletch ax inspect`.
 // Settings are already redacted.
 type Description struct {
@@ -111,4 +115,27 @@ func Enqueue[T JobArgs](ctx context.Context, q Queue, args T, opts ...EnqueueOpt
 		opt(&o)
 	}
 	return q.EnqueueRaw(ctx, args.Kind(), payload, o)
+}
+
+// KindBackoff is implemented by queues that can retry one job kind on its
+// own curve. The queues NewQueue builds implement it.
+type KindBackoff interface {
+	// BackoffRaw sets the delay before retrying a job of kind after its nth
+	// failed attempt, in place of the queue's WithBackoff. A nil fn restores
+	// the queue's.
+	BackoffRaw(kind string, fn func(attempt int) time.Duration)
+}
+
+// Backoff sets the retry delays of jobs of type T, so one kind can retry
+// after 2, 10, and 30 minutes while the rest of the queue keeps its
+// default. Like Handle it is set per process, on every worker. To not retry
+// at all, enqueue with MaxAttempts(1).
+func Backoff[T JobArgs](q Queue, fn func(attempt int) time.Duration) error {
+	kb, ok := q.(KindBackoff)
+	if !ok {
+		return ErrNoKindBackoff
+	}
+	var zero T
+	kb.BackoffRaw(zero.Kind(), fn)
+	return nil
 }

@@ -56,7 +56,7 @@ func readOnlySQLite(ctx context.Context, db *sql.DB, fn func(context.Context, *s
 			err = rerr
 		}
 	}()
-	tx, err := conn.BeginTx(ctx, nil)
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}

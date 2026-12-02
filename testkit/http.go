@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/textproto"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -87,4 +91,166 @@ func (tk *TK) PostForm(path string, form map[string]string, hdr ...string) *Resp
 	}
 	hdr = append([]string{"Content-Type", "application/x-www-form-urlencoded"}, hdr...)
 	return Do(tk.tb, tk.Handler(), request(tk.tb, http.MethodPost, path, strings.NewReader(strings.Join(parts, "&")), hdr))
+}
+
+// FilePart is one uploaded file of a multipart request.
+type FilePart struct {
+	Field       string
+	Filename    string
+	ContentType string // default application/octet-stream
+	Body        []byte
+}
+
+func multipartBody(tb testing.TB, fields map[string]string, files []FilePart) (contentType string, body []byte) {
+	tb.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if err := w.WriteField(k, v); err != nil {
+			tb.Fatalf("testkit: multipart field %q: %v", k, err)
+		}
+	}
+	for _, f := range files {
+		ct := f.ContentType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Disposition", `form-data; name="`+quoteEscaper.Replace(f.Field)+`"; filename="`+quoteEscaper.Replace(f.Filename)+`"`)
+		h.Set("Content-Type", ct)
+		part, err := w.CreatePart(h)
+		if err != nil {
+			tb.Fatalf("testkit: multipart file %q: %v", f.Filename, err)
+		}
+		part.Write(f.Body)
+	}
+	if err := w.Close(); err != nil {
+		tb.Fatalf("testkit: multipart: %v", err)
+	}
+	return w.FormDataContentType(), buf.Bytes()
+}
+
+var quoteEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
+// PostMultipart sends a multipart/form-data POST with fields and files.
+func (tk *TK) PostMultipart(path string, fields map[string]string, files ...FilePart) *Response {
+	tk.tb.Helper()
+	ct, body := multipartBody(tk.tb, fields, files)
+	return Do(tk.tb, tk.Handler(), request(tk.tb, http.MethodPost, path, bytes.NewReader(body), []string{"Content-Type", ct}))
+}
+
+// Browser is an in-process HTTP client that keeps cookies between requests
+// and follows redirects, like a browser, with no network.
+type Browser struct {
+	tk     *TK
+	jar    *cookiejar.Jar
+	follow bool
+}
+
+// Browser returns a new client with an empty cookie jar. It follows up to ten
+// redirects; FollowRedirects(false) turns that off.
+func (tk *TK) Browser() *Browser {
+	jar, _ := cookiejar.New(nil)
+	return &Browser{tk: tk, jar: jar, follow: true}
+}
+
+// FollowRedirects sets whether 301, 302, 303, 307, and 308 are followed. It
+// returns b.
+func (b *Browser) FollowRedirects(on bool) *Browser { b.follow = on; return b }
+
+// Cookie returns the value of the named cookie the browser would send to the
+// app's root path, or "".
+func (b *Browser) Cookie(name string) string {
+	for _, c := range b.jar.Cookies(browserURL("/")) {
+		if c.Name == name {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func browserURL(path string) *url.URL {
+	u, err := url.Parse("https://example.com" + path)
+	if err != nil {
+		return &url.URL{Scheme: "https", Host: "example.com", Path: "/"}
+	}
+	return u
+}
+
+// Get sends GET path. hdr is name, value pairs.
+func (b *Browser) Get(path string, hdr ...string) *Response {
+	b.tk.tb.Helper()
+	return b.Do(request(b.tk.tb, http.MethodGet, path, nil, hdr))
+}
+
+// Post sends body with contentType as a POST.
+func (b *Browser) Post(path, contentType string, body []byte, hdr ...string) *Response {
+	b.tk.tb.Helper()
+	hdr = append([]string{"Content-Type", contentType}, hdr...)
+	return b.Do(request(b.tk.tb, http.MethodPost, path, bytes.NewReader(body), hdr))
+}
+
+// PostForm sends form as a urlencoded POST.
+func (b *Browser) PostForm(path string, form map[string]string, hdr ...string) *Response {
+	b.tk.tb.Helper()
+	v := url.Values{}
+	for k, val := range form {
+		v.Set(k, val)
+	}
+	return b.Post(path, "application/x-www-form-urlencoded", []byte(v.Encode()), hdr...)
+}
+
+// PostMultipart sends a multipart/form-data POST with fields and files.
+func (b *Browser) PostMultipart(path string, fields map[string]string, files ...FilePart) *Response {
+	b.tk.tb.Helper()
+	ct, body := multipartBody(b.tk.tb, fields, files)
+	return b.Post(path, ct, body)
+}
+
+// Do sends req with the jar's cookies, stores the cookies of the reply, and
+// follows redirects to the app when enabled.
+func (b *Browser) Do(req *http.Request) *Response {
+	b.tk.tb.Helper()
+	var body []byte
+	if req.Body != nil {
+		body, _ = io.ReadAll(req.Body)
+	}
+	for hop := 0; ; hop++ {
+		if body != nil {
+			req.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		u := browserURL(req.URL.RequestURI())
+		for _, c := range b.jar.Cookies(u) {
+			req.AddCookie(c)
+		}
+		res := Do(b.tk.tb, b.tk.Handler(), req)
+		b.jar.SetCookies(u, (&http.Response{Header: res.Header}).Cookies())
+		loc := res.Header.Get("Location")
+		switch res.Status {
+		case 301, 302, 303, 307, 308:
+		default:
+			loc = ""
+		}
+		if !b.follow || loc == "" || hop >= 10 {
+			return res
+		}
+		next, err := u.Parse(loc)
+		if err != nil || next.Host != u.Host {
+			return res
+		}
+		method, nbody := http.MethodGet, []byte(nil)
+		hdr := []string{}
+		if res.Status == 307 || res.Status == 308 {
+			method, nbody = req.Method, body
+			if ct := req.Header.Get("Content-Type"); ct != "" {
+				hdr = []string{"Content-Type", ct}
+			}
+		}
+		var rd io.Reader
+		if nbody != nil {
+			rd = bytes.NewReader(nbody)
+		}
+		req = request(b.tk.tb, method, next.RequestURI(), rd, hdr)
+		body = nbody
+	}
 }
