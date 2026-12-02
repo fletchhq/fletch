@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 )
 
@@ -386,9 +385,11 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	return pos, nil
 }
 
-// Help prints the program's visible commands, built-in ones first.
+// Help prints the program's visible commands, built-in ones first. It is
+// styled when w is a color terminal (see ColorEnabled).
 func (r *Runner) Help(w io.Writer) {
-	fmt.Fprintf(w, "usage: %s <command> [flags] [args]\n", r.Program)
+	st := StyleFor(w)
+	fmt.Fprintf(w, "%s %s <command> [flags] [args]\n", st.Bold("usage:"), r.Program)
 	if r.Summary != "" {
 		fmt.Fprintf(w, "\n%s\n", r.Summary)
 	}
@@ -396,31 +397,29 @@ func (r *Runner) Help(w io.Writer) {
 		title   string
 		builtIn bool
 	}{{"Built-in commands", true}, {"Commands", false}} {
-		var cmds []Command
+		var rows [][]string
 		for _, c := range r.commands {
-			if c.BuiltIn == group.builtIn && !c.Hidden {
-				cmds = append(cmds, c)
+			if c.BuiltIn != group.builtIn || c.Hidden {
+				continue
 			}
+			name := st.Cyan(c.Name)
+			if c.Name == r.Default {
+				name += st.Dim(" (default)")
+			}
+			rows = append(rows, []string{name, c.Summary})
 		}
-		if len(cmds) == 0 {
+		if len(rows) == 0 {
 			continue
 		}
-		fmt.Fprintf(w, "\n%s:\n", group.title)
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		for _, c := range cmds {
-			name := c.Name
-			if c.Name == r.Default {
-				name += " (default)"
-			}
-			fmt.Fprintf(tw, "  %s\t%s\n", name, c.Summary)
-		}
-		tw.Flush()
+		fmt.Fprintf(w, "\n%s\n", st.Bold(group.title+":"))
+		Table(w, st, "  ", nil, rows)
 	}
-	fmt.Fprintf(w, "\nRun '%s help <command>' for a command's flags.\n", r.Program)
+	fmt.Fprintf(w, "\n%s\n", st.Dim(fmt.Sprintf("Run '%s help <command>' for a command's flags.", r.Program)))
 }
 
 func (r *Runner) commandHelp(w io.Writer, c Command) {
-	fmt.Fprintf(w, "usage: %s %s\n", r.Program, usageOf(c))
+	st := StyleFor(w)
+	fmt.Fprintf(w, "%s %s %s\n", st.Bold("usage:"), r.Program, usageOf(c))
 	if c.Summary != "" {
 		fmt.Fprintf(w, "\n%s\n", c.Summary)
 	}
@@ -428,7 +427,7 @@ func (r *Runner) commandHelp(w io.Writer, c Command) {
 	has := false
 	fs.VisitAll(func(*flag.Flag) { has = true })
 	if has {
-		fmt.Fprintln(w, "\nflags:")
+		fmt.Fprintf(w, "\n%s\n", st.Bold("flags:"))
 		fs.PrintDefaults()
 	}
 }
