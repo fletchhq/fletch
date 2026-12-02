@@ -3,6 +3,9 @@ package fletch
 import (
 	"bufio"
 	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,10 +14,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +71,10 @@ type serveConfig struct {
 	dashAddr string
 	noDash   bool
 	out      io.Writer
+	// https asks for HTTPS with a local certificate; tls is set once it
+	// is on.
+	https bool
+	tls   *devTLSInfo
 }
 
 // devServeConfig is the serve configuration from the environment that
@@ -76,6 +85,7 @@ func devServeConfig(getenv func(string) string) serveConfig {
 		dev:      getenv("FLETCH_DEV") == "1",
 		dashAddr: getenv("FLETCH_DASHBOARD_ADDR"),
 		noDash:   getenv("FLETCH_NO_DASHBOARD") == "1",
+		https:    getenv("FLETCH_HTTPS") == "1",
 	}
 }
 
@@ -117,6 +127,14 @@ type devRequest struct {
 	Bytes      int64     `json:"bytes"`
 	RequestID  string    `json:"request_id,omitempty"`
 	Error      string    `json:"error,omitempty"`
+	// The detail fields: header values that carry credentials are
+	// redacted.
+	Query           map[string][]string `json:"query,omitempty"`
+	RequestHeaders  map[string][]string `json:"request_headers,omitempty"`
+	ResponseHeaders map[string][]string `json:"response_headers,omitempty"`
+	RemoteAddr      string              `json:"remote_addr,omitempty"`
+	Panic           string              `json:"panic,omitempty"`
+	Stack           string              `json:"stack,omitempty"`
 }
 
 // requestRingSize is how many requests the dashboard keeps.
@@ -147,6 +165,24 @@ func (r *requestRing) add(e devRequest) {
 		default:
 		}
 	}
+}
+
+// get returns the request with the given ID.
+func (r *requestRing) get(id int64) (devRequest, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.buf {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return devRequest{}, false
+}
+
+func (r *requestRing) clear() {
+	r.mu.Lock()
+	r.buf = nil
+	r.mu.Unlock()
 }
 
 // list returns the requests newest first.
@@ -187,6 +223,8 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 		start := time.Now()
 		rw := &recordWriter{ResponseWriter: w}
 		path := r.URL.Path
+		trace := &panicTrace{}
+		reqHeaders := redactHeaders(r.Header)
 		defer func() {
 			status := rw.status
 			if status == 0 {
@@ -195,10 +233,18 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 			e := devRequest{
 				Time: start, Method: r.Method, Path: path, Status: status,
 				DurationMS: float64(time.Since(start).Microseconds()) / 1000, Bytes: rw.bytes,
-				RequestID: w.Header().Get(RequestIDHeader),
+				RequestID: w.Header().Get(RequestIDHeader), Query: r.URL.Query(),
+				RequestHeaders: reqHeaders, ResponseHeaders: redactHeaders(w.Header()),
+				RemoteAddr: r.RemoteAddr, Panic: trace.value, Stack: trace.stack,
+			}
+			if len(e.Query) == 0 {
+				e.Query = nil
 			}
 			if status >= 500 {
 				e.Error = http.StatusText(status)
+			}
+			if e.Panic != "" {
+				e.Error = "panic: " + e.Panic
 			}
 			ring.add(e)
 			if log != nil {
@@ -207,8 +253,52 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 				mu.Unlock()
 			}
 		}()
-		next.ServeHTTP(rw, r)
+		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), panicTraceKey{}, trace)))
 	})
+}
+
+// panicTrace is where Recover leaves a recovered panic for the dev request
+// log.
+type panicTrace struct{ value, stack string }
+
+type panicTraceKey struct{}
+
+// redactedHeaders carry credentials; the dashboard shows their shape only.
+var redactedHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "X-Fletch-Csrf"}
+
+// redactHeaders copies h with credential values replaced: an Authorization
+// keeps its scheme and a Cookie its cookie names.
+func redactHeaders(h http.Header) map[string][]string {
+	if len(h) == 0 {
+		return nil
+	}
+	out := h.Clone()
+	for _, k := range redactedHeaders {
+		vals := out[k]
+		for i, v := range vals {
+			switch k {
+			case "Authorization", "Proxy-Authorization":
+				if scheme, _, ok := strings.Cut(v, " "); ok {
+					vals[i] = scheme + " " + redacted
+					continue
+				}
+			case "Cookie":
+				parts := strings.Split(v, ";")
+				for j, p := range parts {
+					name, _, _ := strings.Cut(strings.TrimSpace(p), "=")
+					parts[j] = name + "=" + redacted
+				}
+				vals[i] = strings.Join(parts, "; ")
+				continue
+			case "Set-Cookie":
+				name, _, _ := strings.Cut(v, "=")
+				vals[i] = name + "=" + redacted
+				continue
+			}
+			vals[i] = redacted
+		}
+	}
+	return out
 }
 
 func formatMS(ms float64) string {
@@ -265,11 +355,24 @@ type dashboard struct {
 	ring    *requestRing
 	appURL  string
 	dashURL string
-	panels  []DevPanel
+	// devURL is the dashboard URL fletch dev advertises
+	// (FLETCH_DEV_DASHBOARD); its proxy forwards to this dashboard.
+	devURL *url.URL
+	tls    *devTLSInfo
+	panels []DevPanel
+	mux    *http.ServeMux
+	// csrf is the token every mutating request must echo in the
+	// X-Fletch-CSRF header. Only a same-origin page can read it.
+	csrf    string
+	queries *ring[queryHistoryEntry]
 }
 
+// reservedPanelIDs are dashboard API paths a custom panel cannot take.
+var reservedPanelIDs = []string{"panels", "events", "database", "logs", "dumps"}
+
 func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
-	d := &dashboard{app: a, ring: ring, appURL: appURL}
+	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text(), queries: newQueryHistory()}
+	d.devURL = advertisedDevURL(os.Getenv("FLETCH_DEV_DASHBOARD"))
 	d.panels = []DevPanel{
 		{ID: "overview", Title: "Overview", Data: d.overview},
 		{ID: "routes", Title: "Routes", Data: d.routes},
@@ -279,8 +382,8 @@ func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
 		{ID: "commands", Title: "Commands", Data: d.commands},
 	}
 	for _, p := range a.dash.Panels {
-		if !panelIDRE.MatchString(p.ID) || p.ID == "panels" || p.ID == "events" || p.Data == nil {
-			slog.Warn("fletch: dev dashboard panel skipped: it needs an ID of lower-case letters, digits, and '-' other than panels and events, and a Data func", "id", p.ID)
+		if !panelIDRE.MatchString(p.ID) || slices.Contains(reservedPanelIDs, p.ID) || p.Data == nil {
+			slog.Warn("fletch: dev dashboard panel skipped: it needs an ID of lower-case letters, digits, and '-' other than "+strings.Join(reservedPanelIDs, ", ")+", and a Data func", "id", p.ID)
 			continue
 		}
 		if d.panel(p.ID) != nil {
@@ -289,7 +392,71 @@ func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
 		}
 		d.panels = append(d.panels, p)
 	}
+	d.mux = d.routesMux()
 	return d
+}
+
+// routesMux maps the dashboard's paths. Every route that changes state is
+// wrapped in d.mutating; a method a path does not serve gets 405 before any
+// check runs.
+func (d *dashboard) routesMux() *http.ServeMux {
+	m := http.NewServeMux()
+	page := func(name, ctype string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { d.static(w, name, ctype) }
+	}
+	m.HandleFunc("GET /{$}", page("devdash/index.html", "text/html; charset=utf-8"))
+	m.HandleFunc("GET /index.html", page("devdash/index.html", "text/html; charset=utf-8"))
+	m.HandleFunc("GET /static/app.js", page("devdash/app.js", "text/javascript; charset=utf-8"))
+	m.HandleFunc("GET /static/app.css", page("devdash/app.css", "text/css; charset=utf-8"))
+	m.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		io.WriteString(w, dashIcon)
+	})
+	m.HandleFunc("GET /api/panels", func(w http.ResponseWriter, _ *http.Request) {
+		out := make([]map[string]string, len(d.panels))
+		for i, p := range d.panels {
+			out[i] = map[string]string{"id": p.ID, "title": p.Title}
+		}
+		writeDashJSON(w, http.StatusOK, out)
+	})
+	m.HandleFunc("GET /api/events", d.events)
+	m.HandleFunc("GET /api/{panel}", d.servePanel)
+
+	m.HandleFunc("GET /api/requests/{id}", d.requestDetail)
+	m.Handle("POST /api/requests/clear", d.mutating(func(w http.ResponseWriter, _ *http.Request) {
+		d.ring.clear()
+		writeDashJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}))
+
+	m.HandleFunc("GET /api/database", d.database)
+	m.HandleFunc("GET /api/database/tables/{name}", d.databaseTable)
+	m.HandleFunc("GET /api/database/history", d.databaseHistory)
+	m.Handle("POST /api/database/query", d.mutating(d.databaseQuery))
+	m.Handle("POST /api/database/migrate", d.mutating(d.databaseMigrate))
+
+	m.Handle("POST /api/commands/run", d.mutating(d.runCommand))
+
+	m.Handle("POST /api/jobs/retry", d.mutating(d.jobsRetry))
+	m.Handle("POST /api/jobs/delete", d.mutating(d.jobsDelete))
+	m.Handle("POST /api/jobs/purge", d.mutating(d.jobsPurge))
+	m.Handle("POST /api/jobs/schedule/run", d.mutating(d.jobsRunSchedule))
+
+	m.HandleFunc("GET /api/mail/{id}", d.mailDetail)
+	m.HandleFunc("GET /api/mail/{id}/html", d.mailHTML)
+	m.Handle("DELETE /api/mail/{id}", d.mutating(d.mailDelete))
+	m.Handle("POST /api/mail/clear", d.mutating(d.mailClear))
+
+	m.HandleFunc("GET /api/logs", d.logs)
+	m.Handle("POST /api/logs/clear", d.mutating(func(w http.ResponseWriter, _ *http.Request) {
+		devHub.logs.clear()
+		writeDashJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}))
+	m.HandleFunc("GET /api/dumps", d.dumps)
+	m.Handle("POST /api/dumps/clear", d.mutating(func(w http.ResponseWriter, _ *http.Request) {
+		devHub.dumps.clear()
+		writeDashJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}))
+	return m
 }
 
 func (d *dashboard) panel(id string) *DevPanel {
@@ -301,11 +468,35 @@ func (d *dashboard) panel(id string) *DevPanel {
 	return nil
 }
 
+func (d *dashboard) servePanel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("panel")
+	panel := d.panel(id)
+	if panel == nil {
+		writeDashJSON(w, http.StatusNotFound, map[string]string{"error": "no panel " + id})
+		return
+	}
+	v, err := panel.Data(r)
+	if err != nil {
+		writeDashJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeDashJSON(w, http.StatusOK, v)
+}
+
 // dashIcon is served at /favicon.ico; index.html links the same mark as a
 // data: URL.
-const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#a21caf"/><path d="M4 12 12 4M7 4h5v5" stroke="#fff" stroke-width="2" fill="none"/></svg>`
+const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.5" fill="#a21caf"/><path fill="#fff" d="M14 2 10.3 8.1 8 5.8z"/><path fill="#fff" d="M9.9 6.2 6.2 12.3 3.9 10z"/></svg>`
 
-const dashCSP = "default-src 'self'; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+// dashCSP keeps scripts to the dashboard's own files. Mail previews are
+// frames of /api/mail/{id}/html, which sets its own sandboxed policy.
+const dashCSP = "default-src 'self'; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+// CSRFHeader is the header a mutating dashboard request carries the token
+// in; csrfTokenHeader is the response header that hands the token out.
+const (
+	csrfHeader      = "X-Fletch-CSRF"
+	csrfTokenHeader = "X-Fletch-CSRF-Token"
+)
 
 func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
@@ -319,43 +510,77 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the dev dashboard answers on localhost only", http.StatusForbidden)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		h.Set(csrfTokenHeader, d.csrf)
 	}
-	switch p := r.URL.Path; {
-	case p == "/" || p == "/index.html":
-		d.static(w, "devdash/index.html", "text/html; charset=utf-8")
-	case p == "/static/app.js":
-		d.static(w, "devdash/app.js", "text/javascript; charset=utf-8")
-	case p == "/static/app.css":
-		d.static(w, "devdash/app.css", "text/css; charset=utf-8")
-	case p == "/favicon.ico":
-		w.Header().Set("Content-Type", "image/svg+xml")
-		io.WriteString(w, dashIcon)
-	case p == "/api/panels":
-		out := make([]map[string]string, len(d.panels))
-		for i, p := range d.panels {
-			out[i] = map[string]string{"id": p.ID, "title": p.Title}
-		}
-		writeDashJSON(w, http.StatusOK, out)
-	case p == "/api/events":
-		d.events(w, r)
-	case strings.HasPrefix(p, "/api/"):
-		panel := d.panel(strings.TrimPrefix(p, "/api/"))
-		if panel == nil {
-			writeDashJSON(w, http.StatusNotFound, map[string]string{"error": "no panel " + strings.TrimPrefix(p, "/api/")})
+	d.mux.ServeHTTP(w, r)
+}
+
+// mutating guards a route that changes state against cross-site requests:
+// a browser's Sec-Fetch-Site must be same-origin or none, an Origin must be
+// the dashboard's own, and the X-Fletch-CSRF header must carry the
+// dashboard's token. A custom header also forces a CORS preflight, which
+// the dashboard never grants.
+func (d *dashboard) mutating(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reason := d.crossSite(r); reason != "" {
+			writeDashJSON(w, http.StatusForbidden, map[string]string{"error": reason, "code": "csrf"})
 			return
 		}
-		v, err := panel.Data(r)
-		if err != nil {
-			writeDashJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeDashJSON(w, http.StatusOK, v)
+		next(w, r)
+	})
+}
+
+// crossSite says why r may not change state, or "" when it may.
+func (d *dashboard) crossSite(r *http.Request) string {
+	switch site := r.Header.Get("Sec-Fetch-Site"); site {
+	case "", "same-origin", "none":
 	default:
-		http.NotFound(w, r)
+		return "cross-site request refused (Sec-Fetch-Site: " + site + ")"
 	}
+	if origin := r.Header.Get("Origin"); origin != "" && !d.sameOrigin(r, origin) {
+		return "cross-origin request refused (Origin: " + origin + ")"
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(d.csrf)) != 1 {
+		return "missing or invalid " + csrfHeader + " header; read the token from the " + csrfTokenHeader + " response header"
+	}
+	return ""
+}
+
+// sameOrigin reports whether origin is the dashboard as the request reached
+// it: its own scheme and Host, or, behind the fletch proxy on loopback, the
+// forwarded scheme and host.
+func (d *dashboard) sameOrigin(r *http.Request, origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if strings.EqualFold(u.Scheme, scheme) && strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if d.devURL != nil && loopback(r.RemoteAddr) && strings.EqualFold(u.Scheme, d.devURL.Scheme) && strings.EqualFold(u.Host, d.devURL.Host) {
+		return true
+	}
+	fwdHost, fwdProto := r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Forwarded-Proto")
+	return fwdHost != "" && loopback(r.RemoteAddr) && strings.EqualFold(u.Host, fwdHost) && strings.EqualFold(u.Scheme, cmp.Or(fwdProto, "http"))
+}
+
+// advertisedDevURL parses fletch dev's dashboard URL, keeping it only when
+// it is plain http on a loopback host with an explicit port.
+func advertisedDevURL(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Port() == "" {
+		return nil
+	}
+	h := strings.ToLower(u.Hostname())
+	if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return nil
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}
 }
 
 func (d *dashboard) static(w http.ResponseWriter, name, ctype string) {
@@ -376,27 +601,58 @@ func writeDashJSON(w http.ResponseWriter, status int, v any) {
 	enc.Encode(v)
 }
 
-// dashPing is how often the event stream sends a keep-alive and checks the
-// outbox for new mail.
+// dashError writes {"error": msg} with status.
+func dashError(w http.ResponseWriter, status int, msg string) {
+	writeDashJSON(w, status, map[string]string{"error": msg})
+}
+
+// readDashJSON decodes a request body of at most 1 MiB into v, writing a
+// 400 and returning false when it cannot.
+func readDashJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		dashError(w, http.StatusBadRequest, "bad JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (d *dashboard) requestDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		dashError(w, http.StatusNotFound, "no request "+r.PathValue("id"))
+		return
+	}
+	e, ok := d.ring.get(id)
+	if !ok {
+		dashError(w, http.StatusNotFound, "no request "+r.PathValue("id"))
+		return
+	}
+	writeDashJSON(w, http.StatusOK, e)
+}
+
+// dashPing is how often the event stream sends a keep-alive.
 var dashPing = 2 * time.Second
 
-// events streams a "request" event per request, a "mail" event when the dev
-// outbox changes, and a comment every dashPing to keep proxies from closing
-// the stream.
+// events streams a "request" event per request, "log" and "dump" events, a
+// "mail" event when the dev outbox changes, and a comment every dashPing
+// to keep proxies from closing the stream.
 func (d *dashboard) events(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	ch := d.ring.subscribe()
 	defer d.ring.unsubscribe(ch)
+	hub, unsubscribe := devHub.events.subscribe()
+	defer unsubscribe()
 	fmt.Fprint(w, "event: hello\ndata: {}\n\n")
 	if rc.Flush() != nil {
 		return
 	}
 	outbox, _ := d.app.mailer.(*mail.OutboxMailer)
-	sent := 0
+	var mailChanged <-chan struct{}
 	if outbox != nil {
-		sent = len(outbox.Messages())
+		mailChanged = outbox.Changed()
 	}
 	tick := time.NewTicker(dashPing)
 	defer tick.Stop()
@@ -405,15 +661,13 @@ func (d *dashboard) events(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case e := <-ch:
-			b, _ := json.Marshal(e)
-			fmt.Fprintf(w, "event: request\ndata: %s\n\n", b)
+			writeSSE(w, "request", e)
+		case e := <-hub:
+			writeSSE(w, e.name, e.data)
+		case <-mailChanged:
+			mailChanged = outbox.Changed()
+			writeSSE(w, "mail", map[string]int{"count": len(outbox.Entries())})
 		case <-tick.C:
-			if outbox != nil {
-				if n := len(outbox.Messages()); n != sent {
-					sent = n
-					fmt.Fprintf(w, "event: mail\ndata: {\"count\":%d}\n\n", n)
-				}
-			}
 			fmt.Fprint(w, ": ping\n\n")
 		}
 		if rc.Flush() != nil {
@@ -422,11 +676,35 @@ func (d *dashboard) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *dashboard) overview(*http.Request) (any, error) {
+// writeSSE writes one server-sent event with v as its JSON data.
+func writeSSE(w io.Writer, event string, v any) {
+	b, _ := json.Marshal(v)
+	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+}
+
+// devTLSInfo is the HTTPS setup of a serve --https run.
+type devTLSInfo struct {
+	Enabled bool     `json:"enabled"`
+	Hosts   []string `json:"hosts,omitempty"`
+	CAFile  string   `json:"ca_file,omitempty"`
+}
+
+// statusPill is one quick status of the overview: ok, warn, error, or off.
+type statusPill struct {
+	State  string `json:"state"`
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (d *dashboard) overview(r *http.Request) (any, error) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	reg := d.app.Registry()
 	routes, live := d.app.routeCounts()
+	tlsInfo := devTLSInfo{}
+	if d.tls != nil {
+		tlsInfo = *d.tls
+	}
 	return map[string]any{
 		"app":            programName(),
 		"version":        Version,
@@ -447,11 +725,59 @@ func (d *dashboard) overview(*http.Request) (any, error) {
 		"live_pages":  live,
 		"commands":    len(d.app.Commands()),
 		"requests":    len(d.ring.list()),
+		"logs":        devHub.logs.len(),
+		"dumps":       devHub.dumps.len(),
 		"subsystems":  reg.Report().Subsystems,
 		"fletch_dev":  supervisedURL() != "",
 		"pid":         os.Getpid(),
 		"working_dir": workingDir(),
+		"tls":         tlsInfo,
+		"status":      d.statusPills(r.Context(), tlsInfo),
+		"csrf_token":  d.csrf,
 	}, nil
+}
+
+// statusPills are the overview's quick statuses of the database, the job
+// queue, the mailer, and HTTPS.
+func (d *dashboard) statusPills(ctx context.Context, tlsInfo devTLSInfo) map[string]statusPill {
+	out := map[string]statusPill{}
+	db := statusPill{State: "off", Label: "none", Detail: "no database; configure fletch.WithDB"}
+	if d.app.db != nil {
+		db = statusPill{State: "ok", Label: dbDriver(d.app)}
+		pctx, cancel := context.WithTimeout(ctx, time.Second)
+		if err := d.app.db.PingContext(pctx); err != nil {
+			db.State, db.Detail = "error", err.Error()
+		}
+		cancel()
+	}
+	out["db"] = db
+
+	q := d.app.describeQueue()
+	queue := statusPill{State: "ok", Label: q.Provider, Detail: "workers off"}
+	if q.Settings["workers_enabled"] == "true" {
+		queue.Detail = "workers on"
+	} else {
+		queue.State = "warn"
+	}
+	if m, ok := d.app.queue.(quiver.Manager); ok {
+		if counts, err := m.JobCounts(ctx); err == nil && counts[quiver.JobFailed] > 0 {
+			queue.State, queue.Detail = "warn", plural(counts[quiver.JobFailed], "failed job")
+		}
+	}
+	out["queue"] = queue
+
+	mailer := statusPill{State: "ok", Label: d.app.mailer.Describe().Provider, Detail: "delivers for real"}
+	if o, ok := d.app.mailer.(*mail.OutboxMailer); ok {
+		mailer.Detail = plural(len(o.Entries()), "message") + " in the dev inbox"
+	}
+	out["mail"] = mailer
+
+	tlsPill := statusPill{State: "off", Label: "http"}
+	if tlsInfo.Enabled {
+		tlsPill = statusPill{State: "ok", Label: "https", Detail: strings.Join(tlsInfo.Hosts, ", ")}
+	}
+	out["tls"] = tlsPill
+	return out
 }
 
 func workingDir() string {
@@ -479,61 +805,6 @@ func (d *dashboard) routes(*http.Request) (any, error) {
 			row.Link = strings.TrimSuffix(d.appURL, "/") + rt.Path
 		}
 		out = append(out, row)
-	}
-	return out, nil
-}
-
-func (d *dashboard) jobs(r *http.Request) (any, error) {
-	q := d.app.describeQueue()
-	out := map[string]any{
-		"provider":  q.Provider,
-		"settings":  q.Settings,
-		"listed":    false,
-		"handlers":  []string{},
-		"schedules": []quiver.ScheduleInfo{},
-		"summary":   nil,
-	}
-	if in, ok := d.app.queue.(quiver.Inspector); ok {
-		out["listed"] = true
-		if k := in.Kinds(); k != nil {
-			out["handlers"] = k
-		}
-		out["schedules"] = in.Schedules()
-	}
-	if res, terr := d.app.devJobs(r, nil); terr == nil {
-		if jr, ok := res.(JobsResult); ok && jr.Summary != nil {
-			out["summary"] = jr.Summary
-		}
-	}
-	return out, nil
-}
-
-// dashMail is one sent message in the mail panel, newest first.
-type dashMail struct {
-	ID int `json:"id"`
-	mail.Message
-}
-
-func (d *dashboard) mail(*http.Request) (any, error) {
-	out := map[string]any{"provider": d.app.mailer.Describe().Provider, "inbox": false, "messages": []dashMail{}}
-	outbox, ok := d.app.mailer.(*mail.OutboxMailer)
-	if !ok {
-		return out, nil
-	}
-	sent := outbox.Messages()
-	msgs := make([]dashMail, len(sent))
-	for i, m := range sent {
-		msgs[len(sent)-1-i] = dashMail{ID: i + 1, Message: m}
-	}
-	out["inbox"], out["messages"] = true, msgs
-	return out, nil
-}
-
-func (d *dashboard) commands(*http.Request) (any, error) {
-	cmds := d.app.Commands()
-	out := make([]cli.CommandSpec, 0, len(cmds))
-	for _, c := range cmds {
-		out = append(out, cli.Spec(c))
 	}
 	return out, nil
 }
@@ -577,6 +848,8 @@ func (a *App) startDashboard(cfg serveConfig, appLn net.Listener, ring *requestR
 	}
 	d := a.newDashboard(ring, appURL)
 	d.dashURL, _ = cli.LocalURL(ln.Addr().String())
+	d.tls = cfg.tls
+	release := devHub.activate()
 	srv := &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan struct{})
 	go func() {
@@ -588,6 +861,7 @@ func (a *App) startDashboard(cfg serveConfig, appLn net.Listener, ring *requestR
 	stop := func() {
 		srv.Close()
 		<-served
+		release()
 	}
 	return d.dashURL, stop, nil
 }

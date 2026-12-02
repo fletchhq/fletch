@@ -1,0 +1,95 @@
+# Dev dashboard and local HTTPS
+
+In dev mode (`fletch dev`, `serve --dev`, or `FLETCH_DEV=1`) the app serves a dashboard on its own loopback port. It shows what the app is doing and lets you act on it: browse and query the database, run commands, retry jobs, read mail, tail logs, and inspect values you dump from code. It is embedded in the binary: no CDN, no Node. It never runs in production mode and is never mounted on the app's router.
+
+Where it listens: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr`, `FLETCH_DASHBOARD_ADDR`, `fletch.WithDevDashboard(fletch.DevDashboard{Addr: ...})`, in that order. A busy port moves it to the next free one. `--no-dashboard`, `FLETCH_NO_DASHBOARD=1`, or `DevDashboard{Disabled: true}` turn it off.
+
+## Panels
+
+| Panel | Shows and does |
+| --- | --- |
+| Overview | App, versions, uptime, goroutines, memory, URLs, counts, every subsystem's provider, and a status strip for database, queue, mail, and TLS (`ok`, `warn`, `error`, or `off`). |
+| Routes | Every route and mount with method, name, kind, and handler. Searchable; GET routes without parameters link to the app. |
+| Requests | The last 200 requests, live. Each has query, redacted headers, remote address, request ID, and the panic and stack of a recovered panic. Clearable. |
+| Database | SQLite and Postgres. Tables with row counts; a table view with columns, indexes, sorting, paging (50 rows by default, 200 at most), and a text filter; a SQL runner with history; and the migrations directory with a button that applies the pending migrations. |
+| Jobs | The queue provider, handlers, and schedules. For queues that can list jobs: pending, running, failed, and completed jobs with payloads and errors. Retry a failed job, delete a job, purge by kind and state, or run a schedule now. |
+| Mail | Every message the dev outbox received: HTML in a sandboxed frame (desktop and mobile widths), text, headers, the raw RFC 5322 source, and attachments (filename, type, size). Search, delete, clear. |
+| Commands | The app's commands with usage and flags. Run one and watch stdout and stderr stream live, with its exit code. `serve` and `work` cannot run here. |
+| Logs | The last 500 `slog` records of any level, plus `log.Printf` output, filtered by level and text. The app's own log output is unchanged. |
+| Dumps | Values sent with `fletch.Dump`, with file, line, function, and request. |
+
+`GET /api/panels` lists the panels; `/api/events` is a server-sent stream (`request`, `log`, `dump`, `mail`). Jobs, database, and commands have no push events and are refetched.
+
+## fletch.Dump
+
+```go
+fletch.Dump(order, err)                    // anywhere
+fletch.DumpCtx(r.Context(), order)         // also records the request ID
+```
+
+Both do nothing unless a dev dashboard is running: one atomic check, no formatting. Each value is kept as its type, its JSON (exported fields; absent for channels and funcs), and `%+v` text. The ring holds 200 entries.
+
+## Security
+
+The dashboard can run SQL and commands, so it is locked down:
+
+- **Loopback only.** It binds to loopback and answers only `localhost`, `*.localhost`, `127.0.0.1`, and `[::1]` as `Host`. Any other `Host` gets 403, which blocks DNS rebinding. Behind `fletch proxy` it still sees a loopback `Host`.
+- **CSRF token.** Each dashboard process mints one random token, returned in the `X-Fletch-CSRF-Token` header of every `/api/*` response and as `csrf_token` in the overview. Every `POST` or `DELETE` must send it as `X-Fletch-CSRF`, or it gets 403 with `"code": "csrf"`.
+- **Origin checks.** A mutating request is refused when `Sec-Fetch-Site` is `cross-site` or `same-site`, or when `Origin` is not the request's own origin. Behind the proxy, the origin is `<X-Forwarded-Proto>://<X-Forwarded-Host>`, accepted only from a loopback peer. The dashboard never answers a CORS preflight.
+- **CSP.** The page allows only same-origin scripts, no `eval`, no form posts, and no framing.
+- **Mail HTML** is shown in an iframe with an empty `sandbox` and its own CSP: scripts never run.
+- **Secrets are redacted** in the Requests panel: `Authorization` keeps its scheme, cookies keep only names, `X-Api-Key` is dropped.
+- **Queries are not injectable by the UI.** Table, sort, and filter-column names must exist in the database and are quoted; filters are bound values. The SQL runner runs exactly what you type, so point the app at a development database.
+
+## Custom panels
+
+```go
+fletch.New(fletch.WithDevDashboard(fletch.DevDashboard{
+	Panels: []fletch.DevPanel{{
+		ID:    "flags",
+		Title: "Feature flags",
+		Data:  func(r *http.Request) (any, error) { return flags.All(), nil },
+	}},
+}))
+```
+
+The data is served at `/api/flags` and shown as a table when it is a list of objects, as JSON otherwise. IDs are lower-case letters, digits, and `-`, and cannot be `panels`, `events`, `database`, `logs`, or `dumps`. A panel is read-only and runs only in dev mode.
+
+## Local HTTPS and DNS
+
+Fletch ships a pure-Go local CA, so HTTPS works in development without `mkcert`, OpenSSL, or Node. The CA, leaf certificates, and the list of linked sites live in `~/.fletch` (`$FLETCH_HOME`, or `$FLETCH_TLS_DIR` / `--store-dir` for the CLI). The CA is created on first use and is trusted only after you run `fletch tls trust`.
+
+### Mode A: `https://<app>.localhost`, no DNS
+
+```sh
+fletch tls trust          # once per machine
+fletch dev --https        # https://shop.localhost:3000
+```
+
+`*.localhost` resolves to loopback by itself, so there is nothing to configure. The leaf covers `<app>.localhost`, `localhost`, `127.0.0.1`, and `::1`. `./app serve --dev --https` (or `FLETCH_HTTPS=1`) does the same without `fletch dev`. The dashboard stays on plain `http://localhost:<port+1000>`. `--https` outside dev mode is an error.
+
+### Mode B: `https://<app>.test` on port 443
+
+```sh
+fletch tls trust
+sudo fletch dns setup     # once: *.test -> loopback
+sudo fletch proxy         # leave running; loopback :80 and :443
+fletch dev                # in each app, then:
+fletch link               # https://shop.test and https://dashboard.shop.test
+```
+
+`fletch proxy` terminates TLS for every linked site, redirects HTTP to HTTPS, proxies WebSockets and server-sent events, and answers DNS for the TLD on `127.0.0.1:53535`. `fletch link` and `fletch unlink` take effect without restarting it. On macOS `dns setup` writes `/etc/resolver/test`, which covers every name; on Linux and Windows it writes a marked block into the hosts file, which must be redone after linking a new app. `fletch dns teardown` and `fletch tls untrust` undo both. [cli-and-ax.md](cli-and-ax.md) lists every flag.
+
+| | Mode A | Mode B |
+| --- | --- | --- |
+| URL | `https://shop.localhost:3000` | `https://shop.test` |
+| Needs root | No | Once for `dns setup`, and for `fletch proxy` on ports 80 and 443 |
+| Extra process | No | `fletch proxy` |
+| Several apps on one port | No | Yes |
+| Dashboard URL | `http://localhost:4000` | `https://dashboard.shop.test` |
+
+Notes:
+
+- A leaf is minted only for `localhost`, `*.localhost`, `*.test`, and loopback addresses, so a stray client cannot fill the store.
+- TLS advertises HTTP/1.1 only, so Live WebSockets never meet HTTP/2 extended CONNECT.
+- The CA key stays on your machine in `~/.fletch/ca`. Anyone who can read it can mint certificates your browser trusts: do not share or commit that directory, and run `fletch tls untrust` if you stop using Fletch.

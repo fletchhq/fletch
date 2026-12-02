@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/fletchhq/fletch/assets/pipeline"
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
+	"github.com/fletchhq/fletch/devtls"
 )
 
 func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -33,6 +35,8 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	poll := fl.Duration("poll", 100*time.Millisecond, "how often to look for changed files")
 	dashAddr := fl.String("dashboard-addr", "", "loopback address of the dev dashboard (default 127.0.0.1 on the --addr port + 1000; the next free port when busy)")
 	noDash := fl.Bool("no-dashboard", false, "do not serve the dev dashboard")
+	useHTTPS := fl.Bool("https", false, "serve the dev proxy over HTTPS at https://<app>.localhost:<port> with a certificate from the local CA (trust it once with fletch tls trust)")
+	storeFlag := fl.String("store-dir", "", "directory of the local CA with --https (default $FLETCH_TLS_DIR, else ~/.fletch)")
 	if err := fl.Parse(args); err != nil || fl.NArg() > 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -66,11 +70,23 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	var networkURL string
+	var devStore *devtls.Store
+	if *useHTTPS {
+		var httpsURL string
+		var err error
+		devStore, httpsURL, err = devHTTPSListener(&ln, *storeFlag)
+		if err != nil {
+			ln.Close()
+			fmt.Fprintln(stderr, "fletch dev --https:", err)
+			return 1
+		}
+		s.publicURL = httpsURL
+	} else {
+		s.publicURL, networkURL = devURLs(ln.Addr().String(), net.InterfaceAddrs)
+	}
 	go srv.Serve(ln)
 	defer srv.Close()
-
-	var networkURL string
-	s.publicURL, networkURL = devURLs(ln.Addr().String(), net.InterfaceAddrs)
 	s.color = cli.ColorEnabled(stderr)
 	if !*noDash {
 		addr, err := devDashboardAddr(*dashAddr, ln.Addr())
@@ -108,9 +124,41 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	s.mu.Unlock()
 	sum, _ := s.readAppSummary(ctx, 2*time.Second)
 	writeDevBanner(stdout, s.publicURL, networkURL, s.dashURL, time.Since(started), sum, buildOK)
+	if devStore != nil {
+		if ts, err := newTruster(devStore, false).Status(ctx); err == nil && !ts.Trusted {
+			fmt.Fprintf(stdout, "  %s\n\n", cli.StyleFor(stdout).Yellow("The Fletch CA is not trusted yet: run fletch tls trust, then restart your browser."))
+		}
+	}
 	s.watch(ctx, w, *poll)
 	s.shutdown()
 	return 0
+}
+
+// devHTTPSListener wraps *ln in TLS with a leaf for <app>.localhost,
+// localhost, and the loopback addresses from the local CA store, and
+// returns the store and the app's HTTPS URL. The leaf is minted on first
+// use. The dashboard stays on plain loopback HTTP.
+func devHTTPSListener(ln *net.Listener, storeFlag string) (*devtls.Store, string, error) {
+	dir, err := localStoreDir(storeFlag)
+	if err != nil {
+		return nil, "", err
+	}
+	store := devtls.NewStore(dir)
+	host := cwdSiteName() + ".localhost"
+	hosts := []string{host, "localhost", "127.0.0.1", "::1"}
+	if _, err := store.MintCert(hosts...); err != nil {
+		return nil, "", err
+	}
+	_, port, err := net.SplitHostPort((*ln).Addr().String())
+	if err != nil {
+		return nil, "", err
+	}
+	u := "https://" + host
+	if port != "443" {
+		u += ":" + port
+	}
+	*ln = tls.NewListener(*ln, store.TLSConfig(hosts...))
+	return store, u, nil
 }
 
 // appAssets reports the app's assets subsystem from --fletch-inspect. An app

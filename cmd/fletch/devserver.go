@@ -414,7 +414,7 @@ func (s *devServer) start(ctx context.Context, l launch) (*appProc, error) {
 	seq := s.seq
 	s.mu.Unlock()
 	cmd := exec.Command(l.path, l.args...)
-	cmd.Env = append(append(os.Environ(), l.env...), "PORT="+port, "FLETCH_ADDR="+addr, "FLETCH_DEV=1")
+	cmd.Env = append(append(os.Environ(), l.env...), "PORT="+port, "FLETCH_ADDR="+addr, "FLETCH_DEV=1", "FLETCH_HTTPS=0")
 	if s.publicURL != "" {
 		cmd.Env = append(cmd.Env, "FLETCH_DEV_PROXY="+s.publicURL)
 	}

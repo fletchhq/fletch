@@ -6,7 +6,6 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -36,17 +35,16 @@ type devList struct {
 }
 
 type devEntry struct {
-	ID int
+	ID string
 	At time.Time
 	Message
 }
 
 func (d *devUI) entries() []devEntry {
-	d.o.mu.Lock()
-	defer d.o.mu.Unlock()
-	out := make([]devEntry, len(d.o.sent))
-	for i, m := range d.o.sent {
-		out[len(out)-1-i] = devEntry{ID: i + 1, At: d.o.at[i], Message: m.clone()}
+	sent := d.o.Entries()
+	out := make([]devEntry, len(sent))
+	for i, e := range sent {
+		out[len(out)-1-i] = devEntry{ID: e.ID, At: e.SentAt, Message: e.Message}
 	}
 	return out
 }
@@ -75,17 +73,16 @@ func (d *devUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Location", "?")
 		w.WriteHeader(http.StatusSeeOther)
 	case http.MethodGet, http.MethodHead:
-		entries := d.entries()
-		if raw := r.URL.Query().Get("id"); raw != "" {
-			id, err := strconv.Atoi(raw)
-			if err != nil || id < 1 || id > len(entries) {
+		if id := r.URL.Query().Get("id"); id != "" {
+			e, ok := d.o.Entry(id)
+			if !ok {
 				http.NotFound(w, r)
 				return
 			}
-			devTemplate.ExecuteTemplate(w, "message", entries[len(entries)-id])
+			devTemplate.ExecuteTemplate(w, "message", devEntry{ID: e.ID, At: e.SentAt, Message: e.Message})
 			return
 		}
-		devTemplate.ExecuteTemplate(w, "list", devList{Entries: entries, CSRF: d.token})
+		devTemplate.ExecuteTemplate(w, "list", devList{Entries: d.entries(), CSRF: d.token})
 	default:
 		h.Set("Allow", "GET, HEAD, POST")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

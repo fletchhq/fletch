@@ -11,6 +11,7 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - The app is started with `PORT` and `FLETCH_ADDR` set; it should listen there. Build tag `fletchdev` is set.
 - Browsers connect to `/_fletch/dev` (server-sent events) through a script the proxy adds to HTML pages.
 - A local socket serves the runtime tools (`logs`, `last_error`, and app-provided `live_state`, `query`, `jobs`) to `fletch mcp`; its address is in `.fletch/dev/ax.json`.
+- `--https` serves the dev proxy over TLS at `https://<app>.localhost:<port>` (see Local HTTPS and DNS below).
 - The dev dashboard (see below) gets its own stable port, `127.0.0.1` on the `--addr` port plus 1000 (`4000` by default), or `--dashboard-addr`; `--no-dashboard` turns it off. fletch dev forwards that port to the dashboard of whichever build is current, so its URL survives rebuilds and nothing binds twice. Each build gets `FLETCH_DASHBOARD_ADDR` (a private port), `FLETCH_DEV_PROXY` (the proxy's URL, used for links), or `FLETCH_NO_DASHBOARD=1`.
 - After the first build it prints a banner with the app URL, the dashboard URL, the startup time, and the app's routes, database, jobs, mail, Live pages, and assets, read from the running build. The app itself prints no banner under fletch dev, only its request log, prefixed `app[n]`.
 
@@ -55,7 +56,7 @@ Addresses are printed as URLs a terminal can open: `:8080`, `0.0.0.0:8080`, and 
 
 ## Dev dashboard
 
-In dev mode (`fletch dev`, `serve --dev`, or `FLETCH_DEV=1`) the app serves a dashboard on its own loopback port: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr` / `FLETCH_DASHBOARD_ADDR` / `fletch.WithDevDashboard(fletch.DevDashboard{Addr: ...})`, in that order. A busy port moves it to the next free one, so it never stops the app; the banner shows where it landed. It listens on loopback only, answers only `localhost` and loopback `Host` headers, and is read-only. It never runs in production mode; `--no-dashboard`, `FLETCH_NO_DASHBOARD=1`, or `DevDashboard{Disabled: true}` turn it off in dev mode too.
+In dev mode (`fletch dev`, `serve --dev`, or `FLETCH_DEV=1`) the app serves a dashboard on its own loopback port: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr` / `FLETCH_DASHBOARD_ADDR` / `fletch.WithDevDashboard(fletch.DevDashboard{Addr: ...})`, in that order. A busy port moves it to the next free one, so it never stops the app; the banner shows where it landed. It listens on loopback only, answers only `localhost` and loopback `Host` headers, and, since v1.3, can run SQL, run commands, and manage jobs and mail, so every change needs a per-process CSRF token (see [dev-dashboard.md](dev-dashboard.md)). It never runs in production mode; `--no-dashboard`, `FLETCH_NO_DASHBOARD=1`, or `DevDashboard{Disabled: true}` turn it off in dev mode too.
 
 The page is embedded in the binary: no CDN, no Node, light and dark themes from `prefers-color-scheme`. Each panel reads a JSON endpoint and updates live over server-sent events from `/api/events` (`request` per request, `mail` when the outbox changes).
 
@@ -68,7 +69,46 @@ The page is embedded in the binary: no CDN, no Node, light and dark themes from 
 | Mail | `/api/mail` | With the default `mail.Outbox` mailer, every message sent, with headers, text, and HTML in a sandboxed frame |
 | Commands | `/api/commands` | The app's commands with usage, summaries, and flags |
 
-`/api/panels` lists the panels. Add one with `fletch.WithDevDashboard(fletch.DevDashboard{Panels: []fletch.DevPanel{{ID: "flags", Title: "Feature flags", Data: func(r *http.Request) (any, error) { ... }}}})`: its data is served at `/api/<ID>` and shown as a table when it is a list of objects, as JSON otherwise.
+The v1.3 dashboard adds a database explorer, an interactive command runner, job management, a full mail inspector, logs, and `fletch.Dump` output; [dev-dashboard.md](dev-dashboard.md) covers them. `/api/panels` lists the panels. Add one with `fletch.WithDevDashboard(fletch.DevDashboard{Panels: []fletch.DevPanel{{ID: "flags", Title: "Feature flags", Data: func(r *http.Request) (any, error) { ... }}}})`: its data is served at `/api/<ID>` and shown as a table when it is a list of objects, as JSON otherwise.
+
+## Local HTTPS and DNS
+
+Browsers want HTTPS for secure cookies, service workers, and most new platform APIs. Fletch runs a pure-Go local certificate authority (ECDSA P-256) and two ways to use it; [dev-dashboard.md](dev-dashboard.md) explains when to pick which. All commands below take `--json`, and none needs Node, CGO, or a third-party tool.
+
+Everything lives in one store directory: `--store-dir`, else `$FLETCH_TLS_DIR`, else `$FLETCH_HOME`, else `~/.fletch`. It holds `ca/rootCA.pem` and its key, `certs/` (leaf certificates, one PEM each with the key), and `sites.json`.
+
+### fletch dev --https
+
+`fletch dev --https [--store-dir <dir>]` terminates TLS on the dev proxy with a leaf for `<app>.localhost`, `localhost`, `127.0.0.1`, and `::1`, minted on first use. `<app>` is the working directory's name as one DNS label (`Shop_App` becomes `shop-app`). The banner shows `App: https://shop-app.localhost:3000` and the dashboard stays on plain `http://localhost:4000`. The app itself still speaks HTTP to the proxy; it gets `FLETCH_DEV_PROXY` set to the HTTPS URL, and `FLETCH_HTTPS=0` so it does not also wrap itself in TLS. The proxy advertises HTTP/1.1 only, so Live WebSockets work. When the CA is not in the OS trust store, the banner says so.
+
+`*.localhost` resolves to loopback in browsers and most systems without any DNS setup. The app's own `serve --dev --https` does the same without the dev proxy.
+
+### fletch tls
+
+| Command | Does |
+| --- | --- |
+| `fletch tls trust [--dry-run]` | Creates the CA if needed and installs it in the OS trust store: the login keychain on macOS (`security add-trusted-cert`, no sudo, may ask for your password), `/usr/local/share/ca-certificates` or `/etc/pki/ca-trust/source/anchors` on Linux (with `sudo`), and the current user's Root store on Windows (`certutil -user`). `--dry-run` prints the exact commands and changes nothing. Restart open browsers afterwards. |
+| `fletch tls untrust [--dry-run]` | Removes the CA from the trust store. The files in the store directory stay. |
+| `fletch tls status [--json]` | Whether the CA exists, its path, SHA-256 fingerprint and expiry, and whether the trust store has it. It never creates a CA. |
+| `fletch tls cert <host> [host...] [--json]` | Mints (or reuses) a leaf certificate with those names as SANs and prints its path. The file holds the certificate and its private key, so the cert and key paths are the same. Names may be `*.localhost`-style wildcards. |
+
+`--json` of `tls status` has `ca`, `ca_file`, `ca_key_file`, `store_dir`, `fingerprint`, `subject`, `not_after`, `expired`, `trusted`, `trust_store`, `detail`, and `certs`.
+
+### fletch dns, link, unlink, sites, and proxy
+
+Mode B gives every app a real name, `https://<name>.test`, and its dashboard `https://dashboard.<name>.test`, on port 443.
+
+| Command | Does |
+| --- | --- |
+| `fletch dns setup [--tld test] [--port 53535] [--dry-run]` | Sends the TLD to the local DNS responder. macOS: writes `/etc/resolver/<tld>` (`nameserver 127.0.0.1`, `port <port>`), which covers every name under the TLD. Linux and Windows: writes a fenced `# BEGIN FLETCH` / `# END FLETCH` block of the linked sites to the hosts file (a hosts file has no wildcards, so rerun it after `link` or `unlink`). These files need root: without it the command fails and names the `sudo fletch dns setup` line to run. `--dry-run` prints the change. |
+| `fletch dns teardown [--tld test] [--dry-run]` | Removes the resolver file or the hosts block, nothing else in the hosts file. |
+| `fletch dns status [--tld test] [--json]` | Whether the setup is in place, the file, and (macOS) the port. |
+| `fletch link [name] [--app-addr host:port] [--dash-addr host:port] [--tld test]` | Registers an app in `sites.json`. `name` defaults to the working directory's name. `--app-addr` defaults to the port of a `fletch dev` running in this directory, else `127.0.0.1:3000`; `--dash-addr` to the app port plus 1000. Addresses must be loopback. Takes effect in a running proxy at once. |
+| `fletch unlink [name]` | Removes a site. Exits 1 when it was not linked. |
+| `fletch sites [--json]` | Lists the sites: name, URL, app and dashboard addresses, directory. |
+| `fletch proxy [--http-addr 127.0.0.1:80] [--https-addr 127.0.0.1:443] [--dns-addr 127.0.0.1:53535] [--tld test] [--json]` | Runs the HTTPS reverse proxy, the HTTP-to-HTTPS redirect (308), and the DNS responder until SIGINT or SIGTERM. It proxies WebSockets and server-sent events, keeps the public `Host` for the app, and forwards the dashboard with a loopback `Host` plus `X-Forwarded-Host` and `X-Forwarded-Proto`. A stopped app gets a 502 page and an unknown name a 404 page that lists the linked sites. Leaves are minted per name under the TLD. `--json` prints one line with the bound addresses when it is ready. It listens on loopback only by default, and `dashboard.<site>.<tld>` answers loopback peers only (403 otherwise). Binding loopback ports 80 and 443 needs root (`sudo fletch proxy`; `CAP_NET_BIND_SERVICE` on Linux), or use `--http-addr 127.0.0.1:8080 --https-addr 127.0.0.1:8443`. |
+
+A typical setup, once: `fletch tls trust`, `sudo fletch dns setup`. Per app: `fletch dev`, then in another terminal `fletch link` and, once, `fletch proxy`.
 
 ## fletch gen
 
@@ -101,7 +141,7 @@ Built-in commands:
 
 | Command | Does |
 | --- | --- |
-| `serve [--addr host:port] [--dev] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]` | Serves HTTP and runs the job queue's workers (unless `fletch.WithoutQueueWorker`) until SIGINT or SIGTERM, then shuts down gracefully. Address: `--addr`, then `FLETCH_ADDR`, then `:$PORT`, then `:8080`. Prints the startup banner (see Terminal output). `--dev` (or `FLETCH_DEV=1`) adds the request log and the dev dashboard. It is the default: no command, or a leading flag, runs `serve`, so `go run ./cmd/<name>` and `fletch dev` work unchanged. |
+| `serve [--addr host:port] [--dev [--https]] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]` | Serves HTTP and runs the job queue's workers (unless `fletch.WithoutQueueWorker`) until SIGINT or SIGTERM, then shuts down gracefully. Address: `--addr`, then `FLETCH_ADDR`, then `:$PORT`, then `:8080`. Prints the startup banner (see Terminal output). `--dev` (or `FLETCH_DEV=1`) adds the request log and the dev dashboard. It is the default: no command, or a leading flag, runs `serve`, so `go run ./cmd/<name>` and `fletch dev` work unchanged. |
 | `migrate [--dir db/migrations] [--dsn <dsn> [--driver sqlite]] [--status] [--dry-run]` | Applies pending `*.sql` migrations to the `fletch.WithDB` database, or to `--dsn` opened with a `database/sql` driver the app links. `--status` lists each as applied or pending; `--dry-run` lists what would run. Neither writes to the database. |
 | `work` | Runs the job queue's workers without HTTP until SIGINT or SIGTERM, also when the web process uses `fletch.WithoutQueueWorker`. It refuses the in-process default queue, which another process cannot share. |
 | `routes [--json]` | Lists the registered routes. |

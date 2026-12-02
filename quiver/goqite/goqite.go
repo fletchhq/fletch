@@ -8,6 +8,7 @@ package goqite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -205,4 +206,163 @@ func (b *backend) AdvanceSchedule(ctx context.Context, name string, from, to tim
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+func (b *backend) RecordFailure(ctx context.Context, j quiver.Job, reason string) error {
+	if err := b.init(ctx); err != nil {
+		return err
+	}
+	_, err := b.db.ExecContext(ctx, b.q(`UPDATE {jobs} SET error = ? WHERE id = ? AND attempt = ?`), reason, j.ID, j.Attempt)
+	return err
+}
+
+func (b *backend) ListSchedules(ctx context.Context) ([]quiver.DueSchedule, error) {
+	if err := b.init(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := b.db.QueryContext(ctx, b.q(`SELECT name, next_run FROM {sched}`))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []quiver.DueSchedule
+	for rows.Next() {
+		var d quiver.DueSchedule
+		var n int64
+		if err := rows.Scan(&d.Name, &n); err != nil {
+			return nil, err
+		}
+		d.Next = time.Unix(0, n).UTC()
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// The table keeps no running mark and deletes completed jobs, so the admin
+// methods see two states: pending (waiting, retrying, or in flight) and
+// failed.
+
+// stateWhere is the condition for jobs in state, or "" when no stored job
+// can be in it.
+func stateWhere(state quiver.JobState) (string, bool) {
+	switch state {
+	case "":
+		return "1 = 1", true
+	case quiver.JobPending:
+		return "dead = 0", true
+	case quiver.JobFailed:
+		return "dead = 1", true
+	}
+	return "", false
+}
+
+func (b *backend) ListJobs(ctx context.Context, q quiver.JobQuery, _ time.Time) ([]quiver.JobInfo, error) {
+	if err := b.init(ctx); err != nil {
+		return nil, err
+	}
+	where, ok := stateWhere(q.State)
+	if !ok {
+		return nil, nil
+	}
+	query := `SELECT id, kind, payload, attempt, max_attempts, visible_at, dead, error FROM {jobs} WHERE ` + where
+	var args []any
+	if q.Kind != "" {
+		query += ` AND kind = ?`
+		args = append(args, q.Kind)
+	}
+	query += ` ORDER BY seq DESC`
+	if q.Limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, q.Limit)
+	}
+	rows, err := b.db.QueryContext(ctx, b.q(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []quiver.JobInfo
+	for rows.Next() {
+		var j quiver.JobInfo
+		var payload []byte
+		var visible int64
+		var dead bool
+		if err := rows.Scan(&j.ID, &j.Kind, &payload, &j.Attempt, &j.MaxAttempts, &visible, &dead, &j.Error); err != nil {
+			return nil, err
+		}
+		j.State = quiver.JobPending
+		if dead {
+			j.State = quiver.JobFailed
+		}
+		j.RunAt = time.Unix(0, visible).UTC()
+		if len(payload) > 0 {
+			if json.Valid(payload) {
+				j.Payload = payload
+			} else {
+				j.Payload, _ = json.Marshal(string(payload))
+			}
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+func (b *backend) CountJobs(ctx context.Context, _ time.Time) (map[quiver.JobState]int, error) {
+	if err := b.init(ctx); err != nil {
+		return nil, err
+	}
+	out := map[quiver.JobState]int{quiver.JobPending: 0, quiver.JobFailed: 0}
+	var pending, failed int
+	err := b.db.QueryRowContext(ctx, b.q(`SELECT COALESCE(SUM(dead = 0), 0), COALESCE(SUM(dead = 1), 0) FROM {jobs}`)).Scan(&pending, &failed)
+	out[quiver.JobPending], out[quiver.JobFailed] = pending, failed
+	return out, err
+}
+
+func (b *backend) affected(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return quiver.ErrJobNotFound
+	}
+	return nil
+}
+
+func (b *backend) RequeueJob(ctx context.Context, id string, at time.Time) error {
+	if err := b.init(ctx); err != nil {
+		return err
+	}
+	return b.affected(b.db.ExecContext(ctx, b.q(`UPDATE {jobs} SET dead = 0, attempt = 0, error = '', visible_at = ?,
+		seq = (SELECT MAX(seq) FROM {jobs}) + 1 WHERE id = ? AND dead = 1`), ns(at), id))
+}
+
+func (b *backend) DeleteJob(ctx context.Context, id string) error {
+	if err := b.init(ctx); err != nil {
+		return err
+	}
+	return b.affected(b.db.ExecContext(ctx, b.q(`DELETE FROM {jobs} WHERE id = ?`), id))
+}
+
+func (b *backend) PurgeJobs(ctx context.Context, kind string, state quiver.JobState, _ time.Time) (int, error) {
+	if err := b.init(ctx); err != nil {
+		return 0, err
+	}
+	where, ok := stateWhere(state)
+	if !ok {
+		return 0, nil
+	}
+	query, args := `DELETE FROM {jobs} WHERE `+where, []any{}
+	if kind != "" {
+		query += ` AND kind = ?`
+		args = append(args, kind)
+	}
+	res, err := b.db.ExecContext(ctx, b.q(query), args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }

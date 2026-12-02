@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -324,6 +325,19 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 	defer cancel()
 	handler := http.Handler(a.router)
 	appURL, _ := cli.LocalURL(ln.Addr().String())
+	httpsURL := ""
+	if cfg.https {
+		if !cfg.dev {
+			ln.Close()
+			return errHTTPSNeedsDev
+		}
+		tlsLn, u, info, err := devHTTPS(ln)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		ln, appURL, httpsURL, cfg.tls = tlsLn, u, u, info
+	}
 	if pub := supervisedURL(); pub != "" {
 		appURL = pub
 	}
@@ -347,7 +361,7 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 		return err
 	}
 	if cfg.out != nil && supervisedURL() == "" {
-		a.writeBanner(cfg.out, banner{dev: cfg.dev, addr: ln.Addr().String(), dashURL: dashURL, ready: time.Since(processStart)}, net.InterfaceAddrs)
+		a.writeBanner(cfg.out, banner{dev: cfg.dev, addr: ln.Addr().String(), appURL: httpsURL, dashURL: dashURL, ready: time.Since(processStart)}, net.InterfaceAddrs)
 	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
@@ -857,8 +871,12 @@ func Recover(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
+			stack := string(debug.Stack())
+			if pt, ok := r.Context().Value(panicTraceKey{}).(*panicTrace); ok {
+				pt.value, pt.stack = fmt.Sprint(v), stack
+			}
 			slog.Error("fletch: handler panicked", "panic", v, "request_id", RequestIDFrom(r.Context()),
-				"method", r.Method, "path", r.URL.Path, "stack", string(debug.Stack()))
+				"method", r.Method, "path", r.URL.Path, "stack", stack)
 			if !sw.wrote {
 				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			}

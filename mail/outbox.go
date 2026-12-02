@@ -2,15 +2,32 @@ package mail
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 )
 
 // OutboxMailer records sent messages instead of delivering them.
 type OutboxMailer struct {
-	mu   sync.Mutex
-	sent []Message
-	at   []time.Time
+	mu      sync.Mutex
+	seq     uint64
+	sent    []outboxRecord
+	changed chan struct{}
+}
+
+type outboxRecord struct {
+	id uint64
+	at time.Time
+	m  Message
+}
+
+// OutboxEntry is one recorded message with its outbox ID and send time.
+type OutboxEntry struct {
+	// ID is stable for the life of the outbox: "1" for the first message
+	// sent, and so on. Delete and Reset do not reuse IDs.
+	ID     string    `json:"id"`
+	SentAt time.Time `json:"sent_at"`
+	Message
 }
 
 // Outbox returns an in-process mailer for development and tests.
@@ -25,8 +42,9 @@ func (o *OutboxMailer) Send(ctx context.Context, m Message) error {
 		return err
 	}
 	o.mu.Lock()
-	o.sent = append(o.sent, m.clone())
-	o.at = append(o.at, time.Now())
+	o.seq++
+	o.sent = append(o.sent, outboxRecord{id: o.seq, at: time.Now(), m: m.clone()})
+	o.notifyLocked()
 	o.mu.Unlock()
 	return nil
 }
@@ -36,18 +54,95 @@ func (o *OutboxMailer) Messages() []Message {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	out := make([]Message, len(o.sent))
-	for i, m := range o.sent {
-		out[i] = m.clone()
+	for i, r := range o.sent {
+		out[i] = r.m.clone()
 	}
 	return out
+}
+
+// Entries returns copies of the recorded messages with their IDs and send
+// times, oldest first.
+func (o *OutboxMailer) Entries() []OutboxEntry {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := make([]OutboxEntry, len(o.sent))
+	for i, r := range o.sent {
+		out[i] = r.entry()
+	}
+	return out
+}
+
+// Entry returns the recorded message with the given ID.
+func (o *OutboxMailer) Entry(id string) (OutboxEntry, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if i := o.indexLocked(id); i >= 0 {
+		return o.sent[i].entry(), true
+	}
+	return OutboxEntry{}, false
+}
+
+// Delete forgets the message with the given ID and reports whether it was
+// recorded.
+func (o *OutboxMailer) Delete(id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	i := o.indexLocked(id)
+	if i < 0 {
+		return false
+	}
+	o.sent = append(o.sent[:i:i], o.sent[i+1:]...)
+	o.notifyLocked()
+	return true
 }
 
 // Reset forgets all recorded messages.
 func (o *OutboxMailer) Reset() {
 	o.mu.Lock()
-	o.sent, o.at = nil, nil
+	o.sent = nil
+	o.notifyLocked()
 	o.mu.Unlock()
 }
+
+// Changed returns a channel that is closed the next time a message is
+// sent, deleted, or reset. Call it again after each change to keep
+// watching.
+func (o *OutboxMailer) Changed() <-chan struct{} {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.changed == nil {
+		o.changed = make(chan struct{})
+	}
+	return o.changed
+}
+
+func (o *OutboxMailer) notifyLocked() {
+	if o.changed != nil {
+		close(o.changed)
+		o.changed = nil
+	}
+}
+
+func (o *OutboxMailer) indexLocked(id string) int {
+	n, err := strconv.ParseUint(id, 10, 64)
+	if err != nil {
+		return -1
+	}
+	for i, r := range o.sent {
+		if r.id == n {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r outboxRecord) entry() OutboxEntry {
+	return OutboxEntry{ID: strconv.FormatUint(r.id, 10), SentAt: r.at, Message: r.m.clone()}
+}
+
+// Raw renders the entry as the RFC 5322 message an SMTP mailer would send,
+// dated at SentAt. Bcc recipients are left out, as on the wire.
+func (e OutboxEntry) Raw() ([]byte, error) { return buildAt(e.Message, e.SentAt) }
 
 // Describe reports the provider for AX inspection.
 func (o *OutboxMailer) Describe() Description {

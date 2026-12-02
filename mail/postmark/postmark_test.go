@@ -133,3 +133,18 @@ func TestRedirectFailsClosed(t *testing.T) {
 		t.Fatalf("redirect target received %d requests", hits)
 	}
 }
+
+func TestPayloadAttachments(t *testing.T) {
+	f := newFake(t)
+	err := New(Token(testToken), Endpoint(f.srv.URL)).Send(context.Background(), mail.Message{
+		From: "a@example.com", To: []string{"b@example.com"}, Text: "t",
+		Attachments: []mail.Attachment{{Filename: "a.pdf", ContentType: "application/pdf", Data: []byte("pdf")}, {Filename: "b.bin", Data: []byte{0xff}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(f.last["Attachments"])
+	if want := `[{"Content":"cGRm","ContentType":"application/pdf","Name":"a.pdf"},{"Content":"/w==","ContentType":"application/octet-stream","Name":"b.bin"}]`; string(b) != want {
+		t.Fatalf("attachments:\n got %s\nwant %s", b, want)
+	}
+}
