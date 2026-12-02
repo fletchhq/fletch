@@ -4,12 +4,15 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/fletchhq/fletch"
@@ -55,6 +58,11 @@ type Deps struct {
 	// gets a prewarm job on Queue.
 	Assets assets.Resolver
 	Images images.Service
+	// PrewarmPresets maps an upload key prefix, such as "avatars/", to the
+	// presets whose variants a Storage Put of a matching key queues on
+	// Queue. An empty preset list means every preset. It needs an image
+	// service that can prewarm; a hosted one makes its own variants.
+	PrewarmPresets map[string][]string
 	// SignIn, when set, signs users in through an identity provider and is
 	// the Authenticator the app reports. Its session subjects must be
 	// TaskFlow user ids. Bearer tokens and the app's own cookie still work.
@@ -111,7 +119,17 @@ func New(d Deps) (*fletch.App, error) {
 	if imgs == nil {
 		imgs = images.New(images.WithPresets(presets.All...))
 	}
-	if err := prewarm.Register(d.Queue, imgs); err != nil && !errors.Is(err, prewarm.ErrNotPrewarmer) {
+	switch err := prewarm.Register(d.Queue, imgs); {
+	case err == nil:
+		if len(d.PrewarmPresets) > 0 {
+			store := d.Storage
+			if store == nil {
+				// The store fletch.New would default to, so the wrapper is what App.Storage returns.
+				store = storage.Disk(filepath.Join("data", "uploads"))
+			}
+			d.Storage = &prewarmStore{Store: store, queue: d.Queue, presets: d.PrewarmPresets}
+		}
+	case !errors.Is(err, prewarm.ErrNotPrewarmer):
 		return nil, fmt.Errorf("taskflow: %w", err)
 	}
 	var reported auth.Authenticator = authn
@@ -157,6 +175,43 @@ func signInRoutes(s SignIn) (func(*router.Router), error) {
 		r.Handle(http.MethodGet, "/auth/callback", s.CallbackHandler(), router.WithName("auth.callback"))
 		r.Handle(http.MethodPost, "/auth/logout", sameOrigin(s.LogoutHandler()), router.WithName("auth.logout"))
 	}, nil
+}
+
+// prewarmStore queues a prewarm job for each upload whose key matches a
+// prefix of presets, so its variants exist before the first visitor asks.
+type prewarmStore struct {
+	storage.Store
+	queue   quiver.Queue
+	presets map[string][]string
+}
+
+func (s *prewarmStore) Put(ctx context.Context, key string, r io.Reader) error {
+	if err := s.Store.Put(ctx, key, r); err != nil {
+		return err
+	}
+	clean, err := storage.ValidateKey(key)
+	if err != nil {
+		return err
+	}
+	presets, ok := s.match(clean)
+	if !ok {
+		return nil
+	}
+	if err := prewarm.Enqueue(ctx, s.queue, images.Stored(clean), presets...); err != nil {
+		return fmt.Errorf("taskflow: stored %s but could not queue its prewarm: %w", clean, err)
+	}
+	return nil
+}
+
+// match returns the presets of the longest prefix of key.
+func (s *prewarmStore) match(key string) ([]string, bool) {
+	best, found := "", false
+	for prefix := range s.presets {
+		if strings.HasPrefix(key, prefix) && (!found || len(prefix) > len(best)) {
+			best, found = prefix, true
+		}
+	}
+	return s.presets[best], found
 }
 
 // layout wraps the dead render of a Live page in a document with the

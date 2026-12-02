@@ -19,6 +19,7 @@ type hostedConfig struct {
 	expiry      time.Duration
 	sha256      bool
 	now         func() time.Time
+	remote      []string
 }
 
 // WithOriginURL tells a hosted service where it fetches refs of kind from,
@@ -60,6 +61,17 @@ func WithDeliveryURL(base string) Option {
 // for d at a time and pages stay cacheable. The default is 24 hours.
 func WithURLExpiry(d time.Duration) Option {
 	return func(c *config) { c.hosted.expiry = d }
+}
+
+// WithHostedRemote lets Imgproxy and Cloudinary serve Remote refs from the
+// given https origins. The provider fetches the original itself, so the
+// redirect, dial-time address, and size limits of WithRemote do not apply:
+// configure the provider to refuse redirects, non-public addresses, and
+// oversized originals before turning this on. WithRemote alone does not
+// enable Remote refs on a hosted service, and Cloudflare Images never
+// serves them.
+func WithHostedRemote(origins ...string) Option {
+	return func(c *config) { c.hosted.remote = append(c.hosted.remote, origins...) }
 }
 
 // WithSHA256Signatures signs Cloudinary URLs with SHA-256 instead of SHA-1,
@@ -224,13 +236,13 @@ func (h *hosted) named(preset string, width int) string {
 }
 
 // originSource resolves Static and Stored refs through WithOriginURL and
-// Remote refs through the WithRemote allowlist, with no network access.
+// Remote refs through the WithHostedRemote allowlist, with no network access.
 func originSource(cfg config, ref Ref) (string, error) {
 	if ref.kind == KindRemote {
-		rs, ok := cfg.sources[KindRemote].(*remoteSource)
-		if !ok {
-			return "", fmt.Errorf("%w: no source for remote refs; use WithRemote", ErrNotFound)
+		if len(cfg.hosted.remote) == 0 {
+			return "", fmt.Errorf("%w: hosted services do not fetch remote refs through WithRemote; use WithHostedRemote", ErrNotFound)
 		}
+		rs := &remoteSource{origins: httpsOrigins(cfg.hosted.remote)}
 		u, err := url.Parse(ref.key)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrForbiddenOrigin, err)
@@ -249,6 +261,16 @@ func originSource(cfg config, ref Ref) (string, error) {
 		return "", err
 	}
 	return base + "/" + escapeSegments(key), nil
+}
+
+func httpsOrigins(origins []string) []string {
+	var out []string
+	for _, o := range origins {
+		if u, err := url.Parse(strings.TrimSpace(o)); err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil {
+			out = append(out, originOf(u))
+		}
+	}
+	return out
 }
 
 // cleanKey refuses keys that would climb out of the origin base.

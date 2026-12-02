@@ -50,6 +50,7 @@ type config struct {
 	postLogout   string
 	errorHandler func(http.ResponseWriter, *http.Request, error)
 	flowCookie   string
+	trustedAuds  []string
 }
 
 // Issuer sets the issuer URL. It must equal the "iss" claim exactly.
@@ -84,6 +85,8 @@ func CookieOptions(o ...auth.CookieOption) Option {
 func Secure(b bool) Option { return func(c *config) { c.secure = b } }
 
 // HTTPClient sets the client used for discovery, JWKS, and token requests.
+// The Provider uses a copy that refuses redirects, so the code, PKCE
+// verifier, and client secret are never replayed to another URL.
 func HTTPClient(h *http.Client) Option { return func(c *config) { c.client = h } }
 
 // Clock sets the time source for token and cookie expiry.
@@ -92,6 +95,13 @@ func Clock(now func() time.Time) Option { return func(c *config) { c.now = now }
 // UserMapper sets how verified claims become a session user. The default
 // uses "sub" as the subject and stores iss, email, and name.
 func UserMapper(m MapUserFunc) Option { return func(c *config) { c.mapper = m } }
+
+// TrustedAudiences lists the audiences besides the client id that an ID
+// token may carry. A token whose "aud" names any other audience is rejected,
+// even when "azp" is this client.
+func TrustedAudiences(auds ...string) Option {
+	return func(c *config) { c.trustedAuds = append(c.trustedAuds, auds...) }
+}
 
 // ClockSkew sets the tolerance for exp, nbf, and iat. The default is one minute.
 func ClockSkew(d time.Duration) Option { return func(c *config) { c.skew = d } }
@@ -144,6 +154,9 @@ func New(opts ...Option) (*Provider, error) {
 	if c.client == nil {
 		c.client = &http.Client{Timeout: 10 * time.Second}
 	}
+	noRedirect := *c.client
+	noRedirect.CheckRedirect = refuseRedirect
+	c.client = &noRedirect
 	if c.mapper == nil {
 		c.mapper = defaultMapper
 	}
@@ -174,6 +187,12 @@ func New(opts ...Option) (*Provider, error) {
 		return nil, err
 	}
 	return &Provider{cfg: c, cookie: sc, flowKey: deriveKey(c.secret, "flow")}, nil
+}
+
+var errRedirect = errors.New("redirect refused")
+
+func refuseRedirect(req *http.Request, _ []*http.Request) error {
+	return fmt.Errorf("%w to %s", errRedirect, redactURL(req.URL.String()))
 }
 
 func checkURL(name, raw string) error {

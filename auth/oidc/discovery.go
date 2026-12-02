@@ -22,6 +22,7 @@ const (
 	maxBody         = 1 << 20
 	minRSABits      = 2048
 	jwksMinInterval = 10 * time.Second
+	jwksMaxAge      = time.Hour
 )
 
 type metadata struct {
@@ -88,8 +89,10 @@ func (p *Provider) metadata(ctx context.Context) (*metadata, error) {
 	return p.meta, nil
 }
 
-// key returns the verification key for kid, refetching the JWKS once when kid
-// is unknown (key rotation), at most every jwksMinInterval.
+// key returns the verification key for kid. The JWKS is refetched once it is
+// older than jwksMaxAge, so retired keys stop verifying and a key replaced
+// under the same kid is picked up, and when kid is unknown (key rotation), at
+// most every jwksMinInterval.
 func (p *Provider) key(ctx context.Context, kid, alg string) (jwk, error) {
 	m, err := p.metadata(ctx)
 	if err != nil {
@@ -97,11 +100,14 @@ func (p *Provider) key(ctx context.Context, kid, alg string) (jwk, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if k, ok := p.findKey(kid, alg); ok {
-		return k, nil
-	}
-	if p.keys != nil && p.cfg.now().Sub(p.keysAt) < jwksMinInterval {
-		return jwk{}, fmt.Errorf("%w: unknown key id %q", ErrToken, kid)
+	age := p.cfg.now().Sub(p.keysAt)
+	if p.keys != nil && age < jwksMaxAge {
+		if k, ok := p.findKey(kid, alg); ok {
+			return k, nil
+		}
+		if age < jwksMinInterval {
+			return jwk{}, fmt.Errorf("%w: unknown key id %q", ErrToken, kid)
+		}
 	}
 	var set struct {
 		Keys []rawJWK `json:"keys"`

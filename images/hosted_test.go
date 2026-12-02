@@ -209,9 +209,19 @@ func TestHostedContract(t *testing.T) {
 			t.Run("Remote", func(t *testing.T) {
 				ref := images.Remote("https://images.example.com/a.png")
 				if _, err := svc.Picture(ctx, ref, "card"); !errors.Is(err, images.ErrNotFound) {
-					t.Errorf("remote without WithRemote: err = %v", err)
+					t.Errorf("remote without WithHostedRemote: err = %v", err)
 				}
-				on := hc.new(true, images.WithPresets(hostedPresets...), images.WithRemote("https://images.example.com"))
+				local := hc.new(true, images.WithPresets(hostedPresets...), images.WithRemote("https://images.example.com"))
+				if _, err := local.Picture(ctx, ref, "card"); !errors.Is(err, images.ErrNotFound) {
+					t.Errorf("remote with only WithRemote: Picture err = %v, want ErrNotFound", err)
+				}
+				if _, err := local.URL(ctx, ref, images.Op{Width: 10}); !errors.Is(err, images.ErrNotFound) {
+					t.Errorf("remote with only WithRemote: URL err = %v, want ErrNotFound", err)
+				}
+				if got := local.Describe().Sources; strings.Contains(strings.Join(got, ","), "remote") {
+					t.Errorf("Sources with only WithRemote = %v", got)
+				}
+				on := hc.new(true, images.WithPresets(hostedPresets...), images.WithHostedRemote("https://images.example.com", "http://plain.example.com"))
 				_, err := on.Picture(ctx, ref, "card")
 				if !hc.remote {
 					if !errors.Is(err, images.ErrNotFound) {
@@ -222,13 +232,13 @@ func TestHostedContract(t *testing.T) {
 				if err != nil {
 					t.Fatalf("allowed remote: %v", err)
 				}
-				for _, bad := range []string{"https://evil.example.com/a.png", "http://images.example.com/a.png", "https://u:p@images.example.com/a.png"} {
+				for _, bad := range []string{"https://evil.example.com/a.png", "http://images.example.com/a.png", "https://u:p@images.example.com/a.png", "http://plain.example.com/a.png"} {
 					if _, err := on.Picture(ctx, images.Remote(bad), "card"); !errors.Is(err, images.ErrForbiddenOrigin) {
 						t.Errorf("%s: err = %v, want ErrForbiddenOrigin", bad, err)
 					}
 				}
 				if got := on.Describe().Sources; !strings.Contains(strings.Join(got, ","), "remote") {
-					t.Errorf("Sources with WithRemote = %v", got)
+					t.Errorf("Sources with WithHostedRemote = %v", got)
 				}
 			})
 

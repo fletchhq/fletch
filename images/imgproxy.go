@@ -20,7 +20,7 @@ type imgproxy struct {
 // IMGPROXY_SALT; URLs are signed with HMAC-SHA256 of salt and path. With an
 // empty key or salt the URLs use imgproxy's unsigned form and URL returns
 // ErrUnsigned. Originals are fetched by imgproxy from WithOriginURL bases and
-// WithRemote origins. It does no I/O.
+// WithHostedRemote origins. It does no I/O.
 func Imgproxy(endpoint string, key, salt []byte, opts ...Option) Service {
 	cfg := newHosted(opts)
 	p := &imgproxy{cfg: cfg, endpoint: strings.TrimRight(endpoint, "/"), key: slices.Clone(key), salt: slices.Clone(salt)}

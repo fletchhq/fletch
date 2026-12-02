@@ -58,6 +58,19 @@ func New(opts ...Option) *Mailer {
 	return m
 }
 
+var errRedirect = errors.New("postmark: refusing to follow redirect")
+
+// httpClient returns the configured client, failing closed on redirects unless
+// the caller set their own CheckRedirect.
+func (m *Mailer) httpClient() *http.Client {
+	if m.client.CheckRedirect != nil {
+		return m.client
+	}
+	c := *m.client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirect }
+	return &c
+}
+
 // APIError is a non-success response from Postmark.
 type APIError struct {
 	Status  int
@@ -143,7 +156,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Postmark-Server-Token", m.token)
-	resp, err := m.client.Do(req)
+	resp, err := m.httpClient().Do(req)
 	if err != nil {
 		return err
 	}

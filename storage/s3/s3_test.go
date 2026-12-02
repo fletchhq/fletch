@@ -41,6 +41,8 @@ type fakeS3 struct {
 	objects map[string]object
 	srv     *httptest.Server
 	region  string
+	base    string
+	paths   []string
 }
 
 func newFake(t *testing.T, bucket string, vhost bool, region string) *fakeS3 {
@@ -141,6 +143,17 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
+	if f.base != "" {
+		rest, ok := strings.CutPrefix(path, f.base)
+		if !ok {
+			writeErr(w, 404, "NoSuchBucket", "missing base path")
+			return
+		}
+		path = rest
+		f.mu.Lock()
+		f.paths = append(f.paths, r.Method+" "+r.URL.EscapedPath())
+		f.mu.Unlock()
+	}
 	if f.vhost {
 		host, _, _ := net.SplitHostPort(r.Host)
 		if host != f.bucket+".s3.test" {
@@ -337,5 +350,60 @@ func TestDescribeRedactsEndpointURL(t *testing.T) {
 	}
 	if got != "https://example.invalid/api" {
 		t.Fatalf("endpoint = %q", got)
+	}
+}
+
+func TestEndpointBasePath(t *testing.T) {
+	var f *fakeS3
+	storagetest.Run(t, func(t *testing.T) storage.Store {
+		f = newFake(t, "bkt", false, "us-east-1")
+		f.base = "/gateway"
+		return New(Bucket("bkt"), Endpoint(f.srv.URL+"/gateway/"), Credentials(testAccess, testSecret), HTTPClient(f.srv.Client()))
+	})
+	f = newFake(t, "bkt", false, "us-east-1")
+	f.base = "/gateway"
+	s := New(Bucket("bkt"), Endpoint(f.srv.URL+"/gateway"), Credentials(testAccess, testSecret), HTTPClient(f.srv.Client()))
+	ctx := context.Background()
+	if err := s.Put(ctx, "a b.txt", strings.NewReader("hi")); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := s.Open(ctx, "a b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+	if _, err := s.Stat(ctx, "a b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.List(ctx, ""); err != nil || len(got) != 1 {
+		t.Fatalf("List = %v, %v", got, err)
+	}
+	if err := s.Delete(ctx, "a b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"PUT /gateway/bkt/a%20b.txt", "GET /gateway/bkt/a%20b.txt", "HEAD /gateway/bkt/a%20b.txt",
+		"GET /gateway/bkt", "DELETE /gateway/bkt/a%20b.txt",
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.Join(f.paths, "|") != strings.Join(want, "|") {
+		t.Fatalf("paths = %v\nwant %v", f.paths, want)
+	}
+}
+
+func TestEndpointQueryOrFragmentRejected(t *testing.T) {
+	for _, ep := range []string{"https://proxy.example/gateway?x=1", "https://proxy.example/gateway#frag", "https://proxy.example/gateway?"} {
+		s := New(Bucket("bkt"), Endpoint(ep), Credentials(testAccess, testSecret))
+		ctx := context.Background()
+		if err := s.Put(ctx, "k", strings.NewReader("x")); err == nil || !strings.Contains(err.Error(), "query string or fragment") {
+			t.Errorf("%s: Put err = %v", ep, err)
+		}
+		if _, err := s.List(ctx, ""); err == nil || !strings.Contains(err.Error(), "query string or fragment") {
+			t.Errorf("%s: List err = %v", ep, err)
+		}
+		if _, err := s.SignedURL(ctx, "k", time.Minute); err == nil {
+			t.Errorf("%s: SignedURL accepted", ep)
+		}
 	}
 }

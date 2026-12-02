@@ -160,6 +160,8 @@ jobs:
           - examples/taskflow/tools/buildassets
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.module == 'examples/taskflow' && '0' || '1' }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: ${{ matrix.module }}/go.mod
@@ -201,7 +203,80 @@ jobs:
         working-directory: examples/taskflow
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -v -run 'TestSwapByteIdenticalAndInspect|TestUploadPrewarmsVariants|/swapped$' ./app
+        run: |
+          go test -count=1 -v -run 'TestSwapByteIdenticalAndInspect|TestUploadPrewarmsVariants|/swapped$' ./app
+          go test -count=1 -v -run 'TestInspect|TestSwap' ./cmd/taskflow
+      - name: Swap Test handlers and templates are byte-identical
+        if: matrix.module == 'examples/taskflow'
+        env:
+          # The v0.1 TaskFlow whose handlers and templates the 1% providers
+          # must run unchanged.
+          SWAP_BASELINE: ff9e049443dccb31dc0ac51f31a823b853a0b11a
+        run: |
+          if ! git diff --exit-code --stat "$SWAP_BASELINE" -- examples/taskflow/app/api examples/taskflow/app/pages \
+            examples/taskflow/app/routes.go ':(glob)examples/taskflow/**/*.crest'; then
+            echo "TaskFlow handlers or templates differ from $SWAP_BASELINE; the Swap Test needs them byte-identical" >&2
+            exit 1
+          fi
+      - name: Swap Test inspect from the taskflow binary (default and TASKFLOW_SWAP=1)
+        if: matrix.module == 'examples/taskflow'
+        working-directory: examples/taskflow
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -o "$RUNNER_TEMP/taskflow" ./cmd/taskflow
+          mkdir "$RUNNER_TEMP/inspect"
+          cd "$RUNNER_TEMP/inspect"
+          "$RUNNER_TEMP/taskflow" --fletch-inspect > ../default.json
+          TASKFLOW_SWAP=1 \
+          TASKFLOW_CDN=https://cdn.example.com \
+          TASKFLOW_REDIS_URL=redis://:ci-redis-password@127.0.0.1:1/0 \
+          TASKFLOW_S3_ACCESS_KEY=AKIACI \
+          TASKFLOW_S3_SECRET_KEY=ci-s3-secret-key \
+          TASKFLOW_OIDC_CLIENT_SECRET=ci-oidc-client-secret \
+          TASKFLOW_POSTMARK_TOKEN=ci-postmark-token \
+          TASKFLOW_IMGPROXY_KEY=6369696d6770726f78796b6579 \
+          TASKFLOW_IMGPROXY_SALT=6369696d6770726f787973616c74 \
+            "$RUNNER_TEMP/taskflow" --fletch-inspect > ../swapped.json
+          if [ -n "$(ls -A)" ]; then
+            echo "--fletch-inspect left files behind:" >&2
+            ls -A >&2
+            exit 1
+          fi
+          fail=0
+          want() {
+            got="$(jq -r --arg s "$2" '.subsystems[$s].provider' "../$1.json")"
+            if [ "$got" != "$3" ]; then
+              echo "$1: $2 provider is $got, want $3" >&2
+              fail=1
+            fi
+          }
+          want default assets assets.default
+          want default images images.local
+          want default storage storage.disk
+          want default cache cache.memory
+          want default sessions auth.memorysessions
+          want default mailer mail.outbox
+          want default auth taskflow.policy
+          want swapped assets importmap
+          want swapped images images.imgproxy
+          want swapped storage storage.s3
+          want swapped cache cache.redis
+          want swapped sessions auth.redis
+          want swapped mailer mail.postmark
+          want swapped auth auth.oidc
+          if [ "$(jq -r .assets.cdn ../swapped.json)" != https://cdn.example.com ]; then
+            echo "swapped: assets cdn is not the CDN" >&2
+            fail=1
+          fi
+          for secret in ci-redis-password ci-s3-secret-key ci-oidc-client-secret ci-postmark-token \
+            6369696d6770726f78796b6579 6369696d6770726f787973616c74 ciimgproxykey ciimgproxysalt; do
+            if grep -q -- "$secret" ../default.json ../swapped.json; then
+              echo "the inspect report contains the secret $secret" >&2
+              fail=1
+            fi
+          done
+          exit "$fail"
 
   standalone-guard:
     name: standalone modules do not depend on the root module

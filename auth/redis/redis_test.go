@@ -88,7 +88,7 @@ func TestIndexFollowsSessionLifecycle(t *testing.T) {
 	ctx := context.Background()
 	_ = s.Save(ctx, auth.Session{ID: "a", Subject: "u1"})
 	_ = s.Save(ctx, auth.Session{ID: "a", Subject: "u2"})
-	if m, _ := mr.SMembers("p:user:u1"); len(m) != 0 {
+	if m, _ := mr.ZMembers("p:user:u1"); len(m) != 0 {
 		t.Fatalf("stale index: %v", m)
 	}
 	if err := s.Delete(ctx, "a"); err != nil {
@@ -159,5 +159,66 @@ func TestNewDoesNoIO(t *testing.T) {
 	defer cancel()
 	if _, err := s.Load(ctx, "x"); err == nil || errors.Is(err, auth.ErrNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDeleteForUserSpareReusedExpiredID(t *testing.T) {
+	mr := miniredis.RunT(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := redis.New(redis.Addr(mr.Addr()), redis.Prefix("p:"), redis.Clock(func() time.Time { return now }))
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.Save(ctx, auth.Session{ID: "x", Subject: "A", ExpiresAt: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	mr.FastForward(time.Minute)
+	now = now.Add(time.Minute)
+	if mr.Exists("p:session:x") {
+		t.Fatal("session survived ttl")
+	}
+	if err := s.Save(ctx, auth.Session{ID: "x", Subject: "B", ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteForUser(ctx, "A"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load(ctx, "x")
+	if err != nil || got.Subject != "B" {
+		t.Fatalf("B's session = %+v, %v", got, err)
+	}
+	if mr.Exists("p:user:A") {
+		t.Fatal("A's index left behind")
+	}
+	if m, _ := mr.ZMembers("p:user:B"); len(m) != 1 || m[0] != "x" {
+		t.Fatalf("B's index = %v", m)
+	}
+}
+
+func TestSavePrunesExpiredIndexEntries(t *testing.T) {
+	mr := miniredis.RunT(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := redis.New(redis.Addr(mr.Addr()), redis.Prefix("p:"), redis.Clock(func() time.Time { return now }))
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.Save(ctx, auth.Session{ID: "old", Subject: "A", ExpiresAt: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	mr.FastForward(time.Minute)
+	now = now.Add(time.Minute)
+	if err := s.Save(ctx, auth.Session{ID: "new", Subject: "A", ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := mr.ZMembers("p:user:A")
+	if len(m) != 1 || m[0] != "new" {
+		t.Fatalf("index = %v, want only [new]", m)
+	}
+	if ttl := mr.TTL("p:user:A"); ttl != time.Hour {
+		t.Fatalf("index ttl = %v, want %v", ttl, time.Hour)
+	}
+	if err := s.Save(ctx, auth.Session{ID: "forever", Subject: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	if mr.TTL("p:user:A") != 0 {
+		t.Fatal("index with a non-expiring session must not expire")
 	}
 }

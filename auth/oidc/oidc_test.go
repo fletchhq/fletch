@@ -602,3 +602,134 @@ func TestDescribeRedactsURLCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialRequestsRefuseRedirects(t *testing.T) {
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/token", http.StatusTemporaryRedirect},
+		{"/token", http.StatusFound},
+		{"/jwks", http.StatusTemporaryRedirect},
+		{"/.well-known/openid-configuration", http.StatusFound},
+	} {
+		t.Run(fmt.Sprintf("%s %d", tc.path, tc.status), func(t *testing.T) {
+			var hits atomic.Int32
+			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				writeJSON(w, http.StatusOK, map[string]string{})
+			}))
+			defer other.Close()
+			h := newHarness(t, newRSAKey(t, "rsa-1", 0))
+			var flow *http.Cookie
+			var authURL *url.URL
+			if tc.path != "/.well-known/openid-configuration" {
+				flow, authURL = h.login("")
+			}
+			h.idp.redirect(tc.path, other.URL+tc.path, tc.status)
+
+			if flow == nil {
+				rec := serve(h.p.LoginHandler(), http.MethodGet, "/login")
+				if rec.Code != http.StatusTeapot || !errors.Is(h.lastErr, ErrProvider) || !strings.Contains(h.lastErr.Error(), "redirect refused") {
+					t.Fatalf("status=%d err=%v", rec.Code, h.lastErr)
+				}
+			} else {
+				h.expectRejected(h.callback(h.authorize(authURL), flow), ErrProvider, "redirect refused")
+			}
+			if n := hits.Load(); n != 0 {
+				t.Fatalf("redirect target received %d requests", n)
+			}
+		})
+	}
+}
+
+func TestHTTPClientNotMutated(t *testing.T) {
+	client := &http.Client{}
+	if _, err := New(Issuer("https://i.example"), ClientID("c"), RedirectURL("https://a.example/cb"),
+		Sessions(auth.MemorySessions()), Secret(testSecret), HTTPClient(client)); err != nil {
+		t.Fatal(err)
+	}
+	if client.CheckRedirect != nil {
+		t.Fatal("New changed the caller's http.Client")
+	}
+}
+
+func TestAudiencePolicy(t *testing.T) {
+	rsa1 := newRSAKey(t, "rsa-1", 0)
+	multi := func(auds ...string) func(_, c map[string]any) {
+		return func(_, c map[string]any) {
+			c["aud"] = append([]string{testClientID}, auds...)
+			c["azp"] = testClientID
+		}
+	}
+	t.Run("untrusted extra audience", func(t *testing.T) {
+		h := newHarness(t, rsa1)
+		h.idp.mutate = multi("other-api")
+		flow, authURL := h.login("")
+		h.expectRejected(h.callback(h.authorize(authURL), flow), ErrToken, `untrusted audience "other-api"`)
+	})
+	t.Run("one trusted one not", func(t *testing.T) {
+		h := newHarness(t, rsa1, TrustedAudiences("api.example"))
+		h.idp.mutate = multi("api.example", "other-api")
+		flow, authURL := h.login("")
+		h.expectRejected(h.callback(h.authorize(authURL), flow), ErrToken, `untrusted audience "other-api"`)
+	})
+	t.Run("trusted extra audience", func(t *testing.T) {
+		var got Claims
+		h := newHarness(t, rsa1, TrustedAudiences("api.example", "web.example"), UserMapper(func(_ context.Context, c Claims) (User, error) {
+			got = c
+			return User{Subject: c.Subject}, nil
+		}))
+		h.idp.mutate = multi("api.example", "web.example")
+		h.fullLogin()
+		if len(got.Audience) != 3 || got.AuthorizedBy != testClientID {
+			t.Fatalf("claims: aud=%v azp=%q", got.Audience, got.AuthorizedBy)
+		}
+	})
+	t.Run("trusted audience without client id", func(t *testing.T) {
+		h := newHarness(t, rsa1, TrustedAudiences("api.example"))
+		h.idp.mutate = func(_, c map[string]any) { c["aud"] = []string{"api.example"}; c["azp"] = testClientID }
+		flow, authURL := h.login("")
+		h.expectRejected(h.callback(h.authorize(authURL), flow), ErrToken, "audience mismatch")
+	})
+}
+
+func TestJWKSMaxAgeEvictsRetiredKey(t *testing.T) {
+	retired, current := newRSAKey(t, "rsa-1", 0), newRSAKey(t, "rsa-2", 1)
+	h := newHarness(t, retired)
+	h.fullLogin()
+
+	h.idp.setSigner(retired, current)
+	h.clock.Advance(jwksMaxAge / 2)
+	h.fullLogin()
+	if n := h.idp.jwksHits.Load(); n != 1 {
+		t.Fatalf("jwks hits within max age = %d, want 1", n)
+	}
+
+	h.clock.Advance(jwksMaxAge / 2)
+	flow, authURL := h.login("")
+	h.expectRejected(h.callback(h.authorize(authURL), flow), ErrToken, "unknown key")
+	if n := h.idp.jwksHits.Load(); n != 2 {
+		t.Fatalf("jwks hits after max age = %d, want 2", n)
+	}
+}
+
+func TestJWKSMaxAgePicksUpSameKidRotation(t *testing.T) {
+	old, rotated := newRSAKey(t, "rsa-1", 0), newRSAKey(t, "rsa-1", 1)
+	h := newHarness(t, old)
+	h.fullLogin()
+
+	h.idp.setSigner(rotated, rotated)
+	h.clock.Advance(jwksMaxAge - time.Minute)
+	flow, authURL := h.login("")
+	h.expectRejected(h.callback(h.authorize(authURL), flow), ErrToken, "bad signature")
+
+	h.clock.Advance(time.Minute)
+	sess := h.fullLogin()
+	if n := h.idp.jwksHits.Load(); n != 2 {
+		t.Fatalf("jwks hits = %d, want 2", n)
+	}
+	if sub, err := h.authenticate(sess); err != nil || sub != "user-123" {
+		t.Fatalf("Authenticate after rotation = %q, %v", sub, err)
+	}
+}

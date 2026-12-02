@@ -46,7 +46,6 @@ import (
 	"github.com/fletchhq/fletch/examples/taskflow/app/presets"
 	"github.com/fletchhq/fletch/examples/taskflow/public"
 	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/prewarm"
 	"github.com/fletchhq/fletch/mail"
 	"github.com/fletchhq/fletch/mail/postmark"
 	"github.com/fletchhq/fletch/storage/s3"
@@ -328,20 +327,28 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// TestUploadPrewarmsVariants: an upload to S3 queues a prewarm job, and
-// running due jobs makes every variant of the preset before any visitor
-// asks for one.
+// TestUploadPrewarmsVariants: an upload to S3 through the app's store
+// queues a prewarm job by itself, and running due jobs makes every variant
+// of the preset before any visitor asks for one.
 func TestUploadPrewarmsVariants(t *testing.T) {
 	bucket := newFakeS3(t)
 	store := newS3Store(bucket.URL, bucket.Client())
 	variants := &countingVariants{VariantStore: images.MemoryVariants()}
 	tk := newKit(t, profile{name: "prewarm", swap: func(t *testing.T, tk *kit, d *app.Deps) {
 		tk.Storage, d.Storage = store, store
+		d.PrewarmPresets = map[string][]string{"avatars/": {"avatar"}}
 		d.Images = images.New(images.WithPresets(presets.All...), images.WithVariants(variants),
 			images.WithSource(images.KindStored, images.StorageSource(store)),
 			images.WithAuthorizer(images.AuthorizerFunc(func(context.Context, images.Ref) error { return nil })))
 	}})
 	ctx := context.Background()
+
+	if err := tk.App.Storage().Put(ctx, "notes/readme.txt", strings.NewReader("not an image")); err != nil {
+		t.Fatal(err)
+	}
+	if n := tk.Jobs.RunDue(ctx); n != 0 {
+		t.Fatalf("an upload outside every prewarm prefix queued %d jobs", n)
+	}
 
 	var buf bytes.Buffer
 	img := image.NewRGBA(image.Rect(0, 0, 96, 96))
@@ -355,14 +362,11 @@ func TestUploadPrewarmsVariants(t *testing.T) {
 	if err := tk.App.Storage().Put(ctx, "avatars/ada.png", &buf); err != nil {
 		t.Fatal(err)
 	}
-	if err := prewarm.Enqueue(ctx, tk.App.Quiver(), images.Stored("avatars/ada.png"), "avatar"); err != nil {
-		t.Fatal(err)
-	}
 	if n := variants.puts.Load(); n != 0 {
 		t.Fatalf("%d variants before the job ran", n)
 	}
-	if n := tk.Jobs.RunDue(ctx); n < 1 {
-		t.Fatalf("RunDue ran %d jobs", n)
+	if n := tk.Jobs.RunDue(ctx); n != 1 {
+		t.Fatalf("RunDue ran %d jobs, want the one prewarm the upload queued", n)
 	}
 	if n := variants.puts.Load(); n < 2 {
 		t.Errorf("the prewarm stored %d variants, want both avatar widths", n)

@@ -115,6 +115,10 @@ func (s *Store) target(key string, q url.Values) (*url.URL, error) {
 	if u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("s3: bad endpoint %q", base)
 	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, fmt.Errorf("s3: endpoint %q must not include a query string or fragment", redactEndpoint(base))
+	}
+	basePath := strings.TrimRight(u.EscapedPath(), "/")
 	var path string
 	if s.usePathStyle() {
 		path = "/" + s.bucket
@@ -125,7 +129,7 @@ func (s *Store) target(key string, q url.Values) (*url.URL, error) {
 		u.Host = s.bucket + "." + u.Host
 		path = "/" + key
 	}
-	u.RawPath = escape(path, true)
+	u.RawPath = basePath + escape(path, true)
 	u.Path, _ = url.PathUnescape(u.RawPath)
 	if q != nil {
 		u.RawQuery = canonicalQuery(q)

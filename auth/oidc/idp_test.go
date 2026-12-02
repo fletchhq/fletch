@@ -156,6 +156,7 @@ type fakeIdP struct {
 	tamper    func(token string) string
 	lastForm  url.Values
 	lastBasic [2]string
+	redirects map[string]redirectTo
 
 	discoveryHits atomic.Int32
 	jwksHits      atomic.Int32
@@ -170,7 +171,16 @@ func newFakeIdP(t *testing.T, clock *testClock, signer testKey) *fakeIdP {
 	mux.HandleFunc("GET /jwks", idp.jwks)
 	mux.HandleFunc("GET /authorize", idp.authorize)
 	mux.HandleFunc("POST /token", idp.token)
-	idp.srv = httptest.NewServer(mux)
+	idp.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		idp.mu.Lock()
+		to, ok := idp.redirects[r.URL.Path]
+		idp.mu.Unlock()
+		if ok {
+			http.Redirect(w, r, to.url, to.status)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	idp.issuer = idp.srv.URL
 	t.Cleanup(idp.srv.Close)
 	return idp
@@ -179,6 +189,20 @@ func newFakeIdP(t *testing.T, clock *testClock, signer testKey) *fakeIdP {
 func (idp *fakeIdP) setSigner(k testKey, published ...testKey) {
 	idp.mu.Lock()
 	idp.signer, idp.published = k, published
+	idp.mu.Unlock()
+}
+
+type redirectTo struct {
+	url    string
+	status int
+}
+
+func (idp *fakeIdP) redirect(path, to string, status int) {
+	idp.mu.Lock()
+	if idp.redirects == nil {
+		idp.redirects = map[string]redirectTo{}
+	}
+	idp.redirects[path] = redirectTo{to, status}
 	idp.mu.Unlock()
 }
 

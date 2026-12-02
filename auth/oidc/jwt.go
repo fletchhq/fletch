@@ -153,6 +153,11 @@ func (p *Provider) verifyIDToken(ctx context.Context, raw, nonce, accessToken st
 	if rc.Azp != "" && rc.Azp != p.cfg.clientID {
 		return Claims{}, fmt.Errorf("%w: azp mismatch", ErrToken)
 	}
+	for _, a := range rc.Aud {
+		if a != p.cfg.clientID && !slices.Contains(p.cfg.trustedAuds, a) {
+			return Claims{}, fmt.Errorf("%w: untrusted audience %q", ErrToken, a)
+		}
+	}
 	now, skew := p.cfg.now(), p.cfg.skew
 	exp, ok := unixTime(rc.Exp)
 	if !ok || !now.Before(exp.Add(skew)) {

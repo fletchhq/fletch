@@ -20,7 +20,7 @@ type cloudinary struct {
 // Cloudinary returns a Service whose variants Cloudinary makes for the
 // cloud cloudName. Stored refs are public IDs of uploads to the cloud, unless
 // WithOriginURL(KindStored, ...) is set; Static refs and Remote refs are
-// fetched from their WithOriginURL base and WithRemote origins. With an API
+// fetched from their WithOriginURL base and WithHostedRemote origins. With an API
 // secret, URLs carry Cloudinary's signed-delivery component (SHA-1, or
 // SHA-256 with WithSHA256Signatures); without one, URL returns ErrUnsigned.
 // It does no I/O.

@@ -108,3 +108,27 @@ func TestDescribeRedactsEndpointURL(t *testing.T) {
 		t.Fatalf("endpoint = %q", got)
 	}
 }
+
+func TestRedirectFailsClosed(t *testing.T) {
+	var hits int
+	var mu sync.Mutex
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+	}))
+	defer target.Close()
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer src.Close()
+	msg := mail.Message{From: "a@example.com", To: []string{"b@example.com"}, Text: "x"}
+	if err := New(APIKey(testKey), Endpoint(src.URL)).Send(context.Background(), msg); err == nil {
+		t.Fatal("expected error")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("redirect target received %d requests", hits)
+	}
+}

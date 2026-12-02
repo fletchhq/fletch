@@ -54,6 +54,19 @@ func New(opts ...Option) *Mailer {
 	return m
 }
 
+var errRedirect = errors.New("resend: refusing to follow redirect")
+
+// httpClient returns the configured client, failing closed on redirects unless
+// the caller set their own CheckRedirect.
+func (m *Mailer) httpClient() *http.Client {
+	if m.client.CheckRedirect != nil {
+		return m.client
+	}
+	c := *m.client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirect }
+	return &c
+}
+
 // APIError is a non-success response from Resend.
 type APIError struct {
 	Status  int
@@ -122,7 +135,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "fletch-mail-resend")
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
-	resp, err := m.client.Do(req)
+	resp, err := m.httpClient().Do(req)
 	if err != nil {
 		return err
 	}

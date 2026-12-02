@@ -21,7 +21,7 @@ func TestHostedSignatureVectors(t *testing.T) {
 }
 
 func TestImgproxyURL(t *testing.T) {
-	svc := Imgproxy("https://imgproxy.test/", []byte("secret"), []byte("hello"), WithRemote("https://example.com"))
+	svc := Imgproxy("https://imgproxy.test/", []byte("secret"), []byte("hello"), WithHostedRemote("https://example.com"))
 	got, err := svc.URL(context.Background(), Remote("https://example.com/images/curiosity.jpg"), Op{Width: 300, Height: 400, Fit: Cover, Format: PNG})
 	if err != nil {
 		t.Fatal(err)

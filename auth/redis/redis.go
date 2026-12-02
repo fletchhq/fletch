@@ -167,6 +167,56 @@ func (s *Store) Load(ctx context.Context, id string) (auth.Session, error) {
 	return sess, nil
 }
 
+// noExpiry is the index score of a session without an expiry. It is far past
+// any real millisecond timestamp.
+const noExpiry int64 = 100_000_000_000_000
+
+// saveScript stores the session and maintains the user's index in one step:
+// it drops the id from the previous owner's index, adds it to the new one,
+// prunes expired members, and bounds the index key's lifetime to its longest
+// member.
+var saveScript = goredis.NewScript(`
+local id, raw, ttl, score, now, noexp = ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4], ARGV[5], ARGV[6]
+if KEYS[3] ~= "" then redis.call('ZREM', KEYS[3], id) end
+if ttl > 0 then redis.call('SET', KEYS[1], raw, 'PX', ttl) else redis.call('SET', KEYS[1], raw) end
+redis.call('ZADD', KEYS[2], score, id)
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+local top = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+local function num(v)
+  local m, e = string.match(v, '^([%d%.]+)e%+?(%d+)$')
+  if m then return tonumber(m) * 10 ^ tonumber(e) end
+  return tonumber(v)
+end
+local maxScore = num(top[2])
+if maxScore >= tonumber(noexp) then
+  redis.call('PERSIST', KEYS[2])
+else
+  redis.call('PEXPIRE', KEYS[2], string.format('%.0f', maxScore - tonumber(now)))
+end
+return 1
+`)
+
+// deleteScript deletes session keys that still belong to the subject and
+// removes only the processed ids from the subject's index, so sessions added
+// concurrently are never lost and ids reused by another user are left alone.
+// With no ids in ARGV[3..] it processes the whole index.
+var deleteScript = goredis.NewScript(`
+local prefix, subject = ARGV[1], ARGV[2]
+local ids = {}
+for i = 3, #ARGV do ids[#ids + 1] = ARGV[i] end
+if #ids == 0 then ids = redis.call('ZRANGE', KEYS[1], 0, -1) end
+for _, id in ipairs(ids) do
+  local key = prefix .. id
+  local raw = redis.call('GET', key)
+  if raw then
+    local ok, sess = pcall(cjson.decode, raw)
+    if ok and type(sess) == 'table' and sess.subject == subject then redis.call('DEL', key) end
+  end
+  redis.call('ZREM', KEYS[1], id)
+end
+return #ids
+`)
+
 func (s *Store) Save(ctx context.Context, sess auth.Session) error {
 	if err := s.check(ctx); err != nil {
 		return err
@@ -175,35 +225,38 @@ func (s *Store) Save(ctx context.Context, sess auth.Session) error {
 	if err != nil {
 		return err
 	}
+	now := s.now()
 	var ttl time.Duration
+	score := noExpiry
 	if !sess.ExpiresAt.IsZero() {
-		if ttl = sess.ExpiresAt.Sub(s.now()); ttl <= 0 {
+		if ttl = sess.ExpiresAt.Sub(now); ttl <= 0 {
 			if had {
 				return s.remove(ctx, old)
 			}
 			return nil
+		}
+		score = sess.ExpiresAt.UnixMilli()
+		if ms := ttl.Milliseconds(); ms < 1 {
+			ttl = time.Millisecond
 		}
 	}
 	raw, err := json.Marshal(sess)
 	if err != nil {
 		return err
 	}
-	pipe := s.client.TxPipeline()
+	oldIdx := ""
 	if had && old.Subject != sess.Subject {
-		pipe.SRem(ctx, s.userKey(old.Subject), sess.ID)
+		oldIdx = s.userKey(old.Subject)
 	}
-	pipe.Set(ctx, s.sessKey(sess.ID), raw, ttl)
-	pipe.SAdd(ctx, s.userKey(sess.Subject), sess.ID)
-	_, err = pipe.Exec(ctx)
-	return err
+	return saveScript.Run(ctx, s.client,
+		[]string{s.sessKey(sess.ID), s.userKey(sess.Subject), oldIdx},
+		sess.ID, raw, ttl.Milliseconds(), score, now.UnixMilli(), noExpiry,
+	).Err()
 }
 
 func (s *Store) remove(ctx context.Context, sess auth.Session) error {
-	pipe := s.client.TxPipeline()
-	pipe.Del(ctx, s.sessKey(sess.ID))
-	pipe.SRem(ctx, s.userKey(sess.Subject), sess.ID)
-	_, err := pipe.Exec(ctx)
-	return err
+	return deleteScript.Run(ctx, s.client, []string{s.userKey(sess.Subject)},
+		s.sessKey(""), sess.Subject, sess.ID).Err()
 }
 
 func (s *Store) Delete(ctx context.Context, id string) error {
@@ -220,21 +273,12 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return s.remove(ctx, sess)
 }
 
-// DeleteForUser removes every session of subject and its index entry.
+// DeleteForUser removes every session of subject and its index entries.
 func (s *Store) DeleteForUser(ctx context.Context, subject string) error {
 	if err := s.check(ctx); err != nil {
 		return err
 	}
-	ids, err := s.client.SMembers(ctx, s.userKey(subject)).Result()
-	if err != nil {
-		return err
-	}
-	keys := make([]string, 0, len(ids)+1)
-	for _, id := range ids {
-		keys = append(keys, s.sessKey(id))
-	}
-	keys = append(keys, s.userKey(subject))
-	return s.client.Del(ctx, keys...).Err()
+	return deleteScript.Run(ctx, s.client, []string{s.userKey(subject)}, s.sessKey(""), subject).Err()
 }
 
 func (s *Store) Describe() auth.Description { return s.desc }

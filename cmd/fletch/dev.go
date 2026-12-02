@@ -44,10 +44,8 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 
-	var assets pipeline.Pipeline
-	if st, err := os.Stat("assets"); err == nil && st.IsDir() {
-		assets = pipeline.New("assets")
-	}
+	st, err := os.Stat("assets")
+	assets := selectAssetPipeline(appAssets(ctx, stderr), err == nil && st.IsDir())
 	b := newDevBuilder(stderr)
 	s := newDevServer(stderr, b.build, assets)
 	s.textSwap = b.swapText
@@ -70,7 +68,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "fletch dev: http://%s\n", ln.Addr())
 	w := newWatcher(".")
-	if assets != nil {
+	if _, vite := assets.(*pipeline.VitePipeline); assets != nil && !vite {
 		if css := stylesheets(); len(css) > 0 {
 			s.assetsChanged(ctx, css, notifyNone)
 		}
@@ -79,6 +77,46 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	s.watch(ctx, w, *poll)
 	s.shutdown()
 	return 0
+}
+
+// appAssets reports the app's assets subsystem from --fletch-inspect. An app
+// that cannot be inspected yields the zero value, so dev falls back to the
+// default pipeline.
+func appAssets(ctx context.Context, stderr io.Writer) ax.SubsystemInfo {
+	src, pkg, err := detectApp()
+	if err != nil || src != inspectableApp {
+		return ax.SubsystemInfo{}
+	}
+	bin, err := ensureAppBinary(ctx, stderr, pkg)
+	if err == nil {
+		var subs map[string]ax.SubsystemInfo
+		if err = runInspect(ctx, bin, "subsystems", &subs); err == nil {
+			return subs["assets"]
+		}
+	}
+	fmt.Fprintf(stderr, "fletch dev: cannot read the app's asset provider, using the default pipeline: %v\n", err)
+	return ax.SubsystemInfo{}
+}
+
+// selectAssetPipeline picks the dev asset pipeline: the Vite build half at
+// the reported root and dev server when the app's resolver is Vite, else the
+// default pipeline over assets/ when that directory exists.
+func selectAssetPipeline(info ax.SubsystemInfo, hasAssetsDir bool) pipeline.Pipeline {
+	if info.Provider == "vite" {
+		var opts []pipeline.ViteOption
+		if ds := info.Settings["dev_server"]; ds != "" && ds != "[redacted]" {
+			opts = append(opts, pipeline.ViteDevServer(ds))
+		}
+		root := info.Settings["root"]
+		if root == "" {
+			root = "."
+		}
+		return pipeline.NewVite(root, opts...)
+	}
+	if hasAssetsDir {
+		return pipeline.New("assets")
+	}
+	return nil
 }
 
 // stylesheets lists the .css sources under assets/, so the first build
