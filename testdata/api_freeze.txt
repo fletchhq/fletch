@@ -1,0 +1,701 @@
+crest/plugin: const Bool AttrType = "bool"
+crest/plugin: const Enum AttrType = "enum"
+crest/plugin: const Int AttrType = "int"
+crest/plugin: const SeverityError Severity = "error"
+crest/plugin: const SeverityInfo Severity = "info"
+crest/plugin: const SeverityWarning Severity = "warning"
+crest/plugin: const StaticOnly Mode = 0
+crest/plugin: const StaticOrRuntime Mode = 1
+crest/plugin: const String AttrType = "string"
+crest/plugin: const URL AttrType = "url"
+crest/plugin: field AssetRef.Hash string `json:"hash"`
+crest/plugin: field AssetRef.Integrity string `json:"integrity"`
+crest/plugin: field AssetRef.Logical string `json:"logical"`
+crest/plugin: field AttrSpec.Default string `json:"default,omitempty"`
+crest/plugin: field AttrSpec.Doc string `json:"doc,omitempty"`
+crest/plugin: field AttrSpec.Enum []string `json:"enum,omitempty"`
+crest/plugin: field AttrSpec.Name string `json:"name"`
+crest/plugin: field AttrSpec.Required bool `json:"required,omitempty"`
+crest/plugin: field AttrSpec.Type AttrType `json:"type"`
+crest/plugin: field BuildContext.Cache BuildCache
+crest/plugin: field BuildContext.File string
+crest/plugin: field BuildContext.Has func(string) bool
+crest/plugin: field BuildContext.Report func(Diagnostic)
+crest/plugin: field BuildContext.Sink AssetSink
+crest/plugin: field Diagnostic.Code string `json:"code"`
+crest/plugin: field Diagnostic.Col int `json:"col"`
+crest/plugin: field Diagnostic.Doc string `json:"doc,omitempty"`
+crest/plugin: field Diagnostic.File string `json:"file"`
+crest/plugin: field Diagnostic.Fix *Fix `json:"fix,omitempty"`
+crest/plugin: field Diagnostic.Line int `json:"line"`
+crest/plugin: field Diagnostic.Message string `json:"message"`
+crest/plugin: field Diagnostic.Severity Severity `json:"severity"`
+crest/plugin: field ElementSpec.Attrs []AttrSpec `json:"attrs,omitempty"`
+crest/plugin: field ElementSpec.Description string `json:"description,omitempty"`
+crest/plugin: field ElementSpec.Mode Mode `json:"mode"`
+crest/plugin: field ElementSpec.Prefix bool `json:"prefix,omitempty"`
+crest/plugin: field ElementSpec.RawBody bool `json:"raw_body,omitempty"`
+crest/plugin: field ElementSpec.Tag string `json:"tag"`
+crest/plugin: field ElementSpec.Version string `json:"version"`
+crest/plugin: field Fix.Col int `json:"col,omitempty"`
+crest/plugin: field Fix.Command string `json:"command,omitempty"`
+crest/plugin: field Fix.File string `json:"file,omitempty"`
+crest/plugin: field Fix.Insert string `json:"insert,omitempty"`
+crest/plugin: field Fix.Kind string `json:"kind"`
+crest/plugin: field Fix.Line int `json:"line,omitempty"`
+crest/plugin: field Fix.Replace string `json:"replace,omitempty"`
+crest/plugin: field Fix.With string `json:"with,omitempty"`
+crest/plugin: field Result.Assets []AssetRef
+crest/plugin: field Result.Call *RuntimeCall
+crest/plugin: field Result.Crest []crest/ast.Node
+crest/plugin: field Result.HTML string
+crest/plugin: field RuntimeCall.Expr go/ast.Expr
+crest/plugin: field RuntimeCall.Imports []string
+crest/plugin: func Dedent(string) string
+crest/plugin: func DiagnosticAt(string, Severity, crest/ast.Pos, string) Diagnostic
+crest/plugin: func DirSink(string, string) *DirAssetSink
+crest/plugin: func FileCache(string) *DiskCache
+crest/plugin: func ImageSize(string, []byte) (int, int, error)
+crest/plugin: func InlineSink(int) AssetSink
+crest/plugin: func KeyOf(ElementSpec, *crest/ast.Element, ...[]byte) Key
+crest/plugin: imethod AssetSink.Emit(context.Context, string, string, []byte) (AssetRef, error)
+crest/plugin: imethod BuildCache.Do(context.Context, Key, func(context.Context) ([]byte, error)) ([]byte, error)
+crest/plugin: imethod ElementPlugin.Build(context.Context, *BuildContext, *crest/ast.Element) (Result, error)
+crest/plugin: imethod ElementPlugin.Spec() ElementSpec
+crest/plugin: method (*DirAssetSink) AssetURL(string) string
+crest/plugin: method (*DirAssetSink) Emit(context.Context, string, string, []byte) (AssetRef, error)
+crest/plugin: method (*DiskCache) Do(context.Context, Key, func(context.Context) ([]byte, error)) ([]byte, error)
+crest/plugin: method (ElementSpec) Matches(string) bool
+crest/plugin: method (Mode) MarshalText() ([]byte, error)
+crest/plugin: type AssetRef struct
+crest/plugin: type AssetSink interface
+crest/plugin: type AttrSpec struct
+crest/plugin: type AttrType string
+crest/plugin: type BuildCache interface
+crest/plugin: type BuildContext struct
+crest/plugin: type Diagnostic struct
+crest/plugin: type DirAssetSink struct
+crest/plugin: type DiskCache struct
+crest/plugin: type ElementPlugin interface
+crest/plugin: type ElementSpec struct
+crest/plugin: type Fix struct
+crest/plugin: type Key string
+crest/plugin: type Mode uint8
+crest/plugin: type Result struct
+crest/plugin: type RuntimeCall struct
+crest/plugin: type Severity string
+crest/ast: const AttrBare AttrKind = 2
+crest/ast: const AttrExpr AttrKind = 1
+crest/ast: const AttrStatic AttrKind = 0
+crest/ast: const CloseTok TokenKind = 10
+crest/ast: const EOF TokenKind = 0
+crest/ast: const ElseIfTok TokenKind = 4
+crest/ast: const ElseTok TokenKind = 5
+crest/ast: const EndForTok TokenKind = 8
+crest/ast: const EndIfTok TokenKind = 6
+crest/ast: const ExprTok TokenKind = 2
+crest/ast: const ForTok TokenKind = 7
+crest/ast: const IfTok TokenKind = 3
+crest/ast: const OpenTok TokenKind = 9
+crest/ast: const RawTok TokenKind = 11
+crest/ast: const TextTok TokenKind = 1
+crest/ast: field Attribute.Kind AttrKind
+crest/ast: field Attribute.Name string
+crest/ast: field Attribute.Pos Pos
+crest/ast: field Attribute.Value string
+crest/ast: field Attribute.ValuePos Pos
+crest/ast: field Element.Attrs []*Attribute
+crest/ast: field Element.Children []Node
+crest/ast: field Element.Pos Pos
+crest/ast: field Element.Raw bool
+crest/ast: field Element.RawBody string
+crest/ast: field Element.RawPos Pos
+crest/ast: field Element.SelfClosing bool
+crest/ast: field Element.Tag string
+crest/ast: field Error.Msg string
+crest/ast: field Error.Pos Pos
+crest/ast: field ExprNode.Pos Pos
+crest/ast: field ExprNode.Src string
+crest/ast: field File.Errors []*Error
+crest/ast: field File.Name string
+crest/ast: field File.Nodes []Node
+crest/ast: field ForNode.Body []Node
+crest/ast: field ForNode.Clause string
+crest/ast: field ForNode.ClausePos Pos
+crest/ast: field ForNode.Key string
+crest/ast: field ForNode.KeyPos Pos
+crest/ast: field ForNode.Pos Pos
+crest/ast: field IfBranch.Body []Node
+crest/ast: field IfBranch.Cond string
+crest/ast: field IfBranch.CondPos Pos
+crest/ast: field IfBranch.Pos Pos
+crest/ast: field IfNode.Branches []*IfBranch
+crest/ast: field IfNode.Else []Node
+crest/ast: field IfNode.HasElse bool
+crest/ast: field IfNode.Pos Pos
+crest/ast: field Lexer.Errors []*Error
+crest/ast: field Pos.Col int
+crest/ast: field Pos.File string
+crest/ast: field Pos.Line int
+crest/ast: field Pos.Offset int
+crest/ast: field TextNode.Pos Pos
+crest/ast: field TextNode.Value string
+crest/ast: field Token.Attrs []*Attribute
+crest/ast: field Token.Key string
+crest/ast: field Token.KeyPos Pos
+crest/ast: field Token.Kind TokenKind
+crest/ast: field Token.Pos Pos
+crest/ast: field Token.SelfClosing bool
+crest/ast: field Token.Tag string
+crest/ast: field Token.Value string
+crest/ast: field Token.ValuePos Pos
+crest/ast: func AssetCall(string) string
+crest/ast: func Attr(string, string) *Attribute
+crest/ast: func Elem(string, ...Node) *Element
+crest/ast: func ExprAttr(string, string) *Attribute
+crest/ast: func IsVoid(string) bool
+crest/ast: func NewLexer(string, []byte, func(string) bool) *Lexer
+crest/ast: func Parse(string, []byte, ...ParseOption) *File
+crest/ast: func Text(string) *TextNode
+crest/ast: func WithRawTags(func(string) bool) ParseOption
+crest/ast: imethod Node.Position() Pos
+crest/ast: imethod Node.node()
+crest/ast: method (*Attribute) Position() Pos
+crest/ast: method (*Element) Attr(string) *Attribute
+crest/ast: method (*Element) Errorf(string, ...any) error
+crest/ast: method (*Element) Position() Pos
+crest/ast: method (*Element) StaticAttr(string) string
+crest/ast: method (*Error) Error() string
+crest/ast: method (*ExprNode) Position() Pos
+crest/ast: method (*ForNode) Position() Pos
+crest/ast: method (*IfNode) Position() Pos
+crest/ast: method (*Lexer) Next() Token
+crest/ast: method (*TextNode) Position() Pos
+crest/ast: method (Pos) String() string
+crest/ast: type AttrKind uint8
+crest/ast: type Attribute struct
+crest/ast: type Element struct
+crest/ast: type Error struct
+crest/ast: type ExprNode struct
+crest/ast: type File struct
+crest/ast: type ForNode struct
+crest/ast: type IfBranch struct
+crest/ast: type IfNode struct
+crest/ast: type Lexer struct
+crest/ast: type Node interface
+crest/ast: type ParseOption func(*parseConfig)
+crest/ast: type Pos struct
+crest/ast: type TextNode struct
+crest/ast: type Token struct
+crest/ast: type TokenKind uint8
+assets: const ManifestFile untyped string = "manifest.json"
+assets: const ViteManifestFile untyped string = "vite-manifest.json"
+assets: field Asset.ContentType string `json:"content_type,omitempty"`
+assets: field Asset.Integrity string `json:"integrity,omitempty"`
+assets: field Asset.Logical string `json:"logical"`
+assets: field Asset.URL string `json:"url"`
+assets: field Description.CDN string `json:"cdn,omitempty"`
+assets: field Description.ManifestEntries int `json:"manifest_entries"`
+assets: field Description.Precompress []string `json:"precompress,omitempty"`
+assets: field Description.Provider string `json:"provider"`
+assets: field Description.SRI string `json:"sri,omitempty"`
+assets: field Description.Settings map[string]string `json:"settings,omitempty"`
+assets: field Description.Transformers []string `json:"transformers,omitempty"`
+assets: field Manifest.Built string `json:"built,omitempty"`
+assets: field Manifest.Entries map[string]Asset `json:"entries"`
+assets: func ImportMap(io/fs.FS, ...Option) *ImportMapResolver
+assets: func NewFSResolver(io/fs.FS, Manifest, ...Option) *FSResolver
+assets: func ReadManifest(io/fs.FS) (Manifest, error)
+assets: func Vite(...Option) *ViteResolver
+assets: func ViteDevServer(string) Option
+assets: func ViteManifest(io/fs.FS) Option
+assets: func ViteRoot(string) Option
+assets: func WithCDN(string) Option
+assets: imethod Resolver.Describe() Description
+assets: imethod Resolver.Handler() net/http.Handler
+assets: imethod Resolver.Resolve(context.Context, string) (Asset, error)
+assets: method (*FSResolver) Describe() Description
+assets: method (*FSResolver) Handler() net/http.Handler
+assets: method (*FSResolver) Resolve(context.Context, string) (Asset, error)
+assets: method (*ImportMapResolver) Describe() Description
+assets: method (*ImportMapResolver) Handler() net/http.Handler
+assets: method (*ImportMapResolver) ImportMapHTML() (string, error)
+assets: method (*ImportMapResolver) ImportMapTag(context.Context) (Tag, error)
+assets: method (*ImportMapResolver) Resolve(context.Context, string) (Asset, error)
+assets: method (*ViteResolver) ClientTag() Tag
+assets: method (*ViteResolver) Describe() Description
+assets: method (*ViteResolver) Handler() net/http.Handler
+assets: method (*ViteResolver) Resolve(context.Context, string) (Asset, error)
+assets: method (*ViteResolver) Tags(context.Context, string) (Tag, error)
+assets: method (Tag) Render(context.Context, io.Writer) error
+assets: type Asset struct
+assets: type Description struct
+assets: type FSResolver struct
+assets: type ImportMapResolver struct
+assets: type Manifest struct
+assets: type Option func(*config)
+assets: type Resolver interface
+assets: type Tag string
+assets: type ViteResolver struct
+assets: var ErrUnknownAsset error
+assets/pipeline: const Dev Mode = 0
+assets/pipeline: const DevCSS DevEventKind = "css"
+assets/pipeline: const DevFull DevEventKind = "full"
+assets/pipeline: const DevReload DevEventKind = "reload"
+assets/pipeline: const Prod Mode = 1
+assets/pipeline: const TailwindVersion untyped string = "4.3.5"
+assets/pipeline: field DevEvent.Kind DevEventKind
+assets/pipeline: field DevEvent.Paths []string
+assets/pipeline: field File.ContentType string
+assets/pipeline: field File.Data []byte
+assets/pipeline: field File.Path string
+assets/pipeline: field Input.Logical string
+assets/pipeline: field Input.Mode Mode
+assets/pipeline: field Input.Src io/fs.FS
+assets/pipeline: field Output.Deps []string
+assets/pipeline: field Output.Files []File
+assets/pipeline: func Copy() Transformer
+assets/pipeline: func ESBuild(string) Transformer
+assets/pipeline: func New(string, ...Option) *Default
+assets/pipeline: func NewVite(string, ...ViteOption) *VitePipeline
+assets/pipeline: func Tailwind(string, ...TailwindOption) Transformer
+assets/pipeline: func TailwindCacheDir(string) TailwindOption
+assets/pipeline: func TailwindMirror(string) TailwindOption
+assets/pipeline: func TailwindPin(string, map[string]string) TailwindOption
+assets/pipeline: func ViteCommand(string, ...string) ViteOption
+assets/pipeline: func ViteDevCommand(string, ...string) ViteOption
+assets/pipeline: func ViteDevLog(io.Writer) ViteOption
+assets/pipeline: func ViteDevServer(string) ViteOption
+assets/pipeline: func WithDevDir(string) Option
+assets/pipeline: func WithTransformers(...Transformer) Option
+assets/pipeline: imethod Pipeline.Build(context.Context, string) (*assets.Manifest, error)
+assets/pipeline: imethod Pipeline.Changed(context.Context, []string) ([]DevEvent, error)
+assets/pipeline: imethod Pipeline.DevHandler() net/http.Handler
+assets/pipeline: imethod Pipeline.Emit(context.Context, string, string, []byte) (assets.Asset, error)
+assets/pipeline: imethod Transformer.Match(string) bool
+assets/pipeline: imethod Transformer.Name() string
+assets/pipeline: imethod Transformer.Transform(context.Context, Input) (Output, error)
+assets/pipeline: method (*Default) Build(context.Context, string) (*assets.Manifest, error)
+assets/pipeline: method (*Default) Changed(context.Context, []string) ([]DevEvent, error)
+assets/pipeline: method (*Default) DevHandler() net/http.Handler
+assets/pipeline: method (*Default) Emit(context.Context, string, string, []byte) (assets.Asset, error)
+assets/pipeline: method (*VitePipeline) Build(context.Context, string) (*assets.Manifest, error)
+assets/pipeline: method (*VitePipeline) Changed(context.Context, []string) ([]DevEvent, error)
+assets/pipeline: method (*VitePipeline) Close() error
+assets/pipeline: method (*VitePipeline) DevHandler() net/http.Handler
+assets/pipeline: method (*VitePipeline) Emit(context.Context, string, string, []byte) (assets.Asset, error)
+assets/pipeline: method (*VitePipeline) Start(context.Context) error
+assets/pipeline: method (Mode) String() string
+assets/pipeline: type Default struct
+assets/pipeline: type DevEvent struct
+assets/pipeline: type DevEventKind string
+assets/pipeline: type File struct
+assets/pipeline: type Input struct
+assets/pipeline: type Mode int
+assets/pipeline: type Option func(*config)
+assets/pipeline: type Output struct
+assets/pipeline: type Pipeline interface
+assets/pipeline: type TailwindOption func(*tailwind)
+assets/pipeline: type Transformer interface
+assets/pipeline: type ViteOption func(*viteConfig)
+assets/pipeline: type VitePipeline struct
+images: const AVIF Format = "avif"
+images: const Blur Placeholder = "blur"
+images: const Contain Fit = "contain"
+images: const Cover Fit = "cover"
+images: const GIF Format = "gif"
+images: const JPEG Format = "jpeg"
+images: const KindRemote RefKind = "remote"
+images: const KindStatic RefKind = "static"
+images: const KindStored RefKind = "stored"
+images: const None Placeholder = "none"
+images: const PNG Format = "png"
+images: const WebP Format = "webp"
+images: const Within Fit = "within"
+images: field Aspect.H int
+images: field Aspect.W int
+images: field Description.Formats []Format `json:"formats,omitempty"`
+images: field Description.MaxPixels int `json:"max_pixels,omitempty"`
+images: field Description.Presets []Preset `json:"presets,omitempty"`
+images: field Description.Processor string `json:"processor,omitempty"`
+images: field Description.Provider string `json:"provider"`
+images: field Description.SignedTransforms bool `json:"signed_transforms"`
+images: field Description.Sources []string `json:"sources,omitempty"`
+images: field Description.Store string `json:"store,omitempty"`
+images: field Info.Format Format
+images: field Info.Height int
+images: field Info.Size int64
+images: field Info.Width int
+images: field Limits.MaxBytes int64
+images: field Limits.MaxPixels int
+images: field Op.Fit Fit
+images: field Op.Format Format
+images: field Op.Height int
+images: field Op.Quality int
+images: field Op.Width int
+images: field Picture.Height int
+images: field Picture.Placeholder string
+images: field Picture.Sources []PictureSource
+images: field Picture.Src string
+images: field Picture.Srcset string
+images: field Picture.Type string
+images: field Picture.Width int
+images: field PictureSource.Srcset string
+images: field PictureSource.Type string
+images: field PlaceholderSpec.Kind Placeholder
+images: field PlaceholderSpec.Width int
+images: field Preset.Aspect Aspect `json:"aspect,omitzero"`
+images: field Preset.Fit Fit `json:"fit,omitempty"`
+images: field Preset.Formats []Format `json:"formats,omitempty"`
+images: field Preset.Name string `json:"name"`
+images: field Preset.Placeholder Placeholder `json:"placeholder,omitempty"`
+images: field Preset.Widths []int `json:"widths"`
+images: field ProcessorDescription.Decodes []Format `json:"decodes,omitempty"`
+images: field ProcessorDescription.Encodes []Format `json:"encodes,omitempty"`
+images: field ProcessorDescription.MaxBytes int64 `json:"max_bytes,omitempty"`
+images: field ProcessorDescription.MaxPixels int `json:"max_pixels,omitempty"`
+images: field ProcessorDescription.Name string `json:"name"`
+images: field Variant.Height int
+images: field Variant.Op Op
+images: field Variant.PresetWidth int
+images: field Variant.Width int
+images: func CloudflareImages(string, []byte, ...Option) Service
+images: func Cloudinary(string, []byte, ...Option) Service
+images: func DiskVariants(string) VariantStore
+images: func Imgproxy(string, []byte, []byte, ...Option) Service
+images: func MemoryVariants() VariantStore
+images: func New(...Option) Service
+images: func NewProcessor(Limits) Processor
+images: func NewVariantKey(string, Op, string) VariantKey
+images: func PresetVariants(Preset, Info, []Format) []Variant
+images: func Ratio(int, int) Aspect
+images: func Remote(string) Ref
+images: func RemoteSource(...string) Source
+images: func Static(string) Ref
+images: func StaticSource(io/fs.FS) Source
+images: func StorageSource(Opener) Source
+images: func Stored(string) Ref
+images: func WithAuthorizer(Authorizer) Option
+images: func WithConcurrency(int) Option
+images: func WithDeliveryURL(string) Option
+images: func WithHostedRemote(...string) Option
+images: func WithMaxBytes(int64) Option
+images: func WithMaxPixels(int) Option
+images: func WithNamedTransform(string, string) Option
+images: func WithOriginURL(RefKind, string) Option
+images: func WithPresets(...Preset) Option
+images: func WithProcessor(Processor) Option
+images: func WithRemote(...string) Option
+images: func WithSHA256Signatures() Option
+images: func WithSignedTransforms([]byte) Option
+images: func WithSource(RefKind, Source) Option
+images: func WithURLExpiry(time.Duration) Option
+images: func WithVariants(VariantStore) Option
+images: imethod Authorizer.Authorize(context.Context, Ref) error
+images: imethod Opener.Open(context.Context, string) (io.ReadCloser, error)
+images: imethod Prewarmer.Prewarm(context.Context, Ref, ...string) error
+images: imethod Processor.Describe() ProcessorDescription
+images: imethod Processor.Formats() []Format
+images: imethod Processor.Name() string
+images: imethod Processor.Placeholder(context.Context, io.Reader, PlaceholderSpec) (string, error)
+images: imethod Processor.Probe(context.Context, io.Reader) (Info, error)
+images: imethod Processor.Process(context.Context, io.Reader, Op, io.Writer) (Info, error)
+images: imethod Service.Describe() Description
+images: imethod Service.Handler() net/http.Handler
+images: imethod Service.Picture(context.Context, Ref, string) (Picture, error)
+images: imethod Service.Presets() []Preset
+images: imethod Service.URL(context.Context, Ref, Op) (string, error)
+images: imethod Source.Open(context.Context, string) (io.ReadCloser, error)
+images: imethod VariantStore.Get(context.Context, VariantKey) (io.ReadCloser, Info, error)
+images: imethod VariantStore.Name() string
+images: imethod VariantStore.PublicURL(context.Context, VariantKey) (string, bool)
+images: imethod VariantStore.Put(context.Context, VariantKey, io.Reader, Info) error
+images: method (Aspect) MarshalText() ([]byte, error)
+images: method (AuthorizerFunc) Authorize(context.Context, Ref) error
+images: method (Format) MediaType() string
+images: method (Ref) IsZero() bool
+images: method (Ref) Key() string
+images: method (Ref) Kind() RefKind
+images: method (Ref) String() string
+images: method (VariantKey) String() string
+images: type Aspect struct
+images: type Authorizer interface
+images: type AuthorizerFunc func(context.Context, Ref) error
+images: type Description struct
+images: type Fit string
+images: type Format string
+images: type Info struct
+images: type Limits struct
+images: type Op struct
+images: type Opener interface
+images: type Option func(*config)
+images: type Picture struct
+images: type PictureSource struct
+images: type Placeholder string
+images: type PlaceholderSpec struct
+images: type Preset struct
+images: type Prewarmer interface
+images: type Processor interface
+images: type ProcessorDescription struct
+images: type Ref struct
+images: type RefKind string
+images: type Service interface
+images: type Source interface
+images: type Variant struct
+images: type VariantKey [32]byte
+images: type VariantStore interface
+images: var ErrForbiddenOrigin error
+images: var ErrNoAuthorizer error
+images: var ErrNotFound error
+images: var ErrTooLarge error
+images: var ErrUnknownPreset error
+images: var ErrUnsigned error
+images: var ErrUnsupported error
+storage: const Redacted untyped string = "[redacted]"
+storage: field Description.Provider string `json:"provider"`
+storage: field Description.Settings map[string]string `json:"settings,omitempty"`
+storage: field ObjectInfo.Key string `json:"key"`
+storage: field ObjectInfo.ModTime time.Time `json:"mod_time"`
+storage: field ObjectInfo.Size int64 `json:"size"`
+storage: func Disk(string) Store
+storage: func Memory() Store
+storage: func ValidateKey(string) (string, error)
+storage: imethod Store.Delete(context.Context, string) error
+storage: imethod Store.Describe() Description
+storage: imethod Store.Open(context.Context, string) (io.ReadCloser, error)
+storage: imethod Store.Put(context.Context, string, io.Reader) error
+storage: imethod Store.SignedURL(context.Context, string, time.Duration) (string, error)
+storage: imethod Store.Stat(context.Context, string) (ObjectInfo, error)
+storage: type Description struct
+storage: type ObjectInfo struct
+storage: type Store interface
+storage: var ErrInvalidKey error
+storage: var ErrNotFound error
+storage: var ErrUnsupported error
+cache: const DefaultMaxBytes untyped int = 67108864
+cache: const Redacted untyped string = "[redacted]"
+cache: field Description.Provider string `json:"provider"`
+cache: field Description.Settings map[string]string `json:"settings,omitempty"`
+cache: func Memory(...MemoryOption) Cache
+cache: func SQLite(*database/sql.DB, ...SQLiteOption) Cache
+cache: func WithClock(func() time.Time) MemoryOption
+cache: func WithMaxBytes(int64) MemoryOption
+cache: func WithSQLiteClock(func() time.Time) SQLiteOption
+cache: func WithTable(string) SQLiteOption
+cache: imethod Cache.Delete(context.Context, string) error
+cache: imethod Cache.Describe() Description
+cache: imethod Cache.Get(context.Context, string) ([]byte, bool, error)
+cache: imethod Cache.Set(context.Context, string, []byte, time.Duration) error
+cache: type Cache interface
+cache: type Description struct
+cache: type MemoryOption func(*memoryConfig)
+cache: type SQLiteOption func(*sqliteConfig)
+quiver: const Redacted untyped string = "[redacted]"
+quiver: field Config.Backoff func(int) time.Duration
+quiver: field Config.Clock func() time.Time
+quiver: field Config.Concurrency int
+quiver: field Config.MaxAttempts int
+quiver: field Config.Observer Observer
+quiver: field Config.OnError func(error)
+quiver: field Config.PollInterval time.Duration
+quiver: field Config.VisibilityTimeout time.Duration
+quiver: field Description.Provider string `json:"provider"`
+quiver: field Description.Settings map[string]string `json:"settings,omitempty"`
+quiver: field DueSchedule.Name string
+quiver: field DueSchedule.Next time.Time
+quiver: field EnqueueOptions.Delay time.Duration
+quiver: field EnqueueOptions.MaxAttempts int
+quiver: field EnqueueOptions.RunAt time.Time
+quiver: field Job.Attempt int
+quiver: field Job.ID string
+quiver: field Job.Kind string
+quiver: field Job.MaxAttempts int
+quiver: field Job.Payload []byte
+quiver: field Job.Trace string
+quiver: func At(time.Time) EnqueueOption
+quiver: func Cron(string) (Schedule, error)
+quiver: func DefaultBackoff(int) time.Duration
+quiver: func Enqueue[T JobArgs](context.Context, Queue, T, ...EnqueueOption) error
+quiver: func Every(Queue, string, Schedule, func(context.Context) error) error
+quiver: func Handle[T JobArgs](Queue, func(context.Context, T) error)
+quiver: func In(time.Duration) EnqueueOption
+quiver: func Interval(time.Duration) Schedule
+quiver: func MaxAttempts(int) EnqueueOption
+quiver: func Memory(...Option) Queue
+quiver: func NewConfig(...Option) Config
+quiver: func NewID() string
+quiver: func NewQueue(Backend, Config, Description) Queue
+quiver: func WithBackoff(func(int) time.Duration) Option
+quiver: func WithClock(func() time.Time) Option
+quiver: func WithConcurrency(int) Option
+quiver: func WithDefaultMaxAttempts(int) Option
+quiver: func WithErrorHandler(func(error)) Option
+quiver: func WithObserver(Observer) Option
+quiver: func WithPollInterval(time.Duration) Option
+quiver: func WithVisibilityTimeout(time.Duration) Option
+quiver: imethod Backend.Ack(context.Context, Job) error
+quiver: imethod Backend.AdvanceSchedule(context.Context, string, time.Time, time.Time) (bool, error)
+quiver: imethod Backend.Bury(context.Context, Job, string) error
+quiver: imethod Backend.Claim(context.Context, []string, time.Time, time.Duration) (Job, bool, error)
+quiver: imethod Backend.DueSchedules(context.Context, time.Time) ([]DueSchedule, error)
+quiver: imethod Backend.Enqueue(context.Context, Job, time.Time) error
+quiver: imethod Backend.RegisterSchedule(context.Context, string, string, time.Time) error
+quiver: imethod Backend.Retry(context.Context, Job, time.Time) error
+quiver: imethod JobArgs.Kind() string
+quiver: imethod Observer.StartEnqueue(context.Context, string) (context.Context, string, func(error))
+quiver: imethod Observer.StartJob(context.Context, Job) (context.Context, func(error))
+quiver: imethod Periodic.EveryRaw(string, Schedule, func(context.Context) error) error
+quiver: imethod Queue.Describe() Description
+quiver: imethod Queue.EnqueueRaw(context.Context, string, []byte, EnqueueOptions) error
+quiver: imethod Queue.HandleRaw(string, HandlerFunc)
+quiver: imethod Queue.Run(context.Context) error
+quiver: imethod Queue.RunDue(context.Context) (int, error)
+quiver: imethod Schedule.Next(time.Time) time.Time
+quiver: imethod Schedule.String() string
+quiver: method (Config) Settings() map[string]string
+quiver: type Backend interface
+quiver: type Config struct
+quiver: type Description struct
+quiver: type DueSchedule struct
+quiver: type EnqueueOption func(*EnqueueOptions)
+quiver: type EnqueueOptions struct
+quiver: type HandlerFunc func(context.Context, Job) error
+quiver: type Job struct
+quiver: type JobArgs interface
+quiver: type Observer interface
+quiver: type Option func(*Config)
+quiver: type Periodic interface
+quiver: type Queue interface
+quiver: type Schedule interface
+quiver: var ErrNoPeriodic error
+auth: const MinSecretLen untyped int = 32
+auth: const Redacted untyped string = "[redacted]"
+auth: field Description.Provider string `json:"provider"`
+auth: field Description.Settings map[string]string `json:"settings,omitempty"`
+auth: field Session.Data map[string]string `json:"data,omitempty"`
+auth: field Session.ExpiresAt time.Time `json:"expires_at"`
+auth: field Session.ID string `json:"id"`
+auth: field Session.Subject string `json:"subject"`
+auth: func DBSessions(*database/sql.DB, ...SessionOption) SessionStore
+auth: func MemorySessions(...SessionOption) SessionStore
+auth: func NewPasswordHasher(...HasherOption) *PasswordHasher
+auth: func NewSessionCookie(SessionStore, []byte, ...CookieOption) (*SessionCookie, error)
+auth: func NewSessionID() (string, error)
+auth: func NoAuth() Authenticator
+auth: func OriginProtection(...string) (func(net/http.Handler) net/http.Handler, error)
+auth: func RequireUser(net/http.Handler) net/http.Handler
+auth: func SessionMiddleware(Authenticator) func(net/http.Handler) net/http.Handler
+auth: func User(context.Context) (string, bool)
+auth: func WithArgon2(uint32, uint32, uint8) HasherOption
+auth: func WithClock(func() time.Time) SessionOption
+auth: func WithCookieClock(func() time.Time) CookieOption
+auth: func WithCookieName(string) CookieOption
+auth: func WithPath(string) CookieOption
+auth: func WithPostgres() SessionOption
+auth: func WithSecure(bool) CookieOption
+auth: func WithTTL(time.Duration) CookieOption
+auth: func WithTable(string) SessionOption
+auth: func WithUser(context.Context, string) context.Context
+auth: imethod Authenticator.Authenticate(*net/http.Request) (string, error)
+auth: imethod Authenticator.Describe() Description
+auth: imethod SessionStore.Delete(context.Context, string) error
+auth: imethod SessionStore.Describe() Description
+auth: imethod SessionStore.Load(context.Context, string) (Session, error)
+auth: imethod SessionStore.Save(context.Context, Session) error
+auth: method (*PasswordHasher) Describe() Description
+auth: method (*PasswordHasher) Hash(string) (string, error)
+auth: method (*PasswordHasher) Verify(string, string) (bool, error)
+auth: method (*SessionCookie) Authenticate(*net/http.Request) (string, error)
+auth: method (*SessionCookie) Describe() Description
+auth: method (*SessionCookie) Login(net/http.ResponseWriter, *net/http.Request, string, map[string]string) error
+auth: method (*SessionCookie) Logout(net/http.ResponseWriter, *net/http.Request) error
+auth: type Authenticator interface
+auth: type CookieOption func(*SessionCookie)
+auth: type Description struct
+auth: type HasherOption func(*PasswordHasher)
+auth: type PasswordHasher struct
+auth: type Session struct
+auth: type SessionCookie struct
+auth: type SessionOption func(*sessionConfig)
+auth: type SessionStore interface
+auth: var ErrForbidden error
+auth: var ErrInvalidHash error
+auth: var ErrNotFound error
+auth: var ErrUnauthenticated error
+pubsub: const Redacted untyped string = "[redacted]"
+pubsub: field Description.Provider string `json:"provider"`
+pubsub: field Description.Settings map[string]string `json:"settings,omitempty"`
+pubsub: func Bind[T any](Broker, Topic[T]) TypedTopic[T]
+pubsub: func Memory() Broker
+pubsub: func NewTopic[T any](string) Topic[T]
+pubsub: func Publish[T any](context.Context, Broker, Topic[T], T) error
+pubsub: func Subscribe[T any](context.Context, Broker, Topic[T], func(T)) (func(), error)
+pubsub: imethod Broker.Describe() Description
+pubsub: imethod Broker.Publish(context.Context, string, []byte) error
+pubsub: imethod Broker.Subscribe(context.Context, string, func([]byte)) (func(), error)
+pubsub: method (Topic) Name() string
+pubsub: method (TypedTopic) Publish(context.Context, T) error
+pubsub: method (TypedTopic) Subscribe(context.Context, func(T)) (func(), error)
+pubsub: type Broker interface
+pubsub: type Description struct
+pubsub: type Topic[T any] struct
+pubsub: type TypedTopic[T any] struct
+mail: const Redacted untyped string = "[redacted]"
+mail: field Description.Provider string `json:"provider"`
+mail: field Description.Settings map[string]string `json:"settings,omitempty"`
+mail: field Message.BCC []string `json:"bcc,omitempty"`
+mail: field Message.CC []string `json:"cc,omitempty"`
+mail: field Message.From string `json:"from"`
+mail: field Message.HTML string `json:"html,omitempty"`
+mail: field Message.Headers map[string]string `json:"headers,omitempty"`
+mail: field Message.Subject string `json:"subject,omitempty"`
+mail: field Message.Text string `json:"text,omitempty"`
+mail: field Message.To []string `json:"to,omitempty"`
+mail: field SMTPConfig.Host string
+mail: field SMTPConfig.ImplicitTLS bool
+mail: field SMTPConfig.Password string
+mail: field SMTPConfig.Port int
+mail: field SMTPConfig.RequireTLS bool
+mail: field SMTPConfig.TLSConfig *crypto/tls.Config
+mail: field SMTPConfig.Timeout time.Duration
+mail: field SMTPConfig.Username string
+mail: func Outbox() *OutboxMailer
+mail: func SMTP(SMTPConfig) Mailer
+mail: imethod Mailer.Describe() Description
+mail: imethod Mailer.Send(context.Context, Message) error
+mail: method (*OutboxMailer) Describe() Description
+mail: method (*OutboxMailer) Messages() []Message
+mail: method (*OutboxMailer) Reset()
+mail: method (*OutboxMailer) Send(context.Context, Message) error
+mail: method (Message) Validate() error
+mail: type Description struct
+mail: type Mailer interface
+mail: type Message struct
+mail: type OutboxMailer struct
+mail: type SMTPConfig struct
+mail: var ErrInvalidMessage error
+data: const MigrationsTable untyped string = "fletch_schema_migrations"
+data: const OpExec untyped string = "exec"
+data: const OpQuery untyped string = "query"
+data: const Postgres Dialect = "postgres"
+data: const Redacted untyped string = "[redacted]"
+data: const SQLite Dialect = "sqlite"
+data: field Description.Provider string `json:"provider"`
+data: field Description.Settings map[string]string `json:"settings,omitempty"`
+data: field Migration.SQL string
+data: field Migration.Version string
+data: func DB(context.Context) *database/sql.DB
+data: func MigrateDir(context.Context, *database/sql.DB, io/fs.FS) ([]string, error)
+data: func Migrations(io/fs.FS) ([]Migration, error)
+data: func ObserveConnector(database/sql/driver.Connector, Observer) database/sql/driver.Connector
+data: func OpenObserved(string, string, Observer) (*database/sql.DB, error)
+data: func ReadOnlyTx(context.Context, *database/sql.DB, Dialect, func(context.Context, *database/sql.Tx) error) error
+data: func RedactDSN(string) string
+data: func WithDB(context.Context, *database/sql.DB) context.Context
+data: imethod Describer.Describe() Description
+data: imethod Observer.StartQuery(context.Context, string, string) (context.Context, func(error))
+data: type Describer interface
+data: type Description struct
+data: type Dialect string
+data: type Migration struct
+data: type Observer interface

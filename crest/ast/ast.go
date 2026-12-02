@@ -83,6 +83,7 @@ type IfNode struct {
 	HasElse  bool
 }
 
+// IfBranch is the `{if}` or one `{else if}` of an IfNode.
 type IfBranch struct {
 	Pos     Pos
 	Cond    string

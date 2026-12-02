@@ -12,7 +12,13 @@ import (
 
 // ElementPlugin compiles one element tag (or tag prefix).
 type ElementPlugin interface {
+	// Spec describes the element. The compiler checks attributes against it
+	// before Build runs.
 	Spec() ElementSpec
+	// Build expands one use of the element. el is a copy whose attributes
+	// passed the Spec check and include their defaults. An error is
+	// reported as W0340, at the position of an *ast.Error or else at the
+	// element. The same input must give the same Result.
 	Build(ctx context.Context, bc *BuildContext, el *ast.Element) (Result, error)
 }
 

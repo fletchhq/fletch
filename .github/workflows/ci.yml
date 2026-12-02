@@ -22,6 +22,7 @@ jobs:
           - crest/tools
           - router
           - live
+          - live/wasm
           - live/client/sizecheck
           - assets
           - assets/pipeline
@@ -377,3 +378,107 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
+
+  lsp-gopls:
+    name: crest/tools lsp (real gopls)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: crest/tools/go.mod
+          cache: false
+      - name: Install gopls
+        run: |
+          go install golang.org/x/tools/gopls@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Test against gopls
+        working-directory: crest/tools
+        env:
+          CGO_ENABLED: "0"
+          FLETCH_REQUIRE_GOPLS: "1"
+        run: |
+          gopls version
+          go test -count=1 -v -run TestRealGopls ./lsp
+
+  tinygo-island:
+    name: TinyGo island (quickparse, pinned image)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Docker and Node are present
+        # Node runs the host glue test; without it TestBuildQuickParse would
+        # skip that check.
+        run: |
+          docker version
+          node --version
+      - name: Build quickparse, check the size budget and the host glue
+        env:
+          CGO_ENABLED: "0"
+          FLETCH_TEST_TINYGO: "1"
+        run: go test -count=1 -v -timeout 20m -run '^TestBuildQuickParse$' ./cmd/fletch
+
+  fuzz-smoke:
+    name: fuzz ${{ matrix.target }} (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { module: crest/tools, pkg: ./compiler, target: FuzzParse }
+          - { module: live, pkg: ., target: FuzzDecodeFrame }
+          - { module: images, pkg: ., target: FuzzProbeImage }
+          - { module: images, pkg: ., target: FuzzVerifySignedURL }
+          - { module: ., pkg: ./elements/markdown, target: FuzzRender }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+      - name: Fuzz for 10s
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
+        run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 10s ${{ matrix.pkg }}
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: ${{ matrix.module }}/**/testdata/fuzz/${{ matrix.target }}/
+          if-no-files-found: ignore
+
+  autobahn-ws:
+    name: live WebSocket (Autobahn)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: live/go.mod
+          cache: false
+      - name: Pull the Autobahn suite
+        run: docker pull crossbario/autobahn-testsuite
+      - name: Run the fuzzing client against Live
+        # On Linux the test runs the container with --network host, so it
+        # reaches the server on 127.0.0.1.
+        working-directory: live
+        env:
+          CGO_ENABLED: "0"
+          FLETCH_AUTOBAHN: "1"
+          FLETCH_AUTOBAHN_REPORTS: ${{ runner.temp }}/autobahn
+        run: |
+          mkdir -p "$FLETCH_AUTOBAHN_REPORTS"
+          go test -count=1 -v -timeout 30m -run '^TestAutobahn$' .
+      - name: Keep the Autobahn report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autobahn-report
+          path: ${{ runner.temp }}/autobahn
+          if-no-files-found: ignore
