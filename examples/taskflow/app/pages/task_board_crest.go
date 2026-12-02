@@ -94,6 +94,7 @@ func (b *TaskBoard) Render(ctx context.Context, crestW io.Writer) error {
 	}
 	crestCW.Raw("\n  <ul class=\"tasks\">\n    ")
 	for _, t := range b.Tasks {
+		_ = t
 		crestCW.Raw("\n      <li")
 		crestCW.Attr("class", crest.ClassList("", crest.ClassIf(t.Done, "done")))
 		crestCW.Raw(">\n        <input type=\"checkbox\"")
