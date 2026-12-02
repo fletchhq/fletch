@@ -267,7 +267,8 @@ func (e *engine) tickSchedules(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		won, err := e.b.AdvanceSchedule(ctx, d.Name, d.Next, nextOrFar(s, now))
+		next := nextOrFar(s, now)
+		won, err := e.b.AdvanceSchedule(ctx, d.Name, d.Next, next)
 		if err != nil {
 			return err
 		}
@@ -276,6 +277,9 @@ func (e *engine) tickSchedules(ctx context.Context) error {
 		}
 		job := Job{ID: NewID(), Kind: periodicPrefix + d.Name, MaxAttempts: 1}
 		if err := e.b.Enqueue(ctx, job, now); err != nil {
+			if _, rerr := e.b.AdvanceSchedule(context.WithoutCancel(ctx), d.Name, next, d.Next); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
 			return err
 		}
 	}
