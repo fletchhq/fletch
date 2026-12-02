@@ -493,7 +493,7 @@ func (c cdnAssets) Describe() assets.Description {
 }
 
 func TestInspectSuppressesNonHTTPCDN(t *testing.T) {
-	for _, cdn := range []string{"https:fixture-placeholder", "mailto:ops@example.com?body=tok", "javascript:alert(1)", "//cdn.example.com/p", "cdn.example.com/p", "ftp://user:pw@cdn.example.com/p", "%zz"} {
+	for _, cdn := range []string{"https:fixture-placeholder", "https://:443/assets", "mailto:ops@example.com?body=tok", "javascript:alert(1)", "//cdn.example.com/p", "cdn.example.com/p", "ftp://user:pw@cdn.example.com/p", "%zz"} {
 		rep := New(WithAssets(cdnAssets{cdn: cdn})).Inspect()
 		b, _ := json.Marshal(rep.Assets)
 		if rep.Assets.CDN != "[redacted]" {
