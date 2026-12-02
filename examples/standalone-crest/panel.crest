@@ -1,0 +1,1 @@
+<div class="panel" data-tone={p.Tone}><h2><slot name="title">Untitled</slot></h2><slot /></div>
