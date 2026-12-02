@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -263,6 +265,26 @@ func TestFletchProxiesAppCommands(t *testing.T) {
 	out, errOut, _ = runCLI(t, "help")
 	if !strings.Contains(errOut, "building") || strings.Contains(out, "FROM THE CACHE") {
 		t.Fatalf("a source change did not refresh the manifest:\n%s\n%s", out, errOut)
+	}
+}
+
+// TestFletchCommandsListsEveryTopLevelCommand keeps the shadowing list in
+// step with run: every command run dispatches itself is in fletchCommands.
+func TestFletchCommandsListsEveryTopLevelCommand(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+	body = body[strings.Index(body, "func run("):]
+	body = body[:strings.Index(body, "\n}\n")]
+	for _, m := range regexp.MustCompile(`(?m)^\tcase ((?:"[a-z-]+"(?:, )?)+):`).FindAllStringSubmatch(body, -1) {
+		for _, q := range strings.Split(m[1], ", ") {
+			name := strings.Trim(q, `"`)
+			if !strings.HasPrefix(name, "-") && !slices.Contains(fletchCommands, name) {
+				t.Errorf("run dispatches %q but fletchCommands lacks it", name)
+			}
+		}
 	}
 }
 
