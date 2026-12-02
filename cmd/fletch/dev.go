@@ -41,7 +41,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "fletch dev:", err)
 		return 1
 	} else if src == noApp {
-		fmt.Fprintln(stderr, "fletch dev: run it in the app root, next to go.mod, with a main package in the root or under ./cmd")
+		fmt.Fprintln(stderr, "fletch dev: run it in the app root, next to a go.mod that requires github.com/fletchhq/fletch, with a main package in the root or under ./cmd")
 		return 1
 	}
 	started := time.Now()

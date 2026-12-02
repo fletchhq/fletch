@@ -25,7 +25,7 @@ var fletchCommands = []string{"new", "upgrade", "dev", "gen", "check", "db", "in
 
 var errNoApp = &ax.ToolError{
 	Code:    "no_app",
-	Message: "no app here: the working directory has no go.mod with a main package",
+	Message: "no app here: the working directory has no go.mod that requires github.com/fletchhq/fletch with a main package",
 	Hint:    "run fletch in the app's root, or create one with fletch new <name>",
 }
 

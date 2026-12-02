@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,8 +34,8 @@ var inspectSections = []string{"subsystems", "assets", "images", "elements", "co
 type appSource int
 
 const (
-	// noApp: no go.mod or no main package here; the CLI reports its own
-	// defaults.
+	// noApp: no go.mod, a go.mod that does not depend on Fletch, or no main
+	// package here; the CLI reports its own defaults.
 	noApp appSource = iota
 	// inspectableApp: the main package calls HandleInspectFlag.
 	inspectableApp
@@ -53,7 +54,8 @@ func (s appSource) answersInspect() bool { return s == inspectableApp || s == cl
 // --fletch-inspect. pkg is the package to build, such as "." or
 // "./cmd/taskflow".
 func detectApp() (src appSource, pkg string, err error) {
-	if _, err := os.Stat("go.mod"); err != nil {
+	gomod, err := os.ReadFile("go.mod")
+	if err != nil || !dependsOnFletch(gomod) {
 		return noApp, "", nil
 	}
 	pkg, files, err := mainPackage()
@@ -71,6 +73,45 @@ func detectApp() (src appSource, pkg string, err error) {
 		}
 	}
 	return src, pkg, nil
+}
+
+// dependsOnFletch reports whether go.mod declares a Fletch module or
+// requires one. It keeps fletch from building and running a Go program that
+// only happens to call something.Main(ctx).
+func dependsOnFletch(gomod []byte) bool {
+	isFletch := func(p string) bool {
+		if u, err := strconv.Unquote(p); err == nil {
+			p = u
+		}
+		return p == fletchModule || strings.HasPrefix(p, fletchModule+"/")
+	}
+	inRequire := false
+	for line := range strings.Lines(string(gomod)) {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 0:
+		case inRequire:
+			if f[0] == ")" {
+				inRequire = false
+			} else if isFletch(f[0]) {
+				return true
+			}
+		case f[0] == "module" && len(f) >= 2:
+			if isFletch(f[1]) {
+				return true
+			}
+		case f[0] == "require" && len(f) >= 2:
+			if f[1] == "(" {
+				inRequire = true
+			} else if isFletch(f[1]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // appCalls classifies one file of the main package by its calls: a call

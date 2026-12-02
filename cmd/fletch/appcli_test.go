@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -336,5 +337,63 @@ func TestNewScaffoldRunsItsCommands(t *testing.T) {
 	}
 	if out, errOut, code := runCLI(t, "migrate", "--dsn", filepath.Join(t.TempDir(), "x.db"), "--driver", "nodriver"); code != 1 || !strings.Contains(errOut, "nodriver") {
 		t.Fatalf("migrate with an unlinked driver: exit %d %q %q", code, out, errOut)
+	}
+}
+
+// TestNonFletchModuleIsNeverBuilt: a Go module that does not depend on
+// Fletch is not an app, even when main calls something.Main(ctx), so
+// fletch --help never builds or runs it.
+func TestNonFletchModuleIsNeverBuilt(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	files := map[string]string{
+		"go.mod": "module example.com/tool\n\ngo 1.27\n",
+		"main.go": "package main\n\nimport (\n\t\"context\"\n\t\"os\"\n)\n\ntype worker struct{}\n\n" +
+			"func (worker) Main(ctx context.Context) { os.WriteFile(" + strconv.Quote(marker) + ", nil, 0o644) }\n\n" +
+			"func main() {\n\tmyCtx := context.Background()\n\tworker{}.Main(myCtx)\n}\n",
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOWORK", "off")
+	t.Chdir(dir)
+
+	out, errOut, code := runCLI(t, "--help")
+	if code != 0 {
+		t.Fatalf("--help: exit %d %q", code, errOut)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("fletch --help ran a program that does not depend on Fletch")
+	}
+	if strings.Contains(errOut, "building") || strings.Contains(errOut, "manifest") || strings.Contains(out, "App commands") {
+		t.Fatalf("fletch --help treated a non-Fletch module as an app:\n%s\n%s", out, errOut)
+	}
+	if _, err := os.Stat(".fletch"); err == nil {
+		t.Fatal("fletch --help built into .fletch in a non-Fletch module")
+	}
+}
+
+func TestDependsOnFletch(t *testing.T) {
+	for _, tc := range []struct {
+		gomod string
+		want  bool
+	}{
+		{"module example.com/tool\n\ngo 1.27\n", false},
+		{"module example.com/tool\n\nrequire github.com/fletchhq/fletchy v1.0.0\n", false},
+		{"module example.com/tool\n\n// require github.com/fletchhq/fletch v1.0.0\n", false},
+		{"module example.com/tool\n\nreplace github.com/fletchhq/fletch => ../fletch\n", false},
+		{"module github.com/fletchhq/fletch\n", true},
+		{"module github.com/fletchhq/fletch/examples/taskflow\n", true},
+		{"module \"github.com/fletchhq/fletch/x\" // quoted\n", true},
+		{"module example.com/app\n\nrequire github.com/fletchhq/fletch v0.4.0\n", true},
+		{"module example.com/app\n\nrequire github.com/fletchhq/fletch/router v0.4.0 // indirect\n", true},
+		{"module example.com/app\n\nrequire (\n\tgolang.org/x/mod v0.20.0\n\tgithub.com/fletchhq/fletch v0.4.0\n)\n", true},
+		{"module example.com/app\n\nrequire (\n\tgolang.org/x/mod v0.20.0\n)\n\nreplace github.com/fletchhq/fletch => ../f\n", false},
+	} {
+		if got := dependsOnFletch([]byte(tc.gomod)); got != tc.want {
+			t.Errorf("dependsOnFletch(%q) = %v, want %v", tc.gomod, got, tc.want)
+		}
 	}
 }
