@@ -400,3 +400,80 @@ func TestDriftCatchesBadReferences(t *testing.T) {
 		t.Fatalf("drift errors:\n%s\nwant:\n%s", strings.Join(msgs, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestMCPRejectsNonRequestsAndBadIDs(t *testing.T) {
+	resps := runMCP(t, testServer(),
+		`{"jsonrpc":"2.0","id":1,"method":`,
+		`42`,
+		`"str"`,
+		`[]`,
+		`null`,
+		`{"jsonrpc":"2.0","id":{},"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":[1],"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":true,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":null,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":"a","method":"ping"}`,
+		`{"jsonrpc":"2.0","id":-1.5,"method":"ping"}`,
+	)
+	want := []int{-32700, -32600, -32600, -32600, -32600, -32600, -32600, -32600, 0, 0, 0}
+	if len(resps) != len(want) {
+		t.Fatalf("got %d responses, want %d", len(resps), len(want))
+	}
+	for i, code := range want {
+		var e struct {
+			Code int `json:"code"`
+		}
+		json.Unmarshal(resps[i]["error"], &e)
+		if e.Code != code {
+			t.Errorf("response %d: error code %d, want %d (%s)", i, e.Code, code, resps[i]["error"])
+		}
+		if code != 0 && string(resps[i]["id"]) != "null" {
+			t.Errorf("response %d: id %s, want null", i, resps[i]["id"])
+		}
+	}
+	if string(resps[9]["id"]) != `"a"` || string(resps[10]["id"]) != `-1.5` {
+		t.Errorf("valid ids not echoed: %s %s", resps[9]["id"], resps[10]["id"])
+	}
+}
+
+func TestMergeAgentsKeepsCRLFAfterTheBlock(t *testing.T) {
+	block := "<!-- fletch:begin v0.1.0 -->\nNEW\n<!-- fletch:end -->\n"
+	in := "Top\r\n\r\n<!-- fletch:begin v0.0.9 -->\r\nOLD\r\n<!-- fletch:end -->\r\nAfter\r\n"
+	got, err := MergeAgents([]byte(in), block)
+	want := "Top\r\n\r\n<!-- fletch:begin v0.1.0 -->\nNEW\n<!-- fletch:end -->\r\nAfter\r\n"
+	if err != nil || string(got) != want {
+		t.Fatalf("MergeAgents = %q, %v\nwant %q", got, err, want)
+	}
+	again, err := MergeAgents(got, block)
+	if err != nil || string(again) != want {
+		t.Fatalf("second merge = %q, %v", again, err)
+	}
+}
+
+func TestDriftCatchesUnknownElementAttrs(t *testing.T) {
+	files := map[string]string{
+		".agents/skills/crest-plugins/SKILL.md": "- `<f:icon>` (static_only): name string (required), size int\n" +
+			"- `<f:img>` (static_or_runtime): preset enum\n",
+	}
+	var msgs []string
+	for _, err := range CheckDrift(files, sampleReport()) {
+		msgs = append(msgs, err.Error())
+	}
+	want := []string{".agents/skills/crest-plugins/SKILL.md: lists attribute size of <f:icon>, which ax_inspect does not report"}
+	if !slices.Equal(msgs, want) {
+		t.Fatalf("drift errors: %q", msgs)
+	}
+}
+
+func TestElementInspectKeepsVersionAndPrefix(t *testing.T) {
+	r := NewRegistry("0.1.0")
+	r.AddElement(ElementInspect{Tag: "x:", Prefix: true, Version: "2", Source: "s", Mode: "static_only", Attrs: []AttrInspect{}})
+	b, err := r.InspectJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep InspectReport
+	if err := json.Unmarshal(b, &rep); err != nil || len(rep.Elements) != 1 || !rep.Elements[0].Prefix || rep.Elements[0].Version != "2" {
+		t.Fatalf("round trip: %+v %v", rep.Elements, err)
+	}
+}

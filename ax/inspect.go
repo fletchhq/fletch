@@ -55,6 +55,8 @@ type PresetInspect struct {
 // ElementInspect is one registered Crest element and its typed attributes.
 type ElementInspect struct {
 	Tag         string        `json:"tag"`
+	Prefix      bool          `json:"prefix,omitempty"` // Tag matches every tag that starts with it.
+	Version     string        `json:"version,omitempty"`
 	Source      string        `json:"source"`
 	Mode        string        `json:"mode"`
 	RawBody     bool          `json:"raw_body"`

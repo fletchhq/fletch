@@ -108,9 +108,15 @@ func (s *MCPServer) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 
 // handle answers one message; ok is false for notifications.
 func (s *MCPServer) handle(ctx context.Context, line []byte) (rpcResponse, bool) {
-	var req rpcRequest
-	if err := json.Unmarshal(line, &req); err != nil {
+	if !json.Valid(line) {
 		return errorResponse(json.RawMessage("null"), rpcParseError, "parse error"), true
+	}
+	var req rpcRequest
+	if line[0] != '{' || json.Unmarshal(line, &req) != nil {
+		return errorResponse(json.RawMessage("null"), rpcInvalidRequest, "invalid request"), true
+	}
+	if !validID(req.ID) {
+		return errorResponse(json.RawMessage("null"), rpcInvalidRequest, "invalid request: id must be a string, a number, or null"), true
 	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
 		if len(req.ID) == 0 {
@@ -149,6 +155,19 @@ func (s *MCPServer) handle(ctx context.Context, line []byte) (rpcResponse, bool)
 		return result(req.ID, s.call(ctx, p.Name, p.Arguments)), true
 	}
 	return errorResponse(req.ID, rpcMethodNotFound, "method not found: "+req.Method), true
+}
+
+// validID reports whether a request id is absent, a string, a number, or
+// null, the only kinds JSON-RPC 2.0 allows.
+func validID(id json.RawMessage) bool {
+	if len(id) == 0 {
+		return true
+	}
+	switch id[0] {
+	case '"', 'n', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return true
+	}
+	return false
 }
 
 func (s *MCPServer) has(name string) bool {

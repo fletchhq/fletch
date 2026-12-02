@@ -11,6 +11,7 @@ var (
 	cliToolRef  = regexp.MustCompile(`fletch inspect ([A-Za-z0-9_-]+)`)
 	mcpToolRef  = regexp.MustCompile(`([A-Za-z0-9_-]+) \(MCP server "` + MCPServerName + `"\)`)
 	elementRef  = regexp.MustCompile("(?m)^- `<([^>]+)>`")
+	elementLine = regexp.MustCompile("(?m)^- `<([^>]+)>` \\([^)]*\\): (.*)$")
 	presetRef   = regexp.MustCompile("(?m)^- preset `([^`]+)`")
 	mcpCallsRef = regexp.MustCompile(`mcp__` + MCPServerName + `__([A-Za-z0-9_]+)`)
 )
@@ -31,8 +32,8 @@ func ToolRefs(text string) []string {
 
 // CheckDrift is the #844 rule: every tool a generated AGENTS.md or SKILL.md
 // names must exist in the registry, the AGENTS.md block must fit its
-// budget, and with a report, every element and preset a skill lists must
-// be one the app has. files maps a path to its content.
+// budget, and with a report, every element, element attribute, and preset
+// a skill lists must be one the app has. files maps a path to its content.
 func CheckDrift(files map[string]string, rep *InspectReport) []error {
 	var errs []error
 	paths := make([]string, 0, len(files))
@@ -64,6 +65,18 @@ func CheckDrift(files map[string]string, rep *InspectReport) []error {
 		for _, m := range elementRef.FindAllStringSubmatch(text, -1) {
 			if !slices.ContainsFunc(rep.Elements, func(e ElementInspect) bool { return e.Tag == m[1] }) {
 				errs = append(errs, fmt.Errorf("%s: lists element <%s>, which ax_inspect does not report", p, m[1]))
+			}
+		}
+		for _, m := range elementLine.FindAllStringSubmatch(text, -1) {
+			i := slices.IndexFunc(rep.Elements, func(e ElementInspect) bool { return e.Tag == m[1] })
+			if i < 0 || m[2] == "none" {
+				continue
+			}
+			for _, attr := range strings.Split(m[2], ", ") {
+				name, _, _ := strings.Cut(attr, " ")
+				if !slices.ContainsFunc(rep.Elements[i].Attrs, func(a AttrInspect) bool { return a.Name == name }) {
+					errs = append(errs, fmt.Errorf("%s: lists attribute %s of <%s>, which ax_inspect does not report", p, name, m[1]))
+				}
 			}
 		}
 		for _, m := range presetRef.FindAllStringSubmatch(text, -1) {

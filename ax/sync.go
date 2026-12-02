@@ -287,11 +287,17 @@ func MergeAgents(existing []byte, block string) ([]byte, error) {
 		return nil, errors.New("ax: AGENTS.md has a fletch:begin marker but no " + agentsEnd)
 	}
 	end := start + rel + len(agentsEnd)
-	if end < len(existing) && existing[end] == '\n' {
-		end++
-	}
 	out := slices.Clone(existing[:start])
-	out = append(out, block...)
+	switch rest := existing[end:]; {
+	case bytes.HasPrefix(rest, []byte("\r\n")):
+		out = append(append(out, strings.TrimSuffix(block, "\n")...), "\r\n"...)
+		end += 2
+	case bytes.HasPrefix(rest, []byte("\n")):
+		out = append(out, block...)
+		end++
+	default:
+		out = append(out, block...)
+	}
 	return append(out, existing[end:]...), nil
 }
 
