@@ -1,293 +1,1745 @@
 "use strict";
+// Fletch dev dashboard. Dependency-free; every value that comes from the app
+// is set with textContent or an attribute, never parsed as HTML. Mail HTML is
+// shown only in a sandboxed frame served by /api/mail/{id}/html.
 
-// Every value from the app is set with textContent or an attribute, never
-// parsed as HTML; sent mail's HTML is shown only in a sandboxed iframe.
+const K = {
+  theme: "fletch.devdash.theme",
+  rail: "fletch.devdash.rail",
+  sql: "fletch.devdash.sql",
+  seen: "fletch.devdash.mail.seen",
+  level: "fletch.devdash.logs.level",
+};
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage may be blocked */ } },
+};
+const $ = (sel, root = document) => root.querySelector(sel);
 
-const state = { panels: [], active: "", requests: [], mailSel: 0, timer: 0 };
+// The DOM turns a null child into the text "null"; skip empty children here, as el() does.
+for (const m of ["replaceChildren", "append", "prepend"]) {
+  const native = Element.prototype[m];
+  Element.prototype[m] = function (...kids) { return native.apply(this, kids.flat(Infinity).filter((c) => c != null && c !== false)); };
+}
 
+// ---------------------------------------------------------------- dom helpers
+
+function add(node, kids) {
+  for (const c of kids.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+}
 function el(tag, attrs, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === undefined || v === null || v === false) continue;
+    if (v == null || v === false) continue;
     if (k === "class") n.className = v;
-    else if (k === "text") n.textContent = v;
+    else if (k === "dataset") Object.assign(n.dataset, v);
     else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, v === true ? "" : v);
+    else if (v === true) n.setAttribute(k, "");
+    else n.setAttribute(k, v);
   }
-  for (const k of kids.flat(Infinity)) {
-    if (k === undefined || k === null || k === false) continue;
-    n.append(k instanceof Node ? k : document.createTextNode(String(k)));
-  }
+  add(n, kids);
   return n;
 }
+const SVGNS = "http://www.w3.org/2000/svg";
+function icon(name, size) {
+  const s = document.createElementNS(SVGNS, "svg");
+  s.setAttribute("class", "ic" + (size ? " ic--" + size : ""));
+  s.setAttribute("aria-hidden", "true");
+  const u = document.createElementNS(SVGNS, "use");
+  u.setAttribute("href", "#i-" + name);
+  s.append(u);
+  return s;
+}
+function btn(label, o = {}) {
+  const b = el("button", {
+    type: "button", class: "btn" + (o.cls ? " " + o.cls : ""), title: o.title, disabled: o.disabled,
+    "aria-label": o.label, onclick: o.onclick,
+  }, o.icon ? icon(o.icon) : null, label);
+  return b;
+}
+const iconBtn = (name, label, onclick, cls = "btn--ghost") =>
+  btn(null, { icon: name, label, title: label, onclick, cls: "btn--icon " + cls });
+function pill(text, tone, cls) {
+  return el("span", { class: "pill" + (tone ? " pill--" + tone : "") + (cls ? " " + cls : "") }, text);
+}
+const dotPill = (text, tone) => el("span", { class: "pill pill--" + tone }, el("span", { class: "statusdot" }), text);
+function searchBox(placeholder, onInput, value = "") {
+  const input = el("input", { class: "input input--mono", type: "search", placeholder, "aria-label": placeholder, "data-search": "", value });
+  input.addEventListener("input", () => onInput(input.value));
+  return el("span", { class: "searchwrap" }, icon("search", 12), input);
+}
+const spacer = () => el("span", { class: "spacer" });
+const empty = (title, ...hint) => el("div", { class: "empty" }, el("h2", {}, title), hint.length ? el("p", {}, ...hint) : null);
+const code = (t) => el("code", {}, t);
+function banner(kind, ...kids) {
+  return el("div", { class: "banner" + (kind ? " banner--" + kind : ""), role: kind === "err" ? "alert" : null },
+    icon(kind === "err" || kind === "warn" ? "alert" : "check"), el("div", { style: "min-width:0;flex:1" }, ...kids));
+}
+const loadbar = () => el("div", { class: "loadbar", role: "progressbar", "aria-label": "Loading" });
+function errorBanner(e, retry) {
+  return el("div", { class: "stack" }, banner("err", el("span", { class: "mono" }, e.message || String(e))),
+    retry ? el("div", {}, btn("Retry", { icon: "refresh", onclick: retry })) : null);
+}
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
 
-async function api(name) {
-  const res = await fetch("/api/" + name, { cache: "no-store" });
-  const body = await res.json();
-  if (!res.ok) throw new Error(body && body.error ? body.error : res.statusText);
+// ------------------------------------------------------------------ formatting
+
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+const nf = new Intl.NumberFormat();
+const num = (n) => (n == null ? "" : nf.format(n));
+function clock(iso, ms = true) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + (ms ? "." + pad(d.getMilliseconds(), 3) : "");
+}
+function dur(ms) {
+  if (ms == null) return "";
+  if (ms < 1) return Math.round(ms * 1000) + " µs";
+  if (ms < 10) return ms.toFixed(1) + " ms";
+  if (ms < 1000) return Math.round(ms) + " ms";
+  return (ms / 1000).toFixed(2) + " s";
+}
+function bytes(n) {
+  if (n == null) return "";
+  if (n < 1024) return n + " B";
+  const u = ["KiB", "MiB", "GiB", "TiB"];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return n.toFixed(1) + " " + u[i];
+}
+function uptime(s) {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}h ${m}m ${x}s` : m ? `${m}m ${x}s` : `${x}s`;
+}
+function rel(iso) {
+  const s = Math.round((new Date(iso) - Date.now()) / 1000);
+  if (isNaN(s)) return "";
+  const a = Math.abs(s);
+  const t = a < 60 ? a + "s" : a < 3600 ? Math.floor(a / 60) + "m" : a < 86400 ? Math.floor(a / 3600) + "h " + Math.floor((a % 3600) / 60) + "m" : Math.floor(a / 86400) + "d";
+  return s >= 0 ? (a < 2 ? "now" : "in " + t) : t + " ago";
+}
+const abs = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString(); };
+const baseName = (p) => (p || "").split(/[\\/]/).slice(-2).join("/");
+const methodTone = { GET: "ok", POST: "info", PUT: "warn", PATCH: "warn", DELETE: "err" };
+const statusTone = (s) => (s >= 500 ? "err" : s >= 400 ? "warn" : s >= 300 ? "info" : s >= 200 ? "ok" : "acc");
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
+  const ta = el("textarea", { style: "position:fixed;opacity:0" });
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+function copyBtn(getText, label = "Copy") {
+  const b = iconBtn("copy", label, async () => {
+    const ok = await copyText(getText());
+    b.replaceChildren(icon(ok ? "check" : "alert"));
+    setTimeout(() => b.replaceChildren(icon("copy")), 1200);
+  });
+  return b;
+}
+
+// ------------------------------------------------------------------ API client
+
+let csrf = "";
+async function request(path, opts = {}) {
+  const res = await fetch("/api/" + path, { cache: "no-store", credentials: "same-origin", ...opts });
+  const t = res.headers.get("X-Fletch-CSRF-Token");
+  if (t) csrf = t;
+  return res;
+}
+async function readJSON(res) {
+  const text = await res.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  if (!res.ok) {
+    const e = new Error((body && body.error) || text.trim().slice(0, 200) || res.statusText);
+    e.status = res.status;
+    e.body = body;
+    e.code = body && body.code;
+    throw e;
+  }
   return body;
 }
+const get = async (path) => readJSON(await request(path));
+async function send(path, body, method = "POST", retry = true) {
+  if (!csrf) await request("panels");
+  const res = await request(path, {
+    method,
+    headers: { "X-Fletch-CSRF": csrf, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 403 && retry) {
+    const j = await res.clone().json().catch(() => null);
+    if (j && j.code === "csrf") { await request("panels"); return send(path, body, method, false); }
+  }
+  return readJSON(res);
+}
+const enc = encodeURIComponent;
 
-function link(href, text) {
-  return href ? el("a", { href, target: "_blank", rel: "noopener" }, text || href) : text;
+// -------------------------------------------------------------- store and bus
+
+const store = {
+  overview: null,
+  panels: [],
+  requests: [],
+  logs: [],
+  dumps: [],
+  mail: { provider: "", inbox: true, total: 0, messages: [] },
+  failedJobs: 0,
+};
+const subs = new Map();
+function on(type, fn) {
+  if (!subs.has(type)) subs.set(type, new Set());
+  subs.get(type).add(fn);
+  return () => subs.get(type).delete(fn);
+}
+function emit(type, data) {
+  for (const f of [...(subs.get(type) || [])]) {
+    try { f(data); } catch (e) { console.error(e); }
+  }
+}
+function ring(arr, item, cap) {
+  if (arr.some((x) => x.id === item.id)) return false;
+  arr.unshift(item);
+  if (arr.length > cap) arr.length = cap;
+  return true;
+}
+const seen = new Set((() => { try { return JSON.parse(ls.get(K.seen, "[]")); } catch { return []; } })());
+function markSeen(id) {
+  if (seen.has(id)) return;
+  seen.add(id);
+  ls.set(K.seen, JSON.stringify([...seen].slice(-500)));
+  updateBadges();
+}
+const unread = () => store.mail.messages.filter((m) => !seen.has(m.id)).length;
+
+// ----------------------------------------------------------------- JSON views
+
+const ISO = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/;
+const TOKEN = /("(?:\\.|[^"\\])*")(\s*:)?|\b(?:true|false)\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\],:]/g;
+function jsonInline(v, max = 240) {
+  let s;
+  try { s = JSON.stringify(v); } catch { s = String(v); }
+  const cut = s.length > max;
+  if (cut) s = s.slice(0, max);
+  const out = el("span", {});
+  let last = 0;
+  for (const m of s.matchAll(TOKEN)) {
+    if (m.index > last) out.append(s.slice(last, m.index));
+    const t = m[0];
+    let cls = "p";
+    if (m[1]) cls = m[2] ? "k" : "s";
+    else if (t === "true" || t === "false") cls = "b";
+    else if (t === "null") cls = "nl";
+    else if (/^-?\d/.test(t)) cls = "n";
+    out.append(el("span", { class: cls }, t));
+    last = m.index + t.length;
+  }
+  if (last < s.length) out.append(s.slice(last));
+  if (cut) out.append(el("span", { class: "p" }, "…"));
+  return out;
 }
 
-function table(headers, rows) {
-  return el("div", { class: "table-wrap" },
-    el("table", {},
-      el("thead", {}, el("tr", {}, headers.map((h) => el("th", { scope: "col" }, h)))),
-      el("tbody", {}, rows)));
+// Tree viewer for dumps, job payloads, JSON cells and custom panels.
+function leaf(v) {
+  if (v === null || v === undefined) return el("span", { class: "nl" }, "null");
+  if (typeof v === "number") return el("span", { class: "n" }, String(v));
+  if (typeof v === "boolean") return el("span", { class: "b" }, String(v));
+  const s = String(v);
+  if (s.length > 512) {
+    const span = el("span", { class: "s" }, JSON.stringify(s.slice(0, 512)), " ");
+    const more = el("button", { type: "button", class: "tree__more", onclick: () => span.replaceChildren(JSON.stringify(s)) }, "… " + num(s.length - 512) + " more");
+    span.append(more);
+    return span;
+  }
+  return el("span", { class: "s" }, JSON.stringify(s));
+}
+function treeNode(key, v, level, max) {
+  const row = el("div", { class: "tree__row" });
+  const k = key == null ? [] : [el("span", { class: "k" }, String(key)), el("span", { class: "p" }, ": ")];
+  if (v === null || typeof v !== "object") {
+    row.append(el("span", { class: "tree__sp" }), ...k, leaf(v));
+    return row;
+  }
+  const isArr = Array.isArray(v);
+  const entries = isArr ? v.map((x, i) => [i, x]) : Object.entries(v);
+  if (!entries.length) {
+    row.append(el("span", { class: "tree__sp" }), ...k, el("span", { class: "p" }, isArr ? "[]" : "{}"));
+    return row;
+  }
+  const shape = isArr ? `[ ${entries.length} ${entries.length === 1 ? "item" : "items"} ]` : `{ ${entries.length} ${entries.length === 1 ? "field" : "fields"} }`;
+  const wrap = el("div", {});
+  let kids = null;
+  const caret = el("button", { type: "button", class: "tree__caret", "aria-expanded": "false", "aria-label": "Expand" }, icon("chevron-right", 12));
+  const toggle = (open) => {
+    caret.setAttribute("aria-expanded", String(open));
+    if (open && !kids) {
+      kids = el("div", { class: "tree__kids" }, entries.map(([ck, cv]) => treeNode(ck, cv, level + 1, max)));
+      wrap.append(kids);
+    }
+    if (kids) kids.hidden = !open;
+  };
+  caret.addEventListener("click", () => toggle(caret.getAttribute("aria-expanded") !== "true"));
+  row.append(caret, ...k, el("span", { class: "p" }, shape));
+  wrap.append(row);
+  if (level < max) toggle(true);
+  return wrap;
+}
+function tree(value, max = 2) {
+  return el("div", { class: "tree" }, treeNode(null, value, 0, max));
 }
 
-function empty(text) { return el("p", { class: "empty" }, text); }
+// -------------------------------------------------------------------- tables
 
-function statusClass(code) { return "mono s" + String(code).charAt(0); }
-
-function bytes(n) {
-  if (n < 1024) return n + " B";
-  if (n < 1048576) return (n / 1024).toFixed(1) + " KiB";
-  return (n / 1048576).toFixed(1) + " MiB";
+function b64size(s) { return Math.floor((s.length * 3) / 4) - (s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0); }
+function hexHead(b64) {
+  try { return "0x" + [...atob(b64.slice(0, 8))].slice(0, 4).map((c) => pad(c.charCodeAt(0).toString(16))).join(""); } catch { return "0x"; }
+}
+// cell -> {cls, content, expand}: expand is the value shown in the detail row.
+function cellOf(v) {
+  if (v === null || v === undefined) return { cls: "c-null", content: "NULL" };
+  if (typeof v === "number") return { cls: "c-num", content: String(v) };
+  if (typeof v === "boolean") return { cls: "c-bool", content: String(v) };
+  if (typeof v === "string") {
+    if (ISO.test(v)) return { cls: "c-dim", content: v };
+    const multi = v.includes("\n") || v.length > 80;
+    return { cls: "c-str c-cell" + (multi ? " c-expand" : ""), content: v, expand: multi ? v : undefined };
+  }
+  if (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.base64 === "string") {
+    return { cls: "c-dim", content: `${hexHead(v.base64)}… (${bytes(b64size(v.base64))})` };
+  }
+  return { cls: "c-mono c-cell c-expand", content: jsonInline(v), expand: v };
+}
+function detailRow(cols, expand) {
+  const body = typeof expand === "string" ? el("pre", { class: "pre", style: "padding:0;background:none" }, expand) : tree(expand, 2);
+  return el("tr", { class: "detail" }, el("td", { colspan: cols }, body));
+}
+// columns: [{name, cls?, numeric?}] or strings; rows: arrays of values.
+function gridTable(columns, rows, o = {}) {
+  const cols = columns.map((c, i) => {
+    const col = typeof c === "string" ? { name: c } : { ...c };
+    const vals = rows.map((r) => r[i]).filter((v) => v !== null && v !== undefined);
+    if (vals.length && vals.every((v) => typeof v === "number")) col.cls = (col.cls || "c-fit") + " c-r";
+    return col;
+  });
+  const head = el("tr", {}, cols.map((c) => {
+    const th = el("th", { class: c.cls || "c-fit", "aria-sort": o.onSort ? (o.sort === c.name ? (o.dir === "desc" ? "descending" : "ascending") : "none") : null }, c.label || c.name);
+    if (o.onSort) {
+      th.tabIndex = 0;
+      th.addEventListener("click", () => o.onSort(c.name));
+      th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); o.onSort(c.name); } });
+    }
+    return th;
+  }));
+  const body = el("tbody", {});
+  for (const r of rows) {
+    const tr = el("tr", {});
+    r.forEach((v, i) => {
+      const c = cellOf(v);
+      const td = el("td", { class: c.cls }, c.content);
+      if (c.expand !== undefined) {
+        td.title = "Click to expand";
+        td.addEventListener("click", () => {
+          if (tr._detail) { tr._detail.remove(); tr._detail = null; return; }
+          tr._detail = detailRow(cols.length, c.expand);
+          tr.after(tr._detail);
+        });
+      }
+      tr.append(td);
+    });
+    body.append(tr);
+  }
+  return el("div", { class: "tblwrap" }, el("table", { class: "tbl" }, el("thead", {}, head), body));
+}
+// Generic table for any list of objects (custom panels, jobs, routes).
+function objectTable(items, o = {}) {
+  const cols = [];
+  for (const it of items) for (const k of Object.keys(it)) if (!cols.includes(k)) cols.push(k);
+  return { cols, node: gridTable(cols.map((c) => ({ name: c, cls: "c-fit" })), items.map((it) => cols.map((c) => it[c])), o) };
 }
 
-function duration(s) {
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  return (h ? h + "h " : "") + (h || m ? m + "m " : "") + sec + "s";
+// ------------------------------------------------------------------- drawer
+
+let drawerClose = null;
+function openDrawer(head, body, onClose) {
+  const d = $("#drawer");
+  if (drawerClose && drawerClose !== onClose) drawerClose();
+  drawerClose = onClose || null;
+  d.replaceChildren(
+    el("div", { class: "drawer__head" }, el("div", { style: "display:flex;align-items:center;gap:8px;min-width:0;flex:1" }, head), iconBtn("x", "Close details", closeDrawer)),
+    el("div", { class: "drawer__body" }, body));
+  d.hidden = false;
+  $("#main").dataset.drawer = "open";
+}
+function closeDrawer() {
+  const d = $("#drawer");
+  if (d.hidden) return;
+  d.hidden = true;
+  d.replaceChildren();
+  delete $("#main").dataset.drawer;
+  const f = drawerClose;
+  drawerClose = null;
+  if (f) f();
+}
+function kv(pairs) {
+  const dl = el("dl", { class: "kv" });
+  for (const [k, v] of pairs) {
+    if (v == null || v === "") continue;
+    dl.append(el("dt", {}, k), el("dd", {}, v));
+  }
+  return dl;
+}
+const section = (title, ...kids) => el("div", { class: "section" }, el("h2", { class: "section__h" }, title), ...kids);
+
+// ----------------------------------------------------------- shared controls
+
+function toast(message, kind = "err") {
+  let host = $("#toasts");
+  if (!host) { host = el("div", { id: "toasts", class: "toasts" }); document.body.append(host); }
+  const t = el("div", { class: "toast toast--" + kind, role: "alert" }, message);
+  host.append(t);
+  setTimeout(() => t.remove(), 6000);
+}
+// A destructive button that turns into an inline confirm naming what it affects.
+function confirmAction(o) {
+  const host = el("span", { class: "confirm" });
+  const reset = () => {
+    host.removeAttribute("data-open");
+    host.replaceChildren(o.iconOnly
+      ? iconBtn(o.icon || "trash", o.label, ask, "btn--danger")
+      : btn(o.label, { icon: o.icon, cls: "btn--danger", onclick: ask, disabled: o.disabled && o.disabled() }));
+  };
+  function ask() {
+    host.setAttribute("data-open", "");
+    const cancel = btn("Cancel", { onclick: reset });
+    host.replaceChildren(
+      el("span", {}, o.prompt()), cancel,
+      btn(o.confirmLabel || "Confirm", {
+        cls: "btn--danger",
+        onclick: async () => {
+          try { await o.onConfirm(); } catch (e) { toast(e.message); }
+          reset();
+        },
+      }));
+    cancel.focus();
+  }
+  host._reset = reset;
+  reset();
+  return host;
+}
+function seg(options, value, onChange) {
+  const box = el("div", { class: "seg", role: "group", style: "width:auto" });
+  const draw = (v) => box.replaceChildren(...options.map(([val, label, ic]) =>
+    el("button", { type: "button", class: "seg__btn", "aria-pressed": String(val === v), style: "padding:0 10px", onclick: () => { draw(val); onChange(val); } }, ic ? icon(ic, 12) : null, label)));
+  draw(value);
+  return box;
 }
 
-function searchBox(label, onInput) {
-  return el("input", { type: "search", placeholder: label, "aria-label": label, oninput: (e) => onInput(e.target.value.toLowerCase()) });
+// -------------------------------------------------------------------- shell
+
+const NAV = [
+  ["App", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"]]],
+  ["Data", [["database", "Database", "database"], ["jobs", "Jobs", "jobs"], ["mail", "Mail", "mail"]]],
+  ["Runtime", [["requests", "Requests", "requests"], ["logs", "Logs", "logs"], ["dumps", "Dumps", "dumps"], ["commands", "Commands", "terminal"]]],
+];
+const FIXED = new Set(["overview", "routes", "requests", "jobs", "mail", "commands"]);
+const badges = { database: null };
+
+function navItem(view, href, label, ic) {
+  return el("li", {}, el("a", { class: "navitem", href, "data-view": view, title: label },
+    icon(ic), el("span", { class: "navitem__label" }, label), el("span", { class: "cnt", hidden: true })));
+}
+function buildNav() {
+  const nav = $("#nav");
+  nav.replaceChildren();
+  const custom = store.panels.filter((p) => !FIXED.has(p.id));
+  const groups = [...NAV];
+  if (custom.length) groups.push(["Panels", custom.map((p) => ["p:" + p.id, p.title || p.id, "panels"])]);
+  groups.forEach(([name, items], gi) => {
+    nav.append(el("div", { class: "navgroup" },
+      el("div", { class: "navgroup__label", id: "g-" + gi }, name),
+      el("ul", { "aria-labelledby": "g-" + gi }, items.map(([id, label, ic]) =>
+        navItem(id, "#" + (id.startsWith("p:") ? "p/" + id.slice(2) : id), label, ic)))));
+  });
+  updateBadges();
+}
+function setBadge(view, text, kind) {
+  const c = $(`.navitem[data-view="${view}"] .cnt`);
+  if (!c) return;
+  if (text == null || text === "" || text === 0) { c.hidden = true; return; }
+  c.hidden = false;
+  c.textContent = typeof text === "number" ? (text >= 1000 ? (text / 1000).toFixed(1).replace(".0", "") + "k" : String(text)) : text;
+  c.className = "cnt" + (kind ? " cnt--" + kind : "");
+}
+function updateBadges() {
+  const o = store.overview;
+  if (o) { setBadge("routes", o.routes); setBadge("commands", o.commands); }
+  setBadge("requests", store.requests.length);
+  setBadge("logs", store.logs.length);
+  setBadge("dumps", store.dumps.length, "hot");
+  const u = unread();
+  setBadge("mail", u ? `${u}/${store.mail.total}` : store.mail.total, u ? "hot" : "");
+  setBadge("jobs", store.failedJobs, "err");
+  setBadge("database", badges.database);
+}
+function applyOverview(o) {
+  $("#appname").textContent = o.app;
+  $("#appname").title = o.app;
+  $("#railver").textContent = `fletch ${o.version} · ${o.go_version}`;
+  document.title = `${o.app} · Fletch dev`;
+  const a = $("#appurl");
+  if (o.app_url) {
+    a.hidden = false;
+    a.href = o.app_url;
+    a.replaceChildren(o.app_url.startsWith("https:") ? icon("lock", 12) : null, el("span", { class: "truncate" }, o.app_url.replace(/^https?:\/\//, "")));
+    a.title = o.app_url;
+  }
+  updateBadges();
+}
+async function refreshOverview() {
+  const o = await get("overview");
+  if (o.csrf_token) csrf = o.csrf_token;
+  store.overview = o;
+  applyOverview(o);
+  emit("overview", o);
+  return o;
+}
+let jobsProbe = true;
+async function refreshJobBadge() {
+  if (!jobsProbe) return;
+  try {
+    const j = await get("jobs?limit=1");
+    if (!j.managed) { jobsProbe = false; return; }
+    store.failedJobs = (j.counts && j.counts.failed) || 0;
+    updateBadges();
+  } catch (e) { if (e.status === 404 || e.status === 501) jobsProbe = false; }
+}
+async function refreshMail() {
+  try {
+    const m = await get("mail");
+    store.mail = m;
+    emit("mail", m);
+    updateBadges();
+  } catch { /* the mail panel reports its own errors */ }
+}
+async function primeStores() {
+  const [rq, lg, dp] = await Promise.allSettled([get("requests"), get("logs"), get("dumps")]);
+  if (rq.status === "fulfilled") store.requests = rq.value || [];
+  if (lg.status === "fulfilled") store.logs = (lg.value.entries || []);
+  if (dp.status === "fulfilled") store.dumps = (dp.value.entries || []);
+  await refreshMail();
+  updateBadges();
+  emit("reset");
 }
 
-const render = {
-  async overview(main) {
-    const o = await api("overview");
-    document.getElementById("app-name").textContent = o.app + " · " + o.version;
-    const stat = (k, v) => el("div", { class: "stat" }, el("div", { class: "k" }, k), el("div", { class: "v" }, v));
-    const subs = Object.entries(o.subsystems || {}).sort(([a], [b]) => a.localeCompare(b));
-    main.append(
-      el("h1", {}, "Overview"),
-      el("p", { class: "lede" }, "Running in ", el("strong", {}, o.mode), " mode since ", new Date(o.started).toLocaleTimeString(), "."),
-      el("div", { class: "grid" },
-        stat("App", link(o.app_url, o.app_url)),
-        stat("Uptime", duration(o.uptime_seconds)),
-        stat("Fletch", o.version),
-        stat("Go", o.go_version),
-        stat("Goroutines", o.goroutines),
-        stat("Heap in use", bytes(o.memory.heap_alloc_bytes)),
-        stat("Routes", o.routes + (o.live_pages ? " (" + o.live_pages + " live)" : "")),
-        stat("Commands", o.commands),
-        stat("Database", o.database),
-        stat("Requests seen", o.requests)),
-      el("h2", {}, "Subsystems"),
-      table(["Subsystem", "Provider", "Settings"], subs.map(([name, s]) =>
-        el("tr", {},
-          el("td", {}, name),
-          el("td", { class: "mono" }, s.provider || ""),
-          el("td", { class: "mono muted wrap" }, Object.entries(s.settings || {}).map(([k, v]) => k + "=" + v).join("  "))))));
-  },
+// ------------------------------------------------------------------- theme
 
-  async routes(main) {
-    const routes = await api("routes");
-    const body = el("tbody");
-    const draw = (q) => {
-      body.replaceChildren(...routes
-        .filter((r) => !q || (r.method + " " + r.path + " " + (r.name || "") + " " + r.kind).toLowerCase().includes(q))
-        .map((r) => el("tr", {},
-          el("td", { class: "mono m" }, r.method || "*"),
-          el("td", { class: "mono" }, r.link ? link(r.link, r.path) : r.path),
-          el("td", { class: "mono" }, r.name || ""),
-          el("td", {}, el("span", { class: "tag" + (r.kind === "live" ? " live" : "") }, r.kind)),
-          el("td", { class: "mono muted" }, r.handler || ""))));
+function applyTheme(v) {
+  if (v === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", v);
+  for (const b of document.querySelectorAll("[data-theme-set]")) b.setAttribute("aria-pressed", String(b.dataset.themeSet === v));
+}
+
+// ------------------------------------------------------------- live stream
+
+let es = null, retries = 0, retryTimer = null, firstHello = true;
+function setConn(state, title) {
+  const c = $("#conn");
+  c.className = "conn" + (state === "live" ? " conn--live" : state === "down" ? " conn--down" : "");
+  c.title = title;
+  $("#connlabel").textContent = title;
+}
+function parse(e) { try { return JSON.parse(e.data); } catch { return null; } }
+function connect() {
+  clearTimeout(retryTimer);
+  setConn("connecting", "connecting");
+  es = new EventSource("/api/events");
+  es.onopen = () => { retries = 0; setConn("live", "live"); };
+  es.addEventListener("hello", () => {
+    if (!firstHello) primeStores();
+    firstHello = false;
+  });
+  es.addEventListener("request", (e) => { const r = parse(e); if (r && ring(store.requests, r, 200)) { emit("request", r); updateBadges(); } });
+  es.addEventListener("log", (e) => { const r = parse(e); if (r && ring(store.logs, r, 500)) { emit("log", r); updateBadges(); } });
+  es.addEventListener("dump", (e) => { const r = parse(e); if (r && ring(store.dumps, r, 200)) { emit("dump", r); updateBadges(); } });
+  es.addEventListener("mail", debounce(refreshMail, 120));
+  es.onerror = () => {
+    es.close();
+    clearTimeout(retryTimer);
+    let wait = Math.min(10, 2 ** retries++);
+    const tick = () => {
+      if (wait <= 0) { connect(); return; }
+      setConn("down", `reconnecting in ${wait}s`);
+      wait--;
+      retryTimer = setTimeout(tick, 1000);
     };
-    draw("");
-    main.append(
-      el("h1", {}, "Routes"),
-      el("p", { class: "lede" }, (() => {
-        const mounts = routes.filter((r) => r.kind === "mount").length;
-        return (routes.length - mounts) + " routes" + (mounts ? " and " + mounts + " mounts" : "") + ". GET routes without parameters link to the app.";
-      })()),
-      el("div", { class: "tools" }, searchBox("Filter routes", draw)),
-      el("div", { class: "table-wrap" }, el("table", {},
-        el("thead", {}, el("tr", {}, ["Method", "Path", "Name", "Kind", "Handler"].map((h) => el("th", { scope: "col" }, h)))),
-        body)));
-  },
+    tick();
+  };
+}
 
-  async requests(main) {
-    state.requests = await api("requests");
-    const body = el("tbody", { id: "req-body" });
-    let filter = "";
-    const row = (r) => el("tr", {},
-      el("td", { class: "mono muted" }, new Date(r.time).toLocaleTimeString()),
-      el("td", { class: "mono m" }, r.method),
-      el("td", { class: "mono" }, r.path),
-      el("td", { class: statusClass(r.status) }, r.status),
-      el("td", { class: "mono" }, r.duration_ms < 1 ? Math.round(r.duration_ms * 1000) + " µs" : r.duration_ms.toFixed(1) + " ms"),
-      el("td", { class: "mono muted" }, bytes(r.bytes)),
-      el("td", { class: "error" }, r.error || ""));
-    const draw = () => body.replaceChildren(...state.requests
-      .filter((r) => !filter || (r.method + " " + r.path + " " + r.status).toLowerCase().includes(filter))
-      .map(row));
-    state.addRequest = (r) => {
-      if (!filter || (r.method + " " + r.path + " " + r.status).toLowerCase().includes(filter)) body.prepend(row(r));
-      while (body.children.length > 200) body.lastChild.remove();
+// ------------------------------------------------------------------- router
+
+const VIEWS = {};
+let ctx = null;
+function setActive(id) {
+  for (const a of document.querySelectorAll(".navitem")) {
+    if (a.dataset.view === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+}
+function teardown() {
+  if (ctx) { ctx.dead = true; for (const f of ctx.cleanups) f(); ctx = null; }
+  $("#viewtools").replaceChildren();
+}
+async function mount(id, sub) {
+  teardown();
+  closeDrawer();
+  const v = id.startsWith("p:") ? customPanelView(id.slice(2)) : VIEWS[id];
+  const root = $("#view");
+  root.replaceChildren();
+  root.className = "view" + (v.cls ? " " + v.cls : "");
+  root.removeAttribute("data-detail");
+  const c = ctx = {
+    id, sub, root, dead: false, cleanups: [],
+    on(type, fn) { this.cleanups.push(on(type, fn)); },
+    every(ms, fn) { const t = setInterval(() => { if (!document.hidden) fn(); }, ms); this.cleanups.push(() => clearInterval(t)); },
+    meta(t) { $("#viewmeta").textContent = t || ""; },
+    tools(...nodes) { $("#viewtools").replaceChildren(...nodes.flat().filter(Boolean)); },
+  };
+  $("#viewtitle").textContent = v.title;
+  c.meta("");
+  setActive(id);
+  $("#app").removeAttribute("data-nav");
+  try { await v.mount(c); } catch (e) {
+    if (c.dead) return;
+    root.className = "view";
+    root.replaceChildren(errorBanner(e, () => mount(id, sub)));
+  }
+}
+function route() {
+  const h = location.hash.slice(1);
+  const i = h.indexOf("/");
+  let id = i < 0 ? h : h.slice(0, i);
+  let sub = i < 0 ? "" : decodeURIComponent(h.slice(i + 1));
+  if (id === "p") { id = "p:" + sub; sub = ""; }
+  if (!id.startsWith("p:") && !VIEWS[id]) id = "overview";
+  if (ctx && ctx.id === id && ctx.onSub) { ctx.sub = sub; ctx.onSub(sub); return; }
+  mount(id, sub);
+}
+
+// ----------------------------------------------------------------- overview
+
+const statusTones = { ok: "ok", warn: "warn", error: "err", off: "" };
+VIEWS.overview = {
+  title: "Overview",
+  async mount(c) {
+    c.root.append(loadbar());
+    const draw = (o) => {
+      c.meta(`${o.mode} · pid ${o.pid}`);
+      const st = o.status || {};
+      const names = { db: "DB", queue: "Queue", mail: "Mail", tls: "TLS" };
+      const pills = Object.keys(names).filter((k) => st[k]).map((k) => {
+        const s = st[k];
+        const p = dotPill(`${names[k]} ${s.label}${s.detail && k === "queue" ? " · " + s.detail : ""}`, statusTones[s.state] ?? "");
+        if (s.detail) p.title = s.detail;
+        return p;
+      });
+      const m = o.memory || {};
+      const https = (o.app_url || "").startsWith("https:");
+      const metric = (k, v, s) => el("div", { class: "card metric" }, el("div", { class: "metric__k" }, k), el("div", { class: "metric__v" }, v), el("div", { class: "metric__s" }, s || " "));
+      const subs = Object.entries(o.subsystems || {}).sort(([a], [b]) => a.localeCompare(b));
+      const hero = el("div", { class: "card hero" },
+        el("div", { class: "hero__top" },
+          o.app_url ? el("a", { class: "urlpill", href: o.app_url, target: "_blank", rel: "noopener", style: "height:32px" },
+            https ? icon("lock", 14) : null, o.app_url, icon("external", 12)) : null,
+          pill("DEV", "acc", "pill--lg"),
+          el("span", { class: "pill pill--lg" }, icon("clock", 12), "up " + uptime(o.uptime_seconds))),
+        el("div", { class: "hero__meta" },
+          el("span", {}, "fletch ", el("b", {}, o.version)),
+          el("span", {}, "go ", el("b", {}, (o.go_version || "").replace(/^go/, ""))),
+          el("span", {}, "pid ", el("b", {}, String(o.pid))),
+          el("span", {}, "started ", el("b", {}, clock(o.started, false))),
+          el("span", { class: "truncate", title: o.working_dir }, "cwd ", el("b", {}, o.working_dir)),
+          o.tls && o.tls.enabled ? el("span", { class: "truncate", title: (o.tls.hosts || []).join(", ") }, "tls ", el("b", {}, (o.tls.hosts || []).join(" "))) : null,
+          o.tls && o.tls.ca_file ? el("span", { class: "truncate", title: o.tls.ca_file }, "ca ", el("b", {}, o.tls.ca_file)) : null),
+        el("div", { class: "hero__pills" }, pills));
+      const metrics = el("div", { class: "metrics" },
+        metric("Goroutines", num(o.goroutines)),
+        metric("Heap in use", bytes(m.heap_alloc_bytes), "sys " + bytes(m.sys_bytes)),
+        metric("GC cycles", num(m.num_gc)),
+        metric("Requests", num(o.requests), `${num(o.routes)} routes · ${num(o.live_pages)} live`));
+      const table = subs.length
+        ? el("div", { class: "tblwrap" }, el("table", { class: "tbl" },
+          el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Subsystem"), el("th", { class: "c-fit" }, "Provider"), el("th", { class: "c-flex" }, "Settings"))),
+          el("tbody", {}, subs.map(([name, s]) => {
+            const settings = Object.entries(s.settings || {}).map(([k, v]) => `${k}=${v}`);
+            if (s.store) settings.push("store=" + s.store);
+            if (s.processor) settings.push("processor=" + s.processor);
+            const text = settings.join("  ");
+            return el("tr", {}, el("td", {}, name), el("td", { class: "c-mono" }, s.provider || ""), el("td", { class: "c-dim c-flex", title: text }, text));
+          }))))
+        : empty("No subsystems registered.");
+      c.root.replaceChildren(hero, metrics, el("div", { class: "section" }, el("h2", { class: "section__h" }, "Subsystems"), table));
     };
-    draw();
-    main.append(
-      el("h1", {}, "Requests"),
-      el("p", { class: "lede" }, "The latest 200 requests to the app, newest first. New ones appear as they finish."),
-      el("div", { class: "tools" }, searchBox("Filter requests", (q) => { filter = q; draw(); })),
-      el("div", { class: "table-wrap" }, el("table", {},
-        el("thead", {}, el("tr", {}, ["Time", "Method", "Path", "Status", "Duration", "Size", "Error"].map((h) => el("th", { scope: "col" }, h)))),
-        body)));
-  },
-
-  async jobs(main) {
-    const j = await api("jobs");
-    main.append(el("h1", {}, "Jobs"),
-      el("p", { class: "lede" }, "Queue ", el("code", {}, j.provider), ". Workers ",
-        j.settings && j.settings.workers_running === "true" ? "are running in this process." :
-          j.settings && j.settings.workers_enabled === "true" ? "start with the app." : "are off in this process."));
-    if (j.summary) {
-      const stat = (k, v) => el("div", { class: "stat" }, el("div", { class: "k" }, k), el("div", { class: "v" }, v));
-      main.append(el("div", { class: "grid" }, stat("Pending", j.summary.pending), stat("Delayed", j.summary.delayed), stat("Dead", j.summary.dead)));
-    }
-    main.append(el("h2", {}, "Handlers"));
-    if (!j.listed) main.append(empty("This queue provider cannot list its handlers."));
-    else if (!j.handlers.length) main.append(empty("No job handlers are registered. Add one with quiver.Handle."));
-    else main.append(table(["Job kind"], j.handlers.map((k) => el("tr", {}, el("td", { class: "mono" }, k)))));
-    main.append(el("h2", {}, "Schedules"));
-    if (j.listed && !j.schedules.length) main.append(empty("No periodic jobs. Add one with quiver.Every."));
-    else if (j.schedules.length) main.append(table(["Name", "Schedule"], j.schedules.map((s) =>
-      el("tr", {}, el("td", { class: "mono" }, s.name), el("td", { class: "mono" }, s.spec)))));
-  },
-
-  async mail(main) {
-    const m = await api("mail");
-    main.append(el("h1", {}, "Mail"));
-    if (!m.inbox) {
-      main.append(empty("The mailer is " + m.provider + ", which delivers mail for real, so there is no dev inbox. The default mailer, mail.Outbox, keeps sent mail here instead."));
-      return;
-    }
-    main.append(el("p", { class: "lede" }, "Mail the app sent to the dev outbox. Nothing here was delivered."));
-    if (!m.messages.length) {
-      main.append(empty("No mail sent yet."));
-      return;
-    }
-    if (!m.messages.some((x) => x.id === state.mailSel)) state.mailSel = m.messages[0].id;
-    const detail = el("div", { class: "msg" });
-    const list = el("ul", { "aria-label": "Messages" });
-    const show = (msg) => {
-      state.mailSel = msg.id;
-      for (const b of list.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.id === String(msg.id)));
-      const rows = [["From", msg.from], ["To", (msg.to || []).join(", ")], ["Cc", (msg.cc || []).join(", ")], ["Bcc", (msg.bcc || []).join(", ")], ["Subject", msg.subject]]
-        .concat(Object.entries(msg.headers || {}))
-        .filter(([, v]) => v);
-      detail.replaceChildren(...[
-        el("dl", {}, rows.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
-        msg.html ? [el("h2", {}, "HTML"), el("iframe", { sandbox: "", title: "HTML body of " + (msg.subject || "the message"), srcdoc: msg.html })] : null,
-        msg.text ? [el("h2", {}, "Text"), el("pre", {}, msg.text)] : null,
-      ].flat().filter(Boolean));
-    };
-    for (const msg of m.messages) {
-      list.append(el("li", {}, el("button", { "data-id": msg.id, "aria-pressed": "false", onclick: () => show(msg) },
-        el("div", { class: "subj" }, msg.subject || "(no subject)"),
-        el("div", { class: "to" }, "to " + (msg.to || []).concat(msg.cc || []).join(", ")))));
-    }
-    main.append(el("div", { class: "mail" }, list, detail));
-    show(m.messages.find((x) => x.id === state.mailSel));
-  },
-
-  async commands(main) {
-    const cmds = await api("commands");
-    main.append(el("h1", {}, "Commands"),
-      el("p", { class: "lede" }, "Run one with ", el("code", {}, "fletch <command>"), " or the app binary."));
-    if (!cmds.length) { main.append(empty("No commands.")); return; }
-    main.append(table(["Command", "Usage", "Summary", "Flags"], cmds.map((c) => el("tr", {},
-      el("td", { class: "mono m" }, c.name, c.builtin ? el("span", { class: "tag" }, " built-in") : null, c.hidden ? el("span", { class: "tag" }, " hidden") : null),
-      el("td", { class: "mono" }, c.usage),
-      el("td", {}, c.summary || ""),
-      el("td", { class: "mono muted" }, (c.flags || []).map((f) => el("div", {}, "--" + f.name + (f.type === "bool" ? "" : " " + f.type) + (f.default ? " (" + f.default + ")" : ""))))))));
-  },
-
-  async generic(main, panel) {
-    const data = await api(panel.id);
-    main.append(el("h1", {}, panel.title));
-    if (Array.isArray(data) && data.length && data.every((x) => x && typeof x === "object" && !Array.isArray(x))) {
-      const cols = [...new Set(data.flatMap((x) => Object.keys(x)))];
-      main.append(table(cols, data.map((x) => el("tr", {}, cols.map((c) =>
-        el("td", { class: "mono" }, typeof x[c] === "object" && x[c] !== null ? JSON.stringify(x[c]) : x[c] ?? ""))))));
-    } else if (Array.isArray(data) && !data.length) {
-      main.append(empty("Nothing to show."));
-    } else {
-      main.append(el("pre", {}, JSON.stringify(data, null, 2)));
-    }
+    if (store.overview) draw(store.overview);
+    c.on("overview", draw);
+    const o = await refreshOverview();
+    if (!store.overview || c.dead) return;
+    if (!c.root.querySelector(".hero")) draw(o);
   },
 };
 
-async function show(id) {
-  const panel = state.panels.find((p) => p.id === id) || state.panels[0];
-  if (!panel) return;
-  state.active = panel.id;
-  state.addRequest = null;
-  clearInterval(state.timer);
-  for (const a of document.querySelectorAll("#nav a")) {
-    if (a.dataset.id === panel.id) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
+// ------------------------------------------------------------------- routes
+
+VIEWS.routes = {
+  title: "Routes",
+  cls: "view--flush",
+  async mount(c) {
+    c.root.append(loadbar());
+    const routes = await get("routes");
+    if (c.dead) return;
+    let q = "", kind = "all", selected = null;
+    const live = routes.filter((r) => r.kind === "live").length;
+    const mounts = routes.filter((r) => r.kind === "mount").length;
+    c.meta(`${routes.length} routes`);
+    const body = el("tbody");
+    const wrap = el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
+      el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Method"), el("th", { class: "c-flex" }, "Path"), el("th", { class: "c-fit" }, "Name"), el("th", { class: "c-fit" }, "Kind"), el("th", { class: "c-fit hide-md" }, "Handler"))), body));
+    const matches = (r) => {
+      if (kind === "GET" && r.method !== "GET") return false;
+      if (kind === "POST" && r.method !== "POST") return false;
+      if (kind === "live" && r.kind !== "live") return false;
+      return !q || `${r.method} ${r.path} ${r.name || ""} ${r.kind} ${r.handler || ""}`.toLowerCase().includes(q);
+    };
+    const open = (r, tr) => {
+      body.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
+      tr.setAttribute("aria-selected", "true");
+      openDrawer([pill(r.method || "*", methodTone[r.method], "pill--m"), el("span", { class: "mono truncate" }, r.path)],
+        [kv([["Method", r.method || "*"], ["Path", r.path], ["Name", r.name], ["Kind", r.kind], ["Handler", r.handler], ["Link", r.link]])],
+        () => { tr.removeAttribute("aria-selected"); tr.focus(); });
+    };
+    const draw = () => {
+      const rows = routes.filter(matches).map((r) => {
+        const tr = el("tr", { class: "clickable", tabindex: "0" },
+          el("td", {}, pill(r.method || "*", methodTone[r.method], "pill--m")),
+          el("td", { class: "c-flex c-mono" }, r.link ? el("a", { href: r.link, target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, r.path, " ", icon("external", 12)) : r.path),
+          el("td", { class: "c-mono c-fit c-dim" }, r.name || ""),
+          el("td", {}, pill(r.kind, r.kind === "live" ? "acc" : "")),
+          el("td", { class: "c-dim c-fit hide-md" }, r.handler || ""));
+        tr.addEventListener("click", () => open(r, tr));
+        tr.addEventListener("keydown", (e) => { if (e.key === "Enter") open(r, tr); });
+        return tr;
+      });
+      body.replaceChildren(...rows);
+      if (!rows.length) body.append(el("tr", {}, el("td", { colspan: 5 }, empty(routes.length ? "No routes match the filter." : "No routes registered yet."))));
+    };
+    draw();
+    c.root.replaceChildren(
+      el("div", { class: "pane__bar" },
+        searchBox("Filter routes", (v) => { q = v.toLowerCase(); draw(); }),
+        seg([["all", "All"], ["GET", "GET"], ["POST", "POST"], ["live", "Live"]], "all", (v) => { kind = v; draw(); }),
+        spacer(), el("span", { class: "note" }, `${routes.length} routes · ${live} live · ${mounts} mount`)),
+      wrap);
+  },
+};
+
+// ----------------------------------------------------------------- requests
+
+VIEWS.requests = {
+  title: "Requests",
+  cls: "view--flush",
+  async mount(c) {
+    let q = "", paused = false, pending = 0, selectedId = null;
+    const body = el("tbody");
+    const wrap = el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
+      el("thead", {}, el("tr", {},
+        el("th", { class: "c-fit" }, "Time"), el("th", { class: "c-fit" }, "Method"), el("th", { class: "c-flex" }, "Path"),
+        el("th", { class: "c-fit" }, "Status"), el("th", { class: "c-fit c-r" }, "Duration"),
+        el("th", { class: "c-fit c-r hide-md" }, "Size"), el("th", { class: "c-fit hide-lg" }, "Request ID"))), body));
+    const matches = (r) => !q || `${r.method} ${r.path} ${r.status}`.toLowerCase().includes(q);
+    const hdrs = (h) => kv(Object.entries(h || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, (v || []).join(", ")]));
+    const show = (r, tr) => {
+      selectedId = r.id;
+      body.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
+      tr.setAttribute("aria-selected", "true");
+      const sections = [
+        section("Summary", kv([["Time", abs(r.time)], ["Duration", dur(r.duration_ms)], ["Size", bytes(r.bytes)], ["Request ID", r.request_id], ["Remote", r.remote_addr]])),
+      ];
+      if (r.error || r.panic || r.stack) {
+        sections.push(section("Error", kv([["Error", r.error], ["Panic", r.panic]]), r.stack ? el("pre", { class: "pre errstack" }, r.stack) : null));
+      }
+      if (r.query && Object.keys(r.query).length) sections.push(section("Query params", hdrs(r.query)));
+      sections.push(section("Request headers", hdrs(r.request_headers)), section("Response headers", hdrs(r.response_headers)));
+      openDrawer([pill(r.method, methodTone[r.method], "pill--m"), el("span", { class: "mono truncate", title: r.path }, r.path), pill(String(r.status), statusTone(r.status), "pill--s")],
+        sections, () => { selectedId = null; tr.removeAttribute("aria-selected"); if (tr.isConnected) tr.focus(); });
+    };
+    const rowFor = (r, flash) => {
+      const tr = el("tr", { class: "clickable" + (flash ? " flash" : ""), tabindex: "0", dataset: { id: r.id }, "aria-selected": r.id === selectedId ? "true" : null },
+        el("td", { class: "c-fit c-dim", title: abs(r.time) }, clock(r.time)),
+        el("td", {}, pill(r.method, methodTone[r.method], "pill--m")),
+        el("td", { class: "c-flex c-mono", title: r.path }, r.path),
+        el("td", {}, pill(String(r.status), statusTone(r.status), "pill--s")),
+        el("td", { class: "c-fit c-r c-mono" }, dur(r.duration_ms)),
+        el("td", { class: "c-fit c-r c-mono hide-md" }, bytes(r.bytes)),
+        el("td", { class: "c-fit c-dim hide-lg" }, r.request_id || ""));
+      tr.addEventListener("click", () => show(r, tr));
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") show(r, tr); });
+      return tr;
+    };
+    const countNote = el("span", { class: "note" });
+    const draw = () => {
+      const rows = store.requests.filter(matches).map((r) => rowFor(r, false));
+      body.replaceChildren(...rows);
+      if (!rows.length) {
+        body.append(el("tr", {}, el("td", { colspan: 7 }, store.requests.length
+          ? empty("No requests match the filter.")
+          : empty("No requests yet", "Open the app at ", code(store.overview ? store.overview.app_url : "the app URL"), "; every request it serves shows up here."))));
+      }
+      countNote.textContent = `${store.requests.length} kept · newest first`;
+    };
+    const pauseBtn = btn("Pause", { icon: "pause", onclick: () => {
+      paused = !paused;
+      if (!paused) { pending = 0; draw(); }
+      drawPause();
+    } });
+    const drawPause = () => {
+      pauseBtn.replaceChildren(icon(paused ? "play" : "pause"), paused ? "Resume" : "Pause", paused && pending ? pill(`${pending} new`, "acc") : null);
+    };
+    c.on("request", (r) => {
+      if (paused) { pending++; drawPause(); return; }
+      if (!matches(r)) return;
+      const first = body.firstElementChild;
+      if (first && !first.dataset.id) body.replaceChildren();
+      body.prepend(rowFor(r, true));
+      while (body.children.length > 200) body.lastElementChild.remove();
+      countNote.textContent = `${store.requests.length} kept · newest first`;
+    });
+    c.on("reset", draw);
+    c.root.append(
+      el("div", { class: "pane__bar" },
+        searchBox("Filter method, path, status", (v) => { q = v.toLowerCase(); draw(); }),
+        spacer(), countNote, pauseBtn,
+        confirmAction({
+          label: "Clear", icon: "trash", prompt: () => `Clear ${store.requests.length} requests?`, confirmLabel: "Clear",
+          onConfirm: async () => { await send("requests/clear"); store.requests = []; closeDrawer(); draw(); updateBadges(); },
+        })),
+      wrap);
+    draw();
+  },
+};
+
+// --------------------------------------------------------------------- logs
+
+const LEVEL_RANK = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
+const LEVEL_TONE = { DEBUG: "", INFO: "info", WARN: "warn", ERROR: "err" };
+VIEWS.logs = {
+  title: "Logs",
+  cls: "view--flush",
+  async mount(c) {
+    let level = ls.get(K.level, "ALL");
+    if (level !== "ALL" && !(level in LEVEL_RANK)) level = "ALL";
+    let q = "", paused = false, missed = 0, atBottom = true;
+    const list = el("div", { class: "fill logs", role: "log", "aria-live": "off" });
+    const chip = el("button", { type: "button", class: "chip", hidden: true, onclick: () => { list.scrollTop = list.scrollHeight; } });
+    const text = (e) => (e.message + " " + Object.entries(e.attrs || {}).map(([k, v]) => k + " " + v).join(" ")).toLowerCase();
+    const passes = (e) => (level === "ALL" || (LEVEL_RANK[e.level] ?? 1) >= LEVEL_RANK[level]) && (!q || text(e).includes(q));
+    const lineFor = (e) => {
+      const m = el("div", { class: "logline__m" }, e.message);
+      for (const [k, v] of Object.entries(e.attrs || {})) {
+        const s = typeof v === "string" ? v : JSON.stringify(v);
+        const val = el("i", { title: e.source || "" }, s.length > 80 ? s.slice(0, 80) + "…" : s);
+        const a = el("span", { class: "attr" + (s.length > 80 ? " attr--long" : "") }, el("b", {}, k), "=", val);
+        if (s.length > 80) a.addEventListener("click", () => { val.textContent = val.textContent.endsWith("…") ? s : s.slice(0, 80) + "…"; }, false);
+        m.append(a);
+      }
+      return el("div", { class: "logline", title: e.source ? e.source : null },
+        el("span", { class: "logline__t", title: abs(e.time) }, clock(e.time)),
+        pill(e.level, LEVEL_TONE[e.level], "pill--s"), m);
+    };
+    const stick = () => { list.scrollTop = list.scrollHeight; };
+    const draw = () => {
+      const items = store.logs.filter(passes).reverse();
+      list.replaceChildren(...items.map(lineFor));
+      if (!items.length) list.append(store.logs.length ? empty("No log lines match the filter.") : empty("No log lines yet", "The dashboard captures every ", code("slog"), " record, including Debug."));
+      missed = 0; chip.hidden = true;
+      stick();
+    };
+    list.addEventListener("scroll", () => {
+      atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+      if (atBottom) { missed = 0; chip.hidden = true; }
+    });
+    chip.addEventListener("click", stick);
+    c.on("log", (e) => {
+      if (paused) { missed++; pauseBtn.replaceChildren(icon("play"), "Resume", pill(`${missed} new`, "acc")); return; }
+      if (!passes(e)) return;
+      if (!list.querySelector(".logline")) list.replaceChildren();
+      list.append(lineFor(e));
+      while (list.children.length > 500) list.firstElementChild.remove();
+      if (atBottom) stick(); else { missed++; chip.hidden = false; chip.textContent = `${missed} new`; }
+    });
+    c.on("reset", draw);
+    const pauseBtn = btn("Pause", { icon: "pause", onclick: () => {
+      paused = !paused;
+      pauseBtn.replaceChildren(icon(paused ? "play" : "pause"), paused ? "Resume" : "Pause");
+      if (!paused) draw();
+    } });
+    c.meta(`slog · ${store.logs.length} kept`);
+    c.root.append(
+      el("div", { class: "pane__bar" },
+        seg([["ALL", "All"], ["DEBUG", "Debug"], ["INFO", "Info"], ["WARN", "Warn"], ["ERROR", "Error"]], level, (v) => { level = v; ls.set(K.level, v); draw(); }),
+        searchBox("Search message or attr", (v) => { q = v.toLowerCase(); draw(); }),
+        spacer(), pauseBtn,
+        confirmAction({
+          label: "Clear", icon: "trash", prompt: () => `Clear ${store.logs.length} log lines?`, confirmLabel: "Clear",
+          onConfirm: async () => { await send("logs/clear"); store.logs = []; draw(); updateBadges(); },
+        })),
+      el("div", { class: "feedwrap" }, list, chip));
+    draw();
+  },
+};
+
+// -------------------------------------------------------------------- dumps
+
+VIEWS.dumps = {
+  title: "Dumps",
+  cls: "view--flush",
+  async mount(c) {
+    let q = "", collapsed = false;
+    const hidden = new Set();
+    const feed = el("div", { class: "dumps" });
+    const text = (d) => `${d.file}:${d.line} ${d.function || ""} ${(d.values || []).map((v) => v.type + " " + v.text).join(" ")}`.toLowerCase();
+    const plain = (d) => (d.values || []).map((v) => (v.json !== undefined ? JSON.stringify(v.json, null, 2) : v.text)).join("\n");
+    const cardFor = (d, flash) => {
+      const where = `${d.file}:${d.line}`;
+      const card = el("div", { class: "card dump" + (flash ? " flash" : "") },
+        el("div", { class: "dump__head" },
+          el("button", { type: "button", class: "pill dump__file", title: `${where}\nClick to copy`, onclick: () => copyText(where) }, `${baseName(d.file)}:${d.line}`),
+          el("span", { class: "mono faint", style: "font-size:11px", title: abs(d.time) }, `${clock(d.time)} · ${rel(d.time)}`),
+          d.request_id ? pill(d.request_id, "", "") : null,
+          spacer(), copyBtn(() => plain(d), "Copy value"),
+          iconBtn("x", "Hide dump", () => { hidden.add(d.id); card.remove(); })),
+        el("div", { class: "dump__body" }, (d.values || []).map((v) =>
+          el("div", { class: "dump__val" },
+            el("div", { class: "ty dump__ty" }, v.type),
+            v.json !== undefined ? tree(v.json, collapsed ? 0 : 2) : el("pre", { class: "pre", style: "padding:0;background:none" }, v.text)))));
+      return card;
+    };
+    const draw = () => {
+      const items = store.dumps.filter((d) => !hidden.has(d.id) && (!q || text(d).includes(q)));
+      feed.replaceChildren(...items.map((d) => cardFor(d, false)));
+      if (!items.length) {
+        feed.append(store.dumps.length ? empty("No dumps match the filter.")
+          : empty("No dumps yet", "Call ", code("fletch.Dump(value)"), " in a handler. It does nothing outside dev mode."));
+      }
+    };
+    c.on("dump", (d) => {
+      if (hidden.has(d.id) || (q && !text(d).includes(q))) return;
+      if (!feed.querySelector(".dump")) feed.replaceChildren();
+      feed.prepend(cardFor(d, true));
+    });
+    c.on("reset", draw);
+    const toggle = btn("Collapse all", { onclick: () => { collapsed = !collapsed; toggle.textContent = collapsed ? "Expand all" : "Collapse all"; draw(); } });
+    c.meta(`${store.dumps.length} captured`);
+    c.root.append(
+      el("div", { class: "pane__bar" },
+        searchBox("Search dumps", (v) => { q = v.toLowerCase(); draw(); }),
+        spacer(), toggle,
+        confirmAction({
+          label: "Clear dumps", icon: "trash", prompt: () => `Clear ${store.dumps.length} dumps?`, confirmLabel: "Clear",
+          onConfirm: async () => { await send("dumps/clear"); store.dumps = []; hidden.clear(); draw(); updateBadges(); },
+        })),
+      el("div", { class: "fill" }, feed));
+    draw();
+  },
+};
+
+// ----------------------------------------------------------------- database
+
+const dbMem = new Map();
+function simpleTable(heads, rows) {
+  return el("div", { class: "tblwrap" }, el("table", { class: "tbl" },
+    el("thead", {}, el("tr", {}, heads.map((h) => el("th", { class: "c-fit" }, h)))),
+    el("tbody", {}, rows.map((r) => el("tr", {}, r.map((v) => el("td", { class: "c-mono" }, v)))))));
+}
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+const runKey = isMac ? "⌘ ⏎" : "Ctrl ⏎";
+
+VIEWS.database = {
+  title: "Database",
+  cls: "view--split",
+  async mount(c) {
+    c.root.append(loadbar());
+    let info;
+    try { info = await get("database"); } catch (e) {
+      if (c.dead) return;
+      c.root.className = "view";
+      c.root.replaceChildren(e.status === 404
+        ? empty("The app has no database", "Configure one with ", code("fletch.WithDB"), ".")
+        : errorBanner(e, () => mount("database", c.sub)));
+      return;
+    }
+    if (c.dead) return;
+    let filter = "", seq = 0, current = "";
+    const list = el("div", { class: "subrail__list" });
+    const pane = el("div", { class: "pane" });
+    const pendingCount = () => (info.migrations || []).filter((m) => m.state === "pending").length;
+    const go = (sub) => { location.hash = "#database/" + sub; };
+    const back = () => iconBtn("arrow-left", "Back to tables", () => { location.hash = "#database"; }, "btn--ghost backbtn");
+    const updateMeta = () => { c.meta(`${info.dialect} · ${info.tables.length} tables`); badges.database = info.tables.length; updateBadges(); };
+
+    const drawRail = () => {
+      const pend = pendingCount();
+      const item = (sub, ic, label, suffix) => el("button", {
+        type: "button", class: "subitem", "aria-current": String(current === sub), onclick: () => go(sub),
+      }, ic ? icon(ic, 14) : null, el("span", { class: "subitem__n" }, label), suffix ? el("span", { class: "subitem__c" }, suffix) : null);
+      const tables = info.tables.filter((t) => !filter || t.name.toLowerCase().includes(filter));
+      list.replaceChildren(
+        item("sql", "sql", "SQL runner"),
+        item("migrations", "migrations", "Migrations", pend ? `${pend} pending` : ""),
+        el("div", { class: "subrail__group" }, "Tables"),
+        ...tables.map((t) => item("table/" + enc(t.name), null, t.name, t.rows == null ? "?" : num(t.rows))),
+        tables.length ? null : el("div", { class: "note", style: "padding:8px" }, "No tables match."));
+    };
+    const refreshInfo = async () => {
+      try { info = await get("database"); } catch { return; }
+      if (c.dead) return;
+      updateMeta();
+      drawRail();
+    };
+
+    // ---- table: data and schema
+    const showTable = (name) => {
+      const token = ++seq;
+      const st = dbMem.get(name) || { page: 1, limit: 50, sort: "", dir: "asc", filter: "", tab: "data" };
+      dbMem.set(name, st);
+      const barSlot = el("div", {});
+      const bodySlot = el("div", { class: "pane__body" });
+      const tabBtns = {};
+      const tabs = el("div", { class: "tabs", role: "tablist" }, back(), el("span", { class: "tabs__name" }, name),
+        ...[["data", "Data"], ["schema", "Schema"]].map(([k, label]) =>
+          (tabBtns[k] = el("button", { type: "button", class: "tab", role: "tab", onclick: () => setTab(k) }, label))));
+      pane.replaceChildren(tabs, barSlot, bodySlot);
+      const setTab = (k) => {
+        st.tab = k;
+        for (const [key, b] of Object.entries(tabBtns)) b.setAttribute("aria-selected", String(key === k));
+        if (k === "data") renderData(); else renderSchema();
+      };
+      const renderData = () => {
+        const range = pill("", "");
+        const prev = iconBtn("chevron-right", "Previous page", () => { st.page--; load(); }, "btn--ghost");
+        prev.firstChild.style.transform = "rotate(180deg)";
+        const next = iconBtn("chevron-right", "Next page", () => { st.page++; load(); }, "btn--ghost");
+        const lim = el("select", { class: "select", "aria-label": "Rows per page", onchange: (e) => { st.limit = Number(e.target.value); st.page = 1; load(); } },
+          [25, 50, 100, 200].map((n) => el("option", { value: n, selected: n === st.limit }, `${n} rows`)));
+        barSlot.replaceChildren(el("div", { class: "pane__bar" },
+          searchBox("Filter rows", debounce((v) => { st.filter = v; st.page = 1; load(); }, 300), st.filter),
+          spacer(), range, el("span", { class: "pager" }, prev, next), lim,
+          iconBtn("refresh", "Refresh rows", () => load(), "btn--ghost")));
+        const onSort = (col) => {
+          if (st.sort === col) st.dir = st.dir === "asc" ? "desc" : "asc"; else { st.sort = col; st.dir = "asc"; }
+          st.page = 1;
+          load();
+        };
+        const load = async () => {
+          const qs = `page=${st.page}&limit=${st.limit}` + (st.sort ? `&sort=${enc(st.sort)}&dir=${st.dir}` : "") + (st.filter ? `&filter=${enc(st.filter)}` : "");
+          let d;
+          try { d = await get(`database/tables/${enc(name)}?${qs}`); } catch (e) {
+            if (token !== seq || st.tab !== "data") return;
+            bodySlot.replaceChildren(errorBanner(e, load));
+            return;
+          }
+          if (token !== seq || st.tab !== "data") return;
+          st.page = d.page;
+          const from = d.total ? (d.page - 1) * d.limit + 1 : 0;
+          const to = Math.min(d.page * d.limit, d.total);
+          range.textContent = `${num(from)}–${num(to)} of ${num(d.total)}`;
+          prev.disabled = d.page <= 1;
+          next.disabled = to >= d.total;
+          bodySlot.replaceChildren(d.rows.length
+            ? gridTable(d.row_columns.map((n) => ({ name: n })), d.rows, { sort: st.sort, dir: st.dir, onSort })
+            : empty(st.filter ? "No rows match the filter." : "This table is empty."));
+        };
+        bodySlot.replaceChildren(loadbar());
+        load();
+      };
+      const renderSchema = async () => {
+        barSlot.replaceChildren();
+        bodySlot.replaceChildren(loadbar());
+        let d;
+        try { d = await get(`database/tables/${enc(name)}?page=1&limit=1`); } catch (e) {
+          if (token === seq) bodySlot.replaceChildren(errorBanner(e, renderSchema));
+          return;
+        }
+        if (token !== seq || st.tab !== "schema") return;
+        const cols = simpleTable(["Name", "Type", "Null", "Default", "Key"], (d.columns || []).map((col) => [
+          col.name, col.type || "", col.nullable ? "yes" : "no", col.default == null ? el("span", { class: "nl" }, "NULL") : String(col.default), col.pk ? pill("PK") : "",
+        ]));
+        const idx = (d.indexes || []).length
+          ? simpleTable(["Name", "Columns", "Unique"], d.indexes.map((i) => [i.name, i.columns ? i.columns.join(", ") : (i.definition || ""), i.unique ? pill("UNIQUE") : ""]))
+          : el("p", { class: "note" }, "No indexes.");
+        bodySlot.replaceChildren(el("div", { class: "stack" }, section("Columns", cols), section("Indexes", idx)));
+      };
+      setTab(st.tab);
+    };
+
+    // ---- SQL runner
+    const showSQL = () => {
+      ++seq;
+      const ta = el("textarea", { class: "textarea", spellcheck: "false", "aria-label": "SQL", placeholder: "SELECT * FROM users LIMIT 10", rows: "5" });
+      ta.value = ls.get(K.sql, "");
+      const resultBar = el("div", { class: "resultbar" });
+      const histBox = el("div", { class: "hist", hidden: true });
+      const out = el("div", { class: "pane__body" });
+      let history = [], lastText = "";
+      const runBtn = btn("Run query", { icon: "play", cls: "btn--primary", onclick: () => run() });
+      const histBtn = btn("Recent", { icon: "clock", onclick: () => { histBox.hidden = !histBox.hidden; } });
+      const drawHist = () => {
+        histBtn.replaceChildren(icon("clock"), `Recent (${history.length})`);
+        histBox.replaceChildren(...history.map((h) => el("button", { type: "button", class: h.error ? "bad" : "", title: h.sql, onclick: () => { ta.value = h.sql; ls.set(K.sql, h.sql); ta.focus(); } },
+          el("span", { class: "q" }, h.sql.replace(/\s+/g, " ")),
+          el("span", { class: "m" }, `${h.error ? "error" : h.rows_affected != null ? h.rows_affected + " affected" : num(h.rows) + " rows"} · ${dur(h.duration_ms)}`))));
+        if (!history.length) histBox.replaceChildren(el("div", { class: "note", style: "padding:8px" }, "No queries yet."));
+      };
+      const loadHist = async () => { try { history = (await get("database/history")).entries || []; } catch { history = []; } if (!c.dead) drawHist(); };
+      const show = (r, errMsg) => {
+        resultBar.replaceChildren();
+        if (errMsg) {
+          resultBar.append(pill("error", "err"), r && r.duration_ms != null ? pill(dur(r.duration_ms)) : null);
+          out.replaceChildren(el("div", { class: "stack" }, banner("err", el("pre", { class: "mono", style: "margin:0;white-space:pre-wrap" }, errMsg))));
+          lastText = errMsg;
+        } else if (r.columns && r.columns.length) {
+          resultBar.append(pill(`${num(r.rows.length)} ${r.rows.length === 1 ? "row" : "rows"}`, "ok"), pill(dur(r.duration_ms)), r.truncated ? pill("truncated at 1,000 rows", "warn") : null);
+          out.replaceChildren(r.rows.length ? gridTable(r.columns, r.rows) : empty("No rows returned."));
+          lastText = [r.columns.join("\t"), ...r.rows.map((row) => row.map((v) => (v === null ? "NULL" : typeof v === "object" ? JSON.stringify(v) : v)).join("\t"))].join("\n");
+        } else {
+          resultBar.append(pill(`${num(r.rows_affected ?? 0)} rows affected`, "ok"), pill(dur(r.duration_ms)));
+          out.replaceChildren(el("div", { class: "stack" }, banner("", "Statement ran.")));
+          lastText = `${r.rows_affected ?? 0} rows affected`;
+        }
+        resultBar.append(spacer(), histBtn, copyBtn(() => lastText, "Copy result"));
+      };
+      const run = async () => {
+        const sql = ta.value.trim();
+        if (!sql) return;
+        runBtn.disabled = true;
+        out.replaceChildren(loadbar());
+        try {
+          const r = await send("database/query", { sql });
+          if (c.dead) return;
+          show(r);
+          if (r.rows_affected != null) refreshInfo();
+        } catch (e) {
+          if (c.dead) return;
+          show(e.body, e.message);
+        } finally { runBtn.disabled = false; }
+        loadHist();
+      };
+      ta.addEventListener("input", () => ls.set(K.sql, ta.value));
+      ta.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); run(); }
+        else if (e.key === "Escape") ta.blur();
+      });
+      resultBar.append(el("span", { class: "note" }, "Run a statement to see its result."), spacer(), histBtn);
+      pane.replaceChildren(
+        el("div", { class: "pane__bar" }, back(), el("strong", {}, "SQL runner"),
+          el("span", { class: "note" }, "runs on the dev database · writes apply · first 1,000 rows"),
+          spacer(), el("span", { class: "kbd" }, runKey), runBtn),
+        el("div", { class: "queryblock" }, ta, resultBar, histBox),
+        out);
+      drawHist();
+      loadHist();
+    };
+
+    // ---- migrations
+    const showMigrations = (output) => {
+      ++seq;
+      const ms = info.migrations || [];
+      const pend = pendingCount();
+      const dir = info.migrations_dir || "db/migrations";
+      const body = el("div", { class: "pane__body" });
+      const term = el("div", { class: "termwrap", style: "height:180px;margin:12px" }, el("div", { class: "term", role: "log" }));
+      const termEl = term.firstChild;
+      if (output) termEl.append(output); else term.hidden = true;
+      let head;
+      if (info.migrations_error) {
+        head = banner("err", el("span", { class: "mono" }, info.migrations_error));
+      } else if (!info.migrations_present) {
+        head = banner("", `No migrations directory at ${dir}.`);
+      } else if (!pend) {
+        head = banner("", `All ${ms.length} migrations applied.`);
+      } else {
+        const host = el("span", { style: "display:inline-flex;gap:8px;align-items:center;margin-left:12px" });
+        const runIt = async () => {
+          host.replaceChildren(el("span", { class: "note" }, "Running…"));
+          let r;
+          try { r = await send("database/migrate"); } catch (e) { r = e.body || { error: e.message }; if (!r.error) r.error = e.message; }
+          if (c.dead) return;
+          const lines = (r.applied || []).map((v) => `applied ${v}\n`);
+          if (r.error) lines.push(`error: ${r.error}\n`);
+          if (r.duration_ms != null) lines.push(`${dur(r.duration_ms)}\n`);
+          const frag = document.createDocumentFragment();
+          frag.append(el("span", { class: r.error ? "e" : "o" }, lines.join("")));
+          await refreshInfo();
+          showMigrations(frag);
+        };
+        const ask = () => host.replaceChildren(el("span", {}, `Run ${pend} pending ${pend === 1 ? "migration" : "migrations"}?`), btn("Cancel", { onclick: reset }), btn("Run", { cls: "btn--primary", onclick: runIt }));
+        const reset = () => host.replaceChildren(btn("Run migrations", { cls: "btn--primary", onclick: ask }));
+        reset();
+        host._reset = reset;
+        host.classList.add("confirm");
+        head = banner("warn", `${pend} ${pend === 1 ? "migration" : "migrations"} pending. They run in order from ${dir}.`, host);
+      }
+      body.append(el("div", { class: "stack" }, head),
+        ms.length ? el("div", { class: "stack", style: "padding-top:0" }, simpleTable(["Version", "Status"], ms.map((m) => [m.version, pill(m.state, m.state === "applied" ? "ok" : "warn")]))) : null, term);
+      pane.replaceChildren(
+        el("div", { class: "pane__bar" }, back(), el("strong", {}, "Migrations"), el("span", { class: "note" }, dir), spacer(),
+          iconBtn("refresh", "Refresh migrations", async () => { await refreshInfo(); showMigrations(); }, "btn--ghost")),
+        el("div", {}), body);
+    };
+
+    const select = (sub) => {
+      if (sub) c.root.dataset.detail = "open"; else c.root.removeAttribute("data-detail");
+      const first = info.tables.find((t) => !/^(quiver_|fletch_)/.test(t.name)) || info.tables[0];
+      current = sub || (first ? "table/" + enc(first.name) : "sql");
+      drawRail();
+      if (current === "sql") showSQL();
+      else if (current === "migrations") showMigrations();
+      else showTable(decodeURIComponent(current.slice(6)));
+    };
+    c.onSub = select;
+    updateMeta();
+    c.root.replaceChildren(
+      el("div", { class: "subrail" },
+        el("div", { class: "subrail__head" }, searchBox("Filter tables", (v) => { filter = v.toLowerCase(); drawRail(); })),
+        list),
+      pane);
+    select(c.sub);
+  },
+};
+
+// ----------------------------------------------------------------- commands
+
+let cmdSel = "";
+let cmdRunning = null;
+function splitArgs(s) {
+  const out = [];
+  for (const m of s.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+async function postStream(path, body, signal) {
+  if (!csrf) await request("panels");
+  const go = () => request(path, { method: "POST", headers: { "X-Fletch-CSRF": csrf, "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  let res = await go();
+  if (res.status === 403) {
+    const j = await res.clone().json().catch(() => null);
+    if (j && j.code === "csrf") { await request("panels"); res = await go(); }
   }
-  const main = document.getElementById("main");
-  const next = el("div");
-  try {
-    await (render[panel.id] ? render[panel.id](next) : render.generic(next, panel));
-  } catch (err) {
-    next.replaceChildren(el("h1", {}, panel.title), el("p", { class: "empty error" }, "Could not load this panel: " + err.message));
+  if (!res.ok) await readJSON(res);
+  return res;
+}
+const NUMERIC = new Set(["int", "int64", "uint", "uint64", "float64"]);
+
+VIEWS.commands = {
+  title: "Commands",
+  cls: "view--split view--cmd",
+  async mount(c) {
+    c.root.append(loadbar());
+    const cmds = await get("commands");
+    if (c.dead) return;
+    c.meta(`${cmds.length} registered`);
+    c.cleanups.push(() => { if (cmdRunning) cmdRunning.abort(); });
+    const list = el("div", { class: "cmdlist" });
+    const pane = el("div", { class: "pane pane--cmd" });
+    const daemon = (m) => m.runnable === false;
+    const drawList = () => list.replaceChildren(...cmds.map((m) => el("button", {
+      type: "button", class: "cmditem", "aria-current": String(m.name === cmdSel), dataset: { daemon: String(daemon(m)) },
+      onclick: () => {
+        if (cmdRunning && m.name !== cmdSel) { toast("A command is still running. Cancel it first.", "warn"); return; }
+        cmdSel = m.name; c.root.dataset.detail = "open"; drawList(); showCmd(m);
+      },
+    },
+    el("span", { class: "cmditem__top" }, m.name, m.builtin ? pill("built-in") : null, m.hidden ? pill("hidden") : null, daemon(m) ? pill("daemon", "warn") : null),
+    el("span", { class: "cmditem__sum" }, m.summary || m.usage || ""))));
+
+    const showCmd = (m) => {
+      const flags = m.flags || [];
+      const getters = new Map();
+      const idp = "f-" + m.name + "-";
+      const term = el("div", { class: "term", role: "log", "aria-live": "off" });
+      const chip = el("button", { type: "button", class: "chip", hidden: true, onclick: () => { term.scrollTop = term.scrollHeight; } }, "Jump to latest");
+      let atBottom = true;
+      term.addEventListener("scroll", () => { atBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 24; if (atBottom) chip.hidden = true; });
+      const status = el("span", {});
+      const runBtn = btn("Run command", { icon: "play", cls: "btn--primary", disabled: daemon(m), onclick: () => (cmdRunning ? cmdRunning.abort() : run()) });
+      const out = (t, cls) => {
+        term.append(cls ? el("span", { class: cls }, t) : document.createTextNode(t));
+        if (atBottom) term.scrollTop = term.scrollHeight; else chip.hidden = false;
+      };
+      let form;
+      const argsInput = el("input", { class: "input input--mono", id: idp + "args", placeholder: "positional arguments", style: "width:min(100%,360px)" });
+      if (daemon(m)) {
+        form = el("div", { class: "stack", style: "border-bottom:1px solid var(--line)" },
+          banner("warn", `${m.name} runs the app; start it from your terminal.`, m.reason ? el("div", { class: "note" }, m.reason) : null));
+      } else {
+        const rows = [];
+        for (const f of flags) {
+          const id = idp + f.name;
+          let control;
+          const def = f.default ?? "";
+          if (f.type === "bool") {
+            const init = def === "true";
+            control = el("button", { type: "button", class: "switch", role: "switch", id, "aria-checked": String(init), onclick: (e) => e.currentTarget.setAttribute("aria-checked", String(e.currentTarget.getAttribute("aria-checked") !== "true")) });
+            getters.set(f.name, () => { const v = control.getAttribute("aria-checked") === "true"; return v === init ? undefined : v; });
+          } else if (NUMERIC.has(f.type)) {
+            control = el("input", { class: "input", type: "number", id, placeholder: def, step: f.type === "float64" ? "any" : "1", style: "width:120px" });
+            getters.set(f.name, () => (control.value === "" ? undefined : control.value));
+          } else {
+            control = el("input", { class: "input input--mono", id, placeholder: def || (f.type === "duration" ? "1m30s" : ""), style: "width:min(100%,260px)", spellcheck: "false" });
+            getters.set(f.name, () => (control.value === "" ? undefined : control.value));
+          }
+          rows.push(el("label", { for: id }, "--" + f.name), el("div", { class: "flagform__c" }, control, f.usage ? el("span", { class: "help" }, f.usage) : null));
+        }
+        rows.push(el("label", { for: idp + "args" }, "Args"), el("div", { class: "flagform__c" }, argsInput));
+        form = el("div", { class: "flagform" }, rows);
+      }
+      const run = async () => {
+        const flagVals = {};
+        for (const [n, g] of getters) { const v = g(); if (v !== undefined) flagVals[n] = v; }
+        const args = splitArgs(argsInput.value);
+        const ac = new AbortController();
+        cmdRunning = ac;
+        runBtn.replaceChildren(icon("x"), "Cancel");
+        runBtn.classList.remove("btn--primary");
+        runBtn.classList.add("btn--danger");
+        status.replaceChildren(pill("running…", "acc"));
+        term.replaceChildren();
+        atBottom = true; chip.hidden = true;
+        let done = false;
+        const handle = (block) => {
+          let ev = "message";
+          const data = [];
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+          }
+          let d = {};
+          try { d = JSON.parse(data.join("\n") || "{}"); } catch { d = {}; }
+          if (ev === "start") out(`$ ${(d.argv || [m.name]).join(" ")}\n`, "d");
+          else if (ev === "stdout") out(d.text || "");
+          else if (ev === "stderr") out(d.text || "", "e");
+          else if (ev === "done") {
+            done = true;
+            status.replaceChildren(pill(`exit ${d.exit_code} · ${dur(d.duration_ms)}`, d.exit_code === 0 ? "ok" : "err"));
+          }
+        };
+        try {
+          const res = await postStream("commands/run", { command: m.name, args, flags: flagVals }, ac.signal);
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done: end } = await reader.read();
+            if (end) break;
+            buf += dec.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+            let i;
+            while ((i = buf.indexOf("\n\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 2); }
+          }
+          if (buf.trim()) handle(buf);
+          if (!done) status.replaceChildren(pill("stream ended", "warn"));
+        } catch (e) {
+          if (e.name === "AbortError") { out("\n^C cancelled\n", "w"); status.replaceChildren(pill("cancelled", "warn")); }
+          else { out(e.message + "\n", "e"); status.replaceChildren(pill("failed", "err")); }
+        } finally {
+          cmdRunning = null;
+          runBtn.replaceChildren(icon("play"), "Run command");
+          runBtn.classList.add("btn--primary");
+          runBtn.classList.remove("btn--danger");
+        }
+      };
+      cmdRunning = null;
+      pane.onkeydown = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !daemon(m) && !cmdRunning) { e.preventDefault(); run(); } };
+      pane.replaceChildren(
+        el("div", { class: "pane__bar" },
+          iconBtn("arrow-left", "Back to commands", () => { c.root.removeAttribute("data-detail"); }, "btn--ghost backbtn"),
+          el("span", { class: "usage", title: m.usage }, m.usage || m.name), spacer(), status, runBtn),
+        form,
+        el("div", { class: "termwrap" }, term, copyBtn(() => term.textContent, "Copy output"), chip));
+    };
+
+    c.root.replaceChildren(
+      el("div", { class: "subrail" },
+        el("div", { class: "subrail__head" }, el("span", { class: "note" }, `${cmds.length} commands · Run in the dev process`)),
+        list),
+      pane);
+    if (!cmds.length) { c.root.className = "view"; c.root.replaceChildren(empty("No commands registered", "Add one with ", code("a.Command(...)"), ".")); return; }
+    if (!cmds.some((m) => m.name === cmdSel)) cmdSel = (cmds.find((m) => !daemon(m)) || cmds[0]).name;
+    drawList();
+    showCmd(cmds.find((m) => m.name === cmdSel));
+  },
+};
+
+// --------------------------------------------------------------------- jobs
+
+let jobsTab = "";
+const JOB_STATES = ["pending", "running", "failed", "completed"];
+const JOB_TONE = { pending: "info", running: "acc", failed: "err", completed: "ok" };
+VIEWS.jobs = {
+  title: "Jobs",
+  cls: "view--flush",
+  async mount(c) {
+    let data = null, kind = "", q = "", confirmId = null, drawn = false, detailId = null;
+    const statusSlot = el("div", { class: "pane__bar" });
+    const tabsSlot = el("div", { class: "tabs", role: "tablist" });
+    const kindSel = el("select", { class: "select", "aria-label": "Queue", onchange: (e) => { kind = e.target.value; draw(); } });
+    const tableSlot = el("div", { class: "fill" });
+    const stateOf = () => (jobsTab === "scheduled" ? null : jobsTab);
+    const visible = () => ((data && data.jobs && data.jobs[jobsTab]) || []).filter((j) => (!kind || j.kind === kind) && (!q || `${j.id} ${j.kind} ${j.error || ""}`.toLowerCase().includes(q)));
+    const purge = confirmAction({
+      label: "Purge queue", icon: "trash",
+      prompt: () => `Purge ${kind || "all queues"} · ${visible().length} ${jobsTab} jobs?`,
+      confirmLabel: "Purge",
+      onConfirm: async () => { const b = { state: jobsTab }; if (kind) b.kind = kind; await send("jobs/purge", b); await load(); },
+    });
+    const act = async (fn, okMsg) => {
+      try { await fn(); if (okMsg) toast(okMsg, "ok"); } catch (e) { toast(e.message); }
+      confirmId = null;
+      await load();
+    };
+    const openJob = (j, tr) => {
+      detailId = j.id;
+      tableSlot.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
+      tr.setAttribute("aria-selected", "true");
+      openDrawer([pill(j.state, JOB_TONE[j.state]), el("span", { class: "mono truncate" }, j.id)], [
+        section("Job", kv([["Kind", j.kind], ["State", j.state], ["Attempts", `${j.attempt}/${j.max_attempts}`], ["Schedule", j.schedule],
+          ["Enqueued", j.enqueued_at && abs(j.enqueued_at)], ["Run at", j.run_at && abs(j.run_at)], ["Finished", j.finished_at && abs(j.finished_at)]])),
+        j.error ? section("Error", el("pre", { class: "pre errstack" }, j.error)) : null,
+        section("Payload", j.payload === undefined || j.payload === null ? el("span", { class: "nl" }, "null") : tree(j.payload, 2)),
+      ], () => { detailId = null; tr.removeAttribute("aria-selected"); });
+    };
+    const jobRow = (j) => {
+      const mine = confirmId === j.id;
+      const when = j.state === "pending" || j.state === "running" ? j.run_at || j.enqueued_at : j.finished_at || j.enqueued_at;
+      const acts = mine
+        ? [iconBtn("check", `Confirm delete ${j.id}`, (e) => { e.stopPropagation(); act(() => send("jobs/delete", { id: j.id })); }, "btn--ghost"), iconBtn("x", "Cancel delete", (e) => { e.stopPropagation(); confirmId = null; draw(); }, "btn--ghost")]
+        : [j.state === "failed" ? iconBtn("refresh", "Retry job", (e) => { e.stopPropagation(); act(() => send("jobs/retry", { id: j.id }), "Job queued for retry"); }, "btn--ghost") : null,
+          iconBtn("trash", "Delete job", (e) => { e.stopPropagation(); confirmId = j.id; draw(); }, "btn--ghost")];
+      const tr = el("tr", { class: "clickable", tabindex: "0", "aria-selected": j.id === detailId ? "true" : null },
+        el("td", { class: "c-fit c-dim" }, j.id), el("td", { class: "c-fit c-mono" }, j.kind),
+        el("td", { class: "c-fit c-num" }, `${j.attempt}/${j.max_attempts}`),
+        el("td", { class: "c-flex c-err", title: j.error || "" }, j.error || ""),
+        el("td", { class: "c-fit c-dim hide-md", title: when ? abs(when) : "" }, when ? rel(when) : ""),
+        el("td", { class: "c-act" }, el("div", { class: "rowacts" }, acts)));
+      tr.addEventListener("click", () => openJob(j, tr));
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") openJob(j, tr); });
+      return tr;
+    };
+    const drawTable = () => {
+      if (jobsTab === "scheduled") {
+        const sc = data.schedules || [];
+        if (!sc.length) { tableSlot.replaceChildren(empty("No periodic jobs", "Add one with ", code("quiver.Every(...)"), ".")); return; }
+        tableSlot.replaceChildren(el("table", { class: "tbl" },
+          el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Name"), el("th", { class: "c-flex" }, "Spec"), el("th", { class: "c-fit" }, "Next run"), el("th", { class: "c-fit" }, ""))),
+          el("tbody", {}, sc.map((s) => el("tr", {},
+            el("td", { class: "c-fit c-mono" }, s.name), el("td", { class: "c-flex c-mono c-dim" }, s.spec),
+            el("td", { class: "c-fit c-mono", title: s.next ? abs(s.next) : "" }, s.next ? rel(s.next) : "—"),
+            el("td", { class: "c-act" }, el("div", { class: "rowacts" }, btn("Run now", { icon: "play", onclick: () => act(() => send("jobs/schedule/run", { name: s.name }), `Queued ${s.name}`) }))))))));
+        return;
+      }
+      const rows = visible();
+      if (!rows.length) {
+        const none = !(data.handlers || []).length && JOB_STATES.every((s) => !(data.counts || {})[s]);
+        tableSlot.replaceChildren(none
+          ? empty("No job handlers registered", "Register one with ", code("quiver.Handle(q, func(ctx context.Context, j MyJob) error { … })"), ".")
+          : empty(`No ${jobsTab} jobs.`));
+        return;
+      }
+      tableSlot.replaceChildren(el("table", { class: "tbl" },
+        el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "ID"), el("th", { class: "c-fit" }, "Kind"), el("th", { class: "c-fit" }, "Attempts"),
+          el("th", { class: "c-flex" }, "Error"), el("th", { class: "c-fit hide-md" }, jobsTab === "completed" ? "Finished" : "When"), el("th", { class: "c-fit" }, ""))),
+        el("tbody", {}, rows.map(jobRow))));
+    };
+    const draw = () => {
+      if (!data) return;
+      const counts = data.counts || {};
+      const states = data.managed ? JOB_STATES.filter((s) => s in counts) : [];
+      const tabs = [...states, "scheduled"];
+      if (!tabs.includes(jobsTab)) jobsTab = tabs[0] === "pending" && (counts.failed > 0 && !counts.pending) ? "failed" : tabs[0];
+      const workers = data.settings && data.settings.workers;
+      statusSlot.replaceChildren(
+        pill(data.provider + (workers ? ` · ${workers} workers` : ""), ""),
+        data.managed ? null : el("span", { class: "note" }, "This queue provider cannot list its jobs."),
+        spacer(),
+        ...states.map((s) => el("button", { type: "button", class: `pill pill--${JOB_TONE[s]}`, "aria-pressed": String(jobsTab === s), onclick: () => { jobsTab = s; confirmId = null; purge._reset(); draw(); } }, `${num(counts[s])} ${s === "completed" ? "done" : s}`)));
+      tabsSlot.replaceChildren(...tabs.map((s) => el("button", { type: "button", class: "tab", role: "tab", "aria-selected": String(jobsTab === s), onclick: () => { jobsTab = s; confirmId = null; purge._reset(); draw(); } },
+        s[0].toUpperCase() + s.slice(1), s === "scheduled" ? pill(num((data.schedules || []).length)) : pill(num(counts[s] || 0), JOB_TONE[s]))));
+      const all = new Set();
+      for (const s of JOB_STATES) for (const j of (data.jobs && data.jobs[s]) || []) all.add(j.kind);
+      const opts = ["", ...[...all].sort()];
+      if (kind && !all.has(kind)) kind = "";
+      if (kindSel.options.length !== opts.length || [...kindSel.options].some((o, i) => o.value !== opts[i])) {
+        kindSel.replaceChildren(...opts.map((k) => el("option", { value: k }, k || "All queues")));
+      }
+      kindSel.value = kind;
+      const st = stateOf();
+      purge.firstChild.disabled = !(st === "pending" || st === "failed" || st === "completed") || !visible().length;
+      drawTable();
+      drawn = true;
+    };
+    const load = async () => {
+      try { data = await get("jobs?limit=100"); } catch (e) {
+        if (c.dead) return;
+        if (!drawn) { c.root.replaceChildren(errorBanner(e, () => mount("jobs", ""))); }
+        return;
+      }
+      if (c.dead) return;
+      store.failedJobs = (data.counts && data.counts.failed) || 0;
+      updateBadges();
+      c.meta(data.provider);
+      draw();
+    };
+    c.root.append(
+      statusSlot, tabsSlot,
+      el("div", { class: "pane__bar" }, kindSel, searchBox("Filter jobs", (v) => { q = v.toLowerCase(); draw(); }), spacer(), purge),
+      tableSlot);
+    tableSlot.append(loadbar());
+    await load();
+    c.every(2000, load);
+  },
+};
+
+// --------------------------------------------------------------------- mail
+
+let mailSel = "", mailTab = "html", mailVp = "desktop";
+VIEWS.mail = {
+  title: "Mail",
+  cls: "view--split view--mail",
+  async mount(c) {
+    c.root.append(loadbar());
+    const m0 = await get("mail");
+    if (c.dead) return;
+    store.mail = m0;
+    updateBadges();
+    if (!m0.inbox) {
+      c.root.className = "view";
+      c.root.replaceChildren(empty(`The mailer is ${m0.provider}, which delivers for real, so there is no dev inbox.`, "The default mailer, ", code("mail.Outbox"), ", keeps sent mail here instead."));
+      return;
+    }
+    let q = "", token = 0;
+    const items = el("div", { class: "maillist__items" });
+    const pane = el("div", { class: "pane pane--mail" });
+    const matches = (m) => !q || [m.subject, m.from, ...(m.to || []), ...(m.cc || []), ...(m.bcc || [])].join(" ").toLowerCase().includes(q);
+    const drawList = () => {
+      const rows = store.mail.messages.filter(matches);
+      c.meta(`${store.mail.provider} · ${store.mail.total} kept`);
+      items.replaceChildren(...rows.map((m) => el("button", {
+        type: "button", class: "mailitem", "aria-current": String(m.id === mailSel), dataset: { read: String(seen.has(m.id)) }, onclick: () => select(m.id),
+      }, el("span", { class: "mailitem__dot" }),
+      el("span", { class: "mailitem__body" }, el("span", { class: "mailitem__subj" }, m.subject || "(no subject)"), el("span", { class: "mailitem__to" }, "to " + (m.to || []).join(", "))),
+      el("span", { class: "mailitem__t", title: abs(m.sent_at) }, clock(m.sent_at, false)))));
+      if (!rows.length) items.append(store.mail.messages.length
+        ? el("div", { class: "note", style: "padding:12px" }, "No messages match.")
+        : el("div", { style: "padding:8px" }, empty("The inbox is empty", "Send mail with the default ", code("mail.Outbox"), " mailer and it lands here.")));
+    };
+    const noSel = () => {
+      pane.replaceChildren(el("div", {}), el("div", {}), el("div", { class: "mailbody" }, empty(store.mail.messages.length ? "Select a message" : "No messages yet")));
+    };
+    const select = (id) => {
+      mailSel = id;
+      c.root.dataset.detail = "open";
+      markSeen(id);
+      drawList();
+      loadDetail(id);
+    };
+    const loadDetail = async (id) => {
+      const t = ++token;
+      let m;
+      try { m = await get("mail/" + enc(id)); } catch (e) {
+        if (t !== token || c.dead) return;
+        if (e.status === 404) { mailSel = ""; drawList(); noSel(); return; }
+        pane.replaceChildren(el("div", {}), el("div", {}), el("div", { class: "mailbody" }, errorBanner(e, () => loadDetail(id))));
+        return;
+      }
+      if (t !== token || c.dead) return;
+      const hdrs = m.all_headers || Object.fromEntries(Object.entries(m.headers || {}).map(([k, v]) => [k, [v]]));
+      const hn = Object.keys(hdrs).length;
+      const atts = m.attachments || [];
+      const tabsDef = [["html", "HTML", !m.html], ["text", "Plain text", !m.text], ["headers", "Headers", false, hn], ["raw", "Raw", !m.raw], ["attachments", "Attachments", false, atts.length]];
+      const enabled = tabsDef.filter((t2) => !t2[2]).map((t2) => t2[0]);
+      if (!enabled.includes(mailTab)) mailTab = enabled.includes("html") ? "html" : enabled.includes("text") ? "text" : "headers";
+      const body = el("div", { class: "mailbody" });
+      const tabs = el("div", { class: "tabs", role: "tablist" });
+      const drawBody = () => {
+        tabs.replaceChildren(...tabsDef.map(([k, label, off, n]) => el("button", { type: "button", class: "tab", role: "tab", disabled: off, "aria-selected": String(mailTab === k), onclick: () => { mailTab = k; drawBody(); } },
+          label, n != null ? pill(String(n)) : null)),
+        mailTab === "html" ? el("div", { class: "tabs__tail" }, seg([["desktop", "Desktop", "desktop"], ["mobile", "375", "mobile"]], mailVp, (v) => { mailVp = v; const f = body.querySelector(".mailframe"); if (f) f.dataset.viewport = v; })) : null);
+        if (mailTab === "html") {
+          body.replaceChildren(el("div", { class: "mailframe", dataset: { viewport: mailVp } },
+            el("iframe", { sandbox: "", referrerpolicy: "no-referrer", title: "Message HTML", src: `/api/mail/${enc(m.id)}/html` })));
+        } else if (mailTab === "text") body.replaceChildren(el("pre", { class: "pre pre--fill" }, m.text));
+        else if (mailTab === "headers") {
+          body.replaceChildren(el("div", { class: "stack" }, kv(Object.entries(hdrs).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, (v || []).join(", ")]))));
+        } else if (mailTab === "raw") body.replaceChildren(el("div", { class: "termwrap", style: "min-height:100%" }, el("pre", { class: "pre pre--fill" }, m.raw), copyBtn(() => m.raw, "Copy raw message")));
+        else body.replaceChildren(atts.length
+          ? simpleTable(["Filename", "Type", "Size"], atts.map((a) => [a.filename, a.content_type, bytes(a.size)]))
+          : empty("No attachments."));
+      };
+      drawBody();
+      pane.replaceChildren(
+        el("div", { class: "mailhead" },
+          el("div", { class: "mailhead__top" },
+            iconBtn("arrow-left", "Back to inbox", () => { c.root.removeAttribute("data-detail"); }, "btn--ghost backbtn"),
+            el("div", { class: "mailhead__subj" }, m.subject || "(no subject)"),
+            confirmAction({
+              label: "Delete message", icon: "trash", iconOnly: true, prompt: () => "Delete this message?", confirmLabel: "Delete",
+              onConfirm: async () => { await send("mail/" + enc(m.id), undefined, "DELETE"); mailSel = ""; token++; c.root.removeAttribute("data-detail"); await refreshMail(); noSel(); },
+            })),
+          kv([["From", m.from], ["To", (m.to || []).join(", ")], ["Cc", (m.cc || []).join(", ")], ["Bcc", (m.bcc || []).join(", ")], ["Date", abs(m.sent_at)]])),
+        tabs, body);
+    };
+    c.on("mail", () => {
+      drawList();
+      if (mailSel && !store.mail.messages.some((m) => m.id === mailSel)) { mailSel = ""; token++; c.root.removeAttribute("data-detail"); noSel(); }
+    });
+    c.root.replaceChildren(
+      el("div", { class: "maillist" },
+        el("div", { class: "maillist__head" },
+          searchBox("Search mail", (v) => { q = v.toLowerCase(); drawList(); }),
+          confirmAction({
+            label: "Clear inbox", icon: "trash", iconOnly: true, prompt: () => `Delete all ${store.mail.total} messages?`, confirmLabel: "Clear",
+            onConfirm: async () => { await send("mail/clear"); await refreshMail(); },
+          })),
+        items),
+      pane);
+    if (mailSel && !store.mail.messages.some((m) => m.id === mailSel)) mailSel = "";
+    drawList();
+    if (mailSel) { c.root.dataset.detail = "open"; loadDetail(mailSel); } else noSel();
+  },
+};
+
+// ------------------------------------------------------------ custom panels
+
+function customPanelView(id) {
+  const p = store.panels.find((x) => x.id === id) || { id, title: id };
+  return {
+    title: p.title || id,
+    cls: "view--flush",
+    async mount(c) {
+      c.root.append(loadbar());
+      let data;
+      const load = async () => {
+        c.root.replaceChildren(loadbar());
+        try { data = await get(enc(id)); } catch (e) {
+          if (c.dead) return;
+          c.root.className = "view";
+          c.root.replaceChildren(errorBanner(e, async () => { c.root.className = "view view--flush"; await load(); }));
+          return;
+        }
+        if (c.dead) return;
+        const bar = (extra) => el("div", { class: "pane__bar" }, extra, spacer(), iconBtn("refresh", "Refresh panel", load, "btn--ghost"));
+        const flat = Array.isArray(data) && data.length && data.every((x) => x && typeof x === "object" && !Array.isArray(x));
+        if (Array.isArray(data) && !data.length) { c.root.replaceChildren(bar(), el("div", { class: "fill" }, empty("Nothing to show."))); return; }
+        if (!flat) { c.root.replaceChildren(bar(el("span", { class: "note" }, "JSON")), el("div", { class: "fill" }, el("div", { class: "stack" }, el("div", { class: "card", style: "padding:12px" }, tree(data, 2))))); return; }
+        let q = "", sort = "", dir = "asc";
+        let slot = el("div", { class: "fill" });
+        const drawT = () => {
+          let rows = data.filter((it) => !q || JSON.stringify(it).toLowerCase().includes(q));
+          if (sort) {
+            rows = [...rows].sort((a, b) => {
+              const x = a[sort], y = b[sort];
+              const r = typeof x === "number" && typeof y === "number" ? x - y : String(x ?? "").localeCompare(String(y ?? ""), undefined, { numeric: true });
+              return dir === "asc" ? r : -r;
+            });
+          }
+          const { node } = objectTable(rows, { sort, dir, onSort: (col) => { if (sort === col) dir = dir === "asc" ? "desc" : "asc"; else { sort = col; dir = "asc"; } drawT(); } });
+          node.classList.add("fill");
+          const next = rows.length ? node : el("div", { class: "fill" }, empty("No rows match the filter."));
+          slot.replaceWith(next);
+          slot = next;
+        };
+        drawT();
+        c.meta(`${data.length} rows`);
+        c.root.replaceChildren(bar(searchBox("Filter rows", (v) => { q = v.toLowerCase(); drawT(); })), slot);
+      };
+      await load();
+    },
+  };
+}
+
+// ------------------------------------------------------- keyboard and chrome
+
+function toggleRail() {
+  const app = $("#app");
+  const next = app.dataset.rail === "collapsed" ? "expanded" : "collapsed";
+  app.dataset.rail = next;
+  ls.set(K.rail, next);
+}
+function showShortcuts() {
+  const rows = [["1 – 9", "Jump to the nth panel"], ["/", "Focus the search box"], ["Esc", "Close details, cancel a confirm"],
+    [runKey, "Run query or command"], ["[", "Collapse or expand the sidebar"], ["?", "This sheet"]];
+  openDrawer(el("strong", {}, "Keyboard shortcuts"),
+    el("dl", { class: "shortcuts" }, rows.flatMap(([k, d]) => [el("dt", {}, el("span", { class: "kbd" }, k)), el("dd", {}, d)])));
+}
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  const typing = t && t.matches && t.matches("input, textarea, select, [contenteditable]");
+  if (e.key === "Escape") {
+    const open = document.querySelectorAll(".confirm[data-open]");
+    if (open.length) { open.forEach((h) => h._reset && h._reset()); return; }
+    closeDrawer();
+    return;
   }
-  if (state.active !== panel.id) return;
-  main.replaceChildren(next);
-  if (panel.id === "overview") state.timer = setInterval(() => { if (state.active === "overview") refresh(); }, 5000);
-}
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "/") { const s = $("[data-search]"); if (s) { e.preventDefault(); s.focus(); } }
+  else if (e.key === "[") toggleRail();
+  else if (e.key === "?") showShortcuts();
+  else if (/^[1-9]$/.test(e.key)) {
+    const a = document.querySelectorAll(".navitem")[Number(e.key) - 1];
+    if (a) location.hash = a.getAttribute("href");
+  }
+});
+document.addEventListener("click", (e) => {
+  const th = e.target.closest("[data-theme-set]");
+  if (th) { ls.set(K.theme, th.dataset.themeSet); applyTheme(th.dataset.themeSet); return; }
+  if (e.target.closest("#railtoggle")) {
+    const app = $("#app");
+    if (app.dataset.nav === "open") app.removeAttribute("data-nav"); else app.dataset.nav = "open";
+    return;
+  }
+  if (e.target.id === "app") { e.target.removeAttribute("data-nav"); return; }
+  if (e.target.closest(".navitem")) $("#app").removeAttribute("data-nav");
+});
 
-async function refresh() {
-  const main = document.getElementById("main");
-  const scroll = window.scrollY;
-  const next = el("div");
-  const panel = state.panels.find((p) => p.id === state.active);
-  try {
-    await (render[panel.id] ? render[panel.id](next) : render.generic(next, panel));
-  } catch { return; }
-  if (state.active !== panel.id) return;
-  main.replaceChildren(next);
-  window.scrollTo(0, scroll);
-}
+// --------------------------------------------------------------------- boot
 
-function connect() {
-  const conn = document.getElementById("conn");
-  const label = conn.querySelector(".label");
-  const es = new EventSource("/api/events");
-  es.addEventListener("hello", () => { conn.className = "conn live"; label.textContent = "live"; });
-  es.addEventListener("request", (e) => {
-    const r = JSON.parse(e.data);
-    state.requests.unshift(r);
-    state.requests.length = Math.min(state.requests.length, 200);
-    const badge = document.querySelector('#nav a[data-id="requests"] .badge');
-    if (badge) badge.textContent = String(r.id);
-    if (state.active === "requests" && state.addRequest) state.addRequest(r);
-  });
-  es.addEventListener("mail", (e) => {
-    const badge = document.querySelector('#nav a[data-id="mail"] .badge');
-    if (badge) badge.textContent = String(JSON.parse(e.data).count);
-    if (state.active === "mail") refresh();
-  });
-  es.onerror = () => { conn.className = "conn down"; label.textContent = "reconnecting"; };
-}
-
-async function main() {
-  state.panels = await (await fetch("/api/panels", { cache: "no-store" })).json();
-  document.getElementById("nav").replaceChildren(...state.panels.map((p) =>
-    el("li", {}, el("a", { href: "#" + p.id, "data-id": p.id }, el("span", {}, p.title), el("span", { class: "badge" })))));
-  window.addEventListener("hashchange", () => show(location.hash.slice(1)));
+async function boot() {
+  try { store.panels = await get("panels"); } catch (e) {
+    $("#view").replaceChildren(errorBanner(e, boot));
+    return;
+  }
+  buildNav();
+  addEventListener("hashchange", route);
+  route();
+  refreshOverview().catch(() => {});
+  primeStores();
+  refreshJobBadge();
   connect();
-  api("overview").then((o) => { document.getElementById("app-name").textContent = o.app + " · " + o.version; }, () => {});
-  await show(location.hash.slice(1) || "overview");
+  setInterval(() => {
+    if (document.hidden) return;
+    refreshOverview().catch(() => {});
+    refreshJobBadge();
+  }, 5000);
 }
-
-main();
+$("#app").dataset.rail = ls.get(K.rail, "expanded") === "collapsed" ? "collapsed" : "expanded";
+applyTheme(ls.get(K.theme, "system"));
+boot();

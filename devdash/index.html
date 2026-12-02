@@ -5,21 +5,87 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Fletch dev dashboard</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23a21caf'/%3E%3Cpath d='M4 12 12 4M7 4h5v5' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%23a21caf'/%3E%3Cpath fill='%23fff' d='M14 2 10.3 8.1 8 5.8z'/%3E%3Cpath fill='%23fff' d='M9.9 6.2 6.2 12.3 3.9 10z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="mark">fletch</span> <span class="sub">dev dashboard</span></div>
-  <div class="app" id="app-name"></div>
-  <div class="conn" id="conn" role="status" aria-live="polite"><span class="dot"></span><span class="label">connecting</span></div>
-</header>
-<div class="layout">
-  <nav class="side" aria-label="Panels"><ul id="nav"></ul></nav>
-  <main id="main" tabindex="-1">
-    <noscript><p class="empty">The dashboard needs JavaScript. Its data is also at <a href="/api/panels">/api/panels</a> and /api/&lt;panel&gt;.</p></noscript>
-  </main>
+
+<svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-fletch" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M14 2 10.3 8.1 8 5.8z"/><path fill="currentColor" stroke="none" d="M9.9 6.2 6.2 12.3 3.9 10z"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 16 16"><path d="M2.5 2.5h5v5h-5z"/><path d="M10 2.5h3.5v3H10z"/><path d="M10 8h3.5v5.5H10z"/><path d="M2.5 10h5v3.5h-5z"/></symbol>
+  <symbol id="i-database" viewBox="0 0 16 16"><path d="M8 2.2c2.9 0 5 .9 5 1.9s-2.1 1.9-5 1.9S3 5.1 3 4.1 5.1 2.2 8 2.2z"/><path d="M3 4.1v3.8c0 1 2.1 1.9 5 1.9s5-.9 5-1.9V4.1"/><path d="M3 7.9v3.8c0 1 2.1 1.9 5 1.9s5-.9 5-1.9V7.9"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 16 16"><path d="M3.5 4.8 6.2 7.5 3.5 10.2"/><path d="M8.2 11.2h4.3"/></symbol>
+  <symbol id="i-jobs" viewBox="0 0 16 16"><path d="M12.5 6.4A5 5 0 0 0 3.6 4.4"/><path d="M12.8 3.4v3h-3"/><path d="M3.5 9.6a5 5 0 0 0 8.9 2"/><path d="M3.2 12.6v-3h3"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 16 16"><path d="M2.5 4h11v8h-11z"/><path d="m2.5 4.6 5.5 4.2 5.5-4.2"/></symbol>
+  <symbol id="i-requests" viewBox="0 0 16 16"><path d="M2.5 5.5H12"/><path d="M9.5 3 12 5.5 9.5 8"/><path d="M13.5 10.5H4"/><path d="M6.5 8 4 10.5 6.5 13"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 16 16"><path d="M3 4h10"/><path d="M3 7h6.5"/><path d="M3 10h9"/><path d="M3 13h4.5"/></symbol>
+  <symbol id="i-dumps" viewBox="0 0 16 16"><path d="M6.4 2.6C4.8 2.6 5.3 6.6 3.6 8c1.7 1.4 1.2 5.4 2.8 5.4"/><path d="M9.6 2.6c1.6 0 1.1 4 2.8 5.4-1.7 1.4-1.2 5.4-2.8 5.4"/></symbol>
+  <symbol id="i-routes" viewBox="0 0 16 16"><path d="M8 2.4v11.2"/><path d="M8 4.2h4.4L13.7 5.8 12.4 7.4H8"/><path d="M8 9.2H3.6L2.3 10.8 3.6 12.4H8"/></symbol>
+  <symbol id="i-panels" viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11z"/><path d="M8 5.5v5"/><path d="M5.5 8h5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><path d="M7.1 2.6a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/><path d="m10.4 10.4 3 3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8A5 5 0 1 1 8 3"/><path d="M8 1.2 10.4 3 8 4.8"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><path d="M5.8 5.8h7.4v7.4H5.8z"/><path d="M10.6 5.8V2.8H2.8v7.8h3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M3 4.5h10"/><path d="M5.6 4.5V3h4.8v1.5"/><path d="m4.6 4.5.7 9h5.4l.7-9"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2 12.4 8 5 12.8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M6 3.5v9"/><path d="M10 3.5v9"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8"/><path d="m12 4-8 8"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><path d="M8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2z"/><path d="M8 1.6v1.4M8 13v1.4M14.4 8H13M3 8H1.6M12.5 3.5l-1 1M4.5 11.5l-1 1M12.5 12.5l-1-1M4.5 4.5l-1-1"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13 9.7A5.5 5.5 0 0 1 6.3 3a5.6 5.6 0 1 0 6.7 6.7z"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-11z"/><path d="M6 13.5h4"/><path d="M8 10.5v3"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><path d="M4 7.2h8v6.1H4z"/><path d="M6 7.2V5.4a2 2 0 0 1 4 0v1.8"/></symbol>
+  <symbol id="i-external" viewBox="0 0 16 16"><path d="M8.6 3.4h4v4"/><path d="m12.6 3.4-4.9 4.9"/><path d="M11 9.6v3.1H3.3V5h3.1"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.8 14 13H2z"/><path d="M8 6.5v3.2"/><path d="M8 11.4h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.8"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.6 3.4h10.8L9.1 8.5v4.1L6.9 11.3V8.5z"/></symbol>
+  <symbol id="i-desktop" viewBox="0 0 16 16"><path d="M2.5 3.4h11v7.3h-11z"/><path d="M5.5 13.5h5"/><path d="M8 10.7v2.8"/></symbol>
+  <symbol id="i-mobile" viewBox="0 0 16 16"><path d="M5.1 2.5h5.8v11H5.1z"/><path d="M7.2 11.8h1.6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4.5h11"/><path d="M2.5 8h11"/><path d="M2.5 11.5h11"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 16 16"><path d="M12.5 8h-9"/><path d="M6.5 4.5 3 8l3.5 3.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><path d="M8 2.6a5.4 5.4 0 1 0 0 10.8A5.4 5.4 0 0 0 8 2.6z"/><path d="M8 5v3.2l2.2 1.3"/></symbol>
+  <symbol id="i-sql" viewBox="0 0 16 16"><path d="M5.5 5 2.8 8l2.7 3"/><path d="M10.5 5 13.2 8l-2.7 3"/><path d="M9.3 3.6 6.7 12.4"/></symbol>
+  <symbol id="i-migrations" viewBox="0 0 16 16"><path d="M8 2.4 14 5.5 8 8.6 2 5.5z"/><path d="m2 8.8 6 3.1 6-3.1"/></symbol>
+  <symbol id="i-schema" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11z"/><path d="M2.5 6.4h11"/><path d="M6.5 6.4v6.1"/><path d="M10 6.4v6.1"/></symbol>
+</svg>
+
+<div class="app" id="app" data-rail="expanded">
+  <aside class="rail" id="rail">
+    <div class="rail__head">
+      <svg class="brandmark" aria-hidden="true"><use href="#i-fletch"/></svg>
+      <div style="min-width:0;display:grid;gap:2px;flex:1">
+        <div class="brandname">fletch</div>
+        <div class="brandapp truncate" id="appname"></div>
+      </div>
+      <span class="pill pill--acc" title="dev mode">DEV</span>
+      <span class="conn" id="conn" role="status" aria-live="polite" title="connecting"><span class="dot"></span><span class="sr" id="connlabel">connecting</span></span>
+    </div>
+    <nav class="rail__nav" aria-label="Panels" id="nav"></nav>
+    <div class="rail__foot">
+      <a class="urlpill" id="appurl" href="/" target="_blank" rel="noopener" hidden></a>
+      <div class="seg" role="group" aria-label="Theme">
+        <button class="seg__btn" type="button" data-theme-set="system" aria-pressed="true"><svg class="ic ic--12"><use href="#i-auto"/></svg>Auto</button>
+        <button class="seg__btn" type="button" data-theme-set="light" aria-pressed="false"><svg class="ic ic--12"><use href="#i-sun"/></svg>Light</button>
+        <button class="seg__btn" type="button" data-theme-set="dark" aria-pressed="false"><svg class="ic ic--12"><use href="#i-moon"/></svg>Dark</button>
+      </div>
+      <div class="railver" id="railver"></div>
+    </div>
+  </aside>
+
+  <div class="main" id="main">
+    <header class="topbar">
+      <button class="btn btn--ghost btn--icon railtoggle" type="button" id="railtoggle" aria-label="Show panels"><svg class="ic"><use href="#i-menu"/></svg></button>
+      <h1 class="topbar__title" id="viewtitle">Overview</h1>
+      <span class="topbar__meta" id="viewmeta"></span>
+      <span class="topbar__spacer"></span>
+      <div class="topbar__tools" id="viewtools"></div>
+    </header>
+    <section class="view" id="view" tabindex="-1">
+      <noscript><p class="empty">The dashboard needs JavaScript. Its data is also at <a href="/api/panels">/api/panels</a> and /api/&lt;panel&gt;.</p></noscript>
+    </section>
+    <aside class="drawer" id="drawer" hidden aria-label="Details"></aside>
+  </div>
 </div>
 </body>
 </html>

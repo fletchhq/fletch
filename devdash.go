@@ -481,7 +481,7 @@ func (d *dashboard) servePanel(w http.ResponseWriter, r *http.Request) {
 
 // dashIcon is served at /favicon.ico; index.html links the same mark as a
 // data: URL.
-const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#a21caf"/><path d="M4 12 12 4M7 4h5v5" stroke="#fff" stroke-width="2" fill="none"/></svg>`
+const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.5" fill="#a21caf"/><path fill="#fff" d="M14 2 10.3 8.1 8 5.8z"/><path fill="#fff" d="M9.9 6.2 6.2 12.3 3.9 10z"/></svg>`
 
 // dashCSP keeps scripts to the dashboard's own files. Mail previews are
 // frames of /api/mail/{id}/html, which sets its own sandboxed policy.
