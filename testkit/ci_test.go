@@ -23,6 +23,14 @@ func TestCIMatrixCoversEveryModule(t *testing.T) {
 		}
 		matrix[strings.TrimSpace(item)] = true
 	}
+	for _, line := range strings.Split(string(ci), "\n") {
+		if dir, ok := strings.CutPrefix(strings.TrimSpace(line), "working-directory:"); ok {
+			dir = strings.TrimSpace(dir)
+			if dir != "" && !strings.Contains(dir, "${{") {
+				matrix[dir] = true
+			}
+		}
+	}
 	if len(matrix) == 0 {
 		t.Fatal("found no modules in the test matrix of ci.yml")
 	}
