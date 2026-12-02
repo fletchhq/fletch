@@ -1,9 +1,10 @@
 package mail
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
 	"html/template"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 )
@@ -15,10 +16,22 @@ func DevHandler(o *OutboxMailer) http.Handler { return o.Handler() }
 // far, newest first, one message with its headers, plain text, and HTML, and
 // a button that clears the outbox. Mount it where the app is not public,
 // with or without http.StripPrefix; its links are relative to the request.
-// A message's HTML is shown in a sandboxed iframe without scripts.
-func (o *OutboxMailer) Handler() http.Handler { return &devUI{o: o} }
+// A message's HTML is shown in a sandboxed iframe without scripts. The clear
+// POST needs the handler's random form token and a same-origin request.
+func (o *OutboxMailer) Handler() http.Handler {
+	return &devUI{o: o, token: rand.Text(), cop: http.NewCrossOriginProtection()}
+}
 
-type devUI struct{ o *OutboxMailer }
+type devUI struct {
+	o     *OutboxMailer
+	token string
+	cop   *http.CrossOriginProtection
+}
+
+type devList struct {
+	Entries []devEntry
+	CSRF    string
+}
 
 type devEntry struct {
 	ID int
@@ -44,13 +57,15 @@ func (d *devUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 	switch r.Method {
 	case http.MethodPost:
-		if origin := r.Header.Get("Origin"); origin != "" {
-			if u, err := url.Parse(origin); err != nil || u.Host != r.Host {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
-				return
-			}
+		if err := d.cop.Check(r); err != nil {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
 		}
-		if r.FormValue("action") != "clear" {
+		if subtle.ConstantTimeCompare([]byte(r.PostFormValue("csrf")), []byte(d.token)) != 1 {
+			http.Error(w, "missing or invalid form token", http.StatusForbidden)
+			return
+		}
+		if r.PostFormValue("action") != "clear" {
 			http.Error(w, "unknown action", http.StatusBadRequest)
 			return
 		}
@@ -68,7 +83,7 @@ func (d *devUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			devTemplate.ExecuteTemplate(w, "message", entries[len(entries)-id])
 			return
 		}
-		devTemplate.ExecuteTemplate(w, "list", entries)
+		devTemplate.ExecuteTemplate(w, "list", devList{Entries: entries, CSRF: d.token})
 	default:
 		h.Set("Allow", "GET, HEAD, POST")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -94,10 +109,10 @@ iframe{width:100%;height:28rem;border:1px solid #d8dce1;background:#fff}
 .empty{color:#59636e;padding:2rem 0}
 </style></head><body><main>{{end}}
 {{define "list"}}{{template "head" "Dev mailbox"}}
-<header><h1>Dev mailbox ({{len .}})</h1>
-<form method="post" action="?"><input type="hidden" name="action" value="clear"><button type="submit">Clear</button></form></header>
-{{if .}}<table><thead><tr><th>Sent</th><th>To</th><th>From</th><th>Subject</th></tr></thead><tbody>
-{{range .}}<tr><td>{{time .At}}</td><td>{{range $i, $a := .To}}{{if $i}}, {{end}}{{$a}}{{end}}</td><td>{{.From}}</td><td><a href="?id={{.ID}}">{{if .Subject}}{{.Subject}}{{else}}(no subject){{end}}</a></td></tr>
+<header><h1>Dev mailbox ({{len .Entries}})</h1>
+<form method="post" action="?"><input type="hidden" name="action" value="clear"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Clear</button></form></header>
+{{if .Entries}}<table><thead><tr><th>Sent</th><th>To</th><th>From</th><th>Subject</th></tr></thead><tbody>
+{{range .Entries}}<tr><td>{{time .At}}</td><td>{{range $i, $a := .To}}{{if $i}}, {{end}}{{$a}}{{end}}</td><td>{{.From}}</td><td><a href="?id={{.ID}}">{{if .Subject}}{{.Subject}}{{else}}(no subject){{end}}</a></td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No messages yet.</p>{{end}}
 </main></body></html>{{end}}
 {{define "message"}}{{template "head" .Subject}}

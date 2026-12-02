@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -88,8 +89,10 @@ func TestDevMailboxClear(t *testing.T) {
 	o := mail.Outbox()
 	o.Send(context.Background(), devMsg("x"))
 	h := o.Handler()
+	token := csrfField.FindStringSubmatch(devGet(h, "/").Body.String())[1]
 
 	post := func(form url.Values, origin string) *httptest.ResponseRecorder {
+		form.Set("csrf", token)
 		req := httptest.NewRequest(http.MethodPost, "/dev/mail", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if origin != "" {
@@ -114,5 +117,65 @@ func TestDevMailboxClear(t *testing.T) {
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("DELETE = %d", rec.Code)
 		}
+	}
+}
+
+var csrfField = regexp.MustCompile(`<input type="hidden" name="csrf" value="([^"]+)">`)
+
+func TestDevMailboxClearRequiresToken(t *testing.T) {
+	o := mail.Outbox()
+	h := o.Handler()
+	m := csrfField.FindStringSubmatch(devGet(h, "/").Body.String())
+	if m == nil {
+		t.Fatal("list page has no csrf field")
+	}
+	token := m[1]
+	if other := csrfField.FindStringSubmatch(devGet(mail.Outbox().Handler(), "/").Body.String()); other == nil || other[1] == token {
+		t.Fatalf("handlers share a token: %v", other)
+	}
+
+	post := func(form url.Values, header map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/dev/mail", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	clear := func(tok string) url.Values {
+		v := url.Values{"action": {"clear"}}
+		if tok != "" {
+			v.Set("csrf", tok)
+		}
+		return v
+	}
+	refused := []struct {
+		name   string
+		form   url.Values
+		header map[string]string
+	}{
+		{"missing token, no Origin", clear(""), nil},
+		{"wrong token, no Origin", clear(token + "x"), nil},
+		{"empty token field", url.Values{"action": {"clear"}, "csrf": {""}}, nil},
+		{"cross-origin without token", clear(""), map[string]string{"Origin": "https://evil.example"}},
+		{"cross-scheme without token", clear(""), map[string]string{"Origin": "https://example.com"}},
+		{"cross-origin with token", clear(token), map[string]string{"Origin": "https://evil.example"}},
+		{"cross-site fetch with token", clear(token), map[string]string{"Sec-Fetch-Site": "cross-site"}},
+	}
+	for _, c := range refused {
+		o.Send(context.Background(), devMsg("keep"))
+		before := len(o.Messages())
+		if rec := post(c.form, c.header); rec.Code != http.StatusForbidden || len(o.Messages()) != before {
+			t.Errorf("%s: %d, %d messages (want 403, %d)", c.name, rec.Code, len(o.Messages()), before)
+		}
+	}
+	if rec := post(url.Values{"action": {"nope"}, "csrf": {token}}, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad action with token: %d", rec.Code)
+	}
+	rec := post(clear(token), map[string]string{"Origin": "http://example.com", "Sec-Fetch-Site": "same-origin"})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "?" || len(o.Messages()) != 0 {
+		t.Fatalf("valid clear: %d %q, %d messages", rec.Code, rec.Header().Get("Location"), len(o.Messages()))
 	}
 }
