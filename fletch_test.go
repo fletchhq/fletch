@@ -18,6 +18,8 @@ import (
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/crest"
+	"github.com/fletchhq/fletch/crest/ast"
+	"github.com/fletchhq/fletch/crest/plugin"
 	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/data/sqlite"
 	imgrt "github.com/fletchhq/fletch/elements/img/rt"
@@ -502,5 +504,22 @@ func TestInspectSuppressesNonHTTPCDN(t *testing.T) {
 	}
 	if rep := New(WithAssets(cdnAssets{})).Inspect(); rep.Assets.CDN != "" {
 		t.Errorf("empty CDN shows %q", rep.Assets.CDN)
+	}
+}
+
+type prefixElement struct{}
+
+func (prefixElement) Spec() plugin.ElementSpec {
+	return plugin.ElementSpec{Tag: "x:", Prefix: true, Version: "3", Mode: plugin.StaticOnly, Attrs: []plugin.AttrSpec{{Name: "n", Type: plugin.String}}}
+}
+
+func (prefixElement) Build(context.Context, *plugin.BuildContext, *ast.Element) (plugin.Result, error) {
+	return plugin.Result{}, nil
+}
+
+func TestInspectKeepsElementVersionAndPrefix(t *testing.T) {
+	els := New(WithElements(prefixElement{})).Inspect().Elements
+	if len(els) != 1 || els[0].Tag != "x:" || !els[0].Prefix || els[0].Version != "3" || len(els[0].Attrs) != 1 {
+		t.Fatalf("elements = %+v", els)
 	}
 }

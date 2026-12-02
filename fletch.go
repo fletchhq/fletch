@@ -66,6 +66,9 @@ type App struct {
 	elements []plugin.ElementPlugin
 }
 
+// devAX mounts the runtime AX tools; it is set only in fletchdev builds.
+var devAX func(*App)
+
 // Option configures New.
 type Option func(*App)
 
@@ -156,6 +159,9 @@ func New(opts ...Option) *App {
 	}
 	for _, fn := range a.routes {
 		fn(a.router)
+	}
+	if devAX != nil {
+		devAX(a)
 	}
 	a.router.Mount("/assets/", a.assets.Handler())
 	if h, ok := a.images.(interface{ Handler() http.Handler }); ok {
@@ -251,7 +257,11 @@ func (v *envView) Mount(c *live.Ctx) error {
 			c.Context = withRenderEnv(c.Context, env)
 		}
 	}
-	return v.Component.Mount(c)
+	if err := v.Component.Mount(c); err != nil {
+		return err
+	}
+	devLive.add(c, v.Component)
+	return nil
 }
 
 func (v *envView) Recover(c *live.Ctx, rec live.Recovery) error {
@@ -428,6 +438,8 @@ func elementInspect(p plugin.ElementPlugin) ax.ElementInspect {
 	mode, _ := spec.Mode.MarshalText()
 	e := ax.ElementInspect{
 		Tag:         spec.Tag,
+		Prefix:      spec.Prefix,
+		Version:     spec.Version,
 		Source:      pluginSource(p),
 		Mode:        string(mode),
 		RawBody:     spec.RawBody,
