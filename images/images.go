@@ -11,11 +11,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 )
 
-// ErrNotFound is returned by a VariantStore when a variant is not stored.
-var ErrNotFound = errors.New("images: not found")
+var (
+	// ErrNotFound is returned by a VariantStore when a variant is not
+	// stored, and by a Source when an original does not exist.
+	ErrNotFound = errors.New("images: not found")
+	// ErrTooLarge is returned when an original exceeds MaxBytes or MaxPixels.
+	ErrTooLarge = errors.New("images: image too large")
+	// ErrUnsupported is returned for a format the processor cannot decode
+	// or encode.
+	ErrUnsupported = errors.New("images: unsupported format")
+)
 
 // RefKind says where an original lives.
 type RefKind string
@@ -62,6 +71,8 @@ type Fit string
 const (
 	// Cover fills the box and crops the overflow.
 	Cover Fit = "cover"
+	// Contain scales up or down to fit inside the box and never crops.
+	Contain Fit = "contain"
 	// Within scales down to fit inside the box and never crops or upscales.
 	Within Fit = "within"
 )
@@ -82,6 +93,7 @@ type Format string
 const (
 	JPEG Format = "jpeg"
 	PNG  Format = "png"
+	GIF  Format = "gif"
 	WebP Format = "webp"
 	AVIF Format = "avif"
 )
@@ -170,6 +182,51 @@ type Processor interface {
 	Placeholder(ctx context.Context, r io.Reader, spec PlaceholderSpec) (string, error)
 	// Formats lists what the processor can encode, best first.
 	Formats() []Format
+	// Describe reports the processor for AX inspection.
+	Describe() ProcessorDescription
+}
+
+// ProcessorDescription is what a Processor reports about itself.
+type ProcessorDescription struct {
+	Name      string   `json:"name"`
+	Decodes   []Format `json:"decodes,omitempty"`
+	Encodes   []Format `json:"encodes,omitempty"`
+	MaxPixels int      `json:"max_pixels,omitempty"`
+	MaxBytes  int64    `json:"max_bytes,omitempty"`
+}
+
+// Authorizer decides whether the current request may read a Stored
+// original. The Service calls it before serving any variant of a Stored ref.
+type Authorizer interface {
+	Authorize(ctx context.Context, ref Ref) error
+}
+
+// AuthorizerFunc adapts a function to Authorizer.
+type AuthorizerFunc func(ctx context.Context, ref Ref) error
+
+// Authorize calls f.
+func (f AuthorizerFunc) Authorize(ctx context.Context, ref Ref) error { return f(ctx, ref) }
+
+// Picture is everything a template needs to render one image of a preset:
+// a <source> per extra format, the fallback <img>, the intrinsic size, and
+// the placeholder.
+type Picture struct {
+	// Sources are the better formats, best first, each for a <source>.
+	Sources []PictureSource
+	// Src and Srcset are the fallback format, for the <img>.
+	Src    string
+	Srcset string
+	Type   string
+	// Width and Height are the intrinsic size of the largest variant.
+	Width, Height int
+	// Placeholder is a data: URI, or "" when the preset has none.
+	Placeholder string
+}
+
+// PictureSource is one <source> of a Picture.
+type PictureSource struct {
+	Type   string
+	Srcset string
 }
 
 // VariantStore holds generated variants.
@@ -199,8 +256,13 @@ type Description struct {
 
 // Service is the image API handlers and templates use.
 type Service interface {
+	// Picture returns the URLs, intrinsic size, and placeholder of ref
+	// rendered through a preset.
+	Picture(ctx context.Context, ref Ref, preset string) (Picture, error)
 	// URL returns the signed URL of a parameterized transform of ref.
 	URL(ctx context.Context, ref Ref, op Op) (string, error)
+	// Handler serves /_fletch/img/*.
+	Handler() http.Handler
 	// Presets lists the configured presets.
 	Presets() []Preset
 	// Describe reports the provider for AX inspection.

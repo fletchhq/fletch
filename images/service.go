@@ -1,25 +1,48 @@
 package images
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 )
 
-const defaultMaxPixels = 40_000_000
+const (
+	defaultMaxPixels = 40_000_000
+	urlPrefix        = "/_fletch/img/"
+	memoLimit        = 4096
+)
 
-// ErrUnsigned is returned by URL when no signing key was configured.
-var ErrUnsigned = errors.New("images: signed transforms are not enabled; use WithSignedTransforms")
+var (
+	// ErrUnsigned is returned by URL when no signing key was configured.
+	ErrUnsigned = errors.New("images: signed transforms are not enabled; use WithSignedTransforms")
+	// ErrNoAuthorizer is returned for a Stored ref when no Authorizer is
+	// configured: uploads are private until the app says otherwise.
+	ErrNoAuthorizer = errors.New("images: stored images need an Authorizer; use WithAuthorizer")
+	// ErrUnknownPreset is returned by Picture for a preset name not configured.
+	ErrUnknownPreset = errors.New("images: unknown preset")
+)
 
 type config struct {
-	presets   []Preset
-	maxPixels int
-	signKey   []byte
+	presets    []Preset
+	maxPixels  int
+	maxBytes   int64
+	signKey    []byte
+	processor  Processor
+	store      VariantStore
+	sources    map[RefKind]Source
+	authorizer Authorizer
 }
 
 // Option configures New.
@@ -30,12 +53,23 @@ func WithPresets(presets ...Preset) Option {
 	return func(c *config) { c.presets = append(c.presets, clonePresets(presets)...) }
 }
 
-// WithMaxPixels sets the largest output, in pixels, that URL will sign.
-// Values of zero or less keep the default of 40 million.
+// WithMaxPixels sets the largest image, in pixels, that URL will sign and
+// the default processor will decode. Values of zero or less keep the
+// default of 40 million.
 func WithMaxPixels(n int) Option {
 	return func(c *config) {
 		if n > 0 {
 			c.maxPixels = n
+		}
+	}
+}
+
+// WithMaxBytes sets the largest original, in bytes, the default processor
+// will read. Values of zero or less keep the default of 50 MiB.
+func WithMaxBytes(n int64) Option {
+	return func(c *config) {
+		if n > 0 {
+			c.maxBytes = n
 		}
 	}
 }
@@ -46,30 +80,76 @@ func WithSignedTransforms(key []byte) Option {
 	return func(c *config) { c.signKey = slices.Clone(key) }
 }
 
-type local struct {
-	cfg config
+// WithProcessor replaces the pure-Go processor.
+func WithProcessor(p Processor) Option { return func(c *config) { c.processor = p } }
+
+// WithVariants replaces the disk variant store under data/variants.
+func WithVariants(s VariantStore) Option { return func(c *config) { c.store = s } }
+
+// WithSource sets the Source for one kind of Ref. The defaults are a
+// StaticSource over the assets directory and no storage source.
+func WithSource(kind RefKind, s Source) Option {
+	return func(c *config) { c.sources[kind] = s }
 }
 
-// New returns the default local Service. In Phase 0 it carries configuration,
-// signs transform URLs, and describes itself so `fletch ax inspect` works end
-// to end; the pure-Go processor and disk variant store arrive in v0.1.
+// WithRemote turns on Remote refs for the given https origins, such as
+// "https://images.example.com". Remote refs are refused without it.
+func WithRemote(origins ...string) Option {
+	return WithSource(KindRemote, RemoteSource(origins...))
+}
+
+// WithAuthorizer sets the check every Stored ref passes before it is read.
+func WithAuthorizer(a Authorizer) Option { return func(c *config) { c.authorizer = a } }
+
+type local struct {
+	cfg     config
+	flights flightGroup
+
+	mu   sync.Mutex
+	memo map[Ref]original
+}
+
+type original struct {
+	hash string
+	info Info
+}
+
+// New returns the default local Service: the pure-Go processor, a disk
+// variant store under data/variants, and repo images from the assets
+// directory. It does no I/O until it serves.
 func New(opts ...Option) Service {
-	cfg := config{maxPixels: defaultMaxPixels}
+	cfg := config{maxPixels: defaultMaxPixels, sources: map[RefKind]Source{}}
 	for _, o := range opts {
 		o(&cfg)
 	}
-	return &local{cfg: cfg}
+	if cfg.maxBytes == 0 {
+		cfg.maxBytes = defaultMaxBytes
+	}
+	if cfg.processor == nil {
+		cfg.processor = NewProcessor(Limits{MaxPixels: cfg.maxPixels, MaxBytes: cfg.maxBytes})
+	}
+	if cfg.store == nil {
+		cfg.store = DiskVariants("data/variants")
+	}
+	if cfg.sources[KindStatic] == nil {
+		cfg.sources[KindStatic] = StaticSource(os.DirFS("assets"))
+	}
+	return &local{cfg: cfg, memo: map[Ref]original{}}
 }
 
 func (s *local) Presets() []Preset { return clonePresets(s.cfg.presets) }
 
 func (s *local) Describe() Description {
+	sources := []string{string(KindStatic), string(KindStored)}
+	if s.cfg.sources[KindRemote] != nil {
+		sources = append(sources, string(KindRemote))
+	}
 	return Description{
 		Provider:         "images.local",
-		Processor:        "images.purego@0.1.0",
-		Store:            "disk:data/variants",
-		Formats:          []Format{JPEG, PNG},
-		Sources:          []string{string(KindStatic), string(KindStored)},
+		Processor:        s.cfg.processor.Name(),
+		Store:            s.cfg.store.Name(),
+		Formats:          s.cfg.processor.Formats(),
+		Sources:          sources,
 		SignedTransforms: len(s.cfg.signKey) > 0,
 		MaxPixels:        s.cfg.maxPixels,
 		Presets:          s.Presets(),
@@ -83,20 +163,389 @@ func (s *local) URL(_ context.Context, ref Ref, op Op) (string, error) {
 	if ref.IsZero() {
 		return "", errors.New("images: empty ref")
 	}
+	if err := s.checkOp(op); err != nil {
+		return "", err
+	}
+	query := op.canonical()
+	return urlPrefix + string(ref.kind) + "/" + url.PathEscape(ref.key) + "?" + query + "&sig=" + s.sign(ref, query), nil
+}
+
+func (s *local) checkOp(op Op) error {
 	if op.Width < 0 || op.Height < 0 || (op.Width == 0 && op.Height == 0) {
-		return "", fmt.Errorf("images: op needs a positive width or height, got %dx%d", op.Width, op.Height)
+		return fmt.Errorf("images: op needs a positive width or height, got %dx%d", op.Width, op.Height)
 	}
 	if op.Quality < 0 || op.Quality > 100 {
-		return "", fmt.Errorf("images: quality %d out of range 0-100", op.Quality)
+		return fmt.Errorf("images: quality %d out of range 0-100", op.Quality)
 	}
-	if op.Width > 0 && op.Height > 0 && op.Width*op.Height > s.cfg.maxPixels {
-		return "", fmt.Errorf("images: %dx%d exceeds the %d pixel limit", op.Width, op.Height, s.cfg.maxPixels)
+	if op.Width > 0 && op.Height > 0 && int64(op.Width)*int64(op.Height) > int64(s.cfg.maxPixels) {
+		return fmt.Errorf("images: %dx%d exceeds the %d pixel limit", op.Width, op.Height, s.cfg.maxPixels)
 	}
-	base := "/_fletch/img/" + string(ref.kind) + "/" + url.PathEscape(ref.key)
-	query := op.canonical()
+	return nil
+}
+
+func (s *local) sign(ref Ref, query string) string { return hex.EncodeToString(s.mac(ref, query)) }
+
+func (s *local) mac(ref Ref, query string) []byte {
 	mac := hmac.New(sha256.New, s.cfg.signKey)
 	mac.Write([]byte(ref.String() + "?" + query))
-	return base + "?" + query + "&sig=" + hex.EncodeToString(mac.Sum(nil)), nil
+	return mac.Sum(nil)
+}
+
+func (s *local) preset(name string) (Preset, bool) {
+	for _, p := range s.cfg.presets {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return Preset{}, false
+}
+
+func presetURL(p Preset, width int, f Format, ref Ref) string {
+	return urlPrefix + "p/" + url.PathEscape(p.Name) + "/" + strconv.Itoa(width) + "/" + string(f) + "/" + string(ref.kind) + "/" + url.PathEscape(ref.key)
+}
+
+func (s *local) Picture(ctx context.Context, ref Ref, name string) (Picture, error) {
+	p, ok := s.preset(name)
+	if !ok {
+		return Picture{}, fmt.Errorf("%w: %q", ErrUnknownPreset, name)
+	}
+	if err := s.authorize(ctx, ref); err != nil {
+		return Picture{}, err
+	}
+	orig, err := s.inspect(ctx, ref)
+	if err != nil {
+		return Picture{}, err
+	}
+	pic := pictureOf(PresetVariants(p, orig.info, s.cfg.processor.Formats()), func(v Variant) string {
+		return presetURL(p, v.PresetWidth, v.Op.Format, ref)
+	})
+	if p.Placeholder == Blur {
+		pic.Placeholder, err = s.placeholder(ctx, ref, orig)
+		if err != nil {
+			return Picture{}, err
+		}
+	}
+	return pic, nil
+}
+
+// pictureOf groups variants by format: the last format is the <img>
+// fallback and the others become <source> elements, best first.
+func pictureOf(vs []Variant, urlOf func(Variant) string) Picture {
+	var pic Picture
+	var formats []Format
+	srcsets := map[Format][]string{}
+	for _, v := range vs {
+		f := v.Op.Format
+		if !slices.Contains(formats, f) {
+			formats = append(formats, f)
+		}
+		srcsets[f] = append(srcsets[f], urlOf(v)+" "+strconv.Itoa(v.Width)+"w")
+		if v.Width*v.Height > pic.Width*pic.Height {
+			pic.Width, pic.Height = v.Width, v.Height
+		}
+	}
+	if len(formats) == 0 {
+		return pic
+	}
+	last := formats[len(formats)-1]
+	for _, f := range formats[:len(formats)-1] {
+		pic.Sources = append(pic.Sources, PictureSource{Type: f.MediaType(), Srcset: strings.Join(srcsets[f], ", ")})
+	}
+	pic.Type = last.MediaType()
+	pic.Srcset = strings.Join(srcsets[last], ", ")
+	var fallback Variant
+	for _, v := range vs {
+		if v.Op.Format == last {
+			fallback = v
+		}
+	}
+	pic.Src = urlOf(fallback)
+	return pic
+}
+
+// MediaType returns the MIME type of f.
+func (f Format) MediaType() string { return "image/" + string(f) }
+
+func (s *local) authorize(ctx context.Context, ref Ref) error {
+	if ref.kind != KindStored {
+		return nil
+	}
+	if s.cfg.authorizer == nil {
+		return ErrNoAuthorizer
+	}
+	return s.cfg.authorizer.Authorize(ctx, ref)
+}
+
+func (s *local) source(ref Ref) (Source, error) {
+	src := s.cfg.sources[ref.kind]
+	if src == nil {
+		return nil, fmt.Errorf("%w: no source for %s refs", ErrNotFound, ref.kind)
+	}
+	return src, nil
+}
+
+// load reads an original, bounded by MaxBytes, and records its hash and
+// header for later requests.
+func (s *local) load(ctx context.Context, ref Ref) ([]byte, original, error) {
+	src, err := s.source(ref)
+	if err != nil {
+		return nil, original{}, err
+	}
+	rc, err := src.Open(ctx, ref.key)
+	if err != nil {
+		return nil, original{}, err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, s.cfg.maxBytes+1))
+	if err != nil {
+		return nil, original{}, err
+	}
+	if int64(len(data)) > s.cfg.maxBytes {
+		return nil, original{}, fmt.Errorf("%w: original over %d bytes", ErrTooLarge, s.cfg.maxBytes)
+	}
+	info, err := s.cfg.processor.Probe(ctx, bytes.NewReader(data))
+	if err != nil {
+		return nil, original{}, err
+	}
+	info.Size = int64(len(data))
+	sum := sha256.Sum256(data)
+	o := original{hash: hex.EncodeToString(sum[:]), info: info}
+	if ref.kind != KindStatic {
+		s.mu.Lock()
+		if len(s.memo) >= memoLimit {
+			clear(s.memo)
+		}
+		s.memo[ref] = o
+		s.mu.Unlock()
+	}
+	return data, o, nil
+}
+
+// inspect returns an original's hash and header. Stored and remote keys
+// are treated as immutable and remembered; static files are re-read so dev
+// edits show up.
+func (s *local) inspect(ctx context.Context, ref Ref) (original, error) {
+	s.mu.Lock()
+	o, ok := s.memo[ref]
+	s.mu.Unlock()
+	if ok {
+		return o, nil
+	}
+	_, o, err := s.load(ctx, ref)
+	return o, err
+}
+
+func (s *local) placeholder(ctx context.Context, ref Ref, orig original) (string, error) {
+	op := Op{Width: placeholderSize, Format: "placeholder"}
+	b, _, err := s.variant(ctx, ref, orig, op, func(data []byte, w io.Writer) (Info, error) {
+		uri, err := s.cfg.processor.Placeholder(ctx, bytes.NewReader(data), PlaceholderSpec{Kind: Blur, Width: placeholderSize})
+		if err != nil {
+			return Info{}, err
+		}
+		_, err = io.WriteString(w, uri)
+		return Info{}, err
+	})
+	if err != nil {
+		return "", err
+	}
+	defer b.Close()
+	uri, err := io.ReadAll(b)
+	return string(uri), err
+}
+
+// variant returns a stored variant, generating it at most once per process
+// for concurrent requests of the same key.
+func (s *local) variant(ctx context.Context, ref Ref, orig original, op Op, gen func([]byte, io.Writer) (Info, error)) (io.ReadCloser, Info, error) {
+	key := NewVariantKey(orig.hash, op, s.cfg.processor.Name())
+	if rc, info, err := s.cfg.store.Get(ctx, key); err == nil {
+		return rc, info, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, Info{}, err
+	}
+	err := s.flights.do(ctx, key, func() error {
+		if _, _, err := s.cfg.store.Get(ctx, key); err == nil {
+			return nil
+		}
+		data, fresh, err := s.load(ctx, ref)
+		if err != nil {
+			return err
+		}
+		if fresh.hash != orig.hash {
+			return fmt.Errorf("images: %s changed while it was being read; retry", ref)
+		}
+		var out bytes.Buffer
+		info, err := gen(data, &out)
+		if err != nil {
+			return err
+		}
+		return s.cfg.store.Put(ctx, key, &out, info)
+	})
+	if err != nil {
+		return nil, Info{}, err
+	}
+	return s.cfg.store.Get(ctx, key)
+}
+
+func (s *local) Handler() http.Handler { return http.HandlerFunc(s.serve) }
+
+func (s *local) serve(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	rest, ok := strings.CutPrefix(req.URL.EscapedPath(), urlPrefix)
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	var ref Ref
+	var op Op
+	var err error
+	if presetPath, isPreset := strings.CutPrefix(rest, "p/"); isPreset {
+		ref, op, err = s.parsePreset(presetPath)
+	} else {
+		ref, op, err = s.parseSigned(rest, req.URL.Query())
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.authorize(req.Context(), ref); err != nil {
+		writeError(w, fmt.Errorf("%w: %v", errForbidden, err))
+		return
+	}
+	ctx := req.Context()
+	orig, err := s.inspect(ctx, ref)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if op.Format == "" {
+		op.Format = defaultFormat(orig.info.Format)
+	}
+	rc, info, err := s.variant(ctx, ref, orig, op, func(data []byte, w io.Writer) (Info, error) {
+		return s.cfg.processor.Process(ctx, bytes.NewReader(data), op, w)
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer rc.Close()
+	h := w.Header()
+	h.Set("Content-Type", info.Format.MediaType())
+	h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if info.Size > 0 {
+		h.Set("Content-Length", strconv.FormatInt(info.Size, 10))
+	}
+	if req.Method == http.MethodHead {
+		return
+	}
+	io.Copy(w, rc)
+}
+
+var (
+	errForbidden  = errors.New("forbidden")
+	errBadRequest = errors.New("bad request")
+)
+
+func writeError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrUnknownPreset):
+		code = http.StatusNotFound
+	case errors.Is(err, errForbidden), errors.Is(err, ErrForbiddenOrigin):
+		code = http.StatusForbidden
+	case errors.Is(err, errBadRequest):
+		code = http.StatusBadRequest
+	case errors.Is(err, ErrTooLarge), errors.Is(err, ErrUnsupported):
+		code = http.StatusUnprocessableEntity
+	}
+	http.Error(w, http.StatusText(code), code)
+}
+
+func parseRef(kind, escapedKey string) (Ref, error) {
+	key, err := url.PathUnescape(escapedKey)
+	if err != nil || key == "" {
+		return Ref{}, fmt.Errorf("%w: bad image key", ErrNotFound)
+	}
+	switch k := RefKind(kind); k {
+	case KindStatic, KindStored, KindRemote:
+		return Ref{k, key}, nil
+	}
+	return Ref{}, fmt.Errorf("%w: unknown ref kind %q", ErrNotFound, kind)
+}
+
+// parsePreset reads "<preset>/<width>/<format>/<kind>/<key>". Only the
+// preset's own widths and formats are served.
+func (s *local) parsePreset(rest string) (Ref, Op, error) {
+	parts := strings.SplitN(rest, "/", 5)
+	if len(parts) != 5 {
+		return Ref{}, Op{}, ErrNotFound
+	}
+	name, err := url.PathUnescape(parts[0])
+	if err != nil {
+		return Ref{}, Op{}, ErrNotFound
+	}
+	p, ok := s.preset(name)
+	if !ok {
+		return Ref{}, Op{}, fmt.Errorf("%w: %q", ErrUnknownPreset, name)
+	}
+	width, err := strconv.Atoi(parts[1])
+	if err != nil || !slices.Contains(p.Widths, width) {
+		return Ref{}, Op{}, fmt.Errorf("%w: width %s is not in preset %s", ErrNotFound, parts[1], p.Name)
+	}
+	format := Format(parts[2])
+	if !slices.Contains(presetFormats(p, s.cfg.processor.Formats()), format) {
+		return Ref{}, Op{}, fmt.Errorf("%w: format %s is not in preset %s", ErrNotFound, format, p.Name)
+	}
+	ref, err := parseRef(parts[3], parts[4])
+	if err != nil {
+		return Ref{}, Op{}, err
+	}
+	return ref, presetOp(p, width, format), nil
+}
+
+// parseSigned reads "<kind>/<key>?w=&h=&fit=&fmt=&q=&sig=" and checks the
+// signature in constant time before anything else is looked at.
+func (s *local) parseSigned(rest string, q url.Values) (Ref, Op, error) {
+	if len(s.cfg.signKey) == 0 {
+		return Ref{}, Op{}, ErrNotFound
+	}
+	kind, escaped, ok := strings.Cut(rest, "/")
+	if !ok {
+		return Ref{}, Op{}, ErrNotFound
+	}
+	ref, err := parseRef(kind, escaped)
+	if err != nil {
+		return Ref{}, Op{}, err
+	}
+	num := func(k string) (int, error) {
+		v := q.Get(k)
+		if v == "" {
+			return 0, nil
+		}
+		return strconv.Atoi(v)
+	}
+	var op Op
+	var errs [3]error
+	op.Width, errs[0] = num("w")
+	op.Height, errs[1] = num("h")
+	op.Quality, errs[2] = num("q")
+	if err := errors.Join(errs[:]...); err != nil {
+		return Ref{}, Op{}, fmt.Errorf("%w: %v", errBadRequest, err)
+	}
+	op.Fit = Fit(q.Get("fit"))
+	op.Format = Format(q.Get("fmt"))
+	want, err := hex.DecodeString(q.Get("sig"))
+	if err != nil || !hmac.Equal(want, s.mac(ref, op.canonical())) {
+		return Ref{}, Op{}, fmt.Errorf("%w: bad signature", errForbidden)
+	}
+	if err := s.checkOp(op); err != nil {
+		return Ref{}, Op{}, fmt.Errorf("%w: %v", errBadRequest, err)
+	}
+	return ref, op, nil
 }
 
 func clonePresets(in []Preset) []Preset {
@@ -110,4 +559,41 @@ func clonePresets(in []Preset) []Preset {
 		out[i] = p
 	}
 	return out
+}
+
+type flightGroup struct {
+	mu    sync.Mutex
+	calls map[VariantKey]*flightCall
+}
+
+type flightCall struct {
+	done chan struct{}
+	err  error
+}
+
+// do runs fn once per key among concurrent callers; the rest wait for it.
+func (g *flightGroup) do(ctx context.Context, key VariantKey, fn func() error) error {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = map[VariantKey]*flightCall{}
+	}
+	if c, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		select {
+		case <-c.done:
+			return c.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	c := &flightCall{done: make(chan struct{})}
+	g.calls[key] = c
+	g.mu.Unlock()
+
+	c.err = fn()
+	g.mu.Lock()
+	delete(g.calls, key)
+	g.mu.Unlock()
+	close(c.done)
+	return c.err
 }
