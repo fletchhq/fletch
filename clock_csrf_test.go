@@ -127,3 +127,40 @@ func TestRouterCSRFKeepsTheFormBodyLimit(t *testing.T) {
 		t.Fatalf("oversized form on a CSRF route: %d, saved %d", got, saved)
 	}
 }
+
+func TestRouterCSRFRaisedLimitKeepsDeleteFormLimit(t *testing.T) {
+	mw, err := CSRF([]byte("0123456789abcdef0123456789abcdef"), auth.WithCSRFSecure(false), auth.WithCSRFMaxBodyBytes(2<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := router.New()
+	r.Use(mw)
+	r.Handle(http.MethodGet, "/note", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, csrfrt.Token(r.Context()))
+	}))
+	var saved int
+	router.DeleteForm(r, "", "/note", func(c *router.Ctx, in *csrfNoteIn) (*router.PageResult, error) {
+		saved = len(in.Body)
+		return router.SeeOther("/note"), nil
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest("GET", "/note", nil))
+	ck, tok := rec.Result().Cookies()[0], rec.Body.String()
+
+	del := func(body string) int {
+		req := httptest.NewRequest("DELETE", "/note", strings.NewReader(url.Values{"_csrf": {tok}, "body": {body}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(ck)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	if got := del("hi"); got != http.StatusSeeOther || saved != 2 {
+		t.Fatalf("small DELETE form: %d, saved %d", got, saved)
+	}
+	saved = 0
+	got := del(strings.Repeat("x", 3<<19))
+	if (got != http.StatusRequestEntityTooLarge && got != http.StatusBadRequest) || saved != 0 {
+		t.Fatalf("1.5 MiB DELETE form under a 2 MiB CSRF limit: %d, saved %d", got, saved)
+	}
+}

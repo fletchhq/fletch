@@ -229,7 +229,12 @@ func TestCSRFDeleteFormField(t *testing.T) {
 	}
 	var name string
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name = r.PostForm.Get("name")
+		if r.PostForm != nil {
+			t.Error("CSRF parsed the urlencoded body instead of handing it on")
+		}
+		b, _ := io.ReadAll(r.Body)
+		form, _ := url.ParseQuery(string(b))
+		name = form.Get("name")
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	rec := httptest.NewRecorder()
@@ -243,5 +248,20 @@ func TestCSRFDeleteFormField(t *testing.T) {
 	h.ServeHTTP(rec, r)
 	if rec.Code != http.StatusNoContent || name != "widget" {
 		t.Fatalf("DELETE form: %d, name %q", rec.Code, name)
+	}
+}
+
+func TestCSRFMultipartEpilogueCountsTowardLimit(t *testing.T) {
+	h, seen := csrfHandler(t, auth.WithCSRFMaxBodyBytes(64<<10))
+	ck, tok := csrfStart(t, h, seen)
+	body := "--B\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n" + tok + "\r\n--B--\r\n" +
+		strings.Repeat("x", 128<<10)
+	r := httptest.NewRequest("POST", "/form", strings.NewReader(body))
+	r.Header.Set("Content-Type", "multipart/form-data; boundary=B")
+	r.AddCookie(ck)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", rec.Code)
 	}
 }

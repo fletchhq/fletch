@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -73,10 +74,12 @@ func WithCSRFField(name string) CSRFOption { return func(c *csrfConfig) { c.fiel
 func WithCSRFHeader(name string) CSRFOption { return func(c *csrfConfig) { c.header = name } }
 
 // WithCSRFMaxBodyBytes sets the largest urlencoded or multipart body CSRF
-// parses when the token comes in the form field; a larger body is answered
-// 413. The default is DefaultCSRFMaxBodyBytes. The parsed form is what the
-// handler sees, so this limit replaces a route's own form limit: raise it,
-// or send the token in the header, for larger uploads.
+// reads when the token comes in the form field; a larger body is answered
+// 413. The default is DefaultCSRFMaxBodyBytes. A urlencoded body is read,
+// checked, and handed on unparsed, so the route still applies its own form
+// limit. A multipart form is parsed here and is what the handler sees, so
+// for multipart this limit replaces the route's: raise it, or send the token
+// in the header, for larger uploads.
 func WithCSRFMaxBodyBytes(n int64) CSRFOption {
 	return func(c *csrfConfig) {
 		if n > 0 {
@@ -210,52 +213,42 @@ func CSRF(secret []byte, opts ...CSRFOption) (func(http.Handler) http.Handler, e
 
 // formToken reads the token field from a urlencoded or multipart body of at
 // most c.maxBody bytes. It answers a status when the body is too large or
-// malformed, and "" for any other content type.
+// malformed, and "" for any other content type. A urlencoded body is put
+// back unparsed so the next handler parses it under its own limit.
 func (c *csrfConfig) formToken(w http.ResponseWriter, r *http.Request) (string, int) {
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if ct != "application/x-www-form-urlencoded" && ct != "multipart/form-data" {
 		return "", 0
 	}
-	if r.Body != nil {
-		r.Body = http.MaxBytesReader(w, r.Body, c.maxBody)
+	if r.Body == nil || r.Body == http.NoBody {
+		return "", 0
 	}
-	var err error
 	if ct == "multipart/form-data" {
-		err = r.ParseMultipartForm(min(c.maxBody, csrfMultipartMemory))
-	} else if err = r.ParseForm(); err == nil && r.Method == http.MethodDelete {
-		err = parseDeleteBody(r)
-	}
-	if err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			return "", http.StatusRequestEntityTooLarge
+		r.Body = http.MaxBytesReader(w, r.Body, c.maxBody)
+		err := r.ParseMultipartForm(min(c.maxBody, csrfMultipartMemory))
+		if err == nil {
+			_, err = io.Copy(io.Discard, r.Body)
 		}
+		if err != nil {
+			return "", formStatus(err)
+		}
+		return r.PostForm.Get(c.field), 0
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, c.maxBody))
+	if err != nil {
+		return "", formStatus(err)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	form, err := url.ParseQuery(string(raw))
+	if err != nil {
 		return "", http.StatusBadRequest
 	}
-	return r.PostForm.Get(c.field), 0
+	return form.Get(c.field), 0
 }
 
-// parseDeleteBody parses a urlencoded DELETE body into r.PostForm and r.Form,
-// which net/http does only for POST, PUT and PATCH. Body values come before
-// query values in r.Form, as net/http orders them.
-func parseDeleteBody(r *http.Request) error {
-	if r.Body == nil {
-		return nil
+func formStatus(err error) int {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return http.StatusRequestEntityTooLarge
 	}
-	b, err := io.ReadAll(r.Body)
-	if err != nil {
-		return err
-	}
-	body, err := url.ParseQuery(string(b))
-	if err != nil {
-		return err
-	}
-	form := make(url.Values, len(body)+len(r.Form))
-	for k, v := range body {
-		form[k] = append([]string(nil), v...)
-	}
-	for k, v := range r.Form {
-		form[k] = append(form[k], v...)
-	}
-	r.PostForm, r.Form = body, form
-	return nil
+	return http.StatusBadRequest
 }
