@@ -363,7 +363,8 @@ func (s *local) variant(ctx context.Context, ref Ref, orig original, op Op, gen 
 		return nil, Info{}, err
 	}
 	err := s.flights.do(ctx, key, func() error {
-		if _, _, err := s.cfg.store.Get(ctx, key); err == nil {
+		if rc, _, err := s.cfg.store.Get(ctx, key); err == nil {
+			rc.Close()
 			return nil
 		}
 		data, fresh, err := s.load(ctx, ref)
@@ -434,7 +435,12 @@ func (s *local) serve(w http.ResponseWriter, req *http.Request) {
 	defer rc.Close()
 	h := w.Header()
 	h.Set("Content-Type", info.Format.MediaType())
-	h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	if ref.kind == KindStored {
+		// Stored originals pass the Authorizer per request; a shared cache must not skip it.
+		h.Set("Cache-Control", "private, no-store")
+	} else {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	if info.Size > 0 {
 		h.Set("Content-Length", strconv.FormatInt(info.Size, 10))

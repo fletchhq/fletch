@@ -224,3 +224,19 @@ func TestAccepts(t *testing.T) {
 		}
 	}
 }
+
+func TestDescribeRedactsCDNSecrets(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://cdn.example.com/":                        "https://cdn.example.com",
+		"https://key:s3cret@cdn.example.com/app":          "https://cdn.example.com/app",
+		"https://cdn.example.com/app?token=s3cret#s3cret": "https://cdn.example.com/app",
+		"//key:s3cret@cdn.example.com":                    "//cdn.example.com",
+		"key:s3cret@cdn.example.com":                      "[redacted]",
+		"https://cdn.example.com/%zz?token=s3cret":        "[redacted]",
+	} {
+		got := testResolver(WithCDN(raw)).Describe().CDN
+		if got != want {
+			t.Errorf("WithCDN(%q): Describe().CDN = %q, want %q", raw, got, want)
+		}
+	}
+}

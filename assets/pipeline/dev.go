@@ -143,18 +143,31 @@ func (p *Default) devBuild(ctx context.Context, logical string) ([]string, error
 	if t == nil {
 		return nil, nil
 	}
-	out, err := t.Transform(ctx, Input{Logical: logical, Src: os.DirFS(p.root), Mode: Dev})
+	src, err := os.OpenRoot(p.root)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	out, err := t.Transform(ctx, Input{Logical: logical, Src: src.FS(), Mode: Dev})
 	if err != nil {
 		return nil, fmt.Errorf("pipeline: %s (%s): %w", logical, t.Name(), err)
 	}
 	p.devDeps[logical] = out.Deps
+	if err := os.MkdirAll(p.devDir, 0o755); err != nil {
+		return nil, err
+	}
+	dst, err := os.OpenRoot(p.devDir)
+	if err != nil {
+		return nil, err
+	}
+	defer dst.Close()
 	var names []string
 	for _, f := range out.Files {
-		name := path.Clean(filepath.ToSlash(f.Path))
-		if !fs.ValidPath(name) {
-			return nil, fmt.Errorf("pipeline: %s produced invalid path %q", t.Name(), f.Path)
+		name, err := outputPath(f.Path)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline: %s (%s): %w", logical, t.Name(), err)
 		}
-		if err := writeAtomic(filepath.Join(p.devDir, filepath.FromSlash(name)), f.Data); err != nil {
+		if err := writeAtomic(dst, name, f.Data); err != nil {
 			return nil, err
 		}
 		names = append(names, name)

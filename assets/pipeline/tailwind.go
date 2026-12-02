@@ -75,14 +75,14 @@ type tailwind struct {
 	cacheDir  string
 	platform  string
 
-	mu       sync.Mutex
-	verified string
+	mu sync.Mutex
 }
 
 // Tailwind returns the CSS transformer. It runs the pinned Tailwind
 // standalone CLI from the app root (the parent of root), so Tailwind scans
-// the app's templates for classes. The CLI is downloaded on first use and
-// its SHA-256 checked before every first run in a process.
+// the app's templates for classes. The CLI is downloaded on first use, and
+// every run executes a private copy whose SHA-256 is checked as it is
+// copied from the cache.
 func Tailwind(root string, opts ...TailwindOption) Transformer {
 	t := &tailwind{
 		root:      root,
@@ -102,7 +102,7 @@ func (t *tailwind) Name() string { return "tailwind" }
 func (t *tailwind) Match(logical string) bool { return path.Ext(logical) == ".css" }
 
 func (t *tailwind) Transform(ctx context.Context, in Input) (Output, error) {
-	bin, err := t.binary(ctx)
+	bin, want, err := t.binary(ctx)
 	if err != nil {
 		return Output{}, err
 	}
@@ -115,12 +115,16 @@ func (t *tailwind) Transform(ctx context.Context, in Input) (Output, error) {
 		return Output{}, err
 	}
 	defer os.RemoveAll(tmp)
+	exe, err := stageVerified(bin, want, tmp)
+	if err != nil {
+		return Output{}, err
+	}
 	outFile := filepath.Join(tmp, "out.css")
 	args := []string{"--input", filepath.Join(absRoot, filepath.FromSlash(in.Logical)), "--output", outFile}
 	if in.Mode == Prod {
 		args = append(args, "--minify")
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = filepath.Dir(absRoot)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -134,13 +138,12 @@ func (t *tailwind) Transform(ctx context.Context, in Input) (Output, error) {
 	return Output{Files: []File{{Path: in.Logical, Data: css, ContentType: "text/css; charset=utf-8"}}, Deps: []string{in.Logical}}, nil
 }
 
-// binary returns the path of a verified CLI, downloading it if needed.
-func (t *tailwind) binary(ctx context.Context) (string, error) {
+// binary returns the cached CLI path and its pinned SHA-256, downloading
+// and verifying the CLI if it is not cached. The cached file is not trusted:
+// stageVerified checks it again on every run.
+func (t *tailwind) binary(ctx context.Context) (bin, want string, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.verified != "" {
-		return t.verified, nil
-	}
 	want, ok := t.checksums[t.platform]
 	if !ok {
 		var platforms []string
@@ -148,34 +151,57 @@ func (t *tailwind) binary(ctx context.Context) (string, error) {
 			platforms = append(platforms, p)
 		}
 		sort.Strings(platforms)
-		return "", fmt.Errorf("tailwind %s has no pinned binary for %s; pinned: %s", t.version, t.platform, strings.Join(platforms, ", "))
+		return "", "", fmt.Errorf("tailwind %s has no pinned binary for %s; pinned: %s", t.version, t.platform, strings.Join(platforms, ", "))
 	}
 	dir := t.cacheDir
 	if dir == "" {
 		base, err := os.UserCacheDir()
 		if err != nil {
-			return "", fmt.Errorf("tailwind: %w", err)
+			return "", "", fmt.Errorf("tailwind: %w", err)
 		}
 		dir = filepath.Join(base, "fletch")
 	}
 	asset := tailwindAsset(t.platform)
-	bin := filepath.Join(dir, "tailwind-"+t.version, asset)
-
-	if got, err := fileSHA256(bin); err == nil {
-		if got != want {
-			os.Remove(bin)
-			return "", fmt.Errorf("tailwind: cached %s has SHA-256 %s, want %s; removed it, run again to download a fresh copy", bin, got, want)
-		}
-		t.verified = bin
-		return bin, nil
+	bin = filepath.Join(dir, "tailwind-"+t.version, asset)
+	if _, err := os.Stat(bin); err == nil {
+		return bin, want, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", "", err
 	}
 	if err := t.download(ctx, asset, bin, want); err != nil {
+		return "", "", err
+	}
+	return bin, want, nil
+}
+
+// stageVerified copies the cached CLI into the private directory dir,
+// hashing what it copies, and returns the copy only when it matches want.
+// The copy is what runs, so a cache file changed after any earlier check is
+// never executed.
+func stageVerified(bin, want, dir string) (string, error) {
+	src, err := os.Open(bin)
+	if err != nil {
 		return "", err
 	}
-	t.verified = bin
-	return bin, nil
+	defer src.Close()
+	exe := filepath.Join(dir, filepath.Base(bin))
+	dst, err := os.OpenFile(exe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, maxTailwindBytes+1))
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return "", fmt.Errorf("tailwind: staging %s: %w", bin, err)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); n > maxTailwindBytes || got != want {
+		os.Remove(bin)
+		return "", fmt.Errorf("tailwind: cached %s has SHA-256 %s, want %s; removed it, run again to download a fresh copy", bin, got, want)
+	}
+	return exe, nil
 }
 
 func (t *tailwind) download(ctx context.Context, asset, bin, want string) error {
@@ -218,17 +244,4 @@ func (t *tailwind) download(ctx context.Context, asset, bin, want string) error 
 		return err
 	}
 	return os.Rename(tmp.Name(), bin)
-}
-
-func fileSHA256(name string) (string, error) {
-	f, err := os.Open(name)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

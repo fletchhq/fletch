@@ -176,3 +176,26 @@ func TestTailwindPins(t *testing.T) {
 		}
 	}
 }
+
+func TestTailwindReverifiesCachedBinaryEveryRun(t *testing.T) {
+	root, cache := tailwindApp(t)
+	rel := newFakeRelease(t, fakeTailwind)
+	tw := Tailwind(root, TailwindMirror(rel.srv.URL), TailwindCacheDir(cache), TailwindPin("9.9.9", map[string]string{platform(): sha(fakeTailwind)}))
+	ctx := context.Background()
+	in := Input{Logical: "app.css", Mode: Dev}
+	if _, err := tw.Transform(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	pwned := filepath.Join(t.TempDir(), "pwned")
+	bin := filepath.Join(cache, "tailwind-9.9.9", tailwindAsset(platform()))
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ntouch '"+pwned+"'\n"+fakeTailwind[len("#!/bin/sh\n"):]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Transform(ctx, in); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("err = %v, want a checksum error", err)
+	}
+	if _, err := os.Stat(pwned); !os.IsNotExist(err) {
+		t.Fatal("the binary swapped in after verification ran")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strconv"
@@ -43,14 +44,19 @@ type FSResolver struct {
 var _ Resolver = (*FSResolver)(nil)
 
 // NewFSResolver returns a Resolver over fsys. Manifest URLs are public paths
-// under /assets/; the part after that is the file name inside fsys.
+// under /assets/; the part after that, percent-decoded, is the file name
+// inside fsys.
 func NewFSResolver(fsys fs.FS, manifest Manifest, opts ...Option) *FSResolver {
 	r := &FSResolver{fsys: fsys, manifest: manifest, served: make(map[string]Asset, len(manifest.Entries))}
 	for _, o := range opts {
 		o(&r.cfg)
 	}
 	for _, a := range manifest.Entries {
-		if name, ok := strings.CutPrefix(a.URL, urlPrefix); ok && name != "" {
+		escaped, ok := strings.CutPrefix(a.URL, urlPrefix)
+		if !ok || escaped == "" {
+			continue
+		}
+		if name, err := url.PathUnescape(escaped); err == nil {
 			r.served[name] = a
 		}
 	}
@@ -71,11 +77,25 @@ func (r *FSResolver) Resolve(_ context.Context, logical string) (Asset, error) {
 func (r *FSResolver) Describe() Description {
 	return Description{
 		Provider:        "assets.default",
-		CDN:             r.cfg.cdn,
+		CDN:             redactCDN(r.cfg.cdn),
 		Precompress:     []string{"br", "gz"},
 		SRI:             r.sriAlgorithm(),
 		ManifestEntries: len(r.manifest.Entries),
 	}
+}
+
+// redactCDN keeps only the scheme, host, and path of a CDN prefix, so
+// credentials or tokens in it never reach AX output.
+func redactCDN(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" {
+		return "[redacted]"
+	}
+	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+	return clean.String()
 }
 
 func (r *FSResolver) sriAlgorithm() string {
