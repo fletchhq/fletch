@@ -59,15 +59,24 @@ type cdp struct {
 
 func launchChrome(t *testing.T) *cdp {
 	bin := findChrome(t)
+	profileDir, err := os.MkdirTemp("", "fletch-chrome-*")
+	if err != nil {
+		t.Fatalf("mkdir chrome profile: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
-		"--no-default-browser-check", "--remote-debugging-port=0", "--user-data-dir="+t.TempDir(), "about:blank")
+		"--no-default-browser-check", "--remote-debugging-port=0", "--user-data-dir="+profileDir, "about:blank")
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
 		cancel()
+		_ = os.RemoveAll(profileDir)
 		t.Fatalf("start %s: %v", bin, err)
 	}
-	t.Cleanup(func() { cancel(); cmd.Wait() })
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+		_ = os.RemoveAll(profileDir)
+	})
 
 	found := make(chan string, 1)
 	go func() {
