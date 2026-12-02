@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,7 +23,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("POSTGRES_DSN")
 	if dsn == "" {
-		if os.Getenv("CI") != "" {
+		if ciEnabled() {
 			t.Fatal("POSTGRES_DSN must be set in CI")
 		}
 		t.Skip("POSTGRES_DSN not set")
@@ -288,3 +289,8 @@ const (
 	errRollback = testErr("rollback")
 	errBoom     = testErr("boom")
 )
+
+func ciEnabled() bool {
+	ci := os.Getenv("CI")
+	return strings.EqualFold(ci, "true") || ci == "1"
+}

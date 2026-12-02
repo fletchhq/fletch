@@ -271,19 +271,19 @@ func (b *Broker) Subscribe(ctx context.Context, topic string, fn func([]byte)) (
 	go s.run()
 
 	var once sync.Once
-	var stop func() bool
-	cancel := func() {
+	cleanup := func() {
 		once.Do(func() {
-			if stop != nil {
-				stop()
-			}
 			b.mu.Lock()
 			delete(b.subs, s)
 			b.mu.Unlock()
 			s.stop()
 		})
 	}
-	stop = context.AfterFunc(ctx, cancel)
+	stop := context.AfterFunc(ctx, cleanup)
+	cancel := func() {
+		stop()
+		cleanup()
+	}
 	return cancel, nil
 }
 

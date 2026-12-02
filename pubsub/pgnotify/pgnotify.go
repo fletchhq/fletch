@@ -7,6 +7,7 @@ package pgnotify
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -234,16 +235,17 @@ func newID() string {
 }
 
 // notifyPayload is the compact pointer sent with NOTIFY. The listener reads
-// the table, so the topic is dropped if it would not fit.
+// the table, so an oversized topic is replaced by its SHA-256 digest.
 func notifyPayload(topic, id string, seq int64) string {
 	type note struct {
-		Topic string `json:"topic,omitempty"`
+		Topic string `json:"topic"`
 		ID    string `json:"id"`
 		Seq   int64  `json:"seq"`
 	}
 	raw, _ := json.Marshal(note{Topic: topic, ID: id, Seq: seq})
 	if len(raw) >= maxNotifyPayload {
-		raw, _ = json.Marshal(note{ID: id, Seq: seq})
+		sum := sha256.Sum256([]byte(topic))
+		raw, _ = json.Marshal(note{Topic: "sha256:" + hex.EncodeToString(sum[:]), ID: id, Seq: seq})
 	}
 	return string(raw)
 }
@@ -313,12 +315,8 @@ func (b *Broker) Subscribe(ctx context.Context, topic string, fn func([]byte)) (
 	go s.run()
 
 	var once sync.Once
-	var stop func() bool
-	cancel := func() {
+	cleanup := func() {
 		once.Do(func() {
-			if stop != nil {
-				stop()
-			}
 			b.mu.Lock()
 			delete(b.topics[topic], s)
 			if len(b.topics[topic]) == 0 {
@@ -328,7 +326,11 @@ func (b *Broker) Subscribe(ctx context.Context, topic string, fn func([]byte)) (
 			s.close()
 		})
 	}
-	stop = context.AfterFunc(ctx, cancel)
+	stop := context.AfterFunc(ctx, cleanup)
+	cancel := func() {
+		stop()
+		cleanup()
+	}
 	return cancel, nil
 }
 

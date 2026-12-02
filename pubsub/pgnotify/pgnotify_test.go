@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,18 +52,26 @@ func TestDescribeRedactsDSN(t *testing.T) {
 }
 
 func TestNotifyPayloadIsCompact(t *testing.T) {
-	p := notifyPayload("orders", "abc", 42)
-	var got struct {
-		Topic string `json:"topic"`
-		ID    string `json:"id"`
-		Seq   int64  `json:"seq"`
-	}
-	if err := json.Unmarshal([]byte(p), &got); err != nil || got.Topic != "orders" || got.ID != "abc" || got.Seq != 42 {
-		t.Fatalf("%q %v", p, err)
-	}
-	long := notifyPayload(strings.Repeat("t", 20000), newID(), 1<<40)
-	if len(long) >= 8000 {
-		t.Fatalf("payload %d bytes", len(long))
+	for _, topic := range []string{"orders", "", strings.Repeat("t", 20000)} {
+		p := notifyPayload(topic, "abc", 1<<40)
+		if len(p) >= 8000 {
+			t.Fatalf("payload %d bytes", len(p))
+		}
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(p), &got); err != nil {
+			t.Fatalf("%q %v", p, err)
+		}
+		for _, k := range []string{"topic", "id", "seq"} {
+			if _, ok := got[k]; !ok {
+				t.Fatalf("topic len %d: missing %q in %q", len(topic), k, p)
+			}
+		}
+		if len(topic) < 100 {
+			var tp string
+			if err := json.Unmarshal(got["topic"], &tp); err != nil || tp != topic {
+				t.Fatalf("topic %q != %q", tp, topic)
+			}
+		}
 	}
 }
 
@@ -69,7 +79,7 @@ func dsn(t *testing.T) string {
 	t.Helper()
 	d := os.Getenv("POSTGRES_DSN")
 	if d == "" {
-		if os.Getenv("CI") != "" {
+		if ciEnabled() {
 			t.Fatal("POSTGRES_DSN not set in CI")
 		}
 		t.Skip("POSTGRES_DSN not set")
@@ -195,4 +205,66 @@ func TestReconnectCatchUp(t *testing.T) {
 		t.Fatalf("duplicate %q", got)
 	case <-time.After(300 * time.Millisecond):
 	}
+}
+
+func ciEnabled() bool {
+	ci := os.Getenv("CI")
+	return strings.EqualFold(ci, "true") || ci == "1"
+}
+
+// firingCtx reports cancellation as soon as Subscribe registers its
+// AfterFunc, as a context canceled during registration would.
+type firingCtx struct {
+	context.Context
+	done  chan struct{}
+	fired atomic.Bool
+}
+
+func newFiringCtx() *firingCtx {
+	return &firingCtx{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *firingCtx) Done() <-chan struct{} { return c.done }
+
+func (c *firingCtx) Err() error {
+	if c.fired.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func (c *firingCtx) AfterFunc(f func()) func() bool {
+	c.fired.Store(true)
+	go f()
+	return func() bool { return false }
+}
+
+func TestSubscribeConcurrentCancelNoRace(t *testing.T) {
+	b := newBroker(t)
+	for i := 0; i < 500; i++ {
+		cancel, err := b.Subscribe(newFiringCtx(), "race", func([]byte) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+		cancel()
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 300; i++ {
+				ctx, cancelCtx := context.WithCancel(context.Background())
+				go cancelCtx()
+				cancel, err := b.Subscribe(ctx, "race", func([]byte) {})
+				if err == nil {
+					cancel()
+					cancel()
+				}
+				cancelCtx()
+			}
+		}()
+	}
+	wg.Wait()
 }

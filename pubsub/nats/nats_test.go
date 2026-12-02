@@ -3,6 +3,7 @@ package nats
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,4 +106,62 @@ func TestSubjectMapping(t *testing.T) {
 		}
 		seen[s] = topic
 	}
+}
+
+// firingCtx reports cancellation as soon as Subscribe registers its
+// AfterFunc, as a context canceled during registration would.
+type firingCtx struct {
+	context.Context
+	done  chan struct{}
+	fired atomic.Bool
+}
+
+func newFiringCtx() *firingCtx {
+	return &firingCtx{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *firingCtx) Done() <-chan struct{} { return c.done }
+
+func (c *firingCtx) Err() error {
+	if c.fired.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func (c *firingCtx) AfterFunc(f func()) func() bool {
+	c.fired.Store(true)
+	go f()
+	return func() bool { return false }
+}
+
+func TestSubscribeConcurrentCancelNoRace(t *testing.T) {
+	b := New(startServer(t))
+	defer b.Close()
+	for i := 0; i < 500; i++ {
+		cancel, err := b.Subscribe(newFiringCtx(), "race", func([]byte) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+		cancel()
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 300; i++ {
+				ctx, cancelCtx := context.WithCancel(context.Background())
+				go cancelCtx()
+				cancel, err := b.Subscribe(ctx, "race", func([]byte) {})
+				if err == nil {
+					cancel()
+					cancel()
+				}
+				cancelCtx()
+			}
+		}()
+	}
+	wg.Wait()
 }
