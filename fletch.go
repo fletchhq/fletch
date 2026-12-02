@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -857,8 +858,12 @@ func Recover(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
+			stack := string(debug.Stack())
+			if pt, ok := r.Context().Value(panicTraceKey{}).(*panicTrace); ok {
+				pt.value, pt.stack = fmt.Sprint(v), stack
+			}
 			slog.Error("fletch: handler panicked", "panic", v, "request_id", RequestIDFrom(r.Context()),
-				"method", r.Method, "path", r.URL.Path, "stack", string(debug.Stack()))
+				"method", r.Method, "path", r.URL.Path, "stack", stack)
 			if !sw.wrote {
 				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			}

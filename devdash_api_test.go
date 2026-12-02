@@ -1,0 +1,578 @@
+package fletch
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fletchhq/fletch/cli"
+	"github.com/fletchhq/fletch/data/sqlite"
+	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/quiver"
+	"github.com/fletchhq/fletch/router"
+)
+
+// dashServer serves a's dashboard on an ephemeral loopback port with the
+// dev hub active, as startDashboard does.
+type dashServer struct {
+	t    *testing.T
+	url  string
+	csrf string
+	ring *requestRing
+}
+
+func newDashServer(t *testing.T, a *App) *dashServer {
+	t.Helper()
+	ring := &requestRing{}
+	d := a.newDashboard(ring, "http://localhost:3000")
+	release := devHub.activate()
+	srv := httptest.NewServer(d)
+	t.Cleanup(func() {
+		srv.Close()
+		release()
+	})
+	return &dashServer{t: t, url: srv.URL, csrf: d.csrf, ring: ring}
+}
+
+// do sends a request; a nil hdr sends the CSRF token as the dashboard's
+// own page would.
+func (s *dashServer) do(method, path string, body any, hdr http.Header) (int, []byte, http.Header) {
+	s.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = strings.NewReader(string(b))
+	}
+	req, _ := http.NewRequest(method, s.url+path, rd)
+	if hdr == nil {
+		hdr = http.Header{csrfHeader: {s.csrf}, "Origin": {s.url}, "Sec-Fetch-Site": {"same-origin"}}
+	}
+	for k, v := range hdr {
+		req.Header[k] = v
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b, resp.Header
+}
+
+func (s *dashServer) json(method, path string, body any, want int, v any) {
+	s.t.Helper()
+	code, b, _ := s.do(method, path, body, nil)
+	if code != want {
+		s.t.Fatalf("%s %s = %d, want %d: %s", method, path, code, want, b)
+	}
+	if v != nil {
+		if err := json.Unmarshal(b, v); err != nil {
+			s.t.Fatalf("%s %s: %v\n%s", method, path, err, b)
+		}
+	}
+}
+
+func TestDashboardMutationsNeedSameOriginAndToken(t *testing.T) {
+	clearDevEnv(t)
+	s := newDashServer(t, dashApp(t))
+	_, _, h := s.do(http.MethodGet, "/api/panels", nil, http.Header{})
+	if h.Get(csrfTokenHeader) != s.csrf || len(s.csrf) < 16 {
+		t.Fatalf("GET /api/panels hands out token %q, want the dashboard's %q", h.Get(csrfTokenHeader), s.csrf)
+	}
+	var ov struct {
+		CSRF string `json:"csrf_token"`
+	}
+	s.json(http.MethodGet, "/api/overview", nil, 200, &ov)
+	if ov.CSRF != s.csrf {
+		t.Errorf("overview csrf_token = %q", ov.CSRF)
+	}
+
+	for _, tc := range []struct {
+		name string
+		hdr  http.Header
+		want int
+	}{
+		{"no token", http.Header{}, 403},
+		{"wrong token", http.Header{csrfHeader: {"guess"}}, 403},
+		{"cross-site fetch", http.Header{csrfHeader: {s.csrf}, "Sec-Fetch-Site": {"cross-site"}}, 403},
+		{"same-site fetch", http.Header{csrfHeader: {s.csrf}, "Sec-Fetch-Site": {"same-site"}}, 403},
+		{"foreign origin", http.Header{csrfHeader: {s.csrf}, "Origin": {"https://evil.example"}}, 403},
+		{"http origin of another port", http.Header{csrfHeader: {s.csrf}, "Origin": {"http://127.0.0.1:1"}}, 403},
+		{"null origin", http.Header{csrfHeader: {s.csrf}, "Origin": {"null"}}, 403},
+		{"forwarded host from a page", http.Header{csrfHeader: {s.csrf}, "Origin": {"https://dashboard.shop.test"}}, 403},
+		{"same origin", http.Header{csrfHeader: {s.csrf}, "Origin": {s.url}, "Sec-Fetch-Site": {"same-origin"}}, 200},
+		{"typed URL", http.Header{csrfHeader: {s.csrf}, "Sec-Fetch-Site": {"none"}}, 200},
+		{"behind the fletch proxy", http.Header{csrfHeader: {s.csrf}, "Origin": {"https://dashboard.shop.test"}, "X-Forwarded-Host": {"dashboard.shop.test"}, "X-Forwarded-Proto": {"https"}}, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, path := range []string{"/api/mail/clear", "/api/logs/clear", "/api/dumps/clear", "/api/requests/clear", "/api/jobs/purge"} {
+				code, body, _ := s.do(http.MethodPost, path, map[string]string{}, tc.hdr)
+				if code != tc.want {
+					t.Errorf("POST %s = %d, want %d: %s", path, code, tc.want, body)
+				}
+			}
+			code, _, _ := s.do(http.MethodDelete, "/api/mail/999", nil, tc.hdr)
+			if want := map[int]int{403: 403, 200: 404}[tc.want]; code != want {
+				t.Errorf("DELETE /api/mail/999 = %d, want %d", code, want)
+			}
+		})
+	}
+	if code, _, _ := s.do(http.MethodPost, "/api/overview", nil, nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("POST to a read-only path = %d", code)
+	}
+	if code, _, h := s.do(http.MethodOptions, "/api/mail/clear", nil, http.Header{"Origin": {"https://evil.example"}, "Access-Control-Request-Method": {"POST"}}); code < 400 || h.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("preflight = %d, allow-origin %q", code, h.Get("Access-Control-Allow-Origin"))
+	}
+}
+
+func TestDashboardHosts(t *testing.T) {
+	d := cliApp().newDashboard(&requestRing{}, "")
+	for host, want := range map[string]int{
+		"localhost:9000": 200, "shop.localhost:9000": 200, "dashboard.shop.localhost": 200, "127.0.0.1:9000": 200, "[::1]:9000": 200,
+		"attacker.example": 403, "localhost.attacker.example": 403, "shop.test": 403,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/panels", nil)
+		req.Host = host
+		d.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("Host %s = %d, want %d", host, rec.Code, want)
+		}
+	}
+}
+
+type failingJob struct{ N int }
+
+func (failingJob) Kind() string { return "failing" }
+
+func TestDashboardJobs(t *testing.T) {
+	clearDevEnv(t)
+	a := dashApp(t, WithoutQueueWorker())
+	fail := true
+	quiver.Handle(a.Quiver(), func(context.Context, failingJob) error {
+		if fail {
+			return errors.New("card declined")
+		}
+		return nil
+	})
+	ctx := context.Background()
+	quiver.Enqueue(ctx, a.Quiver(), failingJob{N: 7}, quiver.MaxAttempts(1))
+	quiver.Enqueue(ctx, a.Quiver(), welcomeEmail{To: "ada"})
+	a.Quiver().RunDue(ctx)
+	s := newDashServer(t, a)
+
+	var jobs struct {
+		Managed   bool
+		Counts    map[string]int
+		Jobs      map[string][]quiver.JobInfo
+		Schedules []quiver.ScheduleState
+	}
+	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
+	if !jobs.Managed || jobs.Counts["failed"] != 1 || jobs.Counts["completed"] != 1 || len(jobs.Jobs["failed"]) != 1 {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	failed := jobs.Jobs["failed"][0]
+	if failed.Error != "card declined" || string(failed.Payload) != `{"N":7}` {
+		t.Errorf("failed job = %+v", failed)
+	}
+	if len(jobs.Schedules) != 1 || jobs.Schedules[0].Name != "nightly-digest" || jobs.Schedules[0].Next.IsZero() {
+		t.Errorf("schedules = %+v", jobs.Schedules)
+	}
+
+	s.json(http.MethodPost, "/api/jobs/retry", map[string]string{"id": "nope"}, 404, nil)
+	s.json(http.MethodPost, "/api/jobs/retry", map[string]string{}, 400, nil)
+	fail = false
+	s.json(http.MethodPost, "/api/jobs/retry", map[string]string{"id": failed.ID}, 200, nil)
+	if n, _ := a.Quiver().RunDue(ctx); n != 1 {
+		t.Errorf("retried job not run: %d", n)
+	}
+	s.json(http.MethodPost, "/api/jobs/schedule/run", map[string]string{"name": "nope"}, 404, nil)
+	s.json(http.MethodPost, "/api/jobs/schedule/run", map[string]string{"name": "nightly-digest"}, 200, nil)
+	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
+	if len(jobs.Jobs["pending"]) != 1 || jobs.Jobs["pending"][0].Schedule != "nightly-digest" {
+		t.Fatalf("pending after schedule/run = %+v", jobs.Jobs["pending"])
+	}
+	s.json(http.MethodPost, "/api/jobs/delete", map[string]string{"id": jobs.Jobs["pending"][0].ID}, 200, nil)
+	var purged struct{ Deleted int }
+	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"queue": "failing"}, 200, &purged)
+	if purged.Deleted != 1 {
+		t.Errorf("purge deleted %d, want the completed failing job", purged.Deleted)
+	}
+	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"state": "running"}, 400, nil)
+}
+
+func TestDashboardMail(t *testing.T) {
+	clearDevEnv(t)
+	a := dashApp(t)
+	a.Mailer().Send(context.Background(), mail.Message{From: "app@example.com", To: []string{"grace@example.com"}, BCC: []string{"audit@example.com"}, Subject: "Invoice", Text: "Total: <$5>"})
+	s := newDashServer(t, a)
+
+	resp, err := http.Get(s.url + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sse := bufio.NewReader(resp.Body)
+	sse.ReadString('\n')
+
+	var list struct {
+		Total    int
+		Messages []dashMail
+	}
+	s.json(http.MethodGet, "/api/mail?q=GRACE", nil, 200, &list)
+	if list.Total != 2 || len(list.Messages) != 1 || list.Messages[0].Subject != "Invoice" || list.Messages[0].Attachments == nil {
+		t.Fatalf("mail?q=grace = %+v", list)
+	}
+	id := list.Messages[0].ID
+	var detail dashMailDetail
+	s.json(http.MethodGet, "/api/mail/"+id, nil, 200, &detail)
+	if !strings.Contains(detail.Raw, "Subject: Invoice") || strings.Contains(detail.Raw, "audit@") || detail.All["Bcc"][0] != "audit@example.com" || detail.All["Date"] == nil {
+		t.Errorf("detail raw/headers = %q %v", detail.Raw, detail.All)
+	}
+	code, body, h := s.do(http.MethodGet, "/api/mail/"+id+"/html", nil, http.Header{})
+	if code != 200 || !strings.HasPrefix(h.Get("Content-Security-Policy"), "sandbox;") || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") || !strings.Contains(string(body), "Total: &lt;$5&gt;") {
+		t.Errorf("text-only preview = %d %q %s", code, h.Get("Content-Security-Policy"), body)
+	}
+
+	s.json(http.MethodDelete, "/api/mail/"+id, nil, 200, nil)
+	s.json(http.MethodGet, "/api/mail/"+id, nil, 404, nil)
+	if !waitEvent(t, sse, "mail") {
+		t.Fatal("no mail event after a delete")
+	}
+	s.json(http.MethodPost, "/api/mail/clear", nil, 200, nil)
+	s.json(http.MethodGet, "/api/mail", nil, 200, &list)
+	if list.Total != 0 {
+		t.Errorf("after clear: %+v", list)
+	}
+}
+
+// waitEvent reads the stream until an event named name, for up to 5s.
+func waitEvent(t *testing.T, r *bufio.Reader, name string) bool {
+	t.Helper()
+	got := make(chan bool, 1)
+	go func() {
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				got <- false
+				return
+			}
+			if line == "event: "+name+"\n" {
+				got <- true
+				return
+			}
+		}
+	}()
+	select {
+	case ok := <-got:
+		return ok
+	case <-time.After(5 * time.Second):
+		return false
+	}
+}
+
+// readEventData reads the stream until an event named name and returns its
+// data line.
+func readEventData(t *testing.T, r *bufio.Reader, name string) string {
+	t.Helper()
+	if !waitEvent(t, r, name) {
+		t.Fatalf("no %s event", name)
+	}
+	line, _ := r.ReadString('\n')
+	return strings.TrimPrefix(strings.TrimSuffix(line, "\n"), "data: ")
+}
+
+func sqliteApp(t *testing.T, opts ...Option) *App {
+	t.Helper()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	for _, stmt := range []string{
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT DEFAULT 'anon', avatar BLOB)`,
+		`CREATE TABLE "odd ""name""" (x INTEGER)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 7; i++ {
+		db.Exec(`INSERT INTO users (email, name, avatar) VALUES (?, ?, ?)`, "u"+strconv.Itoa(i)+"@example.com", "User "+strconv.Itoa(i), []byte{0xff, byte(i)})
+	}
+	return cliApp(append([]Option{WithDB(db.DB), WithoutQueueWorker()}, opts...)...)
+}
+
+func TestDashboardDatabase(t *testing.T) {
+	clearDevEnv(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "db", "migrations"), 0o755)
+	os.WriteFile(filepath.Join(dir, "db", "migrations", "001_posts.sql"), []byte(`CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT);`), 0o644)
+	t.Chdir(dir)
+	s := newDashServer(t, sqliteApp(t))
+
+	var db struct {
+		Dialect           string
+		Tables            []dashTable
+		MigrationsPresent bool `json:"migrations_present"`
+		Migrations        []map[string]string
+	}
+	s.json(http.MethodGet, "/api/database", nil, 200, &db)
+	rows := map[string]int64{}
+	for _, tb := range db.Tables {
+		if tb.Rows != nil {
+			rows[tb.Name] = *tb.Rows
+		}
+	}
+	if db.Dialect != "sqlite" || rows["users"] != 7 || !db.MigrationsPresent || len(db.Migrations) != 1 || db.Migrations[0]["state"] != "pending" {
+		t.Fatalf("database = %+v", db)
+	}
+
+	var tb struct {
+		Columns    []dashColumn
+		Indexes    []dashIndex
+		Total      int64
+		RowColumns []string `json:"row_columns"`
+		Rows       [][]any
+	}
+	s.json(http.MethodGet, "/api/database/tables/users?page=2&limit=3&sort=id&dir=desc", nil, 200, &tb)
+	if len(tb.Columns) != 4 || !tb.Columns[0].PK || tb.Columns[1].Nullable || *tb.Columns[2].Default != "'anon'" || tb.Total != 7 {
+		t.Errorf("schema = %+v total %d", tb.Columns, tb.Total)
+	}
+	if len(tb.Indexes) != 1 || !tb.Indexes[0].Unique || tb.Indexes[0].Columns[0] != "email" {
+		t.Errorf("indexes = %+v", tb.Indexes)
+	}
+	if len(tb.Rows) != 3 || tb.Rows[0][0] != float64(4) {
+		t.Errorf("page 2 desc = %v", tb.Rows)
+	}
+	if avatar, ok := tb.Rows[0][3].(map[string]any); !ok || avatar["base64"] == nil {
+		t.Errorf("binary cell = %#v", tb.Rows[0][3])
+	}
+	s.json(http.MethodGet, "/api/database/tables/users?filter=U7%40&limit=500", nil, 200, &tb)
+	if tb.Total != 1 || len(tb.Rows) != 1 {
+		t.Errorf("filter = %d rows of %d", len(tb.Rows), tb.Total)
+	}
+	s.json(http.MethodGet, "/api/database/tables/"+urlPath(`odd "name"`), nil, 200, nil)
+	s.json(http.MethodGet, "/api/database/tables/"+urlPath(`users; DROP TABLE users`), nil, 404, nil)
+	s.json(http.MethodGet, "/api/database/tables/users?sort="+urlPath(`id; DROP TABLE users`), nil, 400, nil)
+	s.json(http.MethodGet, "/api/database/tables/users?filter=x&filter_column="+urlPath(`1=1) --`), nil, 400, nil)
+
+	var q struct {
+		Columns      []string
+		Rows         [][]any
+		RowsAffected *int64 `json:"rows_affected"`
+		Error        *string
+	}
+	s.json(http.MethodPost, "/api/database/query", map[string]any{"sql": "UPDATE users SET name = ? WHERE id <= 2", "args": []any{"Renamed"}}, 200, &q)
+	if q.RowsAffected == nil || *q.RowsAffected != 2 {
+		t.Errorf("update = %+v", q)
+	}
+	s.json(http.MethodPost, "/api/database/query", map[string]any{"sql": "SELECT count(*) AS n FROM users WHERE name = 'Renamed'"}, 200, &q)
+	if len(q.Columns) != 1 || q.Columns[0] != "n" || q.Rows[0][0] != float64(2) {
+		t.Errorf("select = %+v", q)
+	}
+	s.json(http.MethodPost, "/api/database/query", map[string]any{"sql": "SELECT * FROM nope"}, 400, &q)
+	if q.Error == nil {
+		t.Error("bad SQL has no error")
+	}
+	var hist struct{ Entries []queryHistoryEntry }
+	s.json(http.MethodGet, "/api/database/history", nil, 200, &hist)
+	if len(hist.Entries) != 3 || hist.Entries[0].Error == "" || hist.Entries[2].SQL != "UPDATE users SET name = ? WHERE id <= 2" {
+		t.Errorf("history = %+v", hist.Entries)
+	}
+
+	var mig struct{ Applied []string }
+	s.json(http.MethodPost, "/api/database/migrate", nil, 200, &mig)
+	if len(mig.Applied) != 1 || mig.Applied[0] != "001_posts" {
+		t.Errorf("migrate = %+v", mig)
+	}
+	s.json(http.MethodGet, "/api/database/tables/posts", nil, 200, nil)
+}
+
+func urlPath(s string) string {
+	return strings.NewReplacer(" ", "%20", `"`, "%22", ";", "%3B", "=", "%3D", ")", "%29").Replace(s)
+}
+
+func TestDashboardDatabaseWithoutDB(t *testing.T) {
+	s := newDashServer(t, cliApp())
+	s.json(http.MethodGet, "/api/database", nil, 404, nil)
+	s.json(http.MethodPost, "/api/database/query", map[string]string{"sql": "SELECT 1"}, 404, nil)
+}
+
+func TestDashboardRunsCommands(t *testing.T) {
+	clearDevEnv(t)
+	var got []string
+	a := sqliteApp(t, WithCommands(seedCommand(&got), cli.Command{
+		Name: "greet", Summary: "Print a greeting",
+		Flags: func(fs *flag.FlagSet) { fs.String("name", "world", "who") },
+		Run: func(ctx context.Context, c *cli.Context) error {
+			io.WriteString(c.Stdout, "hello "+c.String("name")+"\n")
+			io.WriteString(c.Stderr, "warned\n")
+			return cli.Exit(3)
+		},
+	}))
+	s := newDashServer(t, a)
+
+	var cmds []dashCommand
+	s.json(http.MethodGet, "/api/commands", nil, 200, &cmds)
+	runnable := map[string]dashCommand{}
+	for _, c := range cmds {
+		runnable[c.Name] = c
+	}
+	if runnable["serve"].Runnable || runnable["work"].Reason != "long-running daemon" || !runnable["greet"].Runnable || runnable["greet"].Flags[0].Type != "string" {
+		t.Fatalf("commands = %+v", cmds)
+	}
+
+	code, body, h := s.do(http.MethodPost, "/api/commands/run", map[string]any{"command": "greet", "flags": map[string]any{"name": "Ada"}}, nil)
+	if code != 200 || h.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("run greet = %d %s", code, body)
+	}
+	text := string(body)
+	for _, want := range []string{"event: start\n", "event: stdout\ndata: {\"text\":\"hello Ada\\n\"}", "event: stderr\ndata: {\"text\":\"warned\\n\"}", "event: done\ndata: {\"duration_ms\":"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("stream lacks %q:\n%s", want, text)
+		}
+	}
+	if !strings.Contains(text, `"exit_code":3`) {
+		t.Errorf("stream lacks exit code 3:\n%s", text)
+	}
+
+	s.do(http.MethodPost, "/api/commands/run", map[string]any{"command": "seed-demo", "args": []string{"x", "y"}, "flags": map[string]any{"reset": true}}, nil)
+	if strings.Join(got, "|") != "seed-demo|x,y|reset" {
+		t.Errorf("seed-demo ran with %q", got)
+	}
+	for _, req := range []map[string]any{{"command": "serve"}, {"command": "work"}, {"command": "nope"}, {"command": "greet", "flags": map[string]any{"bogus": 1}}} {
+		if code, body, _ := s.do(http.MethodPost, "/api/commands/run", req, nil); code != 400 {
+			t.Errorf("run %v = %d %s", req, code, body)
+		}
+	}
+}
+
+func TestDashboardLogsAndDumps(t *testing.T) {
+	clearDevEnv(t)
+	Dump("before any dashboard")
+	if devHub.dumps.len() != 0 {
+		t.Fatal("Dump recorded with no dashboard running")
+	}
+	prev := slog.Default()
+	s := newDashServer(t, cliApp())
+	if slog.Default() == prev {
+		t.Fatal("the dashboard installed no log handler")
+	}
+	resp, err := http.Get(s.url + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sse := bufio.NewReader(resp.Body)
+
+	slog.With("user", 7).WithGroup("req").Warn("slow query", "ms", 950, "err", errors.New("timeout"))
+	slog.Debug("noise")
+	var ev devLog
+	json.Unmarshal([]byte(readEventData(t, sse, "log")), &ev)
+	if ev.Message != "slow query" || ev.Level != "WARN" || ev.Attrs["user"] != float64(7) || ev.Attrs["req.ms"] != float64(950) || ev.Attrs["req.err"] != "timeout" {
+		t.Errorf("log event = %+v", ev)
+	}
+	var logs struct{ Entries []devLog }
+	s.json(http.MethodGet, "/api/logs?level=warn", nil, 200, &logs)
+	if len(logs.Entries) != 1 {
+		t.Errorf("level=warn = %+v", logs.Entries)
+	}
+	s.json(http.MethodGet, "/api/logs?q=TIMEOUT", nil, 200, &logs)
+	if len(logs.Entries) != 1 {
+		t.Errorf("q=timeout = %+v", logs.Entries)
+	}
+
+	type order struct {
+		ID    int      `json:"id"`
+		Items []string `json:"items"`
+	}
+	ctx := context.WithValue(context.Background(), requestIDKey{}, "req-42")
+	_, file, line, _ := runtime.Caller(0)
+	DumpCtx(ctx, order{ID: 9, Items: []string{"tea"}}, make(chan int))
+	var dump devDump
+	json.Unmarshal([]byte(readEventData(t, sse, "dump")), &dump)
+	if dump.File != file || dump.Line != line+1 || dump.RequestID != "req-42" || len(dump.Values) != 2 {
+		t.Fatalf("dump = %+v, want %s:%d", dump, file, line+1)
+	}
+	if dump.Values[0].Type != "fletch.order" || !strings.Contains(string(dump.Values[0].JSON), `"items":["tea"]`) || dump.Values[1].JSON != nil || dump.Values[1].Text == "" {
+		t.Errorf("dump values = %+v", dump.Values)
+	}
+	s.json(http.MethodPost, "/api/dumps/clear", nil, 200, nil)
+	s.json(http.MethodPost, "/api/logs/clear", nil, 200, nil)
+	var dumps struct{ Entries []devDump }
+	s.json(http.MethodGet, "/api/dumps", nil, 200, &dumps)
+	s.json(http.MethodGet, "/api/logs", nil, 200, &logs)
+	if len(dumps.Entries) != 0 || len(logs.Entries) != 0 {
+		t.Errorf("after clear: %d dumps, %d logs", len(dumps.Entries), len(logs.Entries))
+	}
+}
+
+func TestDashboardDumpStopsWithTheDashboard(t *testing.T) {
+	prev := slog.Default()
+	release := devHub.activate()
+	release()
+	release()
+	if slog.Default() != prev {
+		t.Error("the log handler was not restored")
+	}
+	devHub.dumps.clear()
+	Dump("after")
+	if devHub.dumps.len() != 0 {
+		t.Error("Dump recorded after the dashboard stopped")
+	}
+}
+
+func TestDevRequestLogCapturesDetail(t *testing.T) {
+	clearDevEnv(t)
+	a := cliApp(WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/boom", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "secret-session"})
+			panic("kaboom")
+		}))
+	}))
+	ring := &requestRing{}
+	srv := httptest.NewServer(devRequestLog(a.Handler(), ring, nil))
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/boom?page=2", nil)
+	req.Header.Set("Authorization", "Bearer s3cr3t")
+	req.Header.Set("Cookie", "sid=abc; theme=dark")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	s := newDashServer(t, a)
+	got := ring.list()[0]
+	s.ring.add(got)
+	var e devRequest
+	s.json(http.MethodGet, "/api/requests/1", nil, 200, &e)
+	if e.Status != 500 || e.Panic != "kaboom" || !strings.Contains(e.Stack, "devdash_api_test.go") || e.Query["page"][0] != "2" {
+		t.Errorf("request detail = %+v", e)
+	}
+	if e.RequestHeaders["Authorization"][0] != "Bearer [redacted]" || e.RequestHeaders["Cookie"][0] != "sid=[redacted]; theme=[redacted]" {
+		t.Errorf("request headers not redacted: %v", e.RequestHeaders)
+	}
+	if strings.Contains(strings.Join(e.ResponseHeaders["Set-Cookie"], ""), "secret-session") || e.ResponseHeaders["X-Request-Id"] == nil {
+		t.Errorf("response headers = %v", e.ResponseHeaders)
+	}
+	s.json(http.MethodGet, "/api/requests/99", nil, 404, nil)
+	s.json(http.MethodPost, "/api/requests/clear", nil, 200, nil)
+	if len(s.ring.list()) != 0 {
+		t.Error("requests not cleared")
+	}
+}
