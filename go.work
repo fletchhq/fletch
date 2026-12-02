@@ -22,8 +22,11 @@ use (
 	./mail/postmark
 	./mail/resend
 	./pubsub
+	./pubsub/nats
+	./pubsub/pgnotify
 	./quiver
 	./quiver/goqite
+	./quiver/river
 	./router
 	./storage
 	./storage/s3

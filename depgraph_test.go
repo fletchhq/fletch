@@ -200,6 +200,9 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"cache/redis", []string{"cache"}, false},
 		{"images/prewarm", []string{"images", "quiver"}, false},
 		{"images/vips", []string{"images"}, false},
+		{"pubsub/nats", []string{"pubsub"}, false},
+		{"pubsub/pgnotify", []string{"pubsub"}, false},
+		{"quiver/river", []string{"quiver"}, false},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			t.Setenv("CGO_ENABLED", "0")
