@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/elements/icon"
 )
 
@@ -32,7 +34,9 @@ const usage = `usage:
                                            write a runnable app
   fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
                                            3-way merge the app's scaffold files with this Fletch's templates
-  fletch dev [--addr 127.0.0.1:3000]       run the app with rebuilds, CSS swap, and an error overlay
+  fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard]
+                                           run the app with rebuilds, CSS swap, an error overlay, and the
+                                           dev dashboard on its own port
   fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
   fletch check [--json] [--cold-plugins] [--go=false]
                                            route, auth, template, and asset diagnostics
@@ -70,7 +74,7 @@ func newApp() *fletch.App {
 func run(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
+		printUsage(stderr)
 		return 2
 	}
 	switch args[0] {
@@ -120,6 +124,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stderr, usage)
 	return 2
+}
+
+var usageCommandRE = regexp.MustCompile(`^(  )(fletch (?:<app command>|[a-z]+(?: [a-z|]+)?))`)
+
+// printUsage prints the usage text, with the commands highlighted on a
+// color terminal.
+func printUsage(w io.Writer) {
+	st := cli.StyleFor(w)
+	if !st.On {
+		fmt.Fprintln(w, usage)
+		return
+	}
+	for line := range strings.Lines(usage) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "usage:" {
+			line = st.Bold(line)
+		} else if m := usageCommandRE.FindStringSubmatchIndex(line); m != nil {
+			line = line[:m[4]] + st.Cyan(line[m[4]:m[5]]) + line[m[5]:]
+		} else if strings.HasPrefix(line, strings.Repeat(" ", 20)) {
+			line = st.Dim(line)
+		}
+		fmt.Fprintln(w, line)
+	}
 }
 
 func newFlags(name string, stderr io.Writer) *flag.FlagSet {

@@ -24,12 +24,15 @@ import (
 
 	"github.com/fletchhq/fletch/assets/pipeline"
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cli"
 )
 
 func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("dev", stderr)
 	addr := fl.String("addr", "127.0.0.1:3000", "address the dev proxy listens on")
 	poll := fl.Duration("poll", 100*time.Millisecond, "how often to look for changed files")
+	dashAddr := fl.String("dashboard-addr", "", "loopback address of the dev dashboard (default 127.0.0.1 on the --addr port + 1000; the next free port when busy)")
+	noDash := fl.Bool("no-dashboard", false, "do not serve the dev dashboard")
 	if err := fl.Parse(args); err != nil || fl.NArg() > 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -41,6 +44,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "fletch dev: run it in the app root, next to go.mod, with a main package in the root or under ./cmd")
 		return 1
 	}
+	started := time.Now()
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 
@@ -65,14 +69,32 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	go srv.Serve(ln)
 	defer srv.Close()
 
-	closeAX, err := s.listenAX(".", "http://"+ln.Addr().String())
+	s.publicURL, _ = cli.LocalURL(ln.Addr().String())
+	s.color = cli.ColorEnabled(stderr)
+	if !*noDash {
+		addr, err := devDashboardAddr(*dashAddr, ln.Addr())
+		if err != nil {
+			fmt.Fprintln(stderr, "fletch dev:", err)
+			return 2
+		}
+		dln, err := cli.ListenFree(addr)
+		if err != nil {
+			fmt.Fprintln(stderr, "fletch dev: dashboard:", err)
+			return 1
+		}
+		dsrv := &http.Server{Handler: s.dashboardHandler(), ReadHeaderTimeout: 10 * time.Second}
+		go dsrv.Serve(dln)
+		defer dsrv.Close()
+		s.dashURL, _ = cli.LocalURL(dln.Addr().String())
+	}
+
+	closeAX, err := s.listenAX(".", s.publicURL)
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch dev: runtime AX endpoint:", err)
 		return 1
 	}
 	defer closeAX()
 
-	fmt.Fprintf(stdout, "fletch dev: http://%s\n", ln.Addr())
 	w := newWatcher(".")
 	if _, vite := assets.(*pipeline.VitePipeline); assets != nil && !vite {
 		if css := stylesheets(); len(css) > 0 {
@@ -80,6 +102,11 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	s.rebuild(ctx)
+	s.mu.Lock()
+	buildOK := s.cur != nil
+	s.mu.Unlock()
+	sum, _ := s.readAppSummary(ctx, 2*time.Second)
+	writeDevBanner(stdout, s.publicURL, s.dashURL, time.Since(started), sum, buildOK)
 	s.watch(ctx, w, *poll)
 	s.shutdown()
 	return 0

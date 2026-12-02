@@ -17,6 +17,7 @@ import (
 
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cli"
 )
 
 const upgradeUsage = `usage:
@@ -609,23 +610,24 @@ func printUpgrade(w io.Writer, r *upgradeReport) {
 	if r.DryRun {
 		title += " (dry run: nothing written)"
 	}
-	fmt.Fprintf(w, "%s: %s -> %s\n", title, r.FromVersion, r.ToVersion)
+	st := cli.StyleFor(w)
+	fmt.Fprintf(w, "%s: %s -> %s\n", st.Bold(title), r.FromVersion, st.Green(r.ToVersion))
 	if r.GoMod != nil {
 		if r.GoMod.Changed {
-			fmt.Fprintf(w, "\ngo.mod:\n%s", indentLines(r.GoMod.Diff))
+			fmt.Fprintf(w, "\n%s\n%s", st.Bold("go.mod:"), indentLines(r.GoMod.Diff))
 		} else {
-			fmt.Fprint(w, "\ngo.mod: already up to date\n")
+			fmt.Fprintf(w, "\n%s %s\n", st.Bold("go.mod:"), st.Dim("already up to date"))
 		}
 	}
 	section := func(label string, files []upgradeFile) {
 		if len(files) == 0 {
 			return
 		}
-		fmt.Fprintf(w, "\n%s (%d):\n", label, len(files))
+		fmt.Fprintf(w, "\n%s\n", st.Bold(fmt.Sprintf("%s (%d):", label, len(files))))
 		for _, f := range files {
-			fmt.Fprintf(w, "  %s", f.Path)
+			fmt.Fprintf(w, "  %s", st.Cyan(f.Path))
 			if f.Note != "" {
-				fmt.Fprintf(w, "  (%s)", f.Note)
+				fmt.Fprintf(w, "  %s", st.Dim("("+f.Note+")"))
 			}
 			fmt.Fprintln(w)
 			if f.Diff != "" {
@@ -637,36 +639,36 @@ func printUpgrade(w io.Writer, r *upgradeReport) {
 	section("Merged (patched)", r.Merged)
 	section("Added", r.Added)
 	if len(r.Regenerated) > 0 {
-		fmt.Fprintf(w, "\nRegenerated (%d):\n", len(r.Regenerated))
+		fmt.Fprintf(w, "\n%s\n", st.Bold(fmt.Sprintf("Regenerated (%d):", len(r.Regenerated))))
 		for _, p := range r.Regenerated {
-			fmt.Fprintf(w, "  %s\n", p)
+			fmt.Fprintf(w, "  %s\n", st.Cyan(p))
 		}
 	}
 	section("Kept", r.Kept)
 	section("Needs review", r.NeedsReview)
 	if len(r.Conflicts) > 0 {
-		fmt.Fprintf(w, "\nCould not auto-apply (%d):\n", len(r.Conflicts))
+		fmt.Fprintf(w, "\n%s\n", st.Bold(st.Red(fmt.Sprintf("Could not auto-apply (%d):", len(r.Conflicts)))))
 		for _, c := range r.Conflicts {
-			fmt.Fprintf(w, "  %s: %d conflict(s)\n", c.Path, len(c.Hunks))
+			fmt.Fprintf(w, "  %s: %d conflict(s)\n", st.Cyan(c.Path), len(c.Hunks))
 			for _, h := range c.Hunks {
 				fmt.Fprintf(w, "    line %d (yours) / %d (new scaffold):\n", h.LocalStart, h.TargetStart)
 				for _, l := range h.Local {
-					fmt.Fprintf(w, "      - yours:  %s\n", l)
+					fmt.Fprintf(w, "      %s  %s\n", st.Red("- yours:"), l)
 				}
 				for _, l := range h.Target {
-					fmt.Fprintf(w, "      + scaffold: %s\n", l)
+					fmt.Fprintf(w, "      %s %s\n", st.Green("+ scaffold:"), l)
 				}
 			}
 			fmt.Fprintf(w, "    new version: %s\n    patch:       %s\n    action:      %s\n", c.NewFile, c.PatchFile, c.Action)
 		}
 	}
 	for _, wn := range r.Warnings {
-		fmt.Fprintf(w, "\nwarning: %s\n", wn)
+		fmt.Fprintf(w, "\n%s %s\n", st.Yellow("warning:"), wn)
 	}
 	if r.Check != nil {
 		fmt.Fprintf(w, "\ncheck: %d error(s), %d warning(s)\n", r.Check.Errors, r.Check.Warnings)
 	}
-	fmt.Fprintf(w, "\nunchanged: %d file(s)\n", len(r.Unchanged))
+	fmt.Fprintf(w, "\n%s\n", st.Dim(fmt.Sprintf("unchanged: %d file(s)", len(r.Unchanged))))
 }
 
 func indentLines(s string) string {

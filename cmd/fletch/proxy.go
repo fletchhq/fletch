@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/fletchhq/fletch/ax"
@@ -95,7 +94,7 @@ func appManifest(ctx context.Context, stderr io.Writer) (string, *cli.Manifest, 
 // helpCmd prints the usage and, inside an app that runs App.Main or
 // App.RunCLI, its commands.
 func helpCmd(ctx context.Context, stdout, stderr io.Writer) int {
-	fmt.Fprintln(stdout, usage)
+	printUsage(stdout)
 	src, pkg, err := detectApp()
 	if err != nil || src != cliApp {
 		return 0
@@ -110,8 +109,9 @@ func helpCmd(ctx context.Context, stdout, stderr io.Writer) int {
 }
 
 func printAppCommands(w io.Writer, m *cli.Manifest) {
-	fmt.Fprintln(w, "\nApp commands (fletch <command>, or fletch app <command> [args...]):")
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	st := cli.StyleFor(w)
+	fmt.Fprintf(w, "\n%s\n", st.Bold("App commands (fletch <command>, or fletch app <command> [args...]):"))
+	var rows [][]string
 	for _, c := range m.Commands {
 		if c.Hidden {
 			continue
@@ -125,11 +125,11 @@ func printAppCommands(w io.Writer, m *cli.Manifest) {
 		}
 		summary := c.Summary
 		if len(notes) > 0 {
-			summary += " (" + strings.Join(notes, "; ") + ")"
+			summary += st.Dim(" (" + strings.Join(notes, "; ") + ")")
 		}
-		fmt.Fprintf(tw, "  %s\t%s\n", c.Name, summary)
+		rows = append(rows, []string{st.Cyan(c.Name), summary})
 	}
-	tw.Flush()
+	cli.Table(w, st, "  ", nil, rows)
 }
 
 // proxyApp runs an unknown top-level command as an app command. handled is
