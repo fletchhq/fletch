@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -212,4 +213,51 @@ func TestPostJSONTrailingJSONRejected(t *testing.T) {
 type trailingInput struct {
 	Public
 	A int `json:"a"`
+}
+
+type QueryFields struct {
+	Page int    `query:"page" validate:"max=50"`
+	Sort string `query:"sort"`
+}
+
+type embeddedPtrInput struct {
+	*QueryFields
+	Name string `query:"name"`
+}
+
+func (embeddedPtrInput) Authorize(context.Context) error { return nil }
+
+func (in *embeddedPtrInput) Bind(c *Ctx) error { return BindStruct(c, in) }
+
+func TestBindThroughNilEmbeddedPointer(t *testing.T) {
+	r := New()
+	GetJSON(r, "", "/items", func(c *Ctx, in *embeddedPtrInput) (string, error) {
+		return in.Sort + ":" + strconv.Itoa(in.Page), nil
+	})
+	if rec := do(r, "GET", "/items?page=2&sort=new"); rec.Code != 200 || rec.Body.String() != `"new:2"` {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(r, "GET", "/items?page=99"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("validate through embedded pointer: status %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+type hiddenQuery struct {
+	Page int `query:"page"`
+}
+
+type unexportedPtrInput struct {
+	Public
+	*hiddenQuery
+}
+
+func (in *unexportedPtrInput) Bind(c *Ctx) error { return BindStruct(c, in) }
+
+func TestBindRejectsUnexportedEmbeddedPointer(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected a panic at registration")
+		}
+	}()
+	GetJSON(New(), "", "/a", func(*Ctx, *unexportedPtrInput) (int, error) { return 0, nil })
 }

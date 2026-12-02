@@ -108,6 +108,12 @@ func newBinder(t reflect.Type, pathNames []string) (*binder, error) {
 		if !f.IsExported() || f.Anonymous {
 			continue
 		}
+		if !hasBindTag(f) {
+			continue
+		}
+		if err := settablePath(t, f.Index); err != nil {
+			return nil, fmt.Errorf("field %s: %v", f.Name, err)
+		}
 		rules, err := parseRules(f.Tag.Get("validate"), f.Type)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %v", f.Name, err)
@@ -147,6 +153,47 @@ func newBinder(t reflect.Type, pathNames []string) (*binder, error) {
 	return b, nil
 }
 
+func hasBindTag(f reflect.StructField) bool {
+	for _, k := range []string{"path", "query", "form", "validate"} {
+		if _, ok := f.Tag.Lookup(k); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// settablePath rejects a promoted field reached through an unexported
+// embedded pointer, which the binder could not allocate when nil.
+func settablePath(t reflect.Type, index []int) error {
+	for _, i := range index[:len(index)-1] {
+		f := t.Field(i)
+		if f.Type.Kind() == reflect.Pointer {
+			if !f.IsExported() {
+				return fmt.Errorf("promoted through unexported embedded pointer %s", f.Type)
+			}
+			t = f.Type.Elem()
+		} else {
+			t = f.Type
+		}
+	}
+	return nil
+}
+
+// fieldAt is v.FieldByIndex, allocating nil embedded struct pointers on the
+// way instead of panicking.
+func fieldAt(v reflect.Value, index []int) reflect.Value {
+	for n, i := range index {
+		if n > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			v = v.Elem()
+		}
+		v = v.Field(i)
+	}
+	return v
+}
+
 // tagName is the name a field is reported under: its form, query, path, or
 // json name, else the Go name.
 func tagName(f reflect.StructField) string {
@@ -170,23 +217,23 @@ func (b *binder) bind(c *Ctx, in any, v reflect.Value) error {
 			return &BindError{Msg: "invalid form body: " + err.Error()}
 		}
 		for _, f := range b.form {
-			if err := setValues(v.FieldByIndex(f.index), c.FormAll(f.name)); err != nil {
+			if err := setValues(fieldAt(v, f.index), c.FormAll(f.name)); err != nil {
 				return &BindError{Field: f.name, Msg: err.Error()}
 			}
 		}
 	}
 	for _, f := range b.path {
-		if err := setScalar(v.FieldByIndex(f.index), c.Param(f.name)); err != nil {
+		if err := setScalar(fieldAt(v, f.index), c.Param(f.name)); err != nil {
 			return &BindError{Field: f.name, Msg: err.Error()}
 		}
 	}
 	for _, f := range b.query {
-		if err := setValues(v.FieldByIndex(f.index), c.QueryAll(f.name)); err != nil {
+		if err := setValues(fieldAt(v, f.index), c.QueryAll(f.name)); err != nil {
 			return &BindError{Field: f.name, Msg: err.Error()}
 		}
 	}
 	for _, f := range b.validated {
-		if msg := check(v.FieldByIndex(f.index), f.rules); msg != "" {
+		if msg := check(fieldAt(v, f.index), f.rules); msg != "" {
 			return &BindError{Field: f.name, Msg: msg}
 		}
 	}
