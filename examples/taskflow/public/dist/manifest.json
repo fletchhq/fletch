@@ -1,0 +1,40 @@
+{
+  "entries": {
+    "app.css": {
+      "logical": "app.css",
+      "url": "/assets/app.72f706eb.css",
+      "integrity": "sha384-8S5WXpJOEmf7ZI+GLG4jZ/nixODwq5t1ysL1xA+5DA+DwxF94TqZExsHjjr69z6n",
+      "content_type": "text/css; charset=utf-8"
+    },
+    "gen/logo-32.be97cf75.png": {
+      "logical": "gen/logo-32.be97cf75.png",
+      "url": "/assets/gen/logo-32.be97cf75.png",
+      "integrity": "sha384-dTcNYzeEDDGNsj5wscm3ejdnosxkTKvdyuDJg1r+2RAFG+vZWeY8A7UZnJPNqJyc",
+      "content_type": "image/png"
+    },
+    "gen/logo-64.797c968f.png": {
+      "logical": "gen/logo-64.797c968f.png",
+      "url": "/assets/gen/logo-64.797c968f.png",
+      "integrity": "sha384-vZprj4J4S2UuHSNDQ1WVPOLCVNPGC1ZV1jmslVGvb4rXl1uJzk9uZIT7T7dsXTq6",
+      "content_type": "image/png"
+    },
+    "icons/lucide/calendar.svg": {
+      "logical": "icons/lucide/calendar.svg",
+      "url": "/assets/icons/lucide/calendar.8e48ef4b.svg",
+      "integrity": "sha384-H2AYWTNA9tNQxjyLQlaGXi2dDUDnK2BQuaK9+rh6CmtKppDj3wwuYAy/d5ZSVjxU",
+      "content_type": "image/svg+xml"
+    },
+    "icons/lucide/plus.svg": {
+      "logical": "icons/lucide/plus.svg",
+      "url": "/assets/icons/lucide/plus.24fad694.svg",
+      "integrity": "sha384-FOxAZybRr897bpNXjZqYNVsXa2wzTWAPjsp+tXtiMghEzFY3O6jbsUiMqx0Mk1bn",
+      "content_type": "image/svg+xml"
+    },
+    "img/logo.png": {
+      "logical": "img/logo.png",
+      "url": "/assets/img/logo.23a93b55.png",
+      "integrity": "sha384-e53GbuwuLe4kkTVr0YdVgVX0UvoGV+KL+ejM0jQB5W0H0JtPQ9qIoSMZHzZtJAMd",
+      "content_type": "image/png"
+    }
+  }
+}

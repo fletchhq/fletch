@@ -1,0 +1,26 @@
+<main class="board">
+  <header class="board-head">
+    <f:img src="img/logo.png" preset="avatar" sizes="32px" alt="TaskFlow" class="logo" priority />
+    <h1>{b.Name}</h1>
+    <p class="count">{b.DoneCount()} of {len(b.Tasks)} done</p>
+    <button class="primary" on:click={$open = true}><f:icon name="lucide:plus" size="16" /> New task</button>
+  </header>
+  {if b.Notice != ""}<p class="notice">{b.Notice}</p>{/if}
+  <ul class="tasks">
+    {for _, t := range b.Tasks key t.ID}
+      <li class:done={t.Done}>
+        <input type="checkbox" checked={t.Done} on:change={b.Toggle(ToggleTask{ID: t.ID})}>
+        <span class="title" on:click={b.Toggle(ToggleTask{ID: t.ID})}>{t.Title}</span>
+        {if t.Assignee != ""}<span class="assignee">@{t.Assignee}</span>{/if}
+        {if t.DueOn != ""}<span class="due"><f:icon name="lucide:calendar" size="14" /> {t.DueOn}</span>{/if}
+      </li>
+    {/for}
+  </ul>
+  <dialog show={$open} on:keydown.escape={$open = false}>
+    <form on:submit={$saving = true; b.Add}>
+      <label>New task <input name="title" bind:value={$draft} placeholder="Fix login @chris #bug due:fri"></label>
+      <button class="primary" disabled={$saving}>Add task</button>
+      <button type="button" on:click={$open = false}>Cancel</button>
+    </form>
+  </dialog>
+</main>

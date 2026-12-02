@@ -26,8 +26,22 @@ jobs:
           - assets/pipeline
           - images
           - ax
+          - storage
+          - cache
+          - cache/sqlitecheck
+          - mail
+          - pubsub
+          - auth
+          - auth/dbcheck
+          - quiver
+          - quiver/goqite
+          - data
+          - data/sqlite
+          - data/postgres
+          - testkit
           - examples/standalone-crest
           - examples/standalone-live
+          - examples/taskflow
           - .
     steps:
       - uses: actions/checkout@v4
@@ -61,11 +75,73 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go build ./cmd/crest
+      - name: Crest output is current
+        if: matrix.module == 'examples/taskflow'
+        working-directory: examples/taskflow
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -tags fletchbuild -o .fletch/bin/compiler fletch.plugins.go
+          .fletch/bin/compiler compile --assets assets/gen --asset-prefix /assets ./app/pages
+          if [ -n "$(git status --porcelain --untracked-files=all -- .)" ]; then
+            echo "generated Crest output differs from the committed files; run the compiler and commit the result" >&2
+            git status --short -- . >&2
+            git diff -- . >&2
+            exit 1
+          fi
       - name: Test (race detector)
         working-directory: ${{ matrix.module }}
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
+
+  no-node-guard:
+    name: no Node on PATH (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - .
+          - examples/taskflow
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+      - name: Remove node, npm, and npx from PATH
+        run: |
+          for bin in node npm npx; do
+            for _ in 1 2 3 4 5; do
+              hash -r
+              p="$(command -v "$bin" || true)"
+              [ -n "$p" ] || break
+              sudo rm -f "$p"
+            done
+          done
+          hash -r
+          for bin in node npm npx; do
+            if command -v "$bin"; then
+              echo "$bin is still on PATH" >&2
+              exit 1
+            fi
+          done
+      - name: Build (pure Go, no Node)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+      - name: Test (pure Go, no Node)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          if command -v node; then
+            echo "node is on PATH" >&2
+            exit 1
+          fi
+          go test -count=1 ./...
 
   standalone-guard:
     name: standalone modules do not depend on the root module
