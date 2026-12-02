@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,6 +28,7 @@ type hub struct {
 
 	mu      sync.Mutex
 	active  int
+	on      atomic.Bool
 	restore func()
 }
 
@@ -38,6 +40,7 @@ func (h *hub) activate() func() {
 	h.active++
 	if h.active == 1 {
 		h.restore = installLogTee(h)
+		h.on.Store(true)
 	}
 	var once sync.Once
 	return func() {
@@ -46,6 +49,7 @@ func (h *hub) activate() func() {
 			defer h.mu.Unlock()
 			h.active--
 			if h.active == 0 && h.restore != nil {
+				h.on.Store(false)
 				h.restore()
 				h.restore = nil
 			}
@@ -53,11 +57,7 @@ func (h *hub) activate() func() {
 	}
 }
 
-func (h *hub) isActive() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.active > 0
-}
+func (h *hub) isActive() bool { return h.on.Load() }
 
 // dashEvent is one server-sent event for every open dashboard.
 type dashEvent struct {

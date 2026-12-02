@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -290,7 +289,7 @@ func (d *dashboard) databaseTable(w http.ResponseWriter, r *http.Request) {
 
 	where, args := "", []any{}
 	if filter != "" {
-		like, cast := "LIKE", "TEXT"
+		like := "LIKE"
 		if dialect == data.Postgres {
 			like = "ILIKE"
 		}
@@ -299,7 +298,7 @@ func (d *dashboard) databaseTable(w http.ResponseWriter, r *http.Request) {
 			if filterCol != "" && c != filterCol {
 				continue
 			}
-			conds = append(conds, "CAST("+quoteIdent(c)+" AS "+cast+") "+like+" "+placeholder(dialect, len(args)+1))
+			conds = append(conds, "CAST("+quoteIdent(c)+" AS TEXT) "+like+" "+placeholder(dialect, len(args)+1))
 			args = append(args, "%"+filter+"%")
 		}
 		where = " WHERE " + strings.Join(conds, " OR ")
@@ -422,18 +421,12 @@ type queryHistoryEntry struct {
 	Error        string    `json:"error,omitempty"`
 }
 
-type queryHistory struct {
-	once sync.Once
-	r    *ring[queryHistoryEntry]
-}
-
-func (h *queryHistory) ring() *ring[queryHistoryEntry] {
-	h.once.Do(func() { h.r = &ring[queryHistoryEntry]{size: queryHistorySize} })
-	return h.r
+func newQueryHistory() *ring[queryHistoryEntry] {
+	return &ring[queryHistoryEntry]{size: queryHistorySize}
 }
 
 func (d *dashboard) databaseHistory(w http.ResponseWriter, _ *http.Request) {
-	writeDashJSON(w, http.StatusOK, map[string]any{"entries": d.queries.ring().list()})
+	writeDashJSON(w, http.StatusOK, map[string]any{"entries": d.queries.list()})
 }
 
 // databaseQuery runs one SQL statement, read or write: dev mode only, behind
@@ -475,7 +468,7 @@ func (d *dashboard) databaseQuery(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		entry.Error = err.Error()
 	}
-	d.queries.ring().add(func(id int64) queryHistoryEntry { entry.ID = id; return entry })
+	d.queries.add(func(id int64) queryHistoryEntry { entry.ID = id; return entry })
 	out := map[string]any{
 		"columns": res.Columns, "rows": res.Rows, "rows_affected": res.RowsAffected,
 		"truncated": res.Truncated, "duration_ms": ms, "error": nil,

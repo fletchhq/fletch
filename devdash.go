@@ -361,14 +361,14 @@ type dashboard struct {
 	// csrf is the token every mutating request must echo in the
 	// X-Fletch-CSRF header. Only a same-origin page can read it.
 	csrf    string
-	queries queryHistory
+	queries *ring[queryHistoryEntry]
 }
 
 // reservedPanelIDs are dashboard API paths a custom panel cannot take.
 var reservedPanelIDs = []string{"panels", "events", "database", "logs", "dumps"}
 
 func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
-	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text()}
+	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text(), queries: newQueryHistory()}
 	d.panels = []DevPanel{
 		{ID: "overview", Title: "Overview", Data: d.overview},
 		{ID: "routes", Title: "Routes", Data: d.routes},
