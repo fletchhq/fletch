@@ -16,7 +16,7 @@ import (
 )
 
 func TestCanonicalTools(t *testing.T) {
-	want := []string{"app_info", "routes", "components", "live_state", "schema", "query", "jobs", "logs", "last_error", "check", "state_plan", "docs_search", "ax_inspect"}
+	want := []string{"app_info", "routes", "components", "commands", "live_state", "schema", "query", "jobs", "logs", "last_error", "check", "state_plan", "docs_search", "ax_inspect"}
 	reg := NewRegistry("0.1.0")
 	var got []string
 	for _, tool := range reg.Tools() {
