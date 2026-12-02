@@ -9,7 +9,6 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"sync"
 	"testing"
@@ -37,7 +36,7 @@ func urlEscape(s string) string { return url.QueryEscape(s) }
 type TK struct {
 	tb  testing.TB
 	mu  sync.Mutex
-	srv *httptest.Server
+	srv *MemServer
 
 	// Clock drives the cache, queue, and session fakes.
 	Clock *Clock
@@ -162,14 +161,14 @@ func New(tb testing.TB, opts ...Option) *TK {
 // Handler returns the app's HTTP handler.
 func (tk *TK) Handler() http.Handler { return tk.App.Handler() }
 
-// Server returns a loopback server for the app, started on first use and
+// Server returns an in-memory server for the app, started on first use and
 // closed when the test ends. Live needs it for WebSockets; plain requests
-// go through Get and PostJSON without a socket.
-func (tk *TK) Server() *httptest.Server {
+// go through Get and PostJSON. It opens no OS socket.
+func (tk *TK) Server() *MemServer {
 	tk.mu.Lock()
 	defer tk.mu.Unlock()
 	if tk.srv == nil {
-		tk.srv = httptest.NewServer(tk.Handler())
+		tk.srv = newMemServer(tk.Handler())
 	}
 	return tk.srv
 }

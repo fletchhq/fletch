@@ -7,7 +7,6 @@ import (
 	"html"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"sort"
 	"strconv"
@@ -78,6 +77,7 @@ type wireFrame struct {
 // bindings are not evaluated.
 type LiveSession struct {
 	tb   testing.TB
+	srv  *MemServer
 	base string
 	path string
 	hdr  http.Header
@@ -95,6 +95,7 @@ type LiveSession struct {
 	root    *slot.Rendered
 	signals map[string]any
 	form    map[string]string
+	pending map[string]any
 
 	lastDiff []byte
 	lastErr  *LiveError
@@ -105,37 +106,38 @@ type LiveSession struct {
 // Live opens a Live page of the app at path.
 func (tk *TK) Live(path string, opts ...LiveOption) *LiveSession {
 	tk.tb.Helper()
-	return openLive(tk.tb, tk.Server().URL, path, opts)
+	srv := tk.Server()
+	return openLive(tk.tb, srv, path, opts)
 }
 
-// OpenLive serves h on a loopback server and opens the Live page at path.
+// OpenLive serves h on an in-memory server and opens the Live page at path.
 // h may be a fletch.App's Handler, a router, or a *live.Handler (use path
 // "/" or whatever it is mounted at). The server closes when the test ends.
 func OpenLive(tb testing.TB, h http.Handler, path string, opts ...LiveOption) *LiveSession {
 	tb.Helper()
-	srv := httptest.NewServer(h)
+	srv := newMemServer(h)
 	tb.Cleanup(srv.Close)
-	return openLive(tb, srv.URL, path, opts)
+	return openLive(tb, srv, path, opts)
 }
 
-func openLive(tb testing.TB, base, path string, opts []LiveOption) *LiveSession {
+func openLive(tb testing.TB, srv *MemServer, path string, opts []LiveOption) *LiveSession {
 	tb.Helper()
 	cfg := liveConfig{header: http.Header{}}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	s := &LiveSession{
-		tb: tb, base: base, path: path, hdr: cfg.header,
+		tb: tb, srv: srv, base: srv.URL, path: path, hdr: cfg.header,
 		tpls: map[string]slot.Template{}, signals: map[string]any{}, form: map[string]string{},
 	}
 	tb.Cleanup(s.Close)
 
-	req, err := http.NewRequest(http.MethodGet, base+path, nil)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
 	if err != nil {
 		tb.Fatalf("testkit: %v", err)
 	}
 	req.Header = cfg.header.Clone()
-	res, err := http.DefaultClient.Do(req)
+	res, err := srv.Client().Do(req)
 	if err != nil {
 		tb.Fatalf("testkit: GET %s: %v", path, err)
 	}
@@ -160,7 +162,7 @@ func (s *LiveSession) connect(fp string, last *int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	dctx, dcancel := context.WithTimeout(ctx, waitTimeout)
 	defer dcancel()
-	conn, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(s.base, "http")+s.path, &websocket.DialOptions{HTTPHeader: s.hdr.Clone()})
+	conn, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(s.base, "http")+s.path, &websocket.DialOptions{HTTPClient: s.srv.Client(), HTTPHeader: s.hdr.Clone()})
 	if err != nil {
 		cancel()
 		s.tb.Fatalf("testkit: dialing %s: %v", s.path, err)
@@ -327,6 +329,18 @@ func (s *LiveSession) Submit(target string, values map[string]string) {
 	s.event("submit", target, form)
 }
 
+// SetSignal sets a signal the way the page script does when a handler such
+// as on:click={$open = true} runs in the browser: the value is applied to the
+// mirror at once and goes to the server with the next event.
+func (s *LiveSession) SetSignal(id string, v any) {
+	s.pump()
+	if s.pending == nil {
+		s.pending = map[string]any{}
+	}
+	s.pending[id] = v
+	s.signals[id] = v
+}
+
 // Fill sets the value of the named form control for the next Submit.
 func (s *LiveSession) Fill(name, value string) { s.form[name] = value }
 
@@ -339,6 +353,10 @@ func (s *LiveSession) event(typ, target string, form map[string]string) {
 	m := map[string]any{"t": "evt", "ref": ref, "h": h}
 	if form != nil {
 		m["form"] = form
+	}
+	if len(s.pending) > 0 {
+		m["sig"] = s.pending
+		s.pending = nil
 	}
 	s.lastErr = nil
 	s.send(m)

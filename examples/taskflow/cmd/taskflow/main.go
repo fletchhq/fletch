@@ -5,7 +5,8 @@
 // then open http://localhost:8080/dev/login/1. Without TASKFLOW_DEV there
 // is no login page: sessions come from your own sign-in code.
 //
-// Settings: TASKFLOW_ADDR (default :8080), TASKFLOW_DB (default
+// Settings: FLETCH_ADDR, PORT, or TASKFLOW_ADDR (first one set wins;
+// default :8080), TASKFLOW_DB (default
 // taskflow.db), TASKFLOW_SECRET (32 or more bytes; random when unset, which
 // signs everyone out on restart), TASKFLOW_SMTP_HOST, TASKFLOW_SMTP_PORT,
 // TASKFLOW_SMTP_USER, TASKFLOW_SMTP_PASSWORD, TASKFLOW_SEED, TASKFLOW_DEV.
@@ -16,11 +17,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/fletchhq/fletch/auth"
@@ -30,16 +34,71 @@ import (
 	taskdb "github.com/fletchhq/fletch/examples/taskflow/db"
 	"github.com/fletchhq/fletch/mail"
 	"github.com/fletchhq/fletch/pubsub"
+	"github.com/fletchhq/fletch/quiver"
 	"github.com/fletchhq/fletch/quiver/goqite"
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
+// inspecting reports whether args ask for the --fletch-inspect report.
+func inspecting(args []string) bool {
+	for _, a := range args {
+		if a == "--fletch-inspect" || strings.HasPrefix(a, "--fletch-inspect=") {
+			return true
+		}
+	}
+	return false
+}
+
+// listenAddr is where the server listens: FLETCH_ADDR (set by fletch dev),
+// then PORT (a bare port gets a ":" prefix), then TASKFLOW_ADDR, then :8080.
+func listenAddr(getenv func(string) string) string {
+	if v := getenv("FLETCH_ADDR"); v != "" {
+		return v
+	}
+	if v := getenv("PORT"); v != "" {
+		if _, err := strconv.Atoi(v); err == nil {
+			return ":" + v
+		}
+		return v
+	}
+	if v := getenv("TASKFLOW_ADDR"); v != "" {
+		return v
+	}
+	return ":8080"
+}
+
+// inspect prints the app's inspect report. It builds the app on an in-memory
+// database and queue, so it reads and writes no file and opens no socket.
+func inspect(args []string, w io.Writer) error {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	a, err := app.New(app.Deps{
+		DB:       db.DB,
+		Sessions: auth.MemorySessions(),
+		Queue:    quiver.Memory(),
+		PubSub:   pubsub.Memory(),
+		Mailer:   mail.Outbox(),
+		Secret:   []byte(rand.Text() + rand.Text()),
+	})
+	if err != nil {
+		return err
+	}
+	a.HandleInspectFlag(args, w)
+	return nil
+}
+
+func run(args []string, stdout io.Writer) error {
+	if inspecting(args) {
+		return inspect(args, stdout)
+	}
 	db, err := sqlite.Open(env("TASKFLOW_DB", "taskflow.db"))
 	if err != nil {
 		return err
@@ -74,9 +133,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if a.HandleInspectFlag(os.Args[1:], os.Stdout) {
-		return nil
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -94,15 +150,19 @@ func run() error {
 			log.Printf("queue stopped: %v", err)
 		}
 	}()
-	srv := &http.Server{Addr: env("TASKFLOW_ADDR", ":8080"), Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: listenAddr(os.Getenv), Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(shutdown)
 	}()
-	fmt.Printf("taskflow listening on %s\n", srv.Addr)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "taskflow listening on %s\n", ln.Addr())
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

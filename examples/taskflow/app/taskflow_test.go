@@ -496,3 +496,31 @@ func TestInspectReportsTheWholeApp(t *testing.T) {
 		}
 	}
 }
+
+func TestValidSubmitClosesTheDialogAndInvalidKeepsItOpen(t *testing.T) {
+	tk := newKit(t)
+	s := tk.Live("/boards/1", cookie(t, tk, ada))
+
+	// What the page script does on "New task" and on submit.
+	s.SetSignal("0", true)
+	s.SetSignal("2", "@bo #bug due:fri")
+	s.SetSignal("1", true)
+	s.Submit("form", map[string]string{"title": "@bo #bug due:fri"})
+	if e := s.LastError(); e == nil || e.Field != "title" {
+		t.Fatalf("only words the parser consumes: LastError = %v, want a title error", e)
+	}
+	s.Expect().Signal("1", false)
+	s.Expect().Signal("0", true)
+	s.Expect().Signal("2", "@bo #bug due:fri")
+
+	s.SetSignal("2", "Fix login")
+	s.SetSignal("1", true)
+	s.Submit("form", map[string]string{"title": "Fix login"})
+	if e := s.LastError(); e != nil {
+		t.Fatalf("valid submit failed: %v", e)
+	}
+	s.Expect().Text("Fix login")
+	s.Expect().Signal("0", false)
+	s.Expect().Signal("1", false)
+	s.Expect().Signal("2", "")
+}

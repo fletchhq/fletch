@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/auth"
@@ -46,7 +47,7 @@ func (in *ToggleTask) Authorize(ctx context.Context) error {
 // NewTask is the input of the New task form.
 type NewTask struct {
 	BoardID int64  `live:"from=ID"`
-	Title   string `form:"title" validate:"required,max=200"`
+	Title   string `form:"title"`
 }
 
 // Authorize lets the board owner add tasks.
@@ -63,9 +64,9 @@ type TaskBoard struct {
 	Tasks []data.Task
 	// Notice says that the session was rebuilt after it was lost.
 	Notice string
-	Open   live.Local[bool]
+	Open   live.Shared[bool]
 	Saving live.Shared[bool]
-	Draft  live.Local[string]
+	Draft  live.Shared[string]
 
 	db    *sql.DB
 	topic pubsub.TypedTopic[events.TaskRef]
@@ -172,17 +173,34 @@ func (b *TaskBoard) Toggle(ctx context.Context, in *ToggleTask) error {
 	return b.publish(ctx, t)
 }
 
+// maxTitle is the longest title Add accepts, in characters.
+const maxTitle = 200
+
 // Add creates a task from the quick-add line of the form. The page marks
-// the form as saving before the server answers; every failure here ends
-// with saving false, and the error makes the client undo what it showed.
+// the form as saving before the server answers. A failure ends with saving
+// false and the dialog and draft still as the visitor left them, and the
+// error makes the client undo what it showed. The title is checked here, not
+// when the input is bound, so every failure reaches this method and can say
+// what the dialog and draft are; the server renders them after the action.
 func (b *TaskBoard) Add(ctx context.Context, in *NewTask) error {
+	fail := func(err error) error {
+		b.Saving.Set(false)
+		b.Open.Set(true)
+		b.Draft.Set(in.Title)
+		return err
+	}
+	if in.Title == "" {
+		return fail(&slot.FieldError{Field: "title", Msg: "is required"})
+	}
+	if utf8.RuneCountInString(in.Title) > maxTitle {
+		return fail(&slot.FieldError{Field: "title", Msg: "must be at most 200 characters"})
+	}
 	t, err := data.QuickAdd(ctx, b.db, b.ID, in.Title, b.now())
 	if err != nil {
-		b.Saving.Set(false)
 		if errors.Is(err, data.ErrEmptyTitle) {
-			return &slot.FieldError{Field: "title", Msg: "needs a title besides @, # and due: words"}
+			return fail(&slot.FieldError{Field: "title", Msg: "needs a title besides @, # and due: words"})
 		}
-		return err
+		return fail(err)
 	}
 	b.Tasks = append(b.Tasks, t)
 	b.Draft.Set("")
