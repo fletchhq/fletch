@@ -323,6 +323,7 @@ export function boot(root) {
       case "mount":
       case "diff": {
         if (f.t === "mount") pending.clear();
+        if (f.sid) st.sid = f.sid;
         settle(f.ref);
         st.fp = apply(root, f.d, st.fp);
         st.last = f.seq;

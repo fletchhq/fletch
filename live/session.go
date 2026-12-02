@@ -296,12 +296,12 @@ func (s *session) attach(m attachMsg) {
 	s.attached = true
 	switch {
 	case m.remount:
-		s.sendMount("remount")
+		s.sendMount("remount", s.h.sign(s.id, s.h.bindingKey(m.req)))
 		if s.recoverErr != nil {
 			writeErr(s.ctx, s.conn, 0, "W6009", "recover failed")
 		}
 	case j.FP != s.cur.Fingerprint:
-		s.sendMount("rerender")
+		s.sendMount("rerender", "")
 	case first && !s.stale:
 		s.seq++
 		s.base, s.ring, s.ringSize = s.seq, nil, 0
@@ -315,7 +315,7 @@ func (s *session) attach(m attachMsg) {
 		}
 		s.write(mustJSON(map[string]any{"t": "resume", "rec": "replay", "seq": s.seq, "frames": frames}))
 	default:
-		s.sendMount("rerender")
+		s.sendMount("rerender", "")
 	}
 }
 
@@ -327,7 +327,9 @@ func (s *session) canReplay(last int) bool {
 	return last == s.seq || len(s.ring) > 0 && s.ring[0].seq <= last+1
 }
 
-func (s *session) sendMount(rec string) {
+// sendMount sends a full render. A remount also carries sid, the signed id
+// of the new session, which the client joins with from then on.
+func (s *session) sendMount(rec, sid string) {
 	s.seq++
 	s.base, s.ring, s.ringSize = s.seq, nil, 0
 	d := s.enc.slots(&s.cur.Template, s.cur.Dynamic)
@@ -336,7 +338,11 @@ func (s *session) sendMount(rec string) {
 		d["sig"] = sig
 	}
 	s.enc.flush(d)
-	s.write(mustJSON(map[string]any{"t": "mount", "seq": s.seq, "rec": rec, "d": d}))
+	f := map[string]any{"t": "mount", "seq": s.seq, "rec": rec, "d": d}
+	if sid != "" {
+		f["sid"] = sid
+	}
+	s.write(mustJSON(f))
 }
 
 // dispatch runs one event's action and sends the diff, then an err frame

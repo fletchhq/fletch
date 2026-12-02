@@ -27,11 +27,12 @@ import (
 // Server to client: mount, diff, resume, err, pong. Envelope keys: t type,
 // seq server sequence, ref the client event ref, d payload. A mount's
 // "rec" is "remount" (Mount ran again), "rerender" (same session, full
-// render), or absent after a dead render that is still current; a resume
-// with "rec":"replay" carries the missed frames. An event whose action
-// fails gets its diff, then an err with the same ref, which tells the
-// client to roll back the optimistic ops it ran for that ref. Diffs pushed
-// by subscriptions have no ref.
+// render), or absent after a dead render that is still current. A remount
+// carries "sid", the signed id of the new session, which replaces the one
+// the client joins with. A resume with "rec":"replay" carries the missed
+// frames. An event whose action fails gets its diff, then an err with the
+// same ref, which tells the client to roll back the optimistic ops it ran
+// for that ref. Diffs pushed by subscriptions have no ref.
 //
 // A scope payload holds its dynamic slots by position ("0", "1", ...).
 // In a diff, unchanged slots are omitted. Slot values:
