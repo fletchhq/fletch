@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+  <head><title>{p.Title}</title></head>
+  <body>
+    <h1>{p.Title}</h1>
+    <CodeShot lang="go" alt="Hello world in Fletch">
+      func main() {
+      	fmt.Println("hello, {fletch}") // braces and <tags> stay text
+      }
+    </CodeShot>
+  </body>
+</html>
