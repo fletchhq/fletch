@@ -34,9 +34,22 @@ const usage = `usage:
                                            write a runnable app
   fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
                                            3-way merge the app's scaffold files with this Fletch's templates
-  fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard]
+  fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard] [--https] [--store-dir <dir>]
                                            run the app with rebuilds, CSS swap, an error overlay, and the
                                            dev dashboard on its own port
+  fletch tls trust|untrust [--dry-run] [--json]
+                                           trust (or remove) the local development CA in the OS trust store
+  fletch tls status [--json]               the CA, its fingerprint and expiry, and whether it is trusted
+  fletch tls cert <host> [host...] [--json]
+                                           mint a leaf certificate under the local CA and print its paths
+  fletch dns setup|teardown|status [--tld test] [--port 53535] [--dry-run] [--json]
+                                           point *.test at loopback (resolver file on macOS, hosts block elsewhere)
+  fletch link [name] [--app-addr host:port] [--dash-addr host:port] [--tld test]
+                                           register this app for fletch proxy (https://<name>.test)
+  fletch unlink [name]                     remove a linked app
+  fletch sites [--json]                    list the linked apps
+  fletch proxy [--http-addr :80] [--https-addr :443] [--dns-addr 127.0.0.1:53535] [--tld test]
+                                           local HTTPS proxy and DNS for the linked apps
   fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
   fletch check [--json] [--cold-plugins] [--go=false]
                                            route, auth, template, and asset diagnostics
@@ -102,6 +115,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return stateCmd(ctx, args[1:], stdout, stderr)
 	case "island":
 		return islandCmd(ctx, args[1:], stdout, stderr)
+	case "tls":
+		return tlsCmd(ctx, args[1:], stdout, stderr)
+	case "dns":
+		return dnsCmd(args[1:], stdout, stderr)
+	case "link":
+		return linkCmd(args[1:], stdout, stderr)
+	case "unlink":
+		return unlinkCmd(args[1:], stdout, stderr)
+	case "sites":
+		return sitesCmd(args[1:], stdout, stderr)
+	case "proxy":
+		return proxyCmd(ctx, args[1:], stdout, stderr)
 	case "app", "run":
 		return appCmd(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
