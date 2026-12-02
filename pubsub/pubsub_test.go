@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fletchhq/fletch/pubsub"
+	"github.com/fletchhq/fletch/pubsub/pubsubtest"
 )
 
 func recv[T any](t *testing.T, ch <-chan T) T {
@@ -218,4 +219,8 @@ func TestDescribe(t *testing.T) {
 	if got := pubsub.Memory().Describe().Provider; got != "pubsub.memory" {
 		t.Fatal(got)
 	}
+}
+
+func TestConformance(t *testing.T) {
+	pubsubtest.Run(t, func(*testing.T) pubsub.Broker { return pubsub.Memory() })
 }

@@ -14,14 +14,21 @@ func TestCIMatrixCoversEveryModule(t *testing.T) {
 	if err != nil {
 		t.Skipf("no CI file: %v", err)
 	}
-	_, after, _ := strings.Cut(string(ci), "        module:\n")
 	matrix := map[string]bool{}
-	for _, line := range strings.Split(after, "\n") {
-		item, ok := strings.CutPrefix(line, "          - ")
+	rest := string(ci)
+	for {
+		_, after, ok := strings.Cut(rest, "        module:\n")
 		if !ok {
 			break
 		}
-		matrix[strings.TrimSpace(item)] = true
+		for _, line := range strings.Split(after, "\n") {
+			item, ok := strings.CutPrefix(line, "          - ")
+			if !ok {
+				break
+			}
+			matrix[strings.TrimSpace(item)] = true
+		}
+		rest = after
 	}
 	for _, line := range strings.Split(string(ci), "\n") {
 		if dir, ok := strings.CutPrefix(strings.TrimSpace(line), "working-directory:"); ok {

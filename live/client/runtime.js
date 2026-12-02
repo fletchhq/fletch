@@ -310,7 +310,11 @@ export function boot(root) {
   const sig = [];
   const ops = new Map();
   const code = (s) => { if (!ops.has(s)) ops.set(s, JSON.parse(s)); return ops.get(s); };
-  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null };
+  // mode is "ws" or "sse" when the server fixed the transport; without it
+  // the runtime falls back to SSE+POST once a WebSocket fails to open.
+  const mode = root.dataset.fTransport;
+  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, sse: mode === "sse" || typeof WebSocket === "undefined" };
+  const here = () => location.pathname + location.search;
 
   const setSig = (id, v) => { sig[id] = v; };
   const setText = (el, v) => {
@@ -354,7 +358,16 @@ export function boot(root) {
   signals(JSON.parse(root.dataset.fSig || "{}"));
   bindings();
 
-  const send = (m) => { if (st.ws && st.ws.readyState === 1) st.ws.send(JSON.stringify(m)); };
+  // SSE+POST events go out one at a time so the server sees them in order.
+  const send = (m) => {
+    if (st.ws && st.ws.readyState === 1) return st.ws.send(JSON.stringify(m));
+    if (!st.c || m.t !== "evt") return;
+    const es = st.es;
+    m.c = st.c;
+    const post = () => fetch(here(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(m) })
+      .then((r) => { if (!r.ok) drop(es); }, () => drop(es));
+    st.q = st.q ? st.q.then(post) : post();
+  };
 
   // Optimistic ops by event ref. The server answers an event with a diff
   // that carries "err" when the action failed.
@@ -414,23 +427,69 @@ export function boot(root) {
     }
   };
 
-  const connect = () => {
-    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + location.pathname + location.search);
+  const join = () => {
+    const j = { t: "join", sid: st.sid, fp: st.fp, url: here() };
+    if (st.last) j.last = st.last;
+    recovery(j);
+    return j;
+  };
+  const retry = () => setTimeout(connect, Math.min(5000, 200 * 2 ** st.retry++));
+
+  const ws = () => {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + here());
+    let opened = false;
     st.ws = ws;
     ws.onopen = () => {
+      opened = true;
       st.retry = 0;
-      const join = { t: "join", sid: st.sid, fp: st.fp, url: location.pathname + location.search };
-      if (st.last) join.last = st.last;
-      recovery(join);
-      ws.send(JSON.stringify(join));
+      ws.send(JSON.stringify(join()));
     };
     ws.onmessage = (m) => frame(JSON.parse(m.data));
     ws.onclose = () => {
       if (st.ws !== ws) return;
       st.ws = null;
-      setTimeout(connect, Math.min(5000, 200 * 2 ** st.retry++));
+      if (!opened && mode !== "ws") st.sse = true;
+      retry();
     };
   };
+
+  // drop ends the SSE stream s, unless a newer one replaced it, and
+  // reconnects with a fresh join carrying the current sid and seq.
+  const drop = (s) => {
+    if (!s || st.es !== s) return;
+    s.abort();
+    st.es = st.c = st.q = null;
+    retry();
+  };
+  // sse POSTs the join and reads the reply as an event stream, so the
+  // signed sid and recovery state never appear in a URL.
+  const sse = () => {
+    const s = new AbortController();
+    st.es = s;
+    fetch(here(), { method: "POST", signal: s.signal, headers: { Accept: "text/event-stream", "Content-Type": "application/json" }, body: JSON.stringify(join()) })
+      .then(async (r) => {
+        if (!r.ok) throw 0;
+        const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await rd.read();
+          if (done) throw 0;
+          const ev = (buf + value).split("\n\n");
+          buf = ev.pop();
+          for (const e of ev) {
+            const d = /^data: (.*)$/m.exec(e);
+            if (!d || st.es !== s) continue;
+            const f = JSON.parse(d[1]);
+            if (f.t === "open") {
+              st.c = f.c;
+              st.retry = 0;
+            } else frame(f);
+          }
+        }
+      })
+      .catch(() => drop(s));
+  };
+  const connect = () => (st.sse ? sse() : ws());
 
   for (const type of EVENTS) {
     root.addEventListener(type, (ev) => {

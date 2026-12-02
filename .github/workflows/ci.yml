@@ -22,6 +22,7 @@ jobs:
           - crest/tools
           - router
           - live
+          - live/client/sizecheck
           - assets
           - assets/pipeline
           - images
@@ -36,6 +37,7 @@ jobs:
           - mail/postmark
           - mail/resend
           - pubsub
+          - pubsub/nats
           - auth
           - auth/dbcheck
           - auth/oidc
@@ -45,6 +47,8 @@ jobs:
           - data
           - data/sqlite
           - data/postgres
+          - obs
+          - bench
           - testkit
           - examples/standalone-crest
           - examples/standalone-live
@@ -321,3 +325,55 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race -tags fletchdebug -count=1 ./...
+
+  postgres-integration:
+    name: ${{ matrix.module }} (Postgres 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: fletch
+          POSTGRES_PASSWORD: fletch
+          POSTGRES_DB: fletch
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - quiver/river
+          - pubsub/pgnotify
+    env:
+      POSTGRES_DSN: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+      - name: Test (pure Go, Postgres 17)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
+        run: go test -v -count=1 ./...
+      - name: Vet (pure Go)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./...
+      - name: Build (pure Go)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+      - name: Test (race detector, Postgres 17)
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...

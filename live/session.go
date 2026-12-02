@@ -36,8 +36,9 @@ type session struct {
 	cancel context.CancelFunc
 	mail   chan any
 
+	view     string
 	cur      slot.Rendered
-	conn     *websocket.Conn
+	conn     transport
 	attached bool
 	// stale is set when the view changed before the first attach, so the
 	// dead render the client holds is out of date.
@@ -50,8 +51,10 @@ type session struct {
 	ringSize   int
 	timer      *time.Timer
 
-	// elem is the session's entry in Handler.detached; guarded by h.mu.
+	// elem is the session's entry in Handler.detached, and mem its last
+	// memory estimate; both guarded by h.mu.
 	elem *list.Element
+	mem  int64
 
 	// The subscription inbox: pub/sub goroutines append, run drains.
 	subMu     sync.Mutex
@@ -70,19 +73,19 @@ type ringFrame struct {
 }
 
 type attachMsg struct {
-	conn    *websocket.Conn
+	conn    transport
 	req     *http.Request
 	join    clientMsg
 	remount bool
 }
 
-type detachMsg struct{ conn *websocket.Conn }
+type detachMsg struct{ conn transport }
 
 // evtMsg is a client event. sig holds the client's values of the signals
 // the event touched or binds, so the diff after the action re-asserts the
 // server's values for them.
 type evtMsg struct {
-	conn *websocket.Conn
+	conn transport
 	ref  int
 	h    string
 	form url.Values
@@ -99,10 +102,12 @@ func newSession(h *Handler, r *http.Request) *session {
 	ctx, cancel := context.WithCancel(context.Background())
 	id := make([]byte, 16)
 	rand.Read(id)
+	comp := h.newView()
 	s := &session{
 		h:       h,
 		id:      base64.RawURLEncoding.EncodeToString(id),
-		comp:    h.newView(),
+		view:    viewName(comp),
+		comp:    comp,
 		ctx:     ctx,
 		cancel:  cancel,
 		mail:    make(chan any, h.mailbox),
@@ -209,7 +214,7 @@ func (s *session) run() {
 			return
 		case <-s.timer.C:
 			if s.conn == nil {
-				s.h.evict(s)
+				s.h.end(s, SessionExpire)
 				return
 			}
 		case m := <-s.mail:
@@ -229,9 +234,9 @@ func (s *session) handle(m any) (alive bool) {
 		if r := recover(); r != nil {
 			if s.conn != nil {
 				writeErr(s.ctx, s.conn, 0, "W6006", "session crashed")
-				s.conn.Close(websocket.StatusInternalError, "session crashed")
+				s.conn.close(websocket.StatusInternalError, "session crashed")
 			}
-			s.h.evict(s)
+			s.h.end(s, SessionEvict)
 			alive = false
 		}
 	}()
@@ -265,9 +270,9 @@ func (s *session) drain() bool {
 		if s.conn != nil {
 			writeErr(s.ctx, s.conn, 0, "W6002", "subscription backlog overflowed")
 		}
-		s.h.evict(s)
+		s.h.end(s, SessionEvict)
 		if s.conn != nil {
-			s.conn.Close(websocket.StatusTryAgainLater, "subscription backlog overflowed")
+			s.conn.close(websocket.StatusTryAgainLater, "subscription backlog overflowed")
 		}
 		return false
 	}
@@ -275,18 +280,24 @@ func (s *session) drain() bool {
 		return true
 	}
 	var failed map[string]string
-	for _, fn := range q {
-		if err := s.call(fn); err != nil && failed == nil {
-			failed = map[string]string{"code": "W6008", "msg": "subscription handler failed"}
+	s.observeEvent("subscribe", func() error {
+		for _, fn := range q {
+			if err := s.call(fn); err != nil && failed == nil {
+				failed = map[string]string{"code": "W6008", "msg": "subscription handler failed"}
+			}
 		}
-	}
+		if failed != nil {
+			return errors.New("live: subscription handler failed")
+		}
+		return nil
+	})
 	s.push(0, failed)
 	return true
 }
 
 func (s *session) attach(m attachMsg) {
 	if s.conn != nil && s.conn != m.conn {
-		s.conn.Close(websocket.StatusPolicyViolation, "replaced by a newer connection")
+		s.conn.close(websocket.StatusPolicyViolation, "replaced by a newer connection")
 	}
 	s.conn = m.conn
 	s.vctx.req = m.req
@@ -319,6 +330,7 @@ func (s *session) attach(m attachMsg) {
 	default:
 		s.sendMount("rerender", "")
 	}
+	s.updateMemory()
 }
 
 // canReplay reports whether the ring holds every frame after last.
@@ -360,7 +372,7 @@ func (s *session) dispatch(m evtMsg) {
 		s.cur.Signals = withClientSignals(s.cur.Signals, sig)
 	}
 	s.vctx.form = m.form
-	actErr := s.call(func() error { return h(s.vctx) })
+	actErr := s.observeEvent(m.h, func() error { return s.call(func() error { return h(s.vctx) }) })
 	s.vctx.form = nil
 	var failed map[string]string
 	var fe *slot.FieldError
@@ -426,6 +438,7 @@ func withClientSignals(cur map[int]any, client map[string]json.RawMessage) map[i
 // diff against: the new render replaces the dead render's state.
 func (s *session) push(ref int, failed map[string]string) {
 	next := s.render()
+	defer s.updateMemory()
 	if s.enc == nil {
 		s.cur, s.stale = next, true
 		return
@@ -475,8 +488,8 @@ func (s *session) write(b []byte) {
 	if s.conn == nil {
 		return
 	}
-	if err := writeRaw(s.ctx, s.conn, b); err != nil {
-		s.conn.CloseNow()
+	if err := s.conn.write(s.ctx, s.seq, b); err != nil {
+		s.conn.drop()
 	}
 }
 

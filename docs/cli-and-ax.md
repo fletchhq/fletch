@@ -38,9 +38,13 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 
 The app's `main` must call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
 
+## fletch state plan
+
+`fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount]` compares each Live component's state shape and template with `.fletch/state-manifest.json` and reports `resume`, `rerender`, or `remount`. `--write-manifest[=<file>]` records the baseline. See multi-node for deploy gating.
+
 ## fletch inspect and fletch mcp
 
-`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP. Static tools (`app_info`, `routes`, `components`, `schema`, `check`, `docs_search`, `ax_inspect`) work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
+`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP. Static tools (`app_info`, `routes`, `components`, `schema`, `check`, `state_plan`, `docs_search`, `ax_inspect`) work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
 
 ## fletch docs
 

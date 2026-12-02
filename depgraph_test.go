@@ -200,6 +200,9 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"cache/redis", []string{"cache"}, false},
 		{"images/prewarm", []string{"images", "quiver"}, false},
 		{"images/vips", []string{"images"}, false},
+		{"pubsub/nats", []string{"pubsub"}, false},
+		{"pubsub/pgnotify", []string{"pubsub"}, false},
+		{"quiver/river", []string{"quiver"}, false},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			t.Setenv("CGO_ENABLED", "0")
@@ -261,6 +264,25 @@ func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
 			for _, p := range deps(t, dir, true, "./...") {
 				if p.module == root {
 					t.Errorf("%s imports %s from the meta-module", dir, p.path)
+				}
+			}
+		})
+	}
+}
+
+// TestNoOtelInLeavesOrRoot: OpenTelemetry stays isolated to obs and never
+// leaks into crest, router, live, quiver, data, or the root meta-module.
+func TestNoOtelInLeavesOrRoot(t *testing.T) {
+	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "."} {
+		t.Run(dir, func(t *testing.T) {
+			for _, m := range requiredModules(t, dir) {
+				if strings.HasPrefix(m, "go.opentelemetry.io/") {
+					t.Errorf("%s requires OpenTelemetry module %s", dir, m)
+				}
+			}
+			for _, p := range deps(t, dir, true, "./...") {
+				if strings.HasPrefix(p.path, "go.opentelemetry.io/") {
+					t.Errorf("%s depends on OpenTelemetry package %s", dir, p.path)
 				}
 			}
 		})

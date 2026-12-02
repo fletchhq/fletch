@@ -7,6 +7,7 @@ use (
 	./auth
 	./auth/oidc
 	./auth/redis
+	./bench
 	./ax
 	./cache
 	./cache/redis
@@ -21,9 +22,13 @@ use (
 	./mail
 	./mail/postmark
 	./mail/resend
+	./obs
 	./pubsub
+	./pubsub/nats
+	./pubsub/pgnotify
 	./quiver
 	./quiver/goqite
+	./quiver/river
 	./router
 	./storage
 	./storage/s3
