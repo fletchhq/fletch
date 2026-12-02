@@ -181,10 +181,6 @@ func TestSpliceWhileTyping(t *testing.T) {
 	typing := "<p>{v.}</p>\n<b>{v.Title}</b>\n"
 	c.change(uri, 2, typing)
 	c.diagnostics(uri, func(d []Diagnostic) bool { return len(d) > 0 })
-	goText := fake.text(goURIFor(uri))
-	if !strings.Contains(goText, "(v.)") || !strings.Contains(goText, "v.Title") {
-		t.Fatalf("gopls Go text was not spliced:\n%s", goText)
-	}
 	var list struct {
 		Items []struct {
 			TextEdit struct {
@@ -196,6 +192,10 @@ func TestSpliceWhileTyping(t *testing.T) {
 	c.request("textDocument/completion", at(uri, pos), &list)
 	if len(list.Items) != 1 || list.Items[0].TextEdit.Range != (Range{Start: pos, End: pos}) {
 		t.Fatalf("completion in spliced text = %+v, want an edit at %+v", list, pos)
+	}
+	goText := fake.text(goURIFor(uri))
+	if !strings.Contains(goText, "(v.)") || !strings.Contains(goText, "v.Title") {
+		t.Fatalf("gopls Go text was not spliced:\n%s", goText)
 	}
 	var h hoverResult
 	c.request("textDocument/hover", at(uri, posOf(t, typing, "Title", 1)), &h)
