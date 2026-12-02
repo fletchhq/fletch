@@ -322,6 +322,8 @@ func TestBrowserSSEFallback(t *testing.T) {
 	page.waitFor("dead render", `document.querySelector("#n")?.textContent`, "0")
 	sid := page.eval(`document.querySelector("[data-f-live]").dataset.fSid`)
 	waitUntil(t, "the runtime to fall back to SSE", func() bool { return sseStreams.Load() == 1 && lh.Stats().Active == 1 })
+	topic.Publish("ready")
+	page.waitFor("SSE open and diff received by browser", `document.querySelector("#notes").textContent`, "ready")
 	for range 3 {
 		page.eval(`document.querySelector("#inc").click()`)
 	}
@@ -338,7 +340,7 @@ func TestBrowserSSEFallback(t *testing.T) {
 	disconnect()
 	topic.Publish("offline")
 	blockSSE.Store(false)
-	page.waitFor("replayed diff", `document.querySelector("#notes").textContent`, "offline")
+	page.waitFor("replayed diff", `document.querySelector("#notes").textContent`, "ready,offline")
 	page.eval(`document.querySelector("#inc").click()`)
 	page.waitFor("click after reconnect", `document.querySelector("#n").textContent`, "4")
 	if n := mounts.Load(); n != 1 {
