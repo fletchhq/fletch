@@ -21,7 +21,10 @@ import (
 func dashboardProxy(addr string) *httputil.ReverseProxy {
 	target := &url.URL{Scheme: "http", Host: addr}
 	return &httputil.ReverseProxy{
-		Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+			r.SetXForwarded()
+		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			dashboardUnavailable(w, r, http.StatusBadGateway, "The app did not answer on its dashboard port ("+err.Error()+"). Apps serve the dashboard from Fletch v1.2 on, when they run with fletch.App's serve command, Main, or ListenAndServe.")

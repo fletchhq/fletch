@@ -85,6 +85,38 @@ func (s *dashServer) json(method, path string, body any, want int, v any) {
 	}
 }
 
+// TestDashboardAcceptsTheAdvertisedDevOrigin covers fletch dev, whose
+// dashboard proxy reaches the app's dashboard on another port than the one
+// the browser opened.
+func TestDashboardAcceptsTheAdvertisedDevOrigin(t *testing.T) {
+	clearDevEnv(t)
+	t.Setenv("FLETCH_DEV_DASHBOARD", "http://localhost:4123")
+	s := newDashServer(t, dashApp(t))
+	for _, tc := range []struct {
+		name string
+		hdr  http.Header
+		want int
+	}{
+		{"advertised origin", http.Header{"Origin": {"http://localhost:4123"}, "Sec-Fetch-Site": {"same-origin"}}, 200},
+		{"advertised origin, cross-site fetch", http.Header{"Origin": {"http://localhost:4123"}, "Sec-Fetch-Site": {"cross-site"}}, 403},
+		{"another port", http.Header{"Origin": {"http://localhost:4124"}}, 403},
+		{"https on the advertised host", http.Header{"Origin": {"https://localhost:4123"}}, 403},
+		{"foreign origin", http.Header{"Origin": {"https://evil.example"}}, 403},
+	} {
+		tc.hdr.Set(csrfHeader, s.csrf)
+		if code, body, _ := s.do(http.MethodPost, "/api/requests/clear", map[string]string{}, tc.hdr); code != tc.want {
+			t.Errorf("%s: POST = %d, want %d: %s", tc.name, code, tc.want, body)
+		}
+	}
+
+	t.Setenv("FLETCH_DEV_DASHBOARD", "http://evil.example:4123")
+	s = newDashServer(t, dashApp(t))
+	hdr := http.Header{csrfHeader: {s.csrf}, "Origin": {"http://evil.example:4123"}}
+	if code, _, _ := s.do(http.MethodPost, "/api/requests/clear", map[string]string{}, hdr); code != 403 {
+		t.Errorf("a non-loopback FLETCH_DEV_DASHBOARD origin = %d, want 403", code)
+	}
+}
+
 func TestDashboardMutationsNeedSameOriginAndToken(t *testing.T) {
 	clearDevEnv(t)
 	s := newDashServer(t, dashApp(t))

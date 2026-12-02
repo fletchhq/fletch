@@ -243,3 +243,63 @@ func TestDevServesTheRealDashboard(t *testing.T) {
 		t.Errorf("favicon through the dashboard port: %d %q", code, body)
 	}
 }
+
+// TestDevDashboardMutationsThroughTheProxy posts to a real app's dashboard
+// through fletch dev's dashboard port, as the dashboard page does.
+func TestDevDashboardMutationsThroughTheProxy(t *testing.T) {
+	fletchApp(t, map[string]string{"main.go": dashAppMain})
+	s, ts := newTestDev(t, &fakeBuild{}, nil)
+	s.build = newDevBuilder(testLog{t}).build
+	s.publicURL = ts.URL
+	dash := httptest.NewServer(s.dashboardHandler())
+	t.Cleanup(dash.Close)
+	_, port, _ := net.SplitHostPort(dash.Listener.Addr().String())
+	page := "http://localhost:" + port
+	s.dashURL = page
+	s.rebuild(t.Context())
+	if _, ok := s.readAppSummary(t.Context(), 5*time.Second); !ok {
+		t.Fatal("the app's dashboard did not come up")
+	}
+	send := func(method, host string, hdr http.Header) (int, string, http.Header) {
+		t.Helper()
+		req, _ := http.NewRequest(method, dash.URL+"/api/requests/clear", strings.NewReader("{}"))
+		if method == http.MethodGet {
+			req, _ = http.NewRequest(method, dash.URL+"/api/overview", nil)
+		}
+		req.Host = host
+		for k, v := range hdr {
+			req.Header[k] = v
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var b bytes.Buffer
+		b.ReadFrom(resp.Body)
+		return resp.StatusCode, b.String(), resp.Header
+	}
+	_, _, h := send(http.MethodGet, "localhost:"+port, nil)
+	token := h.Get("X-Fletch-CSRF-Token")
+	if token == "" {
+		t.Fatal("no CSRF token through the dashboard port")
+	}
+	for _, tc := range []struct {
+		name, host, origin, site string
+		want                     int
+	}{
+		{"same origin on localhost", "localhost:" + port, page, "same-origin", 200},
+		{"same origin on 127.0.0.1", "127.0.0.1:" + port, "http://127.0.0.1:" + port, "same-origin", 200},
+		{"another loopback port", "localhost:" + port, "http://localhost:1", "", 403},
+		{"foreign origin", "localhost:" + port, "https://evil.example", "", 403},
+		{"cross-site fetch", "localhost:" + port, page, "cross-site", 403},
+	} {
+		hdr := http.Header{"X-Fletch-Csrf": {token}, "Origin": {tc.origin}}
+		if tc.site != "" {
+			hdr.Set("Sec-Fetch-Site", tc.site)
+		}
+		if code, body, _ := send(http.MethodPost, tc.host, hdr); code != tc.want {
+			t.Errorf("%s: POST = %d, want %d: %s", tc.name, code, tc.want, body)
+		}
+	}
+}

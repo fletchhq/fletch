@@ -355,9 +355,12 @@ type dashboard struct {
 	ring    *requestRing
 	appURL  string
 	dashURL string
-	tls     *devTLSInfo
-	panels  []DevPanel
-	mux     *http.ServeMux
+	// devURL is the dashboard URL fletch dev advertises
+	// (FLETCH_DEV_DASHBOARD); its proxy forwards to this dashboard.
+	devURL *url.URL
+	tls    *devTLSInfo
+	panels []DevPanel
+	mux    *http.ServeMux
 	// csrf is the token every mutating request must echo in the
 	// X-Fletch-CSRF header. Only a same-origin page can read it.
 	csrf    string
@@ -369,6 +372,7 @@ var reservedPanelIDs = []string{"panels", "events", "database", "logs", "dumps"}
 
 func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
 	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text(), queries: newQueryHistory()}
+	d.devURL = advertisedDevURL(os.Getenv("FLETCH_DEV_DASHBOARD"))
 	d.panels = []DevPanel{
 		{ID: "overview", Title: "Overview", Data: d.overview},
 		{ID: "routes", Title: "Routes", Data: d.routes},
@@ -558,8 +562,25 @@ func (d *dashboard) sameOrigin(r *http.Request, origin string) bool {
 	if strings.EqualFold(u.Scheme, scheme) && strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
+	if d.devURL != nil && loopback(r.RemoteAddr) && strings.EqualFold(u.Scheme, d.devURL.Scheme) && strings.EqualFold(u.Host, d.devURL.Host) {
+		return true
+	}
 	fwdHost, fwdProto := r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Forwarded-Proto")
 	return fwdHost != "" && loopback(r.RemoteAddr) && strings.EqualFold(u.Host, fwdHost) && strings.EqualFold(u.Scheme, cmp.Or(fwdProto, "http"))
+}
+
+// advertisedDevURL parses fletch dev's dashboard URL, keeping it only when
+// it is plain http on a loopback host with an explicit port.
+func advertisedDevURL(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Port() == "" {
+		return nil
+	}
+	h := strings.ToLower(u.Hostname())
+	if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return nil
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}
 }
 
 func (d *dashboard) static(w http.ResponseWriter, name, ctype string) {
