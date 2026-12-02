@@ -269,3 +269,22 @@ func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
 		})
 	}
 }
+
+// TestNoOtelInLeavesOrRoot: OpenTelemetry stays isolated to obs and never
+// leaks into crest, router, live, quiver, data, or the root meta-module.
+func TestNoOtelInLeavesOrRoot(t *testing.T) {
+	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "."} {
+		t.Run(dir, func(t *testing.T) {
+			for _, m := range requiredModules(t, dir) {
+				if strings.HasPrefix(m, "go.opentelemetry.io/") {
+					t.Errorf("%s requires OpenTelemetry module %s", dir, m)
+				}
+			}
+			for _, p := range deps(t, dir, true, "./...") {
+				if strings.HasPrefix(p.path, "go.opentelemetry.io/") {
+					t.Errorf("%s depends on OpenTelemetry package %s", dir, p.path)
+				}
+			}
+		})
+	}
+}

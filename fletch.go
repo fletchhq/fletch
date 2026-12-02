@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/auth"
@@ -64,6 +65,7 @@ type App struct {
 	mailer   mail.Mailer
 	db       *sql.DB
 	elements []plugin.ElementPlugin
+	obs      Observability
 }
 
 // devAX mounts the runtime AX tools; it is set only in fletchdev builds.
@@ -112,6 +114,32 @@ func WithPubSub(b pubsub.Broker) Option { return func(a *App) { a.pubsub = b } }
 // WithMailer sets the Mailer. Default: an in-process outbox that sends nothing.
 func WithMailer(m mail.Mailer) Option { return func(a *App) { a.mailer = m } }
 
+// Observability is a tracing and metrics provider, such as the one in
+// github.com/fletchhq/fletch/obs. Its methods use only types of the
+// standard library and the leaf modules, so fletch itself does not depend
+// on OpenTelemetry or Prometheus.
+type Observability interface {
+	RouterObserver() router.Observer
+	LiveObserver() live.Observer
+	QuiverObserver() quiver.Observer
+	// MetricsHandler serves the metrics at MetricsPath.
+	MetricsHandler() http.Handler
+	// MetricsPath is where the app mounts MetricsHandler, or "" for
+	// nowhere.
+	MetricsPath() string
+	// Describe reports the provider for fletch ax inspect, with secrets
+	// already redacted.
+	Describe() (provider string, settings map[string]string)
+}
+
+// WithObservability traces and measures the app with o: every request the
+// router serves, every Live page made with Live or MountLive, and the
+// default queue. A queue given to WithQuiver needs
+// quiver.WithObserver(o.QuiverObserver()), and the database given to WithDB
+// needs data.OpenObserved or data.ObserveConnector, since both are built
+// before the app.
+func WithObservability(o Observability) Option { return func(a *App) { a.obs = o } }
+
 // WithElements reports Crest element plugins in fletch ax inspect. The
 // compiler itself gets its plugins from fletch.plugins.go.
 func WithElements(ps ...plugin.ElementPlugin) Option {
@@ -138,7 +166,11 @@ func New(opts ...Option) *App {
 		a.cache = defaultCache()
 	}
 	if a.queue == nil {
-		a.queue = defaultQueue(a.db)
+		var qopts []quiver.Option
+		if a.obs != nil {
+			qopts = append(qopts, quiver.WithObserver(a.obs.QuiverObserver()))
+		}
+		a.queue = defaultQueue(a.db, qopts...)
 	}
 	if a.sessions == nil {
 		a.sessions = defaultSessions(a.db)
@@ -152,8 +184,18 @@ func New(opts ...Option) *App {
 	if a.mailer == nil {
 		a.mailer = defaultMailer()
 	}
-	a.router = router.New()
+	var ropts []router.Option
+	if a.obs != nil {
+		ropts = append(ropts, router.WithObserver(a.obs.RouterObserver()))
+	}
+	a.router = router.New(ropts...)
 	a.router.Use(RequestID, Recover, renderEnvMiddleware(a.assets, a.images))
+	if a.obs != nil {
+		a.router.Use(liveObserverMiddleware(a.obs.LiveObserver()))
+		if path := a.obs.MetricsPath(); path != "" {
+			a.router.Handle(http.MethodGet, path, a.obs.MetricsHandler(), router.WithName("fletch.metrics"))
+		}
+	}
 	if a.db != nil {
 		a.router.Use(dbMiddleware(a.db))
 	}
@@ -214,8 +256,92 @@ func (a *App) DB() *sql.DB { return a.db }
 //
 // The view renders with the app's asset resolver and image service, so
 // crest.AssetURL and <f:img> work in Mount, actions, and re-renders.
+//
+// The page reports to the WithObservability provider of the app whose
+// router serves it. A live.WithObserver in opts replaces that.
 func Live(fn func() live.Component, opts ...live.Option) http.Handler {
-	return live.New(func() live.Component { return &envView{Component: fn()} }, opts...)
+	fwd := &liveForward{}
+	opts = append([]live.Option{live.WithObserver(fwd)}, opts...)
+	return live.New(func() live.Component {
+		c := fn()
+		fwd.setView(c)
+		return &envView{Component: c}
+	}, opts...)
+}
+
+type liveObserverKey struct{}
+
+type liveTarget struct{ live.Observer }
+
+func liveObserverMiddleware(o live.Observer) func(http.Handler) http.Handler {
+	t := &liveTarget{o}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), liveObserverKey{}, t)))
+		})
+	}
+}
+
+// liveForward is the live.Observer of every Live page. A page is built
+// before any app serves it, so it binds to the app's observer on its first
+// mount, which always comes before the session's other callbacks and runs
+// with the request's context. Until then it does nothing. Live sees every
+// view as an envView, so it reports the type of the view inside instead.
+type liveForward struct {
+	to   atomic.Pointer[liveTarget]
+	view atomic.Pointer[string]
+}
+
+func (f *liveForward) setView(c live.Component) {
+	if f.view.Load() != nil {
+		return
+	}
+	t := reflect.TypeOf(c)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t != nil {
+		name := t.String()
+		f.view.Store(&name)
+	}
+}
+
+func (f *liveForward) name(view string) string {
+	if v := f.view.Load(); v != nil {
+		return *v
+	}
+	return view
+}
+
+func noEnd(error) {}
+
+func (f *liveForward) StartMount(ctx context.Context, view string) (context.Context, func(error)) {
+	if t, _ := ctx.Value(liveObserverKey{}).(*liveTarget); t != nil && f.to.Load() != t {
+		f.to.Store(t)
+	}
+	if t := f.to.Load(); t != nil {
+		return t.StartMount(ctx, f.name(view))
+	}
+	return ctx, noEnd
+}
+
+func (f *liveForward) StartEvent(ctx context.Context, view, event string) (context.Context, func(error)) {
+	if t := f.to.Load(); t != nil {
+		return t.StartEvent(ctx, f.name(view), event)
+	}
+	return ctx, noEnd
+}
+
+func (f *liveForward) SessionChanged(view, change string, active, detached int) {
+	if t := f.to.Load(); t != nil {
+		t.SessionChanged(f.name(view), change, active, detached)
+	}
+}
+
+func (f *liveForward) SessionMemory(view string, sessionBytes, totalBytes int64) {
+	if t := f.to.Load(); t != nil {
+		t.SessionMemory(f.name(view), sessionBytes, totalBytes)
+	}
 }
 
 type renderEnv struct {
@@ -392,6 +518,10 @@ func (a *App) Registry() *ax.Registry {
 		"mailer":   describeMailer(a.mailer),
 	} {
 		reg.SetSubsystem(name, s)
+	}
+
+	if a.obs != nil {
+		reg.SetSubsystem("observability", info(a.obs.Describe()))
 	}
 
 	for _, p := range a.elements {

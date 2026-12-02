@@ -47,6 +47,8 @@ jobs:
           - data
           - data/sqlite
           - data/postgres
+          - obs
+          - bench
           - testkit
           - examples/standalone-crest
           - examples/standalone-live

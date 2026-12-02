@@ -38,6 +38,10 @@ type Job struct {
 	Payload     []byte
 	Attempt     int // 1 on the first delivery
 	MaxAttempts int
+	// Trace is the trace context an Observer recorded when the job was
+	// enqueued. Backends that store it keep the job's run in the
+	// enqueuer's trace; the memory backend does.
+	Trace string
 }
 
 // HandlerFunc processes a job. Returning an error, or panicking, fails the

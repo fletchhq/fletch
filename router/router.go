@@ -100,6 +100,8 @@ type state struct {
 	mounts []*mount
 	names  map[string]*route
 	pool   sync.Pool
+
+	observer Observer
 }
 
 // Router implements http.Handler. A Router returned by Group shares the route
@@ -111,10 +113,13 @@ type Router struct {
 }
 
 // New returns an empty Router.
-func New() *Router {
+func New(opts ...Option) *Router {
 	st := &state{
 		trees: map[string]*node{},
 		names: map[string]*route{},
+	}
+	for _, o := range opts {
+		o(st)
 	}
 	st.pool.New = func() any { return new(Ctx) }
 	return &Router{st: st, sc: &scope{}}
@@ -330,6 +335,15 @@ func (s *state) freeze() {
 	})
 }
 
+func (s *state) findMount(path string) *mount {
+	for _, m := range s.mounts {
+		if m.matches(path) {
+			return m
+		}
+	}
+	return nil
+}
+
 func (m *mount) matches(path string) bool {
 	return path == m.prefix || strings.HasPrefix(path, m.prefix+"/")
 }
@@ -360,17 +374,32 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	defer s.release(c)
 
 	path := req.URL.Path
+	var r *route
 	if root := s.trees[req.Method]; root != nil {
-		if r := root.find(path, c); r != nil {
-			r.serve(c)
-			return
-		}
+		r = root.find(path, c)
 	}
-	for _, m := range s.mounts {
-		if m.matches(path) {
-			m.final.ServeHTTP(w, req)
-			return
+	var m *mount
+	if r == nil {
+		m = s.findMount(path)
+	}
+	if s.observer != nil {
+		pattern := ""
+		switch {
+		case r != nil:
+			pattern = r.info.Pattern
+		case m != nil:
+			pattern = m.prefix + "/"
 		}
+		defer s.observe(c, pattern)()
+		w, req = c.w, c.r
+	}
+	if r != nil {
+		r.serve(c)
+		return
+	}
+	if m != nil {
+		m.final.ServeHTTP(w, req)
+		return
 	}
 	var allow []string
 	for method, root := range s.trees {

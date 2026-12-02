@@ -32,11 +32,11 @@ func defaultAuth() auth.Authenticator { return auth.NoAuth() }
 
 // defaultQueue is the SQLite-backed queue when the app has a SQLite
 // database, and an in-process queue otherwise: goqite speaks only SQLite.
-func defaultQueue(db *sql.DB) quiver.Queue {
+func defaultQueue(db *sql.DB, opts ...quiver.Option) quiver.Queue {
 	if db != nil && !isPostgres(db) {
-		return goqite.New(db)
+		return goqite.New(db, opts...)
 	}
-	return quiver.Memory()
+	return quiver.Memory(opts...)
 }
 
 func defaultSessions(db *sql.DB) auth.SessionStore {

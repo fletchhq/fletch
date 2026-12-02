@@ -13,8 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -636,5 +638,116 @@ func TestInspectKeepsElementVersionAndPrefix(t *testing.T) {
 	els := New(WithElements(prefixElement{})).Inspect().Elements
 	if len(els) != 1 || els[0].Tag != "x:" || !els[0].Prefix || els[0].Version != "3" || len(els[0].Attrs) != 1 {
 		t.Fatalf("elements = %+v", els)
+	}
+}
+
+type obsSpanKey struct{}
+
+// fakeObservability records every observer call in one list.
+type fakeObservability struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fakeObservability) add(s string) {
+	f.mu.Lock()
+	f.calls = append(f.calls, s)
+	f.mu.Unlock()
+}
+
+func (f *fakeObservability) has(s string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.calls, s)
+}
+
+func (f *fakeObservability) RouterObserver() router.Observer { return f }
+func (f *fakeObservability) LiveObserver() live.Observer     { return f }
+func (f *fakeObservability) QuiverObserver() quiver.Observer { return f }
+func (f *fakeObservability) MetricsPath() string             { return "/metrics" }
+func (f *fakeObservability) MetricsHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "fake_metric 1\n") })
+}
+func (f *fakeObservability) Describe() (string, map[string]string) {
+	return "obs.fake", map[string]string{"endpoint": "collector:4317", "api_key": "s3cret"}
+}
+
+func (f *fakeObservability) StartRequest(ctx context.Context, method, pattern string) (context.Context, func(int, error)) {
+	return context.WithValue(ctx, obsSpanKey{}, "request"), func(status int, _ error) {
+		f.add(method + " " + pattern + " " + strconv.Itoa(status))
+	}
+}
+
+func (f *fakeObservability) StartMount(ctx context.Context, view string) (context.Context, func(error)) {
+	parent, _ := ctx.Value(obsSpanKey{}).(string)
+	f.add("mount " + view + " in " + parent)
+	return ctx, func(error) {}
+}
+
+func (f *fakeObservability) StartEvent(ctx context.Context, view, event string) (context.Context, func(error)) {
+	f.add("event " + view + " " + event)
+	return ctx, func(error) {}
+}
+
+func (f *fakeObservability) SessionChanged(view, change string, _, _ int) { f.add(change + " " + view) }
+func (f *fakeObservability) SessionMemory(view string, sessionBytes, _ int64) {
+	if sessionBytes > 0 {
+		f.add("memory " + view)
+	}
+}
+
+func (f *fakeObservability) StartEnqueue(ctx context.Context, kind string) (context.Context, string, func(error)) {
+	return ctx, "trace-" + kind, func(error) { f.add("enqueue " + kind) }
+}
+
+func (f *fakeObservability) StartJob(ctx context.Context, j quiver.Job) (context.Context, func(error)) {
+	return ctx, func(error) { f.add("run " + j.Kind + " " + j.Trace) }
+}
+
+type obsPingJob struct{}
+
+func (obsPingJob) Kind() string { return "obs-ping" }
+
+func TestWithObservabilityWiresRouterLiveQueueAndMetrics(t *testing.T) {
+	o := &fakeObservability{}
+	app := New(WithObservability(o), WithRoutes(func(r *router.Router) {
+		MountLive(r, "counter", "/counter", func() live.Component { return &clickView{} })
+	}))
+
+	if rec := get(app, "/counter"); rec.Code != http.StatusOK {
+		t.Fatalf("GET /counter = %d", rec.Code)
+	}
+	if rec := get(app, "/metrics"); rec.Code != http.StatusOK || rec.Body.String() != "fake_metric 1\n" {
+		t.Fatalf("GET /metrics = %d %q", rec.Code, rec.Body.String())
+	}
+	quiver.Handle(app.Quiver(), func(context.Context, obsPingJob) error { return nil })
+	if err := quiver.Enqueue(context.Background(), app.Quiver(), obsPingJob{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Quiver().RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	view := "fletch.clickView"
+	for _, want := range []string{
+		"GET /counter 200",
+		"mount " + view + " in request",
+		"open " + view,
+		"memory " + view,
+		"GET /metrics 200",
+		"enqueue obs-ping",
+		"run obs-ping trace-obs-ping",
+	} {
+		if !o.has(want) {
+			t.Errorf("observer calls %q lack %q", o.calls, want)
+		}
+	}
+
+	sub := app.Inspect().Subsystems["observability"]
+	if sub.Provider != "obs.fake" || sub.Settings["api_key"] != "[redacted]" || sub.Settings["endpoint"] != "collector:4317" {
+		t.Fatalf("observability subsystem = %+v", sub)
+	}
+	if _, ok := New().Inspect().Subsystems["observability"]; ok {
+		t.Fatal("an app without WithObservability reports an observability subsystem")
 	}
 }

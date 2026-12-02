@@ -56,6 +56,7 @@ type Config struct {
 	Concurrency       int
 	MaxAttempts       int
 	OnError           func(error)
+	Observer          Observer
 }
 
 // Option configures a queue.
@@ -216,7 +217,16 @@ func (e *engine) EnqueueRaw(ctx context.Context, kind string, payload []byte, o 
 	if attempts <= 0 {
 		attempts = e.cfg.MaxAttempts
 	}
-	return e.b.Enqueue(ctx, Job{ID: NewID(), Kind: kind, Payload: append([]byte(nil), payload...), MaxAttempts: attempts}, runAt)
+	j := Job{ID: NewID(), Kind: kind, Payload: append([]byte(nil), payload...), MaxAttempts: attempts}
+	obs := e.cfg.Observer
+	if obs == nil {
+		return e.b.Enqueue(ctx, j, runAt)
+	}
+	ctx, trace, end := obs.StartEnqueue(ctx, kind)
+	j.Trace = trace
+	err := e.b.Enqueue(ctx, j, runAt)
+	end(err)
+	return err
 }
 
 func (e *engine) EveryRaw(name string, s Schedule, fn func(context.Context) error) error {
@@ -312,7 +322,14 @@ func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
 	h := e.handlers[j.Kind]
 	e.mu.RUnlock()
 
-	herr := runHandler(handlerCtx, h, j)
+	var herr error
+	if o := e.cfg.Observer; o != nil {
+		jctx, end := o.StartJob(handlerCtx, j)
+		herr = runHandler(jctx, h, j)
+		end(herr)
+	} else {
+		herr = runHandler(handlerCtx, h, j)
+	}
 	done := context.WithoutCancel(handlerCtx)
 	switch {
 	case herr == nil:
