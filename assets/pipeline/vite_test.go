@@ -341,7 +341,7 @@ func TestViteCloseStopsWrappedChild(t *testing.T) {
 	}
 	dir := t.TempDir()
 	wrapper := filepath.Join(dir, "wrap.sh")
-	script := "#!/bin/sh\ntrap 'exit 0' INT\n\"$FLETCH_TEST_BIN\" -test.run=^TestFakeVite$ -- \"$@\" &\nwait\n"
+	script := "#!/bin/sh\ntrap 'exit 0' INT\n\"$FLETCH_TEST_BIN\" -test.run=^TestFakeVite$ -- \"$@\" </dev/null >/dev/null 2>&1 &\nwait\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
