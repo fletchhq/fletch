@@ -10,6 +10,7 @@ import (
 
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/cache"
+	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/mail"
 	"github.com/fletchhq/fletch/pubsub"
 	"github.com/fletchhq/fletch/quiver"
@@ -22,6 +23,17 @@ import (
 // create their tables on first use.
 
 func defaultStorage() storage.Store { return storage.Disk(filepath.Join("data", "uploads")) }
+
+// defaultImages reads Stored refs from store. An in-memory store means a
+// test or dev run, so its variants stay in memory too instead of landing in
+// data/variants of the working directory.
+func defaultImages(store storage.Store, extra []images.Option) images.Service {
+	opts := []images.Option{images.WithSource(images.KindStored, images.StorageSource(store))}
+	if store.Describe().Provider == "storage.memory" {
+		opts = append(opts, images.WithVariants(images.MemoryVariants()))
+	}
+	return images.New(append(opts, extra...)...)
+}
 
 func defaultCache() cache.Cache { return cache.Memory() }
 

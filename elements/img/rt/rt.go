@@ -56,11 +56,60 @@ func (p picture) Render(ctx context.Context, w io.Writer) error {
 		return ErrNoService
 	}
 	pic, err := svc.Picture(ctx, p.ref, p.o.Preset)
+	var denied *images.AuthError
+	if errors.Is(err, images.ErrNotFound) && !errors.As(err, &denied) {
+		_, err = io.WriteString(w, missingMarkup(ctx, svc, p.ref, p.o, p.alt))
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("<f:img src=%s preset=%q>: %w", p.ref, p.o.Preset, err)
 	}
 	_, err = io.WriteString(w, markup(pic, p.o, p.alt))
 	return err
+}
+
+// missingMarkup renders the <img> for an original that is not there: the
+// page survives, and the browser shows the alt text. The intrinsic size is
+// unknown, so there is no width or height. srcset lists the preset's widths
+// when the service can sign URLs.
+func missingMarkup(ctx context.Context, svc images.Service, ref images.Ref, o Options, alt string) string {
+	var b strings.Builder
+	attr := func(name, value string) {
+		b.WriteString(" " + name + `="` + html.EscapeString(value) + `"`)
+	}
+	b.WriteString("<img")
+	for _, pr := range svc.Presets() {
+		if pr.Name != o.Preset {
+			continue
+		}
+		var set []string
+		for _, w := range pr.Widths {
+			if u, err := svc.URL(ctx, ref, images.Op{Width: w, Fit: images.Within}); err == nil {
+				set = append(set, u+" "+strconv.Itoa(w)+"w")
+			}
+		}
+		if len(set) > 0 {
+			attr("src", strings.Fields(set[len(set)-1])[0])
+			attr("srcset", strings.Join(set, ", "))
+		}
+		break
+	}
+	if o.Sizes != "" {
+		attr("sizes", o.Sizes)
+	}
+	attr("alt", alt)
+	if o.Class != "" {
+		attr("class", o.Class)
+	}
+	attr("data-missing", "true")
+	if o.Priority {
+		attr("fetchpriority", "high")
+	} else {
+		attr("loading", "lazy")
+	}
+	attr("decoding", "async")
+	b.WriteString(">")
+	return b.String()
 }
 
 // markup renders pic as <picture> with a <source> per extra format, or as a

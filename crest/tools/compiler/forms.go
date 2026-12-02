@@ -305,7 +305,7 @@ func (g *gen) formValue(b *strings.Builder, dst string, f formField) {
 	case f.typ == "bool":
 		fmt.Fprintf(b, "if v := crestF.Get(%s); v != \"\" && v != \"false\" && v != \"off\" && v != \"0\" {\n%s = true\n}\n", key, dst)
 	default:
-		g.u.imports["strconv"] = true
+		g.u.imports["strconv"] = ""
 		parse, msg := "", ""
 		if bits, ok := intTypes[f.typ]; ok {
 			parse, msg = fmt.Sprintf("strconv.ParseInt(v, 10, %d)", bits), "must be an integer"
@@ -344,7 +344,7 @@ func (g *gen) validateCode(b *strings.Builder, x string, f formField) {
 	omit := false
 	for _, r := range f.rules {
 		if str && (r.name == "min" || r.name == "max") {
-			g.u.imports["unicode/utf8"] = true
+			g.u.imports["unicode/utf8"] = ""
 		}
 		switch r.name {
 		case "omitempty":

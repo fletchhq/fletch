@@ -43,6 +43,8 @@ type irAttr struct {
 	expr string
 	pos  ast.Pos
 	d    depSet
+	// optional is set for name?={expr}: false or "" leaves it out.
+	optional bool
 }
 
 type irHandler struct {
@@ -83,11 +85,12 @@ type irFor struct {
 
 // irComp is a child component: a Go type with fields from attributes and
 // fragments for its children and named slots, or a plugin RuntimeCall
-// (expr set).
+// (expr set). spread is the {...expr} the fields start from.
 type irComp struct {
 	typ    string
 	fields [][2]string
 	slots  []compSlot
+	spread string
 	expr   string
 	pos    ast.Pos
 	d      depSet
@@ -223,6 +226,10 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 		return []irNode{irStatic{plain: n.Value, live: n.Value}}
 	case *ast.ExprNode:
 		pos := u.at(n.Pos)
+		if dir, ok := parseDirective(n); ok {
+			u.report("W0307", plugin.SeverityError, pos, fmt.Sprintf("{%s %s} must come before any markup, at the top of the template", dir.kind, dir.value))
+			return nil
+		}
 		src, d, ok := u.expr(n.Src, pos)
 		if !ok {
 			return nil
@@ -270,13 +277,46 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 		if isComponentTag(n.Tag) {
 			return u.lowerComponent(n, sc)
 		}
+		if strings.HasPrefix(n.Tag, "f:") {
+			u.unregisteredElement(n)
+			return nil
+		}
 		return u.lowerElement(n, sc)
 	}
 	return nil
 }
 
+// isComponentTag reports whether tag names a Go type: Card, or ui.Card for
+// a type of an imported package.
 func isComponentTag(tag string) bool {
-	return tag != "" && unicode.IsUpper(rune(tag[0])) && !strings.Contains(tag, ":")
+	if tag != "" && unicode.IsUpper(rune(tag[0])) && !strings.Contains(tag, ":") {
+		return true
+	}
+	q, name, ok := strings.Cut(tag, ".")
+	return ok && token.IsIdentifier(q) && token.IsIdentifier(name) && goast.IsExported(name)
+}
+
+// builtinElements maps each built-in f: tag to the registration that
+// provides it.
+var builtinElements = map[string]string{
+	"f:img":      "img.Element() from github.com/fletchhq/fletch/elements/img",
+	"f:icon":     "icon.Element() from github.com/fletchhq/fletch/elements/icon",
+	"f:markdown": "markdown.Element() from github.com/fletchhq/fletch/elements/markdown",
+	"f:csrf":     "csrf.Element() from github.com/fletchhq/fletch/elements/csrf",
+}
+
+// unregisteredElement reports an f: tag that no plugin claims, which would
+// otherwise reach the browser as an unknown element.
+func (u *unit) unregisteredElement(el *ast.Element) {
+	msg := fmt.Sprintf("<%s> is not a registered element, so it would render as literal <%s> markup; ", el.Tag, el.Tag)
+	if reg, ok := builtinElements[el.Tag]; ok {
+		msg += "register " + reg + " in fletch.plugins.go (crest.plugins.go for standalone Crest)"
+	} else {
+		msg += "the f: namespace is for element plugins: register the plugin that provides it in fletch.plugins.go (crest.plugins.go for standalone Crest), or rename the tag"
+	}
+	d := plugin.DiagnosticAt("W0344", plugin.SeverityError, u.at(el.Pos), msg)
+	d.Fix = &plugin.Fix{Kind: "none"}
+	u.diags = append(u.diags, d)
 }
 
 // at fills in the file and, for nodes a plugin built, the position of the
@@ -319,6 +359,14 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 				return false
 			}
 			return true
+		}
+		if a.Spread {
+			u.report("W0306", plugin.SeverityError, pos, "{...} spreads a struct into a component's props; <"+el.Tag+"> is not a component")
+			continue
+		}
+		if a.Optional && (a.Name == "class" || a.Name == "show" || a.Name == "text" || strings.Contains(a.Name, ":")) {
+			u.report("W0306", plugin.SeverityError, pos, a.Name+"?= is not supported; only plain attributes can be optional")
+			continue
 		}
 		switch {
 		case a.Name == "class" && a.Kind == ast.AttrStatic:
@@ -427,7 +475,7 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 		default:
 			src, d, ok := u.expr(a.Value, vpos)
 			if ok {
-				open.attrs = append(open.attrs, &irAttr{name: a.Name, expr: src, pos: vpos, d: d})
+				open.attrs = append(open.attrs, &irAttr{name: a.Name, expr: src, pos: vpos, d: d, optional: a.Optional})
 				if ops, ok := u.signalOps(a.Value); ok {
 					clientAttrs[a.Name] = json.RawMessage(ops)
 				}
@@ -576,25 +624,131 @@ func exportedField(attr string) string {
 	return b.String()
 }
 
+// commonInitialisms are the Go initialisms a prop name maps to in upper
+// case when the component's fields are not known.
+var commonInitialisms = map[string]bool{
+	"acl": true, "api": true, "ascii": true, "cpu": true, "css": true, "csrf": true, "dns": true, "eof": true,
+	"guid": true, "html": true, "http": true, "https": true, "id": true, "ip": true, "json": true, "rpc": true,
+	"sql": true, "svg": true, "tcp": true, "tls": true, "ttl": true, "udp": true, "ui": true, "uid": true,
+	"uri": true, "url": true, "utf8": true, "uuid": true, "xml": true, "xsrf": true, "xss": true,
+}
+
+// initialismField is the Go field name for attr by Go naming rules:
+// data-id is DataID and image-url is ImageURL.
+func initialismField(attr string) string {
+	var b strings.Builder
+	for _, part := range strings.FieldsFunc(attr, func(r rune) bool { return r == '-' || r == '_' }) {
+		if commonInitialisms[strings.ToLower(part)] {
+			b.WriteString(strings.ToUpper(part))
+			continue
+		}
+		b.WriteString(exportedField(part))
+	}
+	return b.String()
+}
+
+// propField maps a prop or slot name to a field of t: the exact exported
+// form first, else the one field equal to it ignoring case, '-' and '_'
+// (id is ID, aria-label is AriaLabel). Without t it uses initialismField.
+// It returns the candidates when more than one field matches.
+func propField(t *typeInfo, attr string) (string, []string) {
+	if t == nil {
+		return initialismField(attr), nil
+	}
+	if f := exportedField(attr); f != "" {
+		if _, ok := t.field(f); ok {
+			return f, nil
+		}
+	}
+	flat := strings.NewReplacer("-", "", "_", "").Replace(attr)
+	var hits []string
+	for _, f := range t.fields {
+		if strings.EqualFold(strings.ReplaceAll(f.name, "_", ""), flat) {
+			hits = append(hits, f.name)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0], nil
+	}
+	return "", hits
+}
+
+// componentType resolves a component tag, Name or pkg.Name, to the struct
+// it builds, following aliases, and records the import a qualified tag
+// needs. t is nil when the struct is not visible; ok is false after an error.
+func (u *unit) componentType(tag string, at ast.Pos) (t *typeInfo, ok bool) {
+	q, name, qualified := strings.Cut(tag, ".")
+	if !qualified {
+		return structType(u.pkg.resolve(u.pkg.types[tag])), true
+	}
+	im, found := u.pkg.importFor(q)
+	if !found {
+		u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("<%s>: no Go file of package %s imports a package named %s; import it in a .go file next to the template (a blank import _ \"path\" is enough)", tag, u.pkg.name, q))
+		return nil, false
+	}
+	alias := ""
+	if im.name != "" && im.name != "_" {
+		alias = im.name
+	}
+	u.imports[im.path] = alias
+	dep := u.pkg.dep(im.path)
+	if dep == nil {
+		return nil, true
+	}
+	ti := dep.types[name]
+	if ti == nil {
+		u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("<%s>: package %s (%s) has no type %s; exported struct types: %s", tag, dep.name, im.path, name, strings.Join(dep.exportedStructs(), ", ")))
+		return nil, false
+	}
+	return structType(dep.resolve(ti)), true
+}
+
+func structType(t *typeInfo) *typeInfo {
+	if t != nil && t.isStruct {
+		return t
+	}
+	return nil
+}
+
 func (u *unit) lowerComponent(el *ast.Element, sc lowerScope) []irNode {
 	c := &irComp{typ: el.Tag, pos: u.at(el.Pos)}
-	target := u.pkg.types[el.Tag]
-	if target != nil && !target.isStruct {
-		target = nil
+	target, ok := u.componentType(el.Tag, c.pos)
+	if !ok {
+		return nil
 	}
-	checkField := func(name string, at ast.Pos, what string) bool {
-		if target == nil {
-			return true
+	checkField := func(name string, at ast.Pos, what string) (string, bool) {
+		field, hits := propField(target, name)
+		switch {
+		case field != "":
+			return field, true
+		case len(hits) > 1:
+			u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("%s matches more than one field of %s: %s; write the field name exactly", what, el.Tag, strings.Join(hits, ", ")))
+		case target == nil:
+			u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("%s does not name a Go field", what))
+		default:
+			u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("%s: %s is not a field of %s; fields: %s", what, exportedField(name), el.Tag, strings.Join(target.fieldNames(), ", ")))
 		}
-		if _, ok := target.field(name); ok {
-			return true
-		}
-		u.report("W0308", plugin.SeverityError, at, fmt.Sprintf("%s: %s is not a field of %s; fields: %s", what, name, el.Tag, strings.Join(target.fieldNames(), ", ")))
-		return false
+		return "", false
 	}
 	for _, a := range el.Attrs {
-		field := exportedField(a.Name)
-		if !checkField(field, u.at(a.Pos), "prop "+a.Name) {
+		if a.Spread {
+			if c.spread != "" {
+				u.report("W0308", plugin.SeverityError, u.at(a.Pos), fmt.Sprintf("<%s> has more than one {...} spread", el.Tag))
+				continue
+			}
+			src, d, ok := u.expr(a.Value, u.at(a.ValuePos))
+			if ok {
+				c.d.add(d)
+				c.spread = src
+			}
+			continue
+		}
+		if a.Optional {
+			u.report("W0306", plugin.SeverityError, u.at(a.Pos), fmt.Sprintf("prop %s?= is not supported: a component prop is a struct field and is always set", a.Name))
+			continue
+		}
+		field, ok := checkField(a.Name, u.at(a.Pos), "prop "+a.Name)
+		if !ok {
 			continue
 		}
 		var v string
@@ -624,18 +778,20 @@ func (u *unit) lowerComponent(el *ast.Element, sc lowerScope) []irNode {
 			rest = append(rest, n)
 			continue
 		}
-		field := exportedField(name)
-		if !checkField(field, u.at(ch.Pos), "slot "+name) {
+		field, ok := checkField(name, u.at(ch.Pos), "slot "+name)
+		if !ok {
 			continue
 		}
 		body := u.lowerIn(ch.Children, sc)
 		c.d.add(listDeps(body))
 		c.slots = append(c.slots, compSlot{field: field, nodes: body})
 	}
-	if hasContent(rest) && checkField("Children", c.pos, "children") {
-		body := u.lowerIn(rest, sc)
-		c.d.add(listDeps(body))
-		c.slots = append(c.slots, compSlot{field: "Children", nodes: body})
+	if hasContent(rest) {
+		if field, ok := checkField("Children", c.pos, "children"); ok {
+			body := u.lowerIn(rest, sc)
+			c.d.add(listDeps(body))
+			c.slots = append(c.slots, compSlot{field: field, nodes: body})
+		}
 	}
 	return []irNode{c}
 }
@@ -736,6 +892,11 @@ func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, sc lowerScop
 	seen := map[string]bool{}
 	for _, a := range el.Attrs {
 		pos := u.at(a.Pos)
+		if a.Spread || a.Optional {
+			u.report("W0331", plugin.SeverityError, pos, fmt.Sprintf("<%s> is an element plugin; it takes neither {...} spreads nor optional ?= attributes", el.Tag))
+			ok = false
+			continue
+		}
 		as, known := specs[a.Name]
 		if !known {
 			u.report("W0331", plugin.SeverityError, pos, fmt.Sprintf("unknown attribute %q on <%s>; allowed: %s", a.Name, el.Tag, strings.Join(names, ", ")))
@@ -837,7 +998,7 @@ func (u *unit) lowerPlugin(el *ast.Element, p plugin.ElementPlugin, sc lowerScop
 		return u.lowerIn(res.Crest, sc)
 	}
 	for _, imp := range res.Call.Imports {
-		u.imports[imp] = true
+		u.imports[imp] = ""
 	}
 	fset := token.NewFileSet()
 	src := printNode(fset, res.Call.Expr)

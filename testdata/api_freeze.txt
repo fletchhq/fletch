@@ -101,7 +101,9 @@ crest/ast: const RawTok TokenKind = 11
 crest/ast: const TextTok TokenKind = 1
 crest/ast: field Attribute.Kind AttrKind
 crest/ast: field Attribute.Name string
+crest/ast: field Attribute.Optional bool
 crest/ast: field Attribute.Pos Pos
+crest/ast: field Attribute.Spread bool
 crest/ast: field Attribute.Value string
 crest/ast: field Attribute.ValuePos Pos
 crest/ast: field Element.Attrs []*Attribute
@@ -254,6 +256,7 @@ assets/pipeline: field Input.Mode Mode
 assets/pipeline: field Input.Src io/fs.FS
 assets/pipeline: field Output.Deps []string
 assets/pipeline: field Output.Files []File
+assets/pipeline: func CSSImports() Transformer
 assets/pipeline: func Copy() Transformer
 assets/pipeline: func ESBuild(string) Transformer
 assets/pipeline: func New(string, ...Option) *Default
@@ -268,6 +271,7 @@ assets/pipeline: func ViteDevLog(io.Writer) ViteOption
 assets/pipeline: func ViteDevServer(string) ViteOption
 assets/pipeline: func WithDevDir(string) Option
 assets/pipeline: func WithTransformers(...Transformer) Option
+assets/pipeline: func WithoutTailwind() Option
 assets/pipeline: imethod Pipeline.Build(context.Context, string) (*assets.Manifest, error)
 assets/pipeline: imethod Pipeline.Changed(context.Context, []string) ([]DevEvent, error)
 assets/pipeline: imethod Pipeline.DevHandler() net/http.Handler
@@ -314,6 +318,7 @@ images: const WebP Format = "webp"
 images: const Within Fit = "within"
 images: field Aspect.H int
 images: field Aspect.W int
+images: field AuthError.Err error
 images: field Description.Formats []Format `json:"formats,omitempty"`
 images: field Description.MaxPixels int `json:"max_pixels,omitempty"`
 images: field Description.Presets []Preset `json:"presets,omitempty"`
@@ -331,6 +336,8 @@ images: field Limits.MaxPixels int
 images: field Op.Fit Fit
 images: field Op.Format Format
 images: field Op.Height int
+images: field Op.MaxBytes int64
+images: field Op.MaxPixels int64
 images: field Op.Quality int
 images: field Op.Width int
 images: field Picture.Height int
@@ -410,6 +417,8 @@ images: imethod VariantStore.Get(context.Context, VariantKey) (io.ReadCloser, In
 images: imethod VariantStore.Name() string
 images: imethod VariantStore.PublicURL(context.Context, VariantKey) (string, bool)
 images: imethod VariantStore.Put(context.Context, VariantKey, io.Reader, Info) error
+images: method (*AuthError) Error() string
+images: method (*AuthError) Unwrap() error
 images: method (Aspect) MarshalText() ([]byte, error)
 images: method (AuthorizerFunc) Authorize(context.Context, Ref) error
 images: method (Format) MediaType() string
@@ -419,6 +428,7 @@ images: method (Ref) Kind() RefKind
 images: method (Ref) String() string
 images: method (VariantKey) String() string
 images: type Aspect struct
+images: type AuthError struct
 images: type Authorizer interface
 images: type AuthorizerFunc func(context.Context, Ref) error
 images: type Description struct
@@ -676,7 +686,12 @@ pubsub: type Broker interface
 pubsub: type Description struct
 pubsub: type Topic[T any] struct
 pubsub: type TypedTopic[T any] struct
+mail: const DeliveryNotSent DeliveryState = 1
+mail: const DeliverySent DeliveryState = 3
+mail: const DeliveryUncertain DeliveryState = 2
 mail: const Redacted untyped string = "[redacted]"
+mail: field DeliveryError.Err error
+mail: field DeliveryError.State DeliveryState
 mail: field Description.Provider string `json:"provider"`
 mail: field Description.Settings map[string]string `json:"settings,omitempty"`
 mail: field Message.BCC []string `json:"bcc,omitempty"`
@@ -695,21 +710,33 @@ mail: field SMTPConfig.RequireTLS bool
 mail: field SMTPConfig.TLSConfig *crypto/tls.Config
 mail: field SMTPConfig.Timeout time.Duration
 mail: field SMTPConfig.Username string
+mail: func DevHandler(*OutboxMailer) net/http.Handler
+mail: func HTTPError(error) error
+mail: func NotSent(error) error
 mail: func Outbox() *OutboxMailer
 mail: func SMTP(SMTPConfig) Mailer
+mail: func Uncertain(error) error
 mail: imethod Mailer.Describe() Description
 mail: imethod Mailer.Send(context.Context, Message) error
+mail: method (*DeliveryError) Error() string
+mail: method (*DeliveryError) Is(error) bool
+mail: method (*DeliveryError) Unwrap() error
 mail: method (*OutboxMailer) Describe() Description
+mail: method (*OutboxMailer) Handler() net/http.Handler
 mail: method (*OutboxMailer) Messages() []Message
 mail: method (*OutboxMailer) Reset()
 mail: method (*OutboxMailer) Send(context.Context, Message) error
+mail: method (DeliveryState) String() string
 mail: method (Message) Validate() error
+mail: type DeliveryError struct
+mail: type DeliveryState int
 mail: type Description struct
 mail: type Mailer interface
 mail: type Message struct
 mail: type OutboxMailer struct
 mail: type SMTPConfig struct
 mail: var ErrInvalidMessage error
+mail: var ErrNotSent error
 data: const MigrationsTable untyped string = "fletch_schema_migrations"
 data: const OpExec untyped string = "exec"
 data: const OpQuery untyped string = "query"

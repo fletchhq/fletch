@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"mime"
 	"mime/multipart"
@@ -88,7 +89,7 @@ func (s *smtpMailer) Send(ctx context.Context, m Message) error {
 	d := net.Dialer{}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("mail: dial %s: %w", addr, err)
+		return NotSent(fmt.Errorf("mail: dial %s: %w", addr, err))
 	}
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
@@ -105,55 +106,63 @@ func (s *smtpMailer) Send(ctx context.Context, m Message) error {
 		tc := tls.Client(conn, tlsCfg)
 		if err := tc.HandshakeContext(ctx); err != nil {
 			conn.Close()
-			return fmt.Errorf("mail: tls: %w", err)
+			return NotSent(fmt.Errorf("mail: tls: %w", err))
 		}
 		conn, encrypted = tc, true
 	}
 	c, err := smtp.NewClient(conn, s.cfg.Host)
 	if err != nil {
 		conn.Close()
-		return fmt.Errorf("mail: smtp greeting: %w", err)
+		return NotSent(fmt.Errorf("mail: smtp greeting: %w", err))
 	}
 	defer c.Close()
 	if !encrypted {
 		if ok, _ := c.Extension("STARTTLS"); ok {
 			if err := c.StartTLS(tlsCfg); err != nil {
-				return fmt.Errorf("mail: starttls: %w", err)
+				return NotSent(fmt.Errorf("mail: starttls: %w", err))
 			}
 			encrypted = true
 		}
 	}
 	if s.cfg.RequireTLS && !encrypted {
-		return fmt.Errorf("mail: server does not offer TLS and RequireTLS is set")
+		return NotSent(fmt.Errorf("mail: server does not offer TLS and RequireTLS is set"))
 	}
 	if s.cfg.Username != "" {
 		if err := c.Auth(smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, s.cfg.Host)); err != nil {
-			return fmt.Errorf("mail: auth: %w", err)
+			return NotSent(fmt.Errorf("mail: auth: %w", err))
 		}
 	}
 	from, _ := netmail.ParseAddress(m.From)
 	if err := c.Mail(from.Address); err != nil {
-		return fmt.Errorf("mail: MAIL FROM: %w", err)
+		return NotSent(fmt.Errorf("mail: MAIL FROM: %w", err))
 	}
 	for _, list := range [][]string{m.To, m.CC, m.BCC} {
 		for _, r := range list {
 			a, _ := netmail.ParseAddress(r)
 			if err := c.Rcpt(a.Address); err != nil {
-				return fmt.Errorf("mail: RCPT TO %s: %w", a.Address, err)
+				return NotSent(fmt.Errorf("mail: RCPT TO %s: %w", a.Address, err))
 			}
 		}
 	}
 	w, err := c.Data()
 	if err != nil {
-		return fmt.Errorf("mail: DATA: %w", err)
+		return NotSent(fmt.Errorf("mail: DATA: %w", err))
 	}
 	if _, err := w.Write(body); err != nil {
-		return fmt.Errorf("mail: write body: %w", err)
+		return Uncertain(fmt.Errorf("mail: write body: %w", err))
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("mail: end DATA: %w", err)
+		err = fmt.Errorf("mail: end DATA: %w", err)
+		var rejected *textproto.Error
+		if errors.As(err, &rejected) {
+			return NotSent(err)
+		}
+		return Uncertain(err)
 	}
-	return c.Quit()
+	// The server has accepted the message; a failed QUIT must not turn that
+	// into an error a caller would retry.
+	c.Quit()
+	return nil
 }
 
 func build(m Message) ([]byte, error) {

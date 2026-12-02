@@ -319,6 +319,16 @@ func (l *Lexer) lexTag() Token {
 
 func (l *Lexer) lexAttr(tok *Token) bool {
 	at := l.off
+	if strings.HasPrefix(l.src[at:], "{...") {
+		end := l.scanBraces(at)
+		if end < 0 {
+			l.errorf(at, "unterminated {... in <"+tok.Tag+">")
+			return false
+		}
+		tok.Attrs = append(tok.Attrs, &Attribute{Pos: l.pos(at), Name: "...", Kind: AttrExpr, Value: l.src[at+4 : end-1], ValuePos: l.pos(at + 4), Spread: true})
+		l.off = end
+		return true
+	}
 	if l.src[at] == '{' || l.src[at] == '<' {
 		l.errorf(at, "expected attribute name in <"+tok.Tag+">")
 		return false
@@ -335,6 +345,9 @@ func (l *Lexer) lexAttr(tok *Token) bool {
 	l.skipSpace()
 	if l.off >= len(l.src) || l.src[l.off] != '=' {
 		l.off = save
+		if len(a.Name) > 1 && strings.HasSuffix(a.Name, "?") {
+			l.errorf(at, a.Name+" needs a {expression} value")
+		}
 		return true
 	}
 	l.off++
@@ -368,6 +381,12 @@ func (l *Lexer) lexAttr(tok *Token) bool {
 		a.Kind = AttrStatic
 		a.ValuePos = l.pos(l.off)
 		a.Value = l.readName(">")
+	}
+	if name, ok := strings.CutSuffix(a.Name, "?"); ok && name != "" {
+		if a.Kind != AttrExpr {
+			l.errorf(at, a.Name+" needs a {expression} value")
+		}
+		a.Name, a.Optional = name, true
 	}
 	return true
 }

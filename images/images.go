@@ -26,6 +26,15 @@ var (
 	ErrUnsupported = errors.New("images: unsupported format")
 )
 
+// AuthError wraps what an Authorizer, or its absence, returned. Callers that
+// recover from ErrNotFound must check for it first, so a denial is never
+// treated as a missing image.
+type AuthError struct{ Err error }
+
+func (e *AuthError) Error() string { return e.Err.Error() }
+
+func (e *AuthError) Unwrap() error { return e.Err }
+
 // RefKind says where an original lives.
 type RefKind string
 
@@ -129,6 +138,11 @@ type Op struct {
 	Fit           Fit
 	Format        Format
 	Quality       int
+	// MaxBytes and MaxPixels, when above zero, replace the Processor's own
+	// limits for this call, so one Processor can serve uploads with
+	// different limits. They are not part of the variant key.
+	MaxBytes  int64
+	MaxPixels int64
 }
 
 // Info describes an encoded image.

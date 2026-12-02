@@ -59,6 +59,7 @@ type App struct {
 	router   *router.Router
 	assets   assets.Resolver
 	images   images.Service
+	imageOpt []images.Option
 	storage  storage.Store
 	cache    cache.Cache
 	queue    quiver.Queue
@@ -87,15 +88,28 @@ func WithRoutes(fn func(*router.Router)) Option {
 // WithAssets sets the asset Resolver. Default: an empty manifest.
 func WithAssets(r assets.Resolver) Option { return func(a *App) { a.assets = r } }
 
-// WithImages sets the image Service. Default: images.New().
+// WithImages sets the image Service. Default: images.New() reading stored
+// images from the app's storage (see WithStorage). A service given here
+// replaces that wiring.
 func WithImages(s images.Service) Option { return func(a *App) { a.images = s } }
+
+// WithImageOptions configures the default image Service, such as
+// images.WithPresets and images.WithAuthorizer, on top of its storage
+// wiring. They can override that wiring. It has no effect when WithImages
+// is given.
+func WithImageOptions(opts ...images.Option) Option {
+	return func(a *App) { a.imageOpt = append(a.imageOpt, opts...) }
+}
 
 // WithDB sets the application database. Handlers and Live sessions reach it
 // with DB(ctx). When no queue or session store is given, a SQLite database
 // also backs them: a goqite queue and database-backed sessions.
 func WithDB(db *sql.DB) Option { return func(a *App) { a.db = db } }
 
-// WithStorage sets the upload store. Default: disk under data/uploads.
+// WithStorage sets the upload store. Default: disk under data/uploads. The
+// default image Service reads images.Stored refs from it, and keeps variants
+// in memory when the store is in memory. Stored refs still need an
+// images.Authorizer, so an app that renders them passes its own WithImages.
 func WithStorage(s storage.Store) Option { return func(a *App) { a.storage = s } }
 
 // WithCache sets the cache. Default: a 64 MiB in-process LRU.
@@ -175,11 +189,11 @@ func New(opts ...Option) *App {
 	if a.assets == nil {
 		a.assets = assets.NewFSResolver(noAssets{}, assets.Manifest{})
 	}
-	if a.images == nil {
-		a.images = images.New()
-	}
 	if a.storage == nil {
 		a.storage = defaultStorage()
+	}
+	if a.images == nil {
+		a.images = defaultImages(a.storage, a.imageOpt)
 	}
 	if a.cache == nil {
 		a.cache = defaultCache()

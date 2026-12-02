@@ -6,6 +6,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -35,6 +38,7 @@ import (
 	"github.com/fletchhq/fletch/mail"
 	"github.com/fletchhq/fletch/quiver"
 	"github.com/fletchhq/fletch/router"
+	"github.com/fletchhq/fletch/storage"
 )
 
 type fakeMailer struct{}
@@ -848,5 +852,44 @@ func TestRouterCSRFLetsLiveSSEThrough(t *testing.T) {
 	}
 	if d := next(); d != `{"d":{"0":"1"},"ref":1,"seq":2,"t":"diff"}` {
 		t.Fatalf("action diff = %s", d)
+	}
+}
+
+func TestWithStorageFeedsStoredImages(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	store := storage.Memory()
+	var pngBytes bytes.Buffer
+	if err := png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 400, 300))); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(context.Background(), "up/a.png", &pngBytes); err != nil {
+		t.Fatal(err)
+	}
+	allow := images.AuthorizerFunc(func(context.Context, images.Ref) error { return nil })
+	preset := images.Preset{Name: "card", Widths: []int{200}, Formats: []images.Format{images.PNG}}
+	app := New(WithStorage(store), WithImageOptions(images.WithPresets(preset), images.WithAuthorizer(allow)))
+
+	pic, err := app.Images().Picture(context.Background(), images.Stored("up/a.png"), "card")
+	if err != nil || pic.Width != 200 || pic.Height != 150 {
+		t.Fatalf("Picture = %+v, %v", pic, err)
+	}
+	rec := get(app, pic.Src)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("GET %s = %d %s", pic.Src, rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if _, err := app.Images().Picture(context.Background(), images.Stored("up/missing.png"), "card"); !errors.Is(err, images.ErrNotFound) {
+		t.Errorf("missing upload: err = %v, want ErrNotFound", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("memory storage wrote variants to disk: %v", entries)
+	}
+}
+
+func TestWithImagesReplacesTheStorageWiring(t *testing.T) {
+	svc := images.New(images.WithVariants(images.MemoryVariants()))
+	app := New(WithStorage(storage.Memory()), WithImageOptions(images.WithMaxPixels(1)), WithImages(svc))
+	if app.Images() != svc {
+		t.Error("WithImages did not win")
 	}
 }

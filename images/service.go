@@ -334,9 +334,12 @@ func (s *local) authorize(ctx context.Context, ref Ref) error {
 		return nil
 	}
 	if s.cfg.authorizer == nil {
-		return ErrNoAuthorizer
+		return &AuthError{ErrNoAuthorizer}
 	}
-	return s.cfg.authorizer.Authorize(ctx, ref)
+	if err := s.cfg.authorizer.Authorize(ctx, ref); err != nil {
+		return &AuthError{err}
+	}
+	return nil
 }
 
 func (s *local) source(ref Ref) (Source, error) {
