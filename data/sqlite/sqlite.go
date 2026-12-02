@@ -101,8 +101,19 @@ func hasPragma(dsn, name string) bool {
 	want := strings.ToLower(name)
 	for _, p := range vals["_pragma"] {
 		pl := strings.ToLower(strings.TrimSpace(p))
-		if pl == want || strings.HasPrefix(pl, want+"(") || strings.HasPrefix(pl, want+"=") {
+		if !strings.HasPrefix(pl, want) {
+			continue
+		}
+		tail := pl[len(want):]
+		if tail == "" {
 			return true
+		}
+		switch tail[0] {
+		case '(', '=', ' ', '\t':
+			rest := strings.TrimSpace(tail)
+			if rest == "" || rest[0] == '(' || rest[0] == '=' {
+				return true
+			}
 		}
 	}
 	return false

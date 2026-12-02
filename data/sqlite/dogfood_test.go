@@ -366,3 +366,15 @@ func TestNamedMemoryDBContainingPragmaNameStillEnablesReadUncommitted(t *testing
 		t.Fatalf("nested read blocked: %v", err)
 	}
 }
+
+func TestExplicitWhitespaceReadUncommittedOptOutPreserved(t *testing.T) {
+	db, err := sqlite.Open("file:qa_optout?mode=memory&cache=shared&_pragma=read_uncommitted%20%3D%200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ru int
+	if err := db.QueryRow(`PRAGMA read_uncommitted`).Scan(&ru); err != nil || ru != 0 {
+		t.Fatalf("PRAGMA read_uncommitted = %d, err = %v; want 0", ru, err)
+	}
+}
