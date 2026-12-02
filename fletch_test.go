@@ -480,3 +480,27 @@ func TestInspectRedactsAssetSettingsAndCDN(t *testing.T) {
 		t.Errorf("assets inspect = %+v %+v", rep.Assets, rep.Subsystems["assets"])
 	}
 }
+
+type cdnAssets struct {
+	leakyAssets
+	cdn string
+}
+
+func (c cdnAssets) Describe() assets.Description {
+	d := c.leakyAssets.Describe()
+	d.CDN = c.cdn
+	return d
+}
+
+func TestInspectSuppressesNonHTTPCDN(t *testing.T) {
+	for _, cdn := range []string{"https:fixture-placeholder", "mailto:ops@example.com?body=tok", "javascript:alert(1)", "//cdn.example.com/p", "cdn.example.com/p", "ftp://user:pw@cdn.example.com/p", "%zz"} {
+		rep := New(WithAssets(cdnAssets{cdn: cdn})).Inspect()
+		b, _ := json.Marshal(rep.Assets)
+		if rep.Assets.CDN != "[redacted]" {
+			t.Errorf("CDN %q: inspect shows %q: %s", cdn, rep.Assets.CDN, b)
+		}
+	}
+	if rep := New(WithAssets(cdnAssets{})).Inspect(); rep.Assets.CDN != "" {
+		t.Errorf("empty CDN shows %q", rep.Assets.CDN)
+	}
+}

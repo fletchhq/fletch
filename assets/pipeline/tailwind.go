@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -80,7 +81,8 @@ type tailwind struct {
 
 // Tailwind returns the CSS transformer. It runs the pinned Tailwind
 // standalone CLI from the app root (the parent of root), so Tailwind scans
-// the app's templates for classes. The CLI is downloaded on first use, and
+// the app's templates for classes. The stylesheets it compiles come from
+// Input.Src, staged into a private directory. The CLI is downloaded on first use, and
 // every run executes a private copy whose SHA-256 is checked as it is
 // copied from the cache.
 func Tailwind(root string, opts ...TailwindOption) Transformer {
@@ -119,8 +121,12 @@ func (t *tailwind) Transform(ctx context.Context, in Input) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
+	input, err := stageCSS(in, filepath.Join(tmp, "src"))
+	if err != nil {
+		return Output{}, err
+	}
 	outFile := filepath.Join(tmp, "out.css")
-	args := []string{"--input", filepath.Join(absRoot, filepath.FromSlash(in.Logical)), "--output", outFile}
+	args := []string{"--input", input, "--output", outFile}
 	if in.Mode == Prod {
 		args = append(args, "--minify")
 	}
@@ -136,6 +142,46 @@ func (t *tailwind) Transform(ctx context.Context, in Input) (Output, error) {
 		return Output{}, fmt.Errorf("tailwind wrote no output: %w", err)
 	}
 	return Output{Files: []File{{Path: in.Logical, Data: css, ContentType: "text/css; charset=utf-8"}}, Deps: []string{in.Logical}}, nil
+}
+
+// stageCSS copies the stylesheets in in.Src into dir, keeping their layout
+// so relative @import works, and returns the staged path of in.Logical.
+// Tailwind reads only these copies, never the asset sources on disk.
+func stageCSS(in Input, dir string) (string, error) {
+	if in.Src == nil {
+		return "", fmt.Errorf("tailwind: no source filesystem for %s", in.Logical)
+	}
+	err := fs.WalkDir(in.Src, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name != "." && strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || path.Ext(name) != ".css" {
+			return nil
+		}
+		data, err := fs.ReadFile(in.Src, name)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(dst, data, 0o600)
+	})
+	if err != nil {
+		return "", fmt.Errorf("tailwind: staging sources: %w", err)
+	}
+	staged := filepath.Join(dir, filepath.FromSlash(in.Logical))
+	if _, err := os.Stat(staged); err != nil {
+		return "", fmt.Errorf("tailwind: %s is not in the asset sources", in.Logical)
+	}
+	return staged, nil
 }
 
 // binary returns the cached CLI path and its pinned SHA-256, downloading

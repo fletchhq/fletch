@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/evanw/esbuild/pkg/api"
+
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/assets/pipeline"
 )
@@ -177,5 +179,31 @@ func TestBuildCSSTokenizesURLs(t *testing.T) {
 	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", hash, nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "PNG-2" {
 		t.Fatalf("GET %s = %d %q", hash, rec.Code, rec.Body.String())
+	}
+}
+
+func TestBuildCSSRewriteEscapesQuotes(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "assets")
+	writeTree(t, root, map[string]string{
+		"photo.png": "PNG",
+		"app.css":   `.q{background:URL('photo.png?v="blue"')}` + "\n",
+	})
+	dst := filepath.Join(base, "public")
+	m, err := pipeline.New(root, pipeline.WithTransformers(plainCSS{})).Build(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(read(t, filepath.Join(dst, strings.TrimPrefix(m.Entries["app.css"].URL, "/assets/"))))
+	want := `.q{background:url("` + m.Entries["photo.png"].URL + `?v=\"blue\"")}`
+	if !strings.Contains(css, want) {
+		t.Fatalf("CSS lacks %s:\n%s", want, css)
+	}
+	res := api.Transform(css, api.TransformOptions{Loader: api.LoaderCSS, LogLevel: api.LogLevelSilent})
+	if len(res.Errors)+len(res.Warnings) > 0 {
+		t.Fatalf("rewritten CSS is invalid: %+v %+v\n%s", res.Errors, res.Warnings, css)
+	}
+	if !strings.Contains(string(res.Code), `url('`+m.Entries["photo.png"].URL+`?v="blue"')`) {
+		t.Fatalf("CSS parser read a different URL: %s", res.Code)
 	}
 }

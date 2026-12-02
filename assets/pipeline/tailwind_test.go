@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 )
 
 // fakeTailwind is a shell script with the CLI's flags: it copies --input to
@@ -182,7 +184,7 @@ func TestTailwindReverifiesCachedBinaryEveryRun(t *testing.T) {
 	rel := newFakeRelease(t, fakeTailwind)
 	tw := Tailwind(root, TailwindMirror(rel.srv.URL), TailwindCacheDir(cache), TailwindPin("9.9.9", map[string]string{platform(): sha(fakeTailwind)}))
 	ctx := context.Background()
-	in := Input{Logical: "app.css", Mode: Dev}
+	in := Input{Logical: "app.css", Src: os.DirFS(root), Mode: Dev}
 	if _, err := tw.Transform(ctx, in); err != nil {
 		t.Fatal(err)
 	}
@@ -197,5 +199,93 @@ func TestTailwindReverifiesCachedBinaryEveryRun(t *testing.T) {
 	}
 	if _, err := os.Stat(pwned); !os.IsNotExist(err) {
 		t.Fatal("the binary swapped in after verification ran")
+	}
+}
+
+func TestTailwindReadsInputFromSrcNotDisk(t *testing.T) {
+	root, cache := tailwindApp(t)
+	writeFileT(t, filepath.Join(root, "app.css"), "@import \"./base.css\";\n.disk-app{}\n")
+	writeFileT(t, filepath.Join(root, "base.css"), ".disk-base{}\n")
+	rel := newFakeRelease(t, fakeTailwindImports)
+	tw := Tailwind(root, TailwindMirror(rel.srv.URL), TailwindCacheDir(cache), TailwindPin("9.9.9", map[string]string{platform(): sha(fakeTailwindImports)}))
+	src := fstest.MapFS{
+		"app.css":  {Data: []byte("@import \"./base.css\";\n.src-app{}\n")},
+		"base.css": {Data: []byte(".src-base{}\n")},
+	}
+	out, err := tw.Transform(context.Background(), Input{Logical: "app.css", Src: src, Mode: Dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(out.Files[0].Data)
+	if !strings.Contains(css, ".src-app{}") || !strings.Contains(css, ".src-base{}") || strings.Contains(css, "disk-") {
+		t.Fatalf("tailwind did not compile the Src content: %q", css)
+	}
+	if _, err := tw.Transform(context.Background(), Input{Logical: "missing.css", Src: src, Mode: Dev}); err == nil {
+		t.Fatal("a stylesheet missing from Src compiled")
+	}
+}
+
+// fakeTailwindImports is fakeTailwind that also inlines one relative
+// @import from the input's directory, as the real CLI does.
+const fakeTailwindImports = `#!/bin/sh
+in=""; out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --input) in="$2"; shift ;;
+    --output) out="$2"; shift ;;
+  esac
+  shift
+done
+dir="$(dirname "$in")"
+{ cat "$in"; for f in $(sed -n 's/^@import "\.\/\(.*\)";$/\1/p' "$in"); do cat "$dir/$f"; done; } > "$out"
+`
+
+func writeFileT(t *testing.T, name, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestESBuildReadsFromSrcNotDisk(t *testing.T) {
+	root := t.TempDir()
+	writeFileT(t, filepath.Join(root, "js/app.ts"), "import { v } from \"./lib/v\";\nconsole.log(v, \"DISK_ENTRY\");\n")
+	writeFileT(t, filepath.Join(root, "js/lib/v.ts"), "export const v = \"DISK_DEP\";\n")
+	src := fstest.MapFS{
+		"js/app.ts":   {Data: []byte("import { v } from \"./lib/v\";\nconsole.log(v, \"SRC_ENTRY\");\n")},
+		"js/lib/v.ts": {Data: []byte("export const v = \"SRC_DEP\";\n")},
+	}
+	out, err := ESBuild(root).Transform(context.Background(), Input{Logical: "js/app.ts", Src: src, Mode: Prod})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Files) != 1 || out.Files[0].Path != "js/app.js" {
+		t.Fatalf("files = %+v", out.Files)
+	}
+	js := string(out.Files[0].Data)
+	if !strings.Contains(js, "SRC_ENTRY") || !strings.Contains(js, "SRC_DEP") || strings.Contains(js, "DISK_") {
+		t.Fatalf("esbuild did not bundle the Src content: %q", js)
+	}
+	if want := []string{"js/app.ts", "js/lib/v.ts"}; !slices.Equal(out.Deps, want) {
+		t.Fatalf("deps = %v, want %v", out.Deps, want)
+	}
+}
+
+func TestESBuildRefusesImportsOutsideSrc(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "assets")
+	writeFileT(t, filepath.Join(base, "secret.js"), "export const s = \"SECRET\";\n")
+	writeFileT(t, filepath.Join(base, "node_modules/pkg/index.js"), "export const s = \"SECRET\";\n")
+	for _, imp := range []string{"../../secret.js", filepath.ToSlash(filepath.Join(base, "secret.js")), "pkg"} {
+		t.Run(imp, func(t *testing.T) {
+			src := fstest.MapFS{"js/app.js": {Data: []byte("import { s } from \"" + imp + "\";\nconsole.log(s);\n")}}
+			out, err := ESBuild(root).Transform(context.Background(), Input{Logical: "js/app.js", Src: src, Mode: Prod})
+			if err == nil {
+				t.Fatalf("import %q bundled: %q", imp, out.Files[0].Data)
+			}
+		})
 	}
 }

@@ -364,7 +364,7 @@ func rewriteCSSURLs(cssLogical string, data []byte, m *assets.Manifest) []byte {
 		case (i == 0 || !isCSSIdent(data[i-1])) && i+4 <= len(data) && bytes.EqualFold(data[i:i+4], []byte("url(")):
 			if ref, n, ok := scanCSSURL(data, i+4); ok {
 				if u, ok := resolveCSSRef(cssLogical, ref, m); ok {
-					out.WriteString(`url("` + u + `")`)
+					out.WriteString(`url(` + cssQuote(u) + `)`)
 					i = n
 					continue
 				}
@@ -377,6 +377,26 @@ func rewriteCSSURLs(cssLogical string, data []byte, m *assets.Manifest) []byte {
 		}
 	}
 	return out.Bytes()
+}
+
+// cssQuote returns s as a double-quoted CSS string, escaping the quote,
+// backslashes, and control characters.
+func cssQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"' || c == '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c < 0x20 || c == 0x7f:
+			fmt.Fprintf(&b, "\\%x ", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func isCSSIdent(c byte) bool {

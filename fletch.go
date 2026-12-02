@@ -390,13 +390,19 @@ func (a *App) Registry() *ax.Registry {
 // Inspect returns the fletch ax inspect document.
 func (a *App) Inspect() ax.InspectReport { return a.Registry().Report() }
 
+// sanitizeURL keeps only the scheme, host, and path of an http(s) CDN
+// prefix. Anything else, such as an opaque "https:token" URL, is redacted
+// whole, so no part of it reaches AX output.
 func sanitizeURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
+	if raw == "" {
 		return ""
 	}
-	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
-	return u.String()
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "[redacted]"
+	}
+	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+	return clean.String()
 }
 
 func imagesInspect(d images.Description) ax.ImagesInspect {
