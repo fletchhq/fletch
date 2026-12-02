@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -88,6 +89,25 @@ func sharedMemory(dsn string) bool {
 	return false
 }
 
+func hasPragma(dsn, name string) bool {
+	_, rawQuery, ok := strings.Cut(dsn, "?")
+	if !ok {
+		return false
+	}
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return false
+	}
+	want := strings.ToLower(name)
+	for _, p := range vals["_pragma"] {
+		pl := strings.ToLower(strings.TrimSpace(p))
+		if pl == want || strings.HasPrefix(pl, want+"(") || strings.HasPrefix(pl, want+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 // MemoryConns is how many connections an in-memory database opened with
 // ":memory:" or a shared-cache memory URI may use at once.
 const MemoryConns = 4
@@ -156,7 +176,7 @@ func OpenWithOptions(dsn string, opts ...Option) (*DB, error) {
 	if !mem {
 		pragmas = append(pragmas, "journal_mode(WAL)")
 	}
-	if pooled && !strings.Contains(dsn, "read_uncommitted") {
+	if pooled && !hasPragma(dsn, "read_uncommitted") {
 		pragmas = append(pragmas, "read_uncommitted(1)")
 	}
 	var params []string

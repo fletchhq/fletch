@@ -337,3 +337,32 @@ func TestMigrateDirUsesSQLiteSubdirectory(t *testing.T) {
 		t.Fatalf("done=%v err=%v", done, err)
 	}
 }
+
+func TestNamedMemoryDBContainingPragmaNameStillEnablesReadUncommitted(t *testing.T) {
+	db, err := sqlite.Open("file:read_uncommitted_demo?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ru int
+	if err := db.QueryRow(`PRAGMA read_uncommitted`).Scan(&ru); err != nil || ru != 1 {
+		t.Fatalf("PRAGMA read_uncommitted = %d, err = %v; want 1", ru, err)
+	}
+	if _, err := db.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO items (id) VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items`).Scan(&n); err != nil {
+		t.Fatalf("nested read blocked: %v", err)
+	}
+}

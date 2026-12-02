@@ -683,13 +683,17 @@ func (a *App) Registry() *ax.Registry {
 // "false" would wrongly describe a deployed app whose workers are running.
 func (a *App) describeQueue() ax.SubsystemInfo {
 	qi := describeQueue(a.queue)
-	if qi.Settings == nil {
-		qi.Settings = map[string]string{}
+	settings := make(map[string]string, len(qi.Settings)+2)
+	for k, v := range qi.Settings {
+		settings[k] = v
 	}
-	qi.Settings["workers_enabled"] = strconv.FormatBool(!a.noWorker)
+	settings["workers_enabled"] = strconv.FormatBool(!a.noWorker)
 	if a.working.Load() {
-		qi.Settings["workers_running"] = "true"
+		settings["workers_running"] = "true"
+	} else {
+		delete(settings, "workers_running")
 	}
+	qi.Settings = settings
 	return qi
 }
 

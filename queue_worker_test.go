@@ -170,3 +170,20 @@ func TestServeRunsHTTPAndWorkersAndStopsOnCancel(t *testing.T) {
 		t.Fatal("serve did not return after cancel")
 	}
 }
+
+type staleRunningQueue struct{ quiver.Queue }
+
+func (q staleRunningQueue) Describe() quiver.Description {
+	return quiver.Description{
+		Provider: "custom",
+		Settings: map[string]string{"workers_running": "false"},
+	}
+}
+
+func TestColdInspectStripsProviderWorkersRunning(t *testing.T) {
+	app := New(WithQuiver(staleRunningQueue{Queue: quiver.Memory()}))
+	s := app.Inspect().Subsystems["quiver"].Settings
+	if s["workers_enabled"] != "true" || hasKey(s, "workers_running") {
+		t.Fatalf("cold inspect leaked workers_running: %v", s)
+	}
+}
