@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/examples/taskflow/app"
 )
 
 func TestListenAddrOrder(t *testing.T) {
@@ -191,5 +193,29 @@ func TestSwapRefusesToServeWithoutSettings(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		t.Errorf("a refused start left %s behind", e.Name())
+	}
+}
+
+func TestSwapConfiguresPrewarmPresets(t *testing.T) {
+	env := map[string]string{
+		"TASKFLOW_IMGPROXY_KEY": "6b6579", "TASKFLOW_IMGPROXY_SALT": "73616c74",
+		"TASKFLOW_IMGPROXY_URL": "http://127.0.0.1:1", "TASKFLOW_S3_ENDPOINT": "http://127.0.0.1:1",
+		"TASKFLOW_S3_BUCKET": "b", "TASKFLOW_REDIS_URL": "redis://127.0.0.1:1/0",
+		"TASKFLOW_OIDC_ISSUER": "http://127.0.0.1:1", "TASKFLOW_OIDC_CLIENT_ID": "c",
+		"TASKFLOW_OIDC_REDIRECT_URL": "http://127.0.0.1:1/cb",
+	}
+	d := app.Deps{Secret: []byte(strings.Repeat("s", 40))}
+	closeSwap, err := swap(&d, func(k string) string { return env[k] }, &http.Client{Transport: offline{}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSwap()
+	if len(d.PrewarmPresets) == 0 {
+		t.Fatal("the swapped app does not configure PrewarmPresets")
+	}
+	for prefix, names := range d.PrewarmPresets {
+		if len(names) == 0 {
+			t.Errorf("prefix %q has no presets", prefix)
+		}
 	}
 }

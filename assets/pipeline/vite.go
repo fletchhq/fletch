@@ -1,15 +1,20 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -21,8 +26,10 @@ import (
 const viteAssetsDir = "assets"
 
 type viteConfig struct {
-	command   []string
-	devServer string
+	command    []string
+	devCommand []string
+	devServer  string
+	devLog     io.Writer
 }
 
 // ViteOption configures NewVite.
@@ -42,13 +49,34 @@ func ViteDevServer(baseURL string) ViteOption {
 	return func(c *viteConfig) { c.devServer = baseURL }
 }
 
+// ViteDevCommand replaces the command Start runs, such as
+// ViteDevCommand("npx", "vite"). The pipeline appends --port with the dev
+// server's port and --strictPort. Default: root/node_modules/.bin/vite, or
+// vite from PATH.
+func ViteDevCommand(name string, args ...string) ViteOption {
+	return func(c *viteConfig) { c.devCommand = append([]string{name}, args...) }
+}
+
+// ViteDevLog sends the output of the dev server Start runs to w. Default:
+// discarded.
+func ViteDevLog(w io.Writer) ViteOption {
+	return func(c *viteConfig) { c.devLog = w }
+}
+
 // VitePipeline is the build half of assets.Vite: it runs vite build and
 // turns Vite's output into Fletch's layout, adding SRI and .br/.gz
 // siblings.
 type VitePipeline struct {
-	root      string
-	command   []string
-	devServer string
+	root       string
+	command    []string
+	devCommand []string
+	devServer  string
+	devLog     io.Writer
+
+	startTimeout time.Duration
+	devMu        sync.Mutex
+	devCancel    context.CancelFunc
+	devDone      chan struct{}
 
 	emitMu sync.Mutex
 }
@@ -64,7 +92,10 @@ func NewVite(root string, opts ...ViteOption) *VitePipeline {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	return &VitePipeline{root: root, command: cfg.command, devServer: cfg.devServer}
+	return &VitePipeline{
+		root: root, command: cfg.command, devCommand: cfg.devCommand,
+		devServer: cfg.devServer, devLog: cfg.devLog, startTimeout: 30 * time.Second,
+	}
 }
 
 // Build implements Pipeline. Files Vite writes under assets/ are written to
@@ -262,4 +293,124 @@ func (p *VitePipeline) Emit(ctx context.Context, kind, ext string, data []byte) 
 // DevHandler implements Pipeline: it proxies to the Vite dev server.
 func (p *VitePipeline) DevHandler() http.Handler {
 	return assets.Vite(assets.ViteDevServer(p.devServer)).Handler()
+}
+
+// Start runs the Vite dev server in root and returns once its port accepts
+// connections. The server runs until ctx is done or Close is called. When
+// something already listens on the dev server's port, such as a Vite the
+// developer started, Start uses it and runs nothing.
+func (p *VitePipeline) Start(ctx context.Context) error {
+	u, err := url.Parse(p.devServer)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("pipeline: vite: dev server %q is not an http URL", p.devServer)
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	addr := net.JoinHostPort(u.Hostname(), port)
+
+	p.devMu.Lock()
+	defer p.devMu.Unlock()
+	if p.devDone != nil {
+		return errors.New("pipeline: vite: dev server already started")
+	}
+	if dialable(addr) {
+		return nil
+	}
+
+	command := p.devCommand
+	if len(command) == 0 {
+		command = []string{p.viteBinary()}
+	}
+	args := append(command[1:len(command):len(command)], "--port", port, "--strictPort")
+	runCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(runCtx, command[0], args...)
+	cmd.Dir = p.root
+	cmd.Cancel = func() error {
+		if runtime.GOOS == "windows" {
+			return cmd.Process.Kill()
+		}
+		return cmd.Process.Signal(os.Interrupt)
+	}
+	cmd.WaitDelay = 5 * time.Second
+	tail := &tailBuffer{max: 4096}
+	out := io.Writer(tail)
+	if p.devLog != nil {
+		out = io.MultiWriter(p.devLog, tail)
+	}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return fmt.Errorf("pipeline: vite: %s: %w", strings.Join(command, " "), err)
+	}
+	done := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(done)
+	}()
+
+	deadline := time.NewTimer(p.startTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for !dialable(addr) {
+		select {
+		case <-done:
+			cancel()
+			return fmt.Errorf("pipeline: vite: dev server %s exited before listening on %s: %v: %s", strings.Join(command, " "), addr, waitErr, strings.TrimSpace(tail.String()))
+		case <-deadline.C:
+			cancel()
+			<-done
+			return fmt.Errorf("pipeline: vite: dev server %s did not listen on %s within %s: %s", strings.Join(command, " "), addr, p.startTimeout, strings.TrimSpace(tail.String()))
+		case <-tick.C:
+		}
+	}
+	p.devCancel, p.devDone = cancel, done
+	return nil
+}
+
+// Close stops the dev server Start ran and waits for it to exit.
+func (p *VitePipeline) Close() error {
+	p.devMu.Lock()
+	cancel, done := p.devCancel, p.devDone
+	p.devMu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
+	return nil
+}
+
+func dialable(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// tailBuffer keeps the last max bytes written, for error messages.
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf bytes.Buffer
+}
+
+func (t *tailBuffer) Write(b []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.Write(b)
+	if extra := t.buf.Len() - t.max; extra > 0 {
+		t.buf.Next(extra)
+	}
+	return len(b), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.String()
 }

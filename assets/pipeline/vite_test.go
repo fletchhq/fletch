@@ -6,13 +6,17 @@ import (
 	"encoding/base64"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/assets/pipeline"
@@ -45,6 +49,9 @@ func TestFakeVite(t *testing.T) {
 func fakeVite(mode string, args []string) error {
 	if mode == "fail" {
 		return fmt.Errorf("[vite] Rollup failed to resolve import \"missing\"")
+	}
+	if mode == "dev" || mode == "dev-fail" {
+		return fakeViteDev(mode, args)
 	}
 	i := slices.Index(args, "--outDir")
 	if i < 0 || i+1 >= len(args) {
@@ -205,5 +212,125 @@ func TestViteDevHandler(t *testing.T) {
 	}
 	if events, err := p.Changed(context.Background(), []string{"src/main.ts"}); err != nil || events != nil {
 		t.Fatalf("Changed = %v, %v", events, err)
+	}
+}
+
+// fakeViteDev serves as the Vite dev server on --port until interrupted.
+func fakeViteDev(mode string, args []string) error {
+	logf := func(s string) {
+		f, _ := os.OpenFile(os.Getenv("FLETCH_FAKE_VITE_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		fmt.Fprintln(f, s)
+		f.Close()
+	}
+	logf("args " + strings.Join(args, " "))
+	if mode == "dev-fail" {
+		return fmt.Errorf("error when starting dev server: port is already in use")
+	}
+	i := slices.Index(args, "--port")
+	if i < 0 || i+1 >= len(args) {
+		return fmt.Errorf("no --port in %q", args)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+args[i+1])
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "fake vite dev pid=%d path=%s", os.Getpid(), r.URL.Path)
+	})}
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt)
+		<-sig
+		srv.Close()
+	}()
+	if err := srv.Serve(ln); err != http.ErrServerClosed {
+		return err
+	}
+	logf("stopped")
+	return nil
+}
+
+func freePort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
+}
+
+func fakeViteDevPipeline(t *testing.T, mode string) (*pipeline.VitePipeline, string) {
+	t.Helper()
+	t.Setenv("FLETCH_FAKE_VITE", mode)
+	t.Setenv("FLETCH_FAKE_VITE_LOG", filepath.Join(t.TempDir(), "fake-vite.log"))
+	addr := "127.0.0.1:" + freePort(t)
+	return pipeline.NewVite(t.TempDir(),
+		pipeline.ViteDevServer("http://"+addr),
+		pipeline.ViteDevCommand(os.Args[0], "-test.run=^TestFakeVite$", "--"),
+	), addr
+}
+
+func TestViteStartRunsAndStopsTheDevServer(t *testing.T) {
+	p, addr := fakeViteDevPipeline(t, "dev")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := p.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	rec := httptest.NewRecorder()
+	p.DevHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/assets/src/main.ts", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.HasPrefix(body, "fake vite dev pid=") || !strings.HasSuffix(body, "path=/assets/src/main.ts") {
+		t.Fatalf("proxy: %d %q", rec.Code, body)
+	}
+	if strings.Contains(body, fmt.Sprintf("pid=%d ", os.Getpid())) {
+		t.Fatalf("response came from the test process, not the dev server: %q", body)
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	log, _ := os.ReadFile(os.Getenv("FLETCH_FAKE_VITE_LOG"))
+	if !strings.Contains(string(log), "--port "+port+" --strictPort") {
+		t.Fatalf("dev server args: %q", log)
+	}
+
+	cancel()
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+		c.Close()
+		t.Fatal("dev server still listening after cancel")
+	}
+	if runtime.GOOS != "windows" {
+		if log, _ := os.ReadFile(os.Getenv("FLETCH_FAKE_VITE_LOG")); !strings.Contains(string(log), "stopped") {
+			t.Fatalf("dev server did not shut down on interrupt: %q", log)
+		}
+	}
+}
+
+func TestViteStartReportsEarlyExit(t *testing.T) {
+	p, _ := fakeViteDevPipeline(t, "dev-fail")
+	err := p.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "port is already in use") {
+		t.Fatalf("err = %v, want the dev server's output", err)
+	}
+}
+
+func TestViteStartUsesARunningDevServer(t *testing.T) {
+	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("already running"))
+	}))
+	defer dev.Close()
+	p := pipeline.NewVite(t.TempDir(), pipeline.ViteDevServer(dev.URL), pipeline.ViteDevCommand("fletch-no-such-vite"))
+	if err := p.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	rec := httptest.NewRecorder()
+	p.DevHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/assets/x.js", nil))
+	if rec.Body.String() != "already running" {
+		t.Fatalf("proxy: %q", rec.Body.String())
 	}
 }

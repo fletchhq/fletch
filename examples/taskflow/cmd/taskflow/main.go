@@ -230,6 +230,7 @@ func swap(d *app.Deps, env func(string) string, client *http.Client, db *sql.DB)
 	d.Mailer = postmark.New(postmarkOpts...)
 	d.Assets = assets.ImportMap(public.Dist(), assetOpts...)
 	d.Images = images.Imgproxy(env("TASKFLOW_IMGPROXY_URL"), key, salt, images.WithPresets(presets.All...))
+	d.PrewarmPresets = map[string][]string{"avatars/": {"avatar"}, "cards/": {"card"}}
 	return closeRedis, nil
 }
 

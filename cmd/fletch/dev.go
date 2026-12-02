@@ -45,7 +45,13 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer stop()
 
 	st, err := os.Stat("assets")
-	assets := selectAssetPipeline(appAssets(ctx, stderr), err == nil && st.IsDir())
+	assets := selectAssetPipeline(appAssets(ctx, stderr), err == nil && st.IsDir(), pipeline.ViteDevLog(stderr))
+	stopAssets, err := startAssets(ctx, assets)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch dev:", err)
+		return 1
+	}
+	defer stopAssets()
 	b := newDevBuilder(stderr)
 	s := newDevServer(stderr, b.build, assets)
 	s.textSwap = b.swapText
@@ -98,12 +104,30 @@ func appAssets(ctx context.Context, stderr io.Writer) ax.SubsystemInfo {
 	return ax.SubsystemInfo{}
 }
 
+// startAssets starts the pipeline's dev process, such as the Vite dev
+// server, when it has one. The returned func stops it.
+func startAssets(ctx context.Context, p pipeline.Pipeline) (func(), error) {
+	s, ok := p.(interface{ Start(context.Context) error })
+	if !ok {
+		return func() {}, nil
+	}
+	if err := s.Start(ctx); err != nil {
+		return nil, err
+	}
+	return func() {
+		if c, ok := p.(io.Closer); ok {
+			c.Close()
+		}
+	}, nil
+}
+
 // selectAssetPipeline picks the dev asset pipeline: the Vite build half at
 // the reported root and dev server when the app's resolver is Vite, else the
-// default pipeline over assets/ when that directory exists.
-func selectAssetPipeline(info ax.SubsystemInfo, hasAssetsDir bool) pipeline.Pipeline {
+// default pipeline over assets/ when that directory exists. viteOpts apply
+// to the Vite pipeline only.
+func selectAssetPipeline(info ax.SubsystemInfo, hasAssetsDir bool, viteOpts ...pipeline.ViteOption) pipeline.Pipeline {
 	if info.Provider == "vite" {
-		var opts []pipeline.ViteOption
+		opts := slices.Clone(viteOpts)
 		if ds := info.Settings["dev_server"]; ds != "" && ds != "[redacted]" {
 			opts = append(opts, pipeline.ViteDevServer(ds))
 		}

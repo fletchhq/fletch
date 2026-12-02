@@ -222,3 +222,19 @@ func TestSavePrunesExpiredIndexEntries(t *testing.T) {
 		t.Fatal("index with a non-expiring session must not expire")
 	}
 }
+
+func TestSubMillisecondTTL(t *testing.T) {
+	mr := miniredis.RunT(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 200*int(time.Microsecond), time.UTC)
+	s := redis.New(redis.Addr(mr.Addr()), redis.Prefix("p:"), redis.Clock(func() time.Time { return now }))
+	defer s.Close()
+	ctx := context.Background()
+	sess := auth.Session{ID: "a", Subject: "u", ExpiresAt: now.Add(500 * time.Microsecond)}
+	if err := s.Save(ctx, sess); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, err := s.Load(ctx, "a")
+	if err != nil || got.ID != "a" {
+		t.Fatalf("load = %+v, %v", got, err)
+	}
+}

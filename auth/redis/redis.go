@@ -187,6 +187,10 @@ local function num(v)
   if m then return tonumber(m) * 10 ^ tonumber(e) end
   return tonumber(v)
 end
+if #top < 2 then
+  redis.call('DEL', KEYS[2])
+  return 1
+end
 local maxScore = num(top[2])
 if maxScore >= tonumber(noexp) then
   redis.call('PERSIST', KEYS[2])
@@ -235,10 +239,10 @@ func (s *Store) Save(ctx context.Context, sess auth.Session) error {
 			}
 			return nil
 		}
-		score = sess.ExpiresAt.UnixMilli()
-		if ms := ttl.Milliseconds(); ms < 1 {
+		if ttl < time.Millisecond {
 			ttl = time.Millisecond
 		}
+		score = max(sess.ExpiresAt.UnixMilli(), now.UnixMilli()+1)
 	}
 	raw, err := json.Marshal(sess)
 	if err != nil {

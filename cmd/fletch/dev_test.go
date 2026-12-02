@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -588,5 +589,42 @@ func TestDevReadsViteFromTheApp(t *testing.T) {
 	}
 	if _, ok := selectAssetPipeline(info, false).(*pipeline.VitePipeline); !ok {
 		t.Fatal("the app's Vite resolver did not select the Vite pipeline")
+	}
+}
+
+// TestDevStartsTheViteDevServer: for a Vite app, fletch dev runs the Vite
+// dev server itself and proxies /assets/ to it. The stub app stands in for
+// Vite: it listens on FLETCH_ADDR.
+func TestDevStartsTheViteDevServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	t.Setenv("FLETCH_ADDR", addr)
+	t.Setenv("STUB_VERSION", "vite")
+
+	info := ax.SubsystemInfo{Provider: "vite", Settings: map[string]string{"root": t.TempDir(), "mode": "dev", "dev_server": "http://" + addr}}
+	p := selectAssetPipeline(info, false, pipeline.ViteDevCommand(stubApp), pipeline.ViteDevLog(testLog{t}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop, err := startAssets(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	s := newDevServer(testLog{t}, (&fakeBuild{}).build, p)
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	if code, body := get(t, ts.URL+"/assets/src/main.ts", ""); code != http.StatusOK || body != "stub vite asset /assets/src/main.ts" {
+		t.Fatalf("GET /assets/src/main.ts through fletch dev = %d %q", code, body)
+	}
+
+	stop()
+	if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+		c.Close()
+		t.Fatal("Vite dev server still listening after stop")
 	}
 }
