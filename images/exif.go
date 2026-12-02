@@ -1,46 +1,98 @@
 package images
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/binary"
 	"image"
+	"io"
 )
 
 const tagOrientation = 0x0112
 
-// jpegOrientation returns the EXIF Orientation (1 to 8) of a JPEG whose
-// leading bytes are head, or 1 when there is none or it is malformed. It
-// never reads past head.
-func jpegOrientation(head []byte) int {
-	if len(head) < 4 || head[0] != 0xFF || head[1] != 0xD8 {
+// jpegOrientation returns the EXIF Orientation (1 to 8) of the JPEG data,
+// or 1 when there is none or it is malformed.
+func jpegOrientation(data []byte) int {
+	return scanJPEG(bufio.NewReader(bytes.NewReader(data)), nil)
+}
+
+// scanJPEG walks the marker segments of the JPEG in r up to its first scan
+// and returns the orientation of the first valid EXIF APP1 segment, or 1.
+// It skips other APPn and COM segments without buffering them, so EXIF after
+// a large ICC profile is found in a bounded amount of memory. When keep is
+// not nil it receives every byte read except whole APPn and COM segments:
+// keep followed by the rest of r is a JPEG with the same frame header.
+func scanJPEG(r *bufio.Reader, keep *bytes.Buffer) int {
+	put := func(b ...byte) {
+		if keep != nil {
+			keep.Write(b)
+		}
+	}
+	var soi [2]byte
+	n, _ := io.ReadFull(r, soi[:])
+	put(soi[:n]...)
+	if n < 2 || soi[0] != 0xFF || soi[1] != 0xD8 {
 		return 1
 	}
-	for i := 2; i+4 <= len(head); {
-		if head[i] != 0xFF {
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
 			return 1
 		}
-		m := head[i+1]
+		if b != 0xFF {
+			put(b)
+			return 1
+		}
+		m, err := r.ReadByte()
+		if err != nil {
+			put(b)
+			return 1
+		}
 		switch {
 		case m == 0xFF:
-			i++
+			put(b)
+			r.UnreadByte()
 			continue
 		case m == 0x01 || (m >= 0xD0 && m <= 0xD8):
-			i += 2
+			put(b, m)
 			continue
 		case m == 0xD9 || m == 0xDA:
+			put(b, m)
 			return 1
 		}
-		n := int(binary.BigEndian.Uint16(head[i+2:]))
-		if n < 2 || i+2+n > len(head) {
-			return 1
-		}
-		if m == 0xE1 {
-			if o := tiffOrientation(head[i+4 : i+2+n]); o != 0 {
-				return o
+		var l [2]byte
+		k, _ := io.ReadFull(r, l[:])
+		size := int64(binary.BigEndian.Uint16(l[:])) - 2
+		app := m >= 0xE0 && m <= 0xEF || m == 0xFE
+		if k < 2 || size < 0 || !app {
+			put(b, m)
+			put(l[:k]...)
+			if k < 2 || size < 0 {
+				return 1
 			}
+			w := io.Discard
+			if keep != nil {
+				w = keep
+			}
+			if _, err := io.CopyN(w, r, size); err != nil {
+				return 1
+			}
+			continue
 		}
-		i += 2 + n
+		if m != 0xE1 {
+			if _, err := io.CopyN(io.Discard, r, size); err != nil {
+				return 1
+			}
+			continue
+		}
+		payload := make([]byte, size)
+		if _, err := io.ReadFull(r, payload); err != nil {
+			return 1
+		}
+		if o := tiffOrientation(payload); o != 0 {
+			return o
+		}
 	}
-	return 1
 }
 
 // tiffOrientation reads Orientation from an APP1 payload, or returns 0 when

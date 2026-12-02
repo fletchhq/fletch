@@ -96,17 +96,16 @@ func (p *pureGo) Probe(ctx context.Context, r io.Reader) (Info, error) {
 	return p.probe(&limitedReader{r: r, n: p.limits.MaxBytes}, p.limits)
 }
 
-// exifWindow is how much of a JPEG's start probe reads ahead to find its
-// EXIF orientation.
-const exifWindow = 128 << 10
-
 func (p *pureGo) probe(src io.Reader, lim Limits) (Info, error) {
-	r := bufio.NewReaderSize(src, exifWindow)
+	r := bufio.NewReader(src)
 	orientation := 1
-	if head, _ := r.Peek(exifWindow); len(head) > 2 && head[0] == 0xFF && head[1] == 0xD8 {
-		orientation = jpegOrientation(head)
+	var hdr io.Reader = r
+	if head, _ := r.Peek(2); len(head) == 2 && head[0] == 0xFF && head[1] == 0xD8 {
+		var keep bytes.Buffer
+		orientation = scanJPEG(r, &keep)
+		hdr = io.MultiReader(&keep, r)
 	}
-	cfg, name, err := image.DecodeConfig(r)
+	cfg, name, err := image.DecodeConfig(hdr)
 	if err != nil {
 		if errors.Is(err, ErrTooLarge) {
 			return Info{}, err

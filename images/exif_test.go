@@ -281,3 +281,42 @@ func TestAuthorizerErrorsAreTypedSoTheyCannotLookMissing(t *testing.T) {
 		t.Errorf("message lost: %v", err)
 	}
 }
+
+// appSegments is n bytes of APP2 payload split into maximal segments.
+func appSegments(n int) []byte {
+	var out []byte
+	for n > 0 {
+		k := min(n, 0xFFFF-2)
+		out = binary.BigEndian.AppendUint16(append(out, 0xFF, 0xE2), uint16(k+2))
+		out = append(out, bytes.Repeat([]byte{'p'}, k)...)
+		n -= k
+	}
+	return out
+}
+
+func TestEXIFAfterLargeSegmentsProbeMatchesProcess(t *testing.T) {
+	seg := append(appSegments(200<<10), exifSegment(binary.LittleEndian, 6)...)
+	data := withEXIF(quadrantJPEG(t), seg)
+	if len(data) < 200<<10 {
+		t.Fatalf("fixture is %d bytes", len(data))
+	}
+	p := NewProcessor(Limits{})
+	probed, err := p.Probe(context.Background(), bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := p.Process(context.Background(), bytes.NewReader(data), Op{Format: PNG}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed.Width != 16 || probed.Height != 32 || processed.Width != probed.Width || processed.Height != probed.Height {
+		t.Fatalf("Probe %dx%d, Process %dx%d; want 16x32 from both", probed.Width, probed.Height, processed.Width, processed.Height)
+	}
+	if probed.Format != JPEG {
+		t.Errorf("format %q", probed.Format)
+	}
+	small := NewProcessor(Limits{MaxBytes: 100 << 10})
+	if _, err := small.Probe(context.Background(), bytes.NewReader(data)); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("Probe over MaxBytes while skipping segments: err = %v", err)
+	}
+}
