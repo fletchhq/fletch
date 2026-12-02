@@ -16,8 +16,11 @@ import (
 
 // banner is what the startup banner reports about one serve call.
 type banner struct {
-	dev     bool
-	addr    string
+	dev  bool
+	addr string
+	// appURL replaces the URL of addr, as serve --https does; the network
+	// URL is then left out, since the certificate does not name it.
+	appURL  string
 	dashURL string
 	ready   time.Duration
 }
@@ -44,6 +47,9 @@ func (a *App) writeBanner(w io.Writer, b banner, ifaceAddrs func() ([]net.Addr, 
 		fmt.Fprintf(w, "  %s %s %s\n", st.Green(arrow), st.Bold(fmt.Sprintf("%-11s", label)), st.Cyan(u))
 	}
 	appURL, wildcard := cli.LocalURL(b.addr)
+	if b.appURL != "" {
+		appURL, wildcard = b.appURL, false
+	}
 	url("App:", appURL)
 	if wildcard {
 		if n := cli.NetworkURL(b.addr, ifaceAddrs); n != "" {

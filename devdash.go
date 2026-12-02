@@ -71,8 +71,10 @@ type serveConfig struct {
 	dashAddr string
 	noDash   bool
 	out      io.Writer
-	// tls is set when serve --https serves the app over HTTPS.
-	tls *devTLSInfo
+	// https asks for HTTPS with a local certificate; tls is set once it
+	// is on.
+	https bool
+	tls   *devTLSInfo
 }
 
 // devServeConfig is the serve configuration from the environment that
@@ -83,6 +85,7 @@ func devServeConfig(getenv func(string) string) serveConfig {
 		dev:      getenv("FLETCH_DEV") == "1",
 		dashAddr: getenv("FLETCH_DASHBOARD_ADDR"),
 		noDash:   getenv("FLETCH_NO_DASHBOARD") == "1",
+		https:    getenv("FLETCH_HTTPS") == "1",
 	}
 }
 

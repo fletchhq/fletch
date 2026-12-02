@@ -325,6 +325,19 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 	defer cancel()
 	handler := http.Handler(a.router)
 	appURL, _ := cli.LocalURL(ln.Addr().String())
+	httpsURL := ""
+	if cfg.https {
+		if !cfg.dev {
+			ln.Close()
+			return errHTTPSNeedsDev
+		}
+		tlsLn, u, info, err := devHTTPS(ln)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		ln, appURL, httpsURL, cfg.tls = tlsLn, u, u, info
+	}
 	if pub := supervisedURL(); pub != "" {
 		appURL = pub
 	}
@@ -348,7 +361,7 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 		return err
 	}
 	if cfg.out != nil && supervisedURL() == "" {
-		a.writeBanner(cfg.out, banner{dev: cfg.dev, addr: ln.Addr().String(), dashURL: dashURL, ready: time.Since(processStart)}, net.InterfaceAddrs)
+		a.writeBanner(cfg.out, banner{dev: cfg.dev, addr: ln.Addr().String(), appURL: httpsURL, dashURL: dashURL, ready: time.Since(processStart)}, net.InterfaceAddrs)
 	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)

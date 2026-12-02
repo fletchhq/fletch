@@ -127,13 +127,14 @@ func listenAddr(getenv func(string) string) string {
 
 func (a *App) serveCommand() cli.Command {
 	return cli.Command{
-		Name: "serve", BuiltIn: true, Usage: "serve [--addr host:port] [--dev] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]",
+		Name: "serve", BuiltIn: true, Usage: "serve [--addr host:port] [--dev [--https]] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]",
 		Summary: "Serve HTTP and run the job queue's workers until SIGINT or SIGTERM",
 		Flags: func(fs *flag.FlagSet) {
 			fs.String("addr", "", "listen address (default $FLETCH_ADDR, then :$PORT, then :8080)")
 			fs.Bool("dev", false, "dev mode: request log and the dev dashboard (also FLETCH_DEV=1)")
 			fs.String("dashboard-addr", "", "loopback address of the dev dashboard (default $FLETCH_DASHBOARD_ADDR, then 127.0.0.1 on the app's port + 1000; the next free port when busy)")
 			fs.Bool("no-dashboard", false, "do not serve the dev dashboard")
+			fs.Bool("https", false, "with --dev, serve HTTPS at https://<app>.localhost:<port> with a certificate from the local CA in ~/.fletch (also FLETCH_HTTPS=1; trust the CA once with fletch tls trust)")
 		},
 		Run: func(ctx context.Context, c *cli.Context) error {
 			ctx, stop := withSignals(ctx)
@@ -145,6 +146,7 @@ func (a *App) serveCommand() cli.Command {
 			cfg := devServeConfig(os.Getenv)
 			cfg.dev = cfg.dev || c.Bool("dev")
 			cfg.noDash = cfg.noDash || c.Bool("no-dashboard")
+			cfg.https = cfg.https || c.Bool("https")
 			if v := c.String("dashboard-addr"); v != "" {
 				cfg.dashAddr = v
 			}
