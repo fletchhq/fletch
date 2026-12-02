@@ -22,6 +22,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/fletchhq/fletch/assets v0.0.0 // indirect
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
+	github.com/fletchhq/fletch/cli v0.0.0 // indirect
 	github.com/fletchhq/fletch/data v0.0.0 // indirect
 	github.com/fletchhq/fletch/quiver/goqite v0.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -43,6 +44,7 @@ replace (
 	github.com/fletchhq/fletch/auth => ../auth
 	github.com/fletchhq/fletch/ax => ../ax
 	github.com/fletchhq/fletch/cache => ../cache
+	github.com/fletchhq/fletch/cli => ../cli
 	github.com/fletchhq/fletch/crest => ../crest
 	github.com/fletchhq/fletch/crest/tools => ../crest/tools
 	github.com/fletchhq/fletch/data => ../data

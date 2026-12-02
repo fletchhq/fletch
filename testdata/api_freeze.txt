@@ -522,6 +522,8 @@ quiver: field Job.Kind string
 quiver: field Job.MaxAttempts int
 quiver: field Job.Payload []byte
 quiver: field Job.Trace string
+quiver: field ScheduleInfo.Name string `json:"name"`
+quiver: field ScheduleInfo.Spec string `json:"spec"`
 quiver: func At(time.Time) EnqueueOption
 quiver: func Backoff[T JobArgs](Queue, func(int) time.Duration) error
 quiver: func Cron(string) (Schedule, error)
@@ -553,6 +555,8 @@ quiver: imethod Backend.DueSchedules(context.Context, time.Time) ([]DueSchedule,
 quiver: imethod Backend.Enqueue(context.Context, Job, time.Time) error
 quiver: imethod Backend.RegisterSchedule(context.Context, string, string, time.Time) error
 quiver: imethod Backend.Retry(context.Context, Job, time.Time) error
+quiver: imethod Inspector.Kinds() []string
+quiver: imethod Inspector.Schedules() []ScheduleInfo
 quiver: imethod JobArgs.Kind() string
 quiver: imethod KindBackoff.BackoffRaw(string, func(int) time.Duration)
 quiver: imethod Observer.StartEnqueue(context.Context, string) (context.Context, string, func(error))
@@ -573,6 +577,7 @@ quiver: type DueSchedule struct
 quiver: type EnqueueOption func(*EnqueueOptions)
 quiver: type EnqueueOptions struct
 quiver: type HandlerFunc func(context.Context, Job) error
+quiver: type Inspector interface
 quiver: type Job struct
 quiver: type JobArgs interface
 quiver: type KindBackoff interface
@@ -581,6 +586,7 @@ quiver: type Option func(*Config)
 quiver: type Periodic interface
 quiver: type Queue interface
 quiver: type Schedule interface
+quiver: type ScheduleInfo struct
 quiver: var ErrNoKindBackoff error
 quiver: var ErrNoPeriodic error
 auth: const DefaultCSRFField untyped string = "_csrf"

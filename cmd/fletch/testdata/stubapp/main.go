@@ -42,6 +42,17 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, "<html><body>catch-all page</body></html>")
 	})
+	if addr := os.Getenv("FLETCH_DASHBOARD_ADDR"); addr != "" {
+		dash := http.NewServeMux()
+		dash.HandleFunc("GET /api/overview", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"app":"stub","version":%q,"host":%q,"proxy":%q}`, ver, r.Host, os.Getenv("FLETCH_DEV_PROXY"))
+		})
+		go http.ListenAndServe(addr, dash)
+	}
+	mux.HandleFunc("GET /env", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "dashboard=%q no_dashboard=%q", os.Getenv("FLETCH_DASHBOARD_ADDR"), os.Getenv("FLETCH_NO_DASHBOARD"))
+	})
 	srv := &http.Server{Addr: os.Getenv("FLETCH_ADDR"), Handler: mux}
 	done := make(chan struct{})
 	go func() {

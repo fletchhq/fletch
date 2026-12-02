@@ -11,10 +11,68 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - The app is started with `PORT` and `FLETCH_ADDR` set; it should listen there. Build tag `fletchdev` is set.
 - Browsers connect to `/_fletch/dev` (server-sent events) through a script the proxy adds to HTML pages.
 - A local socket serves the runtime tools (`logs`, `last_error`, and app-provided `live_state`, `query`, `jobs`) to `fletch mcp`; its address is in `.fletch/dev/ax.json`.
+- The dev dashboard (see below) gets its own stable port, `127.0.0.1` on the `--addr` port plus 1000 (`4000` by default), or `--dashboard-addr`; `--no-dashboard` turns it off. fletch dev forwards that port to the dashboard of whichever build is current, so its URL survives rebuilds and nothing binds twice. Each build gets `FLETCH_DASHBOARD_ADDR` (a private port), `FLETCH_DEV_PROXY` (the proxy's URL, used for links), or `FLETCH_NO_DASHBOARD=1`.
+- After the first build it prints a banner with the app URL, the dashboard URL, the startup time, and the app's routes, database, jobs, mail, Live pages, and assets, read from the running build. The app itself prints no banner under fletch dev, only its request log, prefixed `app[n]`.
+
+## fletch upgrade
+
+`fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--no-tidy] [--skip-gen] [--skip-ax] [--skip-check] [--write-conflicts] [--adopt]` brings an app's scaffold files up to the templates of this Fletch.
+
+`fletch new` records each file it writes, with its content, in `.fletch/scaffold.json`. `fletch upgrade` compares three versions of each file: that recorded base, the file on disk, and the new template.
+
+- Unedited since `fletch new`: replaced with the new template (Updated).
+- Edited, template unchanged: left alone (Kept).
+- Edited, template changed: a pure-Go 3-way merge. A clean merge is written (Merged); a conflict leaves the file untouched and writes the new version and a patch under `.fletch/upgrade-conflicts/` (Could not auto-apply). `--write-conflicts` writes conflict markers into the file instead.
+- New in the template: written (Added). Deleted locally, or present but never recorded: reported (Needs review), never restored or overwritten.
+- Generated files are rebuilt with `fletch gen` and `fletch ax sync` (Regenerated), then `fletch check` runs.
+
+`--to` sets the `github.com/fletchhq/fletch*` requirements in `go.mod`, `--fletch-path` points its local replaces at a checkout. `--dry-run` prints the plan and diffs and writes nothing. `--adopt` starts tracking an app made before `.fletch/scaffold.json` existed. The exit code is 1 when a file could not merge or the check failed. `--json` prints the whole report as JSON.
+
+## Terminal output
+
+Every command writes plain text when its output is not a terminal, so pipes, files, and CI logs never get ANSI escapes. On a terminal, headings, command names, statuses, and URLs are styled. `NO_COLOR` set to any value turns styling off everywhere; `CLICOLOR_FORCE` set to anything but `0` turns it on for a pipe (fletch dev sets it for the app when its own terminal has color). `--json` output is always pure JSON: no styling, no banner.
+
+Addresses are printed as URLs a terminal can open: `:8080`, `0.0.0.0:8080`, and `127.0.0.1:8080` all print `http://localhost:8080`. An app listening on every interface also prints its `Network:` URL on the machine's first LAN address.
+
+`serve` starts with a banner:
+
+```
+  fletch 0.1.0-dev  shop  dev  ready in 38 ms
+
+  ➜ App:        http://localhost:8080
+  ➜ Network:    http://192.168.1.20:8080
+  ➜ Dashboard:  http://localhost:9080
+
+  routes    12
+  database  sqlite
+  jobs      quiver.goqite · 3 handlers · 1 schedule · workers on
+  mail      mail.outbox · dev inbox (nothing is delivered)
+  live      2 pages · pubsub.memory
+  assets    tailwind
+```
+
+`ready in` counts from process start. In dev mode each request is logged with its time, method, path, status (2xx green, 3xx cyan, 4xx yellow, 5xx red), and duration.
+
+## Dev dashboard
+
+In dev mode (`fletch dev`, `serve --dev`, or `FLETCH_DEV=1`) the app serves a dashboard on its own loopback port: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr` / `FLETCH_DASHBOARD_ADDR` / `fletch.WithDevDashboard(fletch.DevDashboard{Addr: ...})`, in that order. A busy port moves it to the next free one, so it never stops the app; the banner shows where it landed. It listens on loopback only, answers only `localhost` and loopback `Host` headers, and is read-only. It never runs in production mode; `--no-dashboard`, `FLETCH_NO_DASHBOARD=1`, or `DevDashboard{Disabled: true}` turn it off in dev mode too.
+
+The page is embedded in the binary: no CDN, no Node, light and dark themes from `prefers-color-scheme`. Each panel reads a JSON endpoint and updates live over server-sent events from `/api/events` (`request` per request, `mail` when the outbox changes).
+
+| Panel | Endpoint | Shows |
+| --- | --- | --- |
+| Overview | `/api/overview` | App, Fletch and Go versions, uptime, app URL, goroutines, memory, route and command counts, database, and every subsystem's provider (as in `fletch ax inspect`) |
+| Routes | `/api/routes` | Every route and mount with method, name, kind, and handler; GET routes without parameters link to the app; searchable |
+| Requests | `/api/requests` | The last 200 requests: time, method, path, status, duration, size, error |
+| Jobs | `/api/jobs` | The queue provider and settings, its job handlers and schedules (queues that implement `quiver.Inspector`, which every built-in queue does), and pending, delayed, and dead counts for goqite |
+| Mail | `/api/mail` | With the default `mail.Outbox` mailer, every message sent, with headers, text, and HTML in a sandboxed frame |
+| Commands | `/api/commands` | The app's commands with usage, summaries, and flags |
+
+`/api/panels` lists the panels. Add one with `fletch.WithDevDashboard(fletch.DevDashboard{Panels: []fletch.DevPanel{{ID: "flags", Title: "Feature flags", Data: func(r *http.Request) (any, error) { ... }}}})`: its data is served at `/api/<ID>` and shown as a table when it is a list of objects, as JSON otherwise.
 
 ## fletch gen
 
-Writes `_crest.go` (Crest), `_bind.go` (router binders), and Bob models when `bobgen.yaml` exists. Directories default to `./...`.
+Writes `_crest.go` (Crest), `_bind.go` (router binders), and Bob models when `bobgen.yaml` exists. Directories default to `./...`. With an `app/commands/` package it also writes `app/commands/commands_gen.go` (see App commands).
 
 ## fletch check --json
 
@@ -31,12 +89,36 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 
 `fletch db diff <name>` and `fletch db migrate`; see data-and-migrations.
 
+## App commands
+
+An app's binary has its own command line when `main` ends with `app.Main(ctx)` (or calls `app.RunCLI(ctx, os.Args[1:])`):
+
+```go
+func main() { app.New().Main(context.Background()) }
+```
+
+Built-in commands:
+
+| Command | Does |
+| --- | --- |
+| `serve [--addr host:port] [--dev] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]` | Serves HTTP and runs the job queue's workers (unless `fletch.WithoutQueueWorker`) until SIGINT or SIGTERM, then shuts down gracefully. Address: `--addr`, then `FLETCH_ADDR`, then `:$PORT`, then `:8080`. Prints the startup banner (see Terminal output). `--dev` (or `FLETCH_DEV=1`) adds the request log and the dev dashboard. It is the default: no command, or a leading flag, runs `serve`, so `go run ./cmd/<name>` and `fletch dev` work unchanged. |
+| `migrate [--dir db/migrations] [--dsn <dsn> [--driver sqlite]] [--status] [--dry-run]` | Applies pending `*.sql` migrations to the `fletch.WithDB` database, or to `--dsn` opened with a `database/sql` driver the app links. `--status` lists each as applied or pending; `--dry-run` lists what would run. Neither writes to the database. |
+| `work` | Runs the job queue's workers without HTTP until SIGINT or SIGTERM, also when the web process uses `fletch.WithoutQueueWorker`. It refuses the in-process default queue, which another process cannot share. |
+| `routes [--json]` | Lists the registered routes. |
+| `help [command]` | Lists the commands, or one command's flags. |
+
+Add commands with `fletch.WithCommands(...)` or `app.Command(...)`. A command is a `cli.Command` from `github.com/fletchhq/fletch/cli`, a standard-library-only module: a name, a summary, a usage line, a `Flags func(*flag.FlagSet)`, and `Run(ctx, *cli.Context) error`. Flags may come before or after positional arguments. `fletch.AppFrom(ctx)` returns the app and `fletch.DB(ctx)` its database. Return `cli.Exit(code)` to exit with a specific code; a bad command line exits 2 and any other error 1. A command named like a built-in replaces it.
+
+Put commands in `app/commands/`: every exported `func X() cli.Command`, and every exported type with a `Command() cli.Command` method, is collected by `fletch gen` into `app/commands/commands_gen.go`, which provides `All() []cli.Command` and `Register(*fletch.App)`. The app passes `fletch.WithCommands(commands.All()...)`.
+
+The fletch CLI runs them too. In an app directory, any command that is not a fletch command runs as an app command: `fletch seed-demo --reset`, `fletch serve`, `fletch migrate --status`. It builds the app into `.fletch/bin/app` when its sources changed and runs it with the terminal's stdin, stdout, and stderr, relays SIGINT and SIGTERM, and exits with its exit code. `fletch app <command> [args...]` (or `fletch run`) always runs the app, for a command that shares a name with a fletch command such as `dev`. `fletch help` lists the app's commands under "App commands", from `.fletch/bin/app --fletch-commands --json`, cached in `.fletch/bin/app.commands.json` until the binary is rebuilt. `fletch db migrate` is unchanged: it migrates a SQLite file without building the app.
+
 ## fletch ax
 
-- `fletch ax inspect [subsystems|assets|images|elements] --json`: the active providers, asset pipeline, image presets, and Crest elements. It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
+- `fletch ax inspect [subsystems|assets|images|elements|commands] --json`: the active providers, asset pipeline, image presets, Crest elements, and the app's commands. It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
 - `fletch ax sync`: writes the `AGENTS.md` block, `CLAUDE.md` (once), `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`.
 
-The app's `main` must call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
+The app's `main` must end with `app.Main(ctx)` or `app.RunCLI(ctx, args)`, or call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
 
 ## fletch state plan
 
@@ -56,7 +138,7 @@ Tier 3 islands are small Go packages under `islands/<name>` that TinyGo compiles
 
 ## fletch inspect and fletch mcp
 
-`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP. Static tools (`app_info`, `routes`, `components`, `schema`, `check`, `state_plan`, `docs_search`, `ax_inspect`) work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
+`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP. Static tools (`app_info`, `routes`, `components`, `commands`, `schema`, `check`, `state_plan`, `docs_search`, `ax_inspect`) work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
 
 ## fletch docs
 

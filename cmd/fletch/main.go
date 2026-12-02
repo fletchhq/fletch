@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -24,13 +25,18 @@ import (
 
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/elements/icon"
 )
 
 const usage = `usage:
   fletch new <name> [--dir <path>] [--module <path>] [--fletch-path <checkout>]
                                            write a runnable app
-  fletch dev [--addr 127.0.0.1:3000]       run the app with rebuilds, CSS swap, and an error overlay
+  fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
+                                           3-way merge the app's scaffold files with this Fletch's templates
+  fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard]
+                                           run the app with rebuilds, CSS swap, an error overlay, and the
+                                           dev dashboard on its own port
   fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
   fletch check [--json] [--cold-plugins] [--go=false]
                                            route, auth, template, and asset diagnostics
@@ -50,7 +56,12 @@ const usage = `usage:
                                            Crest language server on stdio (wraps gopls)
   fletch island gen|build ...              generate island codecs or build a TinyGo island
   fletch docs path                         the docs directory of this app's Fletch version
-  fletch docs search <query> [--json]      search the bundled docs`
+  fletch docs search <query> [--json]      search the bundled docs
+  fletch app <command> [args...]           run the app's own command line (also: fletch run), even when a
+                                           command shares a name with a fletch command
+  fletch <app command> [args...]           any other command runs as an app command: serve, migrate, work,
+                                           routes, and the commands in app/commands
+  fletch help                              this help, plus the app's commands when run in an app`
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -63,12 +74,14 @@ func newApp() *fletch.App {
 func run(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
+		printUsage(stderr)
 		return 2
 	}
 	switch args[0] {
 	case "new":
 		return newCmd(args[1:], stdout, stderr)
+	case "upgrade":
+		return upgradeCmd(ctx, args[1:], stdout, stderr)
 	case "gen":
 		return gen(ctx, args[1:], stdout, stderr)
 	case "check":
@@ -89,6 +102,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return stateCmd(ctx, args[1:], stdout, stderr)
 	case "island":
 		return islandCmd(ctx, args[1:], stdout, stderr)
+	case "app", "run":
+		return appCmd(ctx, args[1:], stdout, stderr)
+	case "help", "-h", "-help", "--help":
+		return helpCmd(ctx, stdout, stderr)
 	case "ax":
 		if len(args) > 1 {
 			switch args[1] {
@@ -98,9 +115,38 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return axSync(ctx, args[2:], stdout, stderr)
 			}
 		}
+	default:
+		if !strings.HasPrefix(args[0], "-") {
+			if code, ok := proxyApp(ctx, args, stdout, stderr); ok {
+				return code
+			}
+		}
 	}
 	fmt.Fprintln(stderr, usage)
 	return 2
+}
+
+var usageCommandRE = regexp.MustCompile(`^(  )(fletch (?:<app command>|[a-z]+(?: [a-z|]+)?))`)
+
+// printUsage prints the usage text, with the commands highlighted on a
+// color terminal.
+func printUsage(w io.Writer) {
+	st := cli.StyleFor(w)
+	if !st.On {
+		fmt.Fprintln(w, usage)
+		return
+	}
+	for line := range strings.Lines(usage) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "usage:" {
+			line = st.Bold(line)
+		} else if m := usageCommandRE.FindStringSubmatchIndex(line); m != nil {
+			line = line[:m[4]] + st.Cyan(line[m[4]:m[5]]) + line[m[5]:]
+		} else if strings.HasPrefix(line, strings.Repeat(" ", 20)) {
+			line = st.Dim(line)
+		}
+		fmt.Fprintln(w, line)
+	}
 }
 
 func newFlags(name string, stderr io.Writer) *flag.FlagSet {
@@ -202,6 +248,16 @@ func printInspect(w io.Writer, rep ax.InspectReport) {
 	for _, e := range rep.Elements {
 		fmt.Fprintf(w, "  <%s> %s (%s)\n", e.Tag, e.Mode, e.Source)
 	}
+	if len(rep.Commands) > 0 {
+		fmt.Fprintln(w, "\ncommands:")
+		for _, c := range rep.Commands {
+			kind := "app"
+			if c.BuiltIn {
+				kind = "built-in"
+			}
+			fmt.Fprintf(w, "  %-12s %s (%s)\n", c.Name, c.Summary, kind)
+		}
+	}
 }
 
 func orNone(s []string) string {
@@ -213,7 +269,8 @@ func orNone(s []string) string {
 
 const pluginsFile = "fletch.plugins.go"
 
-// gen writes router binders for the Go packages in dirs, compiles their
+// gen writes app/commands/commands_gen.go and router binders for the Go
+// packages in dirs, compiles their
 // templates, and runs Bob when bobgen.yaml exists. With a fletch.plugins.go
 // in the working directory templates go through the app's own compiler,
 // built into .fletch/bin and rebuilt only when its inputs change; without
@@ -221,6 +278,10 @@ const pluginsFile = "fletch.plugins.go"
 func gen(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
 	if len(dirs) == 0 {
 		dirs = []string{"./..."}
+	}
+	if err := genCommands("."); err != nil {
+		fmt.Fprintln(stderr, "fletch gen:", err)
+		return 1
 	}
 	if err := genBinders(dirs); err != nil {
 		fmt.Fprintln(stderr, "fletch gen:", err)

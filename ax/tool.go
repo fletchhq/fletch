@@ -38,6 +38,8 @@ var canonicalTools = []Tool{
 	{ReadOnly: true, Name: "components", Needs: Static,
 		Input:   json.RawMessage(`{"type":"object","properties":{"props":{"type":"boolean"}}}`),
 		Summary: "Registered Live and static components; props: every Crest component in source with its exported props"},
+	{ReadOnly: true, Name: "commands", Needs: Static, Input: json.RawMessage(noArgs),
+		Summary: "The app's command line: built-in commands (serve, migrate, work, routes) and app commands, with flags; run one with fletch <name>"},
 	{ReadOnly: true, Name: "live_state", Needs: Runtime,
 		Input:   json.RawMessage(`{"type":"object","properties":{"session":{"type":"string"}},"required":["session"]}`),
 		Summary: "One Live session: fields (redacted), signals, seq, fingerprint"},
@@ -65,8 +67,8 @@ var canonicalTools = []Tool{
 		Input:   json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`),
 		Summary: "Search the bundled docs for this Fletch version"},
 	{ReadOnly: true, Name: "ax_inspect", Needs: Static,
-		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements"]}}}`),
-		Summary: "Active subsystem providers, asset pipeline, image presets, and Crest elements"},
+		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements","commands"]}}}`),
+		Summary: "Active subsystem providers, asset pipeline, image presets, Crest elements, and app commands"},
 }
 
 // Tools lists the canonical tools in a fixed order.

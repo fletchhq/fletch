@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/build"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
@@ -17,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,38 +28,124 @@ import (
 )
 
 // inspectSections are the sections of `fletch ax inspect`.
-var inspectSections = []string{"subsystems", "assets", "images", "elements"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "commands"}
 
 // appSource describes the app in the working directory.
 type appSource int
 
 const (
-	// noApp: no go.mod or no main package here; the CLI reports its own
-	// defaults.
+	// noApp: no go.mod, a go.mod that does not depend on Fletch, or no main
+	// package here; the CLI reports its own defaults.
 	noApp appSource = iota
 	// inspectableApp: the main package calls HandleInspectFlag.
 	inspectableApp
+	// cliApp: the main package runs App.RunCLI or App.Main, which answer
+	// --fletch-inspect and --fletch-commands and run the app's commands.
+	cliApp
 	// opaqueApp: an app whose main does not answer --fletch-inspect.
 	opaqueApp
 )
 
+// answersInspect reports whether the app's binary answers --fletch-inspect.
+func (s appSource) answersInspect() bool { return s == inspectableApp || s == cliApp }
+
 // detectApp finds the app's main package (see mainPackage) and reports
-// whether it answers --fletch-inspect. pkg is the package to build, such
-// as "." or "./cmd/taskflow".
+// whether it runs the app's command line or at least answers
+// --fletch-inspect. pkg is the package to build, such as "." or
+// "./cmd/taskflow".
 func detectApp() (src appSource, pkg string, err error) {
-	if _, err := os.Stat("go.mod"); err != nil {
+	gomod, err := os.ReadFile("go.mod")
+	if err != nil || !dependsOnFletch(gomod) {
 		return noApp, "", nil
 	}
 	pkg, files, err := mainPackage()
 	if err != nil || pkg == "" {
 		return noApp, "", err
 	}
+	src = opaqueApp
+	fset := token.NewFileSet()
 	for _, f := range files {
-		if b, err := os.ReadFile(f); err == nil && bytes.Contains(b, []byte("HandleInspectFlag")) {
-			return inspectableApp, pkg, nil
+		switch appCalls(fset, f) {
+		case cliApp:
+			return cliApp, pkg, nil
+		case inspectableApp:
+			src = inspectableApp
 		}
 	}
-	return opaqueApp, pkg, nil
+	return src, pkg, nil
+}
+
+// dependsOnFletch reports whether go.mod declares a Fletch module or
+// requires one. It keeps fletch from building and running a Go program that
+// only happens to call something.Main(ctx).
+func dependsOnFletch(gomod []byte) bool {
+	isFletch := func(p string) bool {
+		if u, err := strconv.Unquote(p); err == nil {
+			p = u
+		}
+		return p == fletchModule || strings.HasPrefix(p, fletchModule+"/")
+	}
+	inRequire := false
+	for line := range strings.Lines(string(gomod)) {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 0:
+		case inRequire:
+			if f[0] == ")" {
+				inRequire = false
+			} else if isFletch(f[0]) {
+				return true
+			}
+		case f[0] == "module" && len(f) >= 2:
+			if isFletch(f[1]) {
+				return true
+			}
+		case f[0] == "require" && len(f) >= 2:
+			if f[1] == "(" {
+				inRequire = true
+			} else if isFletch(f[1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// appCalls classifies one file of the main package by its calls: a call
+// .Main(x) or .RunCLI(x, y) makes it a cliApp, .HandleInspectFlag(x, y) an
+// inspectableApp, whatever the receiver and argument expressions are. A
+// file with syntax errors is judged by what parsed.
+func appCalls(fset *token.FileSet, name string) appSource {
+	f, _ := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+	if f == nil {
+		return opaqueApp
+	}
+	src := opaqueApp
+	ast.Inspect(f, func(n ast.Node) bool {
+		if src == cliApp {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch {
+		case sel.Sel.Name == "Main" && len(call.Args) == 1,
+			sel.Sel.Name == "RunCLI" && len(call.Args) == 2:
+			src = cliApp
+		case sel.Sel.Name == "HandleInspectFlag" && len(call.Args) == 2:
+			src = inspectableApp
+		}
+		return true
+	})
+	return src
 }
 
 // mainPackage returns the app's main package and its Go files: the root
@@ -112,8 +202,8 @@ func mainPackage() (pkg string, files []string, err error) {
 func opaqueAppError(pkg string) *ax.ToolError {
 	return &ax.ToolError{
 		Code:    "app_not_inspectable",
-		Message: "the main package " + pkg + " does not call HandleInspectFlag, so the app cannot be inspected without starting it",
-		Hint:    "call app.HandleInspectFlag(os.Args[1:], os.Stdout) in main before serving, and return when it reports true",
+		Message: "the main package " + pkg + " does not call App.Main, App.RunCLI, or HandleInspectFlag, so the app cannot be inspected without starting it",
+		Hint:    "end main with app.Main(context.Background()), or call app.HandleInspectFlag(os.Args[1:], os.Stdout) before serving and return when it reports true",
 	}
 }
 
@@ -255,7 +345,7 @@ func loadApp(ctx context.Context, stderr io.Writer) (*appView, error) {
 	switch src {
 	case opaqueApp:
 		return nil, opaqueAppError(pkg)
-	case inspectableApp:
+	case inspectableApp, cliApp:
 		bin, err := ensureAppBinary(ctx, stderr, pkg)
 		if err != nil {
 			return nil, err
@@ -346,6 +436,11 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 		return rep.Images, nil
 	case "elements":
 		return rep.Elements, nil
+	case "commands":
+		if rep.Commands == nil {
+			return []ax.CommandInspect{}, nil
+		}
+		return rep.Commands, nil
 	}
 	return nil, &ax.ToolError{Code: "bad_arguments", Message: "unknown section " + section, Hint: "one of all, " + strings.Join(inspectSections, ", ")}
 }

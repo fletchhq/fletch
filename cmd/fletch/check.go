@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/crest/tools/compilerhost"
 	"github.com/fletchhq/fletch/elements/icon"
 	"github.com/fletchhq/fletch/router"
@@ -50,10 +51,18 @@ func checkCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if *asJSON {
 		writeValue(stdout, stderr, diags)
 	} else {
+		st := cli.StyleFor(stdout)
 		for _, d := range diags {
-			fmt.Fprintf(stdout, "%s:%d:%d: %s %s: %s\n", d.File, d.Line, d.Col, d.Severity, d.Code, d.Message)
+			sev := string(d.Severity)
+			switch d.Severity {
+			case ax.SeverityError:
+				sev = st.Red(sev)
+			case ax.SeverityWarning:
+				sev = st.Yellow(sev)
+			}
+			fmt.Fprintf(stdout, "%s %s %s: %s\n", st.Bold(fmt.Sprintf("%s:%d:%d:", d.File, d.Line, d.Col)), sev, st.Dim(d.Code), d.Message)
 			if d.Hint != "" {
-				fmt.Fprintf(stdout, "\thint: %s\n", d.Hint)
+				fmt.Fprintf(stdout, "\t%s %s\n", st.Cyan("hint:"), d.Hint)
 			}
 		}
 	}

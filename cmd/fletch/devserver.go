@@ -69,6 +69,15 @@ type devServer struct {
 	hub         eventHub
 	logs        logRing
 	assetsProxy http.Handler
+
+	// publicURL is the proxy's own URL, which the app shows for its links.
+	publicURL string
+	// dashURL is the URL of the dashboard proxy, or "" when the dashboard
+	// is off. Each build serves its dashboard on a private port of its own.
+	dashURL string
+	// color forces color in the app's output, which fletch dev relays to
+	// a color terminal.
+	color bool
 }
 
 func newDevServer(log io.Writer, build buildFunc, assets pipeline.Pipeline) *devServer {
@@ -89,7 +98,9 @@ type appProc struct {
 	cmd   *exec.Cmd
 	addr  string
 	proxy *httputil.ReverseProxy
-	done  chan struct{}
+	// dash proxies to the build's dev dashboard; nil when it is off.
+	dash *httputil.ReverseProxy
+	done chan struct{}
 
 	mu      sync.Mutex
 	active  int
@@ -252,7 +263,7 @@ func (s *devServer) rebuild(ctx context.Context) {
 		return
 	}
 	s.swap(p)
-	s.logf("ready in %s at %s", time.Since(start).Round(time.Millisecond), p.addr)
+	s.logf("ready in %s", time.Since(start).Round(time.Millisecond))
 }
 
 func devDiag(code, msg, hint string) ax.Diagnostic {
@@ -404,12 +415,30 @@ func (s *devServer) start(ctx context.Context, l launch) (*appProc, error) {
 	s.mu.Unlock()
 	cmd := exec.Command(l.path, l.args...)
 	cmd.Env = append(append(os.Environ(), l.env...), "PORT="+port, "FLETCH_ADDR="+addr, "FLETCH_DEV=1")
+	if s.publicURL != "" {
+		cmd.Env = append(cmd.Env, "FLETCH_DEV_PROXY="+s.publicURL)
+	}
+	if s.color {
+		cmd.Env = append(cmd.Env, "CLICOLOR_FORCE=1")
+	}
+	var dashAddr string
+	if s.dashURL != "" {
+		if dashAddr, err = freePort(); err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "FLETCH_DASHBOARD_ADDR="+dashAddr, "FLETCH_DEV_DASHBOARD="+s.dashURL)
+	} else {
+		cmd.Env = append(cmd.Env, "FLETCH_NO_DASHBOARD=1")
+	}
 	out := io.MultiWriter(&s.logs, prefixWriter(s.log, fmt.Sprintf("app[%d] ", seq)))
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting the app: %w", err)
 	}
 	p := &appProc{cmd: cmd, addr: addr, done: make(chan struct{}), idle: make(chan struct{})}
+	if dashAddr != "" {
+		p.dash = dashboardProxy(dashAddr)
+	}
 	s.procs.Add(1)
 	go func() {
 		defer s.procs.Done()

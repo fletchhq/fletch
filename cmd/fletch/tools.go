@@ -51,7 +51,7 @@ func badArgs(err error) error {
 
 func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) (any, error) {
 	switch name {
-	case "app_info", "routes", "components", "ax_inspect":
+	case "app_info", "routes", "components", "commands", "ax_inspect":
 		var a struct {
 			Section string `json:"section"`
 			Props   bool   `json:"props"`
@@ -71,6 +71,8 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 			return app.routes, nil
 		case "components":
 			return app.components, nil
+		case "commands":
+			return inspectSection(app.report, "commands")
 		case "ax_inspect":
 			return inspectSection(app.report, a.Section)
 		}

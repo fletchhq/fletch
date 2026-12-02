@@ -7,6 +7,26 @@ type InspectReport struct {
 	Assets     *AssetsInspect           `json:"assets,omitempty"`
 	Images     *ImagesInspect           `json:"images,omitempty"`
 	Elements   []ElementInspect         `json:"elements"`
+	Commands   []CommandInspect         `json:"commands,omitempty"`
+}
+
+// CommandInspect is one command of the app's command line: a built-in such
+// as serve or migrate, or one the app adds.
+type CommandInspect struct {
+	Name    string        `json:"name"`
+	Summary string        `json:"summary,omitempty"`
+	Usage   string        `json:"usage"`
+	Flags   []FlagInspect `json:"flags"`
+	BuiltIn bool          `json:"builtin"`
+	Hidden  bool          `json:"hidden,omitempty"`
+}
+
+// FlagInspect is one flag of a command.
+type FlagInspect struct {
+	Name    string `json:"name"`
+	Usage   string `json:"usage,omitempty"`
+	Default string `json:"default,omitempty"`
+	Type    string `json:"type"`
 }
 
 // SubsystemInfo is one provider's redacted self-description.

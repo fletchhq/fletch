@@ -36,6 +36,7 @@ type Registry struct {
 	components map[string]ComponentInfo
 	subsystems map[string]SubsystemInfo
 	elements   map[string]ElementInspect
+	commands   map[string]CommandInspect
 	assets     *AssetsInspect
 	images     *ImagesInspect
 }
@@ -48,6 +49,7 @@ func NewRegistry(fletchVersion string) *Registry {
 		components: map[string]ComponentInfo{},
 		subsystems: map[string]SubsystemInfo{},
 		elements:   map[string]ElementInspect{},
+		commands:   map[string]CommandInspect{},
 	}
 }
 
@@ -176,6 +178,43 @@ func (r *Registry) Element(tag string) (ElementInspect, bool) {
 	return cloneElement(e), ok
 }
 
+// AddCommand registers a command. Registering the same name again replaces
+// the earlier entry.
+func (r *Registry) AddCommand(c CommandInspect) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.commands[c.Name] = cloneCommand(c)
+}
+
+// Commands lists registered commands, built-in ones first, each group
+// ordered by name.
+func (r *Registry) Commands() []CommandInspect {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]CommandInspect, 0, len(r.commands))
+	for _, c := range r.commands {
+		out = append(out, cloneCommand(c))
+	}
+	slices.SortFunc(out, func(a, b CommandInspect) int {
+		if a.BuiltIn != b.BuiltIn {
+			if a.BuiltIn {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
+}
+
+func cloneCommand(c CommandInspect) CommandInspect {
+	c.Flags = slices.Clone(c.Flags)
+	if c.Flags == nil {
+		c.Flags = []FlagInspect{}
+	}
+	return c
+}
+
 // Report assembles the inspect document.
 func (r *Registry) Report() InspectReport {
 	r.mu.RLock()
@@ -190,6 +229,9 @@ func (r *Registry) Report() InspectReport {
 	}
 	r.mu.RUnlock()
 	rep.Elements = r.Elements()
+	if cmds := r.Commands(); len(cmds) > 0 {
+		rep.Commands = cmds
+	}
 	return rep
 }
 

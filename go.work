@@ -11,6 +11,7 @@ use (
 	./ax
 	./cache
 	./cache/redis
+	./cli
 	./crest
 	./crest/tools
 	./data

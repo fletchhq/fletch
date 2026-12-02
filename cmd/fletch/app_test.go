@@ -529,3 +529,72 @@ func TestMainPackageDiscovery(t *testing.T) {
 		t.Fatalf("root main package: %q %v", pkg, err)
 	}
 }
+
+// TestDetectAppAnyMainArgument: any argument expression to Main, RunCLI,
+// or HandleInspectFlag counts, not only the spellings in the docs.
+func TestDetectAppAnyMainArgument(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want appSource
+	}{
+		{"myCtx := context.Background()\n\tapp.New().Main(myCtx)", cliApp},
+		{"app.New().Main(context.TODO())", cliApp},
+		{"a := app.New()\n\ta.Main(newCtx())", cliApp},
+		{"a := app.New()\n\tif err := a.RunCLI(context.Background(), argv()); err != nil {\n\t\tpanic(err)\n\t}", cliApp},
+		{"a := app.New()\n\tw := os.Stdout\n\tif a.HandleInspectFlag(argv(), w) {\n\t\treturn\n\t}", inspectableApp},
+		{"_ = app.New()", opaqueApp},
+		{"// app.New().Main(ctx)\n\t_ = \"x.Main(ctx)\"", opaqueApp},
+	} {
+		main := "package main\n\nimport (\n\t\"context\"\n\t\"os\"\n\n\t\"example.com/app/app\"\n)\n\n" +
+			"func newCtx() context.Context { return context.Background() }\n\nfunc argv() []string { return os.Args[1:] }\n\n" +
+			"func main() {\n\t" + tc.body + "\n}\n"
+		t.Run(tc.body, func(t *testing.T) {
+			fletchApp(t, map[string]string{"main.go": main})
+			if src, pkg, err := detectApp(); err != nil || src != tc.want || pkg != "." {
+				t.Errorf("detectApp = %v %q %v, want %v", src, pkg, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestCLIAppWithACtxVariable: an app that ends main with
+// app.New().Main(myCtx) gets the command proxy and AX discovery.
+func TestCLIAppWithACtxVariable(t *testing.T) {
+	fletchApp(t, map[string]string{
+		"app/app.go": `package app
+
+import (
+	"net/http"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/router"
+)
+
+func New() *fletch.App {
+	return fletch.New(fletch.WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/hello", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), router.WithName("hello"))
+	}))
+}
+`,
+		"main.go": `package main
+
+import (
+	"context"
+
+	"example.com/app/app"
+)
+
+func main() {
+	myCtx := context.Background()
+	app.New().Main(myCtx)
+}
+`,
+	})
+	if out, errOut, code := runCLI(t, "routes", "--json"); code != 0 || !strings.Contains(out, `"/hello"`) {
+		t.Fatalf("proxied routes: exit %d %q %q", code, out, errOut)
+	}
+	out, errOut, code := runCLI(t, "ax", "inspect", "commands", "--json")
+	if code != 0 || !strings.Contains(out, `"serve"`) {
+		t.Fatalf("ax inspect commands: exit %d %q %q", code, out, errOut)
+	}
+}

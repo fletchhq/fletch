@@ -649,3 +649,40 @@ func TestDevStartsTheViteDevServer(t *testing.T) {
 		t.Fatal("Vite dev server still listening after stop")
 	}
 }
+
+// TestDevProxiesViteAssetsOfACLIApp: fletch dev reads the Vite resolver of
+// an app that ends main with App.Main and proxies /assets/ to its dev
+// server, as it does for an app that calls HandleInspectFlag.
+func TestDevProxiesViteAssetsOfACLIApp(t *testing.T) {
+	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "vite "+r.URL.Path)
+	}))
+	defer vite.Close()
+	fletchApp(t, map[string]string{"main.go": `package main
+
+import (
+	"context"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/assets"
+)
+
+func main() {
+	app := fletch.New(fletch.WithAssets(assets.Vite(assets.ViteDevServer("` + vite.URL + `"))))
+	app.Main(context.Background())
+}
+`})
+	if src, _, err := detectApp(); err != nil || src != cliApp {
+		t.Fatalf("detectApp = %v %v, want cliApp", src, err)
+	}
+	info := appAssets(t.Context(), testLog{t})
+	if info.Provider != "vite" || info.Settings["dev_server"] != vite.URL {
+		t.Fatalf("assets subsystem of a CLI app = %+v", info)
+	}
+	s := newDevServer(testLog{t}, (&fakeBuild{}).build, selectAssetPipeline(info, false))
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	if code, body := get(t, ts.URL+"/assets/qa-vite.js", ""); code != http.StatusOK || body != "vite /assets/qa-vite.js" {
+		t.Fatalf("GET /assets/qa-vite.js through fletch dev = %d %q", code, body)
+	}
+}

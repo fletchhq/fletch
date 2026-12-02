@@ -186,10 +186,11 @@ func RenderAgentsBlock(in SyncInput) string {
 	line("### Layout")
 	line("")
 	for _, l := range []string{
-		"`main.go`: builds the app and serves it; `app/app.go`: `fletch.New(...)` with `With*` options",
+		"`cmd/<name>/main.go` (or `main.go`): `app.New().Main(ctx)` runs the app's command line; `app/app.go`: `fletch.New(...)` with `With*` options",
 		"`app/routes.go`: every route; `app/api/`: JSON handlers and their typed inputs",
 		"`app/pages/`, `app/components/`: Live pages and components, `x.go` + `x.crest` (+ generated `x_crest.go`)",
 		"`app/jobs/`: Quiver job args and workers; `app/presets/`: image presets",
+		"`app/commands/`: app commands, exported `func X() cli.Command` (or a type with `Command() cli.Command`); `fletch gen` writes `commands_gen.go`",
 		"`db/schema.sql`, `db/migrations/`, `db/models/` (generated)",
 		"`assets/` (`app.css`, `js/`, `img/`, `icons/`, `static/`, `gen/`); `fletch.plugins.go`: Crest plugins",
 		"`.fletch/`: local cache, gitignored except `state-manifest.json`; `data/`: local SQLite and uploads, gitignored",
@@ -216,6 +217,7 @@ func RenderAgentsBlock(in SyncInput) string {
 		"`fletch gen`: Crest, binders, and models",
 		"`fletch check --json`: route, auth, template, and asset checks",
 		"`fletch db diff <name>`, `fletch db migrate`",
+		"`fletch <app command> [args]`: run an app command (built-in `serve`, `migrate`, `work`, `routes`, or one from `app/commands/`); `fletch app <command>` when it shares a name with a fletch command; the built binary takes the same commands (`./<app> <command>`); `fletch help` lists them",
 		"`fletch state plan [--fail-on-remount]`: what a deploy does to live sessions (see `multi-node` docs)",
 		"`fletch island build <name>`: build a TinyGo island under `islands/` and check its size budget",
 		"`fletch lsp`: the Crest language server for editors (wraps gopls)",
@@ -259,6 +261,15 @@ func RenderAgentsBlock(in SyncInput) string {
 				presets[i] = "`" + p.Name + "`"
 			}
 			line("- Image presets: %s", orNone(presets))
+		}
+		var cmds []string
+		for _, c := range rep.Commands {
+			if !c.BuiltIn && !c.Hidden {
+				cmds = append(cmds, "`"+c.Name+"`")
+			}
+		}
+		if len(rep.Commands) > 0 {
+			line("- App commands: %s", orNone(cmds))
 		}
 	}
 	line("")

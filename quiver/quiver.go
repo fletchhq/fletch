@@ -117,6 +117,26 @@ func Enqueue[T JobArgs](ctx context.Context, q Queue, args T, opts ...EnqueueOpt
 	return q.EnqueueRaw(ctx, args.Kind(), payload, o)
 }
 
+// Inspector is implemented by queues that can list what this process has
+// registered on them, for development tools. The queues NewQueue builds
+// implement it.
+type Inspector interface {
+	// Kinds returns the job kinds with a handler, sorted, without the
+	// internal kinds of periodic jobs.
+	Kinds() []string
+	// Schedules returns the periodic jobs registered with Every, sorted by
+	// name.
+	Schedules() []ScheduleInfo
+}
+
+// ScheduleInfo is one periodic job.
+type ScheduleInfo struct {
+	Name string `json:"name"`
+	// Spec is the schedule's String form, such as "interval:1m0s" or a
+	// cron expression.
+	Spec string `json:"spec"`
+}
+
 // KindBackoff is implemented by queues that can retry one job kind on its
 // own curve. The queues NewQueue builds implement it.
 type KindBackoff interface {

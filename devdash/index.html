@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Fletch dev dashboard</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23a21caf'/%3E%3Cpath d='M4 12 12 4M7 4h5v5' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark">fletch</span> <span class="sub">dev dashboard</span></div>
+  <div class="app" id="app-name"></div>
+  <div class="conn" id="conn" role="status" aria-live="polite"><span class="dot"></span><span class="label">connecting</span></div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Panels"><ul id="nav"></ul></nav>
+  <main id="main" tabindex="-1">
+    <noscript><p class="empty">The dashboard needs JavaScript. Its data is also at <a href="/api/panels">/api/panels</a> and /api/&lt;panel&gt;.</p></noscript>
+  </main>
+</div>
+</body>
+</html>

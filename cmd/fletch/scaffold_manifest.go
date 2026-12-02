@@ -1,0 +1,116 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/fletchhq/fletch"
+)
+
+const scaffoldManifestPath = ".fletch/scaffold.json"
+
+// scaffoldManifest records what `fletch new` wrote, so `fletch upgrade` has
+// the base of a 3-way merge for every file the scaffold owns.
+type scaffoldManifest struct {
+	Schema        int                     `json:"schema"`
+	FletchVersion string                  `json:"fletch_version"`
+	Name          string                  `json:"name"`
+	Module        string                  `json:"module"`
+	FletchPath    string                  `json:"fletch_path,omitempty"`
+	Files         map[string]scaffoldBase `json:"files"`
+	Generated     []string                `json:"generated"`
+}
+
+// scaffoldBase is the scaffold's version of one editable file.
+type scaffoldBase struct {
+	SHA256  string `json:"sha256"`
+	Content string `json:"content"`
+}
+
+func newScaffoldBase(content string) scaffoldBase {
+	sum := sha256.Sum256([]byte(content))
+	return scaffoldBase{SHA256: hex.EncodeToString(sum[:]), Content: content}
+}
+
+// isGeneratedOnly reports whether a file is rewritten by fletch gen or
+// fletch ax sync rather than edited by hand, so upgrade regenerates it.
+func isGeneratedOnly(rel, content string) bool {
+	base := path.Base(rel)
+	switch {
+	case strings.HasSuffix(base, "_crest.go"), strings.HasSuffix(base, "_gen.go"):
+		return true
+	case base == "AGENTS.md", base == "CLAUDE.md", base == ".mcp.json":
+		return true
+	}
+	return strings.HasPrefix(content, "// Code generated")
+}
+
+// scaffoldTargets splits the current scaffold templates for an app into the
+// editable files, which upgrade merges, and the generated-only paths.
+func scaffoldTargets(name, module string) (editable map[string]string, generated []string) {
+	editable = map[string]string{}
+	r := strings.NewReplacer("{{name}}", name, "{{module}}", module)
+	for _, t := range scaffoldTemplates {
+		p := strings.ReplaceAll(t.path, "{{name}}", name)
+		content := r.Replace(t.content)
+		if isGeneratedOnly(p, content) {
+			generated = append(generated, p)
+			continue
+		}
+		editable[p] = content
+	}
+	return editable, generated
+}
+
+func newScaffoldManifest(name, module, fletchPath string) scaffoldManifest {
+	editable, generated := scaffoldTargets(name, module)
+	m := scaffoldManifest{
+		Schema:        1,
+		FletchVersion: fletch.Version,
+		Name:          name,
+		Module:        module,
+		Files:         map[string]scaffoldBase{},
+		Generated:     generated,
+	}
+	if fletchPath != "" {
+		if abs, err := filepath.Abs(fletchPath); err == nil {
+			m.FletchPath = filepath.ToSlash(abs)
+		}
+	}
+	for p, c := range editable {
+		m.Files[p] = newScaffoldBase(c)
+	}
+	return m
+}
+
+func readScaffoldManifest(dir string) (scaffoldManifest, error) {
+	var m scaffoldManifest
+	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(scaffoldManifestPath)))
+	if err != nil {
+		return m, err
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, err
+	}
+	if m.Files == nil {
+		m.Files = map[string]scaffoldBase{}
+	}
+	return m, nil
+}
+
+func writeScaffoldManifest(dir string, m scaffoldManifest) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(dir, filepath.FromSlash(scaffoldManifestPath))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, append(b, '\n'), 0o644)
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cache"
+	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/plugin"
 	"github.com/fletchhq/fletch/crest/slot"
@@ -74,6 +75,8 @@ type App struct {
 	obs      Observability
 	now      func() time.Time
 	noWorker bool
+	commands []cli.Command
+	dash     DevDashboard
 
 	started atomic.Bool
 	working atomic.Bool
@@ -302,18 +305,51 @@ func (a *App) ListenAndServe(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
-	return a.serve(ctx, ln)
+	cfg := devServeConfig(os.Getenv)
+	if cfg.dev {
+		cfg.out = os.Stdout
+	}
+	return a.serveWith(ctx, ln, cfg)
 }
 
 func (a *App) serve(ctx context.Context, ln net.Listener) error {
+	return a.serveWith(ctx, ln, serveConfig{})
+}
+
+// serveWith serves the app on ln. In dev mode it also logs requests to cfg.out,
+// keeps them for the dev dashboard, and serves the dashboard on its own
+// port. With cfg.out set it prints the startup banner there.
+func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	handler := http.Handler(a.router)
+	appURL, _ := cli.LocalURL(ln.Addr().String())
+	if pub := supervisedURL(); pub != "" {
+		appURL = pub
+	}
+	dashURL := ""
+	if cfg.dev {
+		ring := &requestRing{}
+		handler = devRequestLog(handler, ring, cfg.out)
+		if !cfg.noDash && !a.dash.Disabled {
+			url, stopDash, err := a.startDashboard(cfg, ln, ring, appURL)
+			if err != nil {
+				ln.Close()
+				return err
+			}
+			defer stopDash()
+			dashURL = url
+		}
+	}
 	done, err := a.Start(ctx)
 	if err != nil {
 		ln.Close()
 		return err
 	}
-	srv := &http.Server{Handler: a.router, ReadHeaderTimeout: 10 * time.Second}
+	if cfg.out != nil && supervisedURL() == "" {
+		a.writeBanner(cfg.out, banner{dev: cfg.dev, addr: ln.Addr().String(), dashURL: dashURL, ready: time.Since(processStart)}, net.InterfaceAddrs)
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	select {
@@ -584,7 +620,7 @@ func dbMiddleware(db *sql.DB) func(http.Handler) http.Handler {
 }
 
 // inspectSections are the sections --fletch-inspect can print.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components", "commands"}
 
 // HandleInspectFlag answers --fletch-inspect [section] (or
 // --fletch-inspect=section) in args by writing the inspect document as JSON
@@ -625,6 +661,8 @@ func (a *App) HandleInspectFlag(args []string, w io.Writer) bool {
 			enc.Encode(reg.Routes())
 		case "components":
 			enc.Encode(reg.Components())
+		case "commands":
+			enc.Encode(reg.Commands())
 		default:
 			enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
 		}
@@ -673,6 +711,9 @@ func (a *App) Registry() *ax.Registry {
 
 	for _, p := range a.elements {
 		reg.AddElement(elementInspect(p))
+	}
+	for _, c := range a.Commands() {
+		reg.AddCommand(commandInspect(c))
 	}
 	return reg
 }

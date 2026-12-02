@@ -8,6 +8,7 @@ require (
 	github.com/fletchhq/fletch/auth v0.0.0
 	github.com/fletchhq/fletch/ax v0.0.0
 	github.com/fletchhq/fletch/cache v0.0.0
+	github.com/fletchhq/fletch/cli v0.0.0
 	github.com/fletchhq/fletch/crest v0.0.0
 	github.com/fletchhq/fletch/crest/tools v0.0.0
 	github.com/fletchhq/fletch/data v0.0.0
@@ -46,6 +47,7 @@ replace (
 	github.com/fletchhq/fletch/auth => ./auth
 	github.com/fletchhq/fletch/ax => ./ax
 	github.com/fletchhq/fletch/cache => ./cache
+	github.com/fletchhq/fletch/cli => ./cli
 	github.com/fletchhq/fletch/crest => ./crest
 	github.com/fletchhq/fletch/crest/tools => ./crest/tools
 	github.com/fletchhq/fletch/data => ./data
