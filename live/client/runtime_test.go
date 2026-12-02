@@ -1,14 +1,15 @@
 package client
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// The runtime's pure helpers run under Node when it is installed. Node is
-// a test-only tool here: nothing in the build or the app needs it.
+// The runtime's pure helpers run under Node only when
+// FLETCH_TEST_NODE_RUNTIME is set: the default go test never runs Node.
 const runtimeTest = `
 import assert from "node:assert/strict";
 import { run, runOptimistic, rollback, modsMatch, formPayload, renderScope } from "./runtime.js";
@@ -39,11 +40,37 @@ assert.equal(renderScope(tpls, "r", { 0: "<x>", 1: true }), "<p>&lt;x&gt;</p><b 
 console.log("ok");
 `
 
-func TestRuntimeHelpers(t *testing.T) {
+// nodeForTests returns the node binary, skipping t unless the run opted in.
+func nodeForTests(t *testing.T) string {
+	if os.Getenv("FLETCH_TEST_NODE_RUNTIME") == "" {
+		t.Skip("set FLETCH_TEST_NODE_RUNTIME=1 to run JS runtime checks")
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node is not installed")
+		t.Fatal("FLETCH_TEST_NODE_RUNTIME is set but node is not installed")
 	}
+	return node
+}
+
+func TestDefaultRunSkipsNode(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("FLETCH_TEST_NODE_RUNTIME", "")
+	ran := false
+	t.Run("gate", func(t *testing.T) {
+		nodeForTests(t)
+		ran = true
+	})
+	if ran {
+		t.Fatal("node was resolved without FLETCH_TEST_NODE_RUNTIME")
+	}
+}
+
+func TestRuntimeHelpers(t *testing.T) {
+	node := nodeForTests(t)
 	dir, _ := filepath.Abs(".")
 	cmd := exec.Command(node, "--input-type=module", "-e", runtimeTest)
 	cmd.Dir = dir
