@@ -1,13 +1,17 @@
 package compiler
 
 import (
+	"bufio"
 	goast "go/ast"
 	"go/constant"
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -16,9 +20,18 @@ import (
 // pkgInfo is what the compiler learns from the Go files next to a template:
 // enough to bind a template to its type without type-checking.
 type pkgInfo struct {
-	name   string
-	types  map[string]*typeInfo
-	consts map[string]constant.Value
+	name    string
+	dir     string
+	types   map[string]*typeInfo
+	consts  map[string]constant.Value
+	imports []importSpec
+	deps    map[string]*pkgInfo
+}
+
+// importSpec is one import of the package's Go files. name is the explicit
+// name, "" when there is none.
+type importSpec struct {
+	name, path string
 }
 
 // constSpec is a package-level const before evaluation.
@@ -28,10 +41,15 @@ type constSpec struct {
 }
 
 type typeInfo struct {
-	name    string
-	pos     token.Position
-	recv    string
-	ptr     bool
+	name string
+	pos  token.Position
+	recv string
+	ptr  bool
+	// recvFromMethod is set when recv is the receiver name of a method,
+	// not the lower-case initial of name.
+	recvFromMethod bool
+	// alias is set for `type T = q.U` (q "" for the same package).
+	alias   *typeRef
 	signals []signalField
 	// isStruct is set for struct types; fields then lists every named
 	// field. methods maps a method name to its parameter types.
@@ -64,6 +82,8 @@ func (t *typeInfo) fieldNames() []string {
 	return out
 }
 
+type typeRef struct{ qual, name string }
+
 type signalField struct {
 	field string
 	id    int
@@ -82,7 +102,8 @@ func loadPackage(dir string) (*pkgInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	info := &pkgInfo{types: map[string]*typeInfo{}, consts: map[string]constant.Value{}}
+	info := &pkgInfo{dir: dir, types: map[string]*typeInfo{}, consts: map[string]constant.Value{}}
+	seenImport := map[importSpec]bool{}
 	specs := map[string]constSpec{}
 	fset := token.NewFileSet()
 	type method struct {
@@ -107,6 +128,16 @@ func loadPackage(dir string) (*pkgInfo, error) {
 			return nil, err
 		}
 		info.name = file.Name.Name
+		for _, is := range file.Imports {
+			spec := importSpec{path: strings.Trim(is.Path.Value, "`\"")}
+			if is.Name != nil {
+				spec.name = is.Name.Name
+			}
+			if !seenImport[spec] {
+				seenImport[spec] = true
+				info.imports = append(info.imports, spec)
+			}
+		}
 		for _, d := range file.Decls {
 			switch d := d.(type) {
 			case *goast.GenDecl:
@@ -120,6 +151,16 @@ func loadPackage(dir string) (*pkgInfo, error) {
 						continue
 					}
 					ti := &typeInfo{name: ts.Name.Name, pos: fset.Position(ts.Pos()), methods: map[string][]string{}}
+					if ts.Assign.IsValid() {
+						switch x := ts.Type.(type) {
+						case *goast.Ident:
+							ti.alias = &typeRef{name: x.Name}
+						case *goast.SelectorExpr:
+							if q, ok := x.X.(*goast.Ident); ok {
+								ti.alias = &typeRef{qual: q.Name, name: x.Sel.Name}
+							}
+						}
+					}
 					if st, ok := ts.Type.(*goast.StructType); ok {
 						ti.signals = signalFields(st)
 						ti.isStruct = true
@@ -159,7 +200,7 @@ func loadPackage(dir string) (*pkgInfo, error) {
 		}
 		ti.methods[m.name] = m.params
 		if ti.recv == "" && m.recv != "_" {
-			ti.recv = m.recv
+			ti.recv, ti.recvFromMethod = m.recv, true
 		}
 		ti.ptr = ti.ptr || m.ptr
 	}
@@ -336,4 +377,128 @@ func typeNameFor(path string) string {
 		b.WriteString(strings.ToUpper(part[:1]) + part[1:])
 	}
 	return b.String()
+}
+
+// importFor returns the import of this package's Go files that the
+// qualifier q names: an import named q, else an unnamed or blank import
+// whose path ends in q.
+func (p *pkgInfo) importFor(q string) (importSpec, bool) {
+	for _, im := range p.imports {
+		if im.name == q {
+			return im, true
+		}
+	}
+	for _, im := range p.imports {
+		if (im.name == "" || im.name == "_") && importName(im.path) == q {
+			return im, true
+		}
+	}
+	return importSpec{}, false
+}
+
+// importName guesses a package's name from its import path: the last
+// element, skipping a /vN major version and cutting a .vN suffix.
+func importName(ip string) string {
+	base := path.Base(ip)
+	if len(base) > 1 && base[0] == 'v' && strings.Trim(base[1:], "0123456789") == "" {
+		base = path.Base(path.Dir(ip))
+	}
+	if i := strings.IndexByte(base, '.'); i > 0 {
+		base = base[:i]
+	}
+	return base
+}
+
+// dep loads the package with import path ip, once. It is nil when the
+// package cannot be found or parsed.
+func (p *pkgInfo) dep(ip string) *pkgInfo {
+	if d, ok := p.deps[ip]; ok {
+		return d
+	}
+	if p.deps == nil {
+		p.deps = map[string]*pkgInfo{}
+	}
+	var d *pkgInfo
+	if dir := importDir(p.dir, ip); dir != "" {
+		d, _ = loadPackage(dir)
+	}
+	p.deps[ip] = d
+	return d
+}
+
+// importDir finds the directory of import path ip as seen from dir: under
+// the enclosing module's root when ip is in that module, else through
+// `go list`, which knows replaces, workspaces, and the module cache.
+func importDir(dir, ip string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	if root, mod := moduleRoot(abs); mod != "" && (ip == mod || strings.HasPrefix(ip, mod+"/")) {
+		d := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(ip, mod)))
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			return d
+		}
+	}
+	cmd := exec.Command("go", "list", "-find", "-f", "{{.Dir}}", ip)
+	cmd.Dir = abs
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// moduleRoot returns the directory of the go.mod enclosing dir and its
+// module path.
+func moduleRoot(dir string) (root, module string) {
+	for d := dir; ; d = filepath.Dir(d) {
+		if f, err := os.Open(filepath.Join(d, "go.mod")); err == nil {
+			defer f.Close()
+			sc := bufio.NewScanner(f)
+			for sc.Scan() {
+				if m, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "module "); ok {
+					return d, strings.Trim(strings.TrimSpace(m), "\"`")
+				}
+			}
+			return d, ""
+		}
+		if filepath.Dir(d) == d {
+			return "", ""
+		}
+	}
+}
+
+// resolve follows aliases from t, declared in p, to the type they name.
+// It is nil when a link cannot be loaded.
+func (p *pkgInfo) resolve(t *typeInfo) *typeInfo {
+	for range 8 {
+		if t == nil || t.alias == nil {
+			return t
+		}
+		q := p
+		if t.alias.qual != "" {
+			im, ok := p.importFor(t.alias.qual)
+			if !ok {
+				return nil
+			}
+			if q = p.dep(im.path); q == nil {
+				return nil
+			}
+		}
+		p, t = q, q.types[t.alias.name]
+	}
+	return nil
+}
+
+// exportedStructs lists the exported struct types of the package, sorted.
+func (p *pkgInfo) exportedStructs() []string {
+	var out []string
+	for name, t := range p.types {
+		if t.isStruct && goast.IsExported(name) {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

@@ -161,6 +161,8 @@ var typedRoutes = map[string]string{
 	"GetJSON": http.MethodGet, "PostJSON": http.MethodPost, "PutJSON": http.MethodPut,
 	"PatchJSON": http.MethodPatch, "DeleteJSON": http.MethodDelete,
 	"GetText": http.MethodGet, "PostText": http.MethodPost, "GetHTML": http.MethodGet,
+	"GetPage": http.MethodGet, "PostForm": http.MethodPost, "PutForm": http.MethodPut,
+	"PatchForm": http.MethodPatch, "DeleteForm": http.MethodDelete,
 }
 
 type foundRoute struct {
@@ -295,7 +297,7 @@ func checkRoutes(t *sourceTree) []ax.Diagnostic {
 	for _, r := range findRoutes(t) {
 		if err := registerRoute(router.New(), r.method, r.pattern, ""); err != nil {
 			diags = append(diags, diag("W0103", ax.SeverityError, r.file, r.line, r.col, err.Error(),
-				"a pattern starts with / and each {param} fills a whole segment"))
+				"a pattern starts with / and each {param} starts a segment; only a trailing {name...} spans segments"))
 			continue
 		}
 		key := r.method + " " + r.pattern

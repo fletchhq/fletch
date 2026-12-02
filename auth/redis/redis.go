@@ -285,6 +285,40 @@ func (s *Store) DeleteForUser(ctx context.Context, subject string) error {
 	return deleteScript.Run(ctx, s.client, []string{s.userKey(subject)}, s.sessKey(""), subject).Err()
 }
 
+// DeleteByUser removes every session of userID. It is DeleteForUser under
+// the auth.UserSessionStore name.
+func (s *Store) DeleteByUser(ctx context.Context, userID string) error {
+	return s.DeleteForUser(ctx, userID)
+}
+
+// ListByUser returns the live sessions of userID from the user's index, so it
+// never scans the keyspace. Members whose session key has expired are
+// skipped.
+func (s *Store) ListByUser(ctx context.Context, userID string) ([]auth.Session, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	ids, err := s.client.ZRangeByScore(ctx, s.userKey(userID), &goredis.ZRangeBy{
+		Min: "(" + strconv.FormatInt(s.now().UnixMilli(), 10), Max: "+inf",
+	}).Result()
+	if err != nil {
+		return nil, err
+	}
+	var out []auth.Session
+	for _, id := range ids {
+		sess, ok, err := s.fetch(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || sess.Subject != userID || expired(sess, s.now()) {
+			continue
+		}
+		out = append(out, sess)
+	}
+	auth.SortSessions(out)
+	return out, nil
+}
+
 func (s *Store) Describe() auth.Description { return s.desc }
 
 // Close releases the connection pool.
@@ -295,4 +329,4 @@ func (s *Store) Close() error {
 	return s.client.Close()
 }
 
-var _ auth.SessionStore = (*Store)(nil)
+var _ auth.UserSessionStore = (*Store)(nil)

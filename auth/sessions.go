@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"maps"
+	"sort"
 	"sync"
 	"time"
 )
@@ -28,6 +29,35 @@ type SessionStore interface {
 	Delete(ctx context.Context, id string) error
 	// Describe reports the provider for AX inspection.
 	Describe() Description
+}
+
+// UserSessionStore is an optional extension of SessionStore for stores that
+// can find sessions by user. A user is the Session.Subject. Check for it
+// with a type assertion; MemorySessions, DBSessions, and auth/redis
+// implement it.
+type UserSessionStore interface {
+	SessionStore
+	// DeleteByUser removes every session of userID. A user with none is
+	// not an error.
+	DeleteByUser(ctx context.Context, userID string) error
+	// ListByUser returns the live sessions of userID, soonest expiry
+	// first, then by id.
+	ListByUser(ctx context.Context, userID string) ([]Session, error)
+}
+
+// SortSessions orders sessions by expiry (no expiry last), then id. Store
+// implementations use it to give ListByUser a stable order.
+func SortSessions(ss []Session) {
+	sort.Slice(ss, func(i, j int) bool {
+		a, b := ss[i], ss[j]
+		switch {
+		case a.ExpiresAt.IsZero() != b.ExpiresAt.IsZero():
+			return !a.ExpiresAt.IsZero()
+		case !a.ExpiresAt.Equal(b.ExpiresAt):
+			return a.ExpiresAt.Before(b.ExpiresAt)
+		}
+		return a.ID < b.ID
+	})
 }
 
 // NewSessionID returns 256 random bits as hex.
@@ -57,7 +87,10 @@ type sessionConfig struct {
 	postgres bool
 }
 
-// WithClock sets the clock used for expiry, for deterministic tests.
+// WithClock sets the clock used for expiry. A store and the SessionCookie
+// that issues its sessions must read the same clock (see WithCookieClock),
+// or a cookie can carry an expiry the store already considers past;
+// fletch.WithClock passes one clock to the defaults it builds.
 func WithClock(now func() time.Time) SessionOption {
 	return func(c *sessionConfig) {
 		if now != nil {
@@ -120,6 +153,42 @@ func (s *memorySessions) Delete(ctx context.Context, id string) error {
 	delete(s.m, id)
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *memorySessions) DeleteByUser(ctx context.Context, userID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, sess := range s.m {
+		if sess.Subject == userID {
+			delete(s.m, id)
+		}
+	}
+	return nil
+}
+
+func (s *memorySessions) ListByUser(ctx context.Context, userID string) ([]Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.cfg.now()
+	var out []Session
+	for id, sess := range s.m {
+		if sess.Subject != userID {
+			continue
+		}
+		if sess.expired(now) {
+			delete(s.m, id)
+			continue
+		}
+		out = append(out, sess.clone())
+	}
+	SortSessions(out)
+	return out, nil
 }
 
 func (s *memorySessions) Describe() Description {

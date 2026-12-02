@@ -834,6 +834,41 @@ func (e Expectation) HTML(want string) {
 		func() bool { return strings.Contains(e.s.html(), want) }, e.s.html)
 }
 
+// CleanHTML waits until the page's markup, with Crest slot markers and
+// data-fa attribute maps removed, contains want.
+func (e Expectation) CleanHTML(want string) {
+	e.s.tb.Helper()
+	e.eventually(fmt.Sprintf("the clean HTML to contain %q", want),
+		func() bool { return strings.Contains(cleanHTML(e.s.html()), want) },
+		func() string { return cleanHTML(e.s.html()) })
+}
+
+// Attr waits until an element matching selector (the selectors of Click, such
+// as "button#save" or "[data-rating=love]") has attribute name equal to
+// value, whatever the order of its attributes.
+func (e Expectation) Attr(selector, name, value string) {
+	e.s.tb.Helper()
+	name = strings.ToLower(name)
+	e.eventually(fmt.Sprintf("an element %q with %s=%q", selector, name, value),
+		func() bool {
+			for _, el := range elements(cmtRE.ReplaceAllString(e.s.html(), "")) {
+				if v, ok := el.attrs[name]; ok && v == value && matches(el, selector) {
+					return true
+				}
+			}
+			return false
+		}, func() string { return cleanHTML(e.s.html()) })
+}
+
+var (
+	slotRE = regexp.MustCompile(`<!--/?f\d+-->`)
+	faRE   = regexp.MustCompile(`\s+data-fa="[^"]*"`)
+)
+
+func cleanHTML(doc string) string {
+	return faRE.ReplaceAllString(slotRE.ReplaceAllString(doc, ""), "")
+}
+
 // Signal waits until the signal's value equals want, compared as JSON.
 func (e Expectation) Signal(name string, want any) {
 	e.s.tb.Helper()

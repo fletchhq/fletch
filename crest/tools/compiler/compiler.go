@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"go/format"
+	"go/token"
 	"os"
 	"path/filepath"
 	"sort"
@@ -98,21 +99,30 @@ type Output struct {
 	// Assets.
 	AssetPos    []ast.Pos
 	Diagnostics []plugin.Diagnostic
+
+	typeName string
 }
 
 // unit is the state of one template compile.
 type unit struct {
-	c        *Compiler
-	ctx      context.Context
-	file     string
-	src      []byte
-	pkg      *pkgInfo
-	typ      *typeInfo
-	diags    []plugin.Diagnostic
-	imports  map[string]bool
-	assets   []plugin.AssetRef
-	assetPos []ast.Pos
-	fallback ast.Pos
+	c     *Compiler
+	ctx   context.Context
+	file  string
+	src   []byte
+	pkg   *pkgInfo
+	typ   *typeInfo
+	diags []plugin.Diagnostic
+	// imports maps an import path the generated code needs to its name,
+	// "" when the path's own name serves.
+	imports map[string]string
+	// importIdent is the identifier of each component import recorded
+	// without an alias.
+	importIdent map[string]string
+	assets      []plugin.AssetRef
+	assetPos    []ast.Pos
+	fallback    ast.Pos
+	// recvDirective is set when {receiver} chose typ.recv.
+	recvDirective bool
 }
 
 func (u *unit) report(code string, sev plugin.Severity, at ast.Pos, msg string) {
@@ -155,33 +165,66 @@ func (c *Compiler) CompileDir(ctx context.Context, dir string) ([]*Output, error
 		return nil, err
 	}
 	var outs []*Output
+	bound := map[string]string{}
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {
 			return nil, err
 		}
-		outs = append(outs, c.compile(ctx, f, src, pkg))
+		o := c.compile(ctx, f, src, pkg)
+		if prev, ok := bound[o.typeName]; ok {
+			o.Diagnostics = append(o.Diagnostics, plugin.DiagnosticAt("W0307", plugin.SeverityError, ast.Pos{File: f, Line: 1, Col: 1},
+				fmt.Sprintf("%s and %s both render Go type %s; give one a {type} directive naming another type", baseName(prev), baseName(f), o.typeName)))
+		} else if o.typeName != "" {
+			bound[o.typeName] = f
+		}
+		outs = append(outs, o)
 	}
 	return outs, nil
 }
 
 func (c *Compiler) compile(ctx context.Context, path string, src []byte, pkg *pkgInfo) *Output {
 	out := &Output{Source: path, GoFile: strings.TrimSuffix(path, ".crest") + "_crest.go"}
-	u := &unit{c: c, ctx: ctx, file: path, src: src, pkg: pkg, imports: map[string]bool{}}
-	name := typeNameFor(path)
-	u.typ = pkg.types[name]
-	if u.typ == nil || pkg.name == "" {
-		d := plugin.DiagnosticAt("W0307", plugin.SeverityError, ast.Pos{File: path, Line: 1, Col: 1},
-			fmt.Sprintf("%s needs a Go type %s in the same package", baseName(path), name))
-		d.Fix = &plugin.Fix{Kind: "edit", File: strings.TrimSuffix(path, ".crest") + ".go", Line: 1, Insert: "type " + name + " struct{}\n"}
-		out.Diagnostics = []plugin.Diagnostic{d}
+	u := &unit{c: c, ctx: ctx, file: path, src: src, pkg: pkg, imports: map[string]string{}}
+	tree := ast.Parse(path, src, ast.WithRawTags(c.isRaw))
+	ds, nodes := leadingDirectives(tree.Nodes)
+	name, typePos := typeNameFor(path), ast.Pos{File: path, Line: 1, Col: 1}
+	recv := ""
+	seen := map[string]bool{}
+	for _, d := range ds {
+		if seen[d.kind] {
+			u.report("W0307", plugin.SeverityError, d.pos, fmt.Sprintf("more than one {%s} directive", d.kind))
+			continue
+		}
+		seen[d.kind] = true
+		switch d.kind {
+		case "type":
+			name, typePos = d.value, d.pos
+		case "receiver":
+			if reservedReceivers[d.value] || d.value == "_" || strings.HasPrefix(d.value, "crest") {
+				u.report("W0307", plugin.SeverityError, d.pos, fmt.Sprintf("{receiver %s}: %s is used by generated code; pick another name", d.value, d.value))
+				continue
+			}
+			recv = d.value
+		}
+	}
+	ti := pkg.types[name]
+	if ti == nil || pkg.name == "" {
+		out.Diagnostics = append(u.diags, missingType(path, name, typePos, seen["type"], pkg))
 		return out
 	}
-	tree := ast.Parse(path, src, ast.WithRawTags(c.isRaw))
+	if recv != "" {
+		t := *ti
+		t.recv, t.recvFromMethod = recv, false
+		ti = &t
+		u.recvDirective = true
+	}
+	u.typ = ti
+	out.typeName = ti.name
 	for _, e := range tree.Errors {
 		u.report("W0300", plugin.SeverityError, e.Pos, e.Msg)
 	}
-	ir := u.lower(tree.Nodes, 0)
+	ir := u.lower(nodes, 0)
 	out.Assets, out.AssetPos = u.assets, u.assetPos
 	out.Diagnostics = u.diags
 	if HasErrors(u.diags) {
@@ -200,6 +243,83 @@ func (c *Compiler) compile(ctx context.Context, path string, src []byte, pkg *pk
 	out.Code, out.Map = stripMarks(formatted, g.marks, path, filepath.Base(out.GoFile))
 	out.Map.addSegments(src, out.Code, g.marks, g.markExprs, tokenAt)
 	return out
+}
+
+// reservedReceivers are names the generated methods use for their own
+// parameters and imports.
+var reservedReceivers = map[string]bool{"ctx": true, "context": true, "io": true, "slot": true, "strconv": true}
+
+// missingType is W0307 for a template whose Go type is not in the package.
+// It lists the exported struct types the template could bind to instead.
+func missingType(path, name string, at ast.Pos, directive bool, pkg *pkgInfo) plugin.Diagnostic {
+	msg := fmt.Sprintf("%s needs a Go type %s in the same package", baseName(path), name)
+	if directive {
+		msg = fmt.Sprintf("{type %s} in %s names no Go type of the package", name, baseName(path))
+	}
+	switch structs := pkg.exportedStructs(); {
+	case pkg.name == "":
+		msg += "; there are no Go files next to it"
+	case len(structs) == 0:
+		msg += fmt.Sprintf("; package %s declares no exported struct types", pkg.name)
+	default:
+		msg += fmt.Sprintf("; exported struct types in package %s: %s. Declare %s, or bind another type with {type %s} at the top of %s",
+			pkg.name, strings.Join(structs, ", "), name, structs[0], baseName(path))
+	}
+	d := plugin.DiagnosticAt("W0307", plugin.SeverityError, at, msg)
+	d.Fix = &plugin.Fix{Kind: "edit", File: strings.TrimSuffix(path, ".crest") + ".go", Line: 1, Insert: "type " + name + " struct{}\n"}
+	return d
+}
+
+// directive is a {type T} or {receiver r} line at the top of a template.
+type directive struct {
+	kind, value string
+	pos         ast.Pos
+}
+
+func parseDirective(n *ast.ExprNode) (directive, bool) {
+	f := strings.Fields(n.Src)
+	if len(f) != 2 || (f[0] != "type" && f[0] != "receiver") || !token.IsIdentifier(f[1]) {
+		return directive{}, false
+	}
+	return directive{kind: f[0], value: f[1], pos: n.Pos}, true
+}
+
+// leadingDirectives splits off the directives that open a template, with
+// the blank text around them and the line break after the last one.
+func leadingDirectives(nodes []ast.Node) ([]directive, []ast.Node) {
+	var ds []directive
+	rest := nodes
+	for i, n := range nodes {
+		if t, ok := n.(*ast.TextNode); ok && strings.TrimSpace(t.Value) == "" {
+			continue
+		}
+		e, ok := n.(*ast.ExprNode)
+		if !ok {
+			break
+		}
+		d, ok := parseDirective(e)
+		if !ok {
+			break
+		}
+		ds = append(ds, d)
+		rest = nodes[i+1:]
+	}
+	if len(ds) == 0 {
+		return nil, nodes
+	}
+	if len(rest) > 0 {
+		if t, ok := rest[0].(*ast.TextNode); ok {
+			v := strings.TrimPrefix(strings.TrimPrefix(t.Value, "\r"), "\n")
+			if strings.TrimSpace(t.Value) == "" {
+				v = ""
+			}
+			rest = rest[1:]
+			if v != "" {
+				rest = append([]ast.Node{&ast.TextNode{Pos: t.Pos, Value: v}}, rest...)
+			}
+		}
+	}
+	return ds, rest
 }
 
 // CompileSource compiles one template from src, reading the Go files next

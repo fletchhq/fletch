@@ -64,6 +64,8 @@ type session struct {
 	unsubs    []func()
 	subWake   chan struct{}
 	closeOnce sync.Once
+
+	events bucket
 }
 
 // ringFrame is the diff frame one sequence number sent.
@@ -374,6 +376,10 @@ func (s *session) sendMount(rec, sid string) {
 // when the action failed, so the client rolls back the optimistic ops it
 // ran for that ref.
 func (s *session) dispatch(m evtMsg) {
+	if refused := s.admit(m); refused != nil {
+		s.conn.write(s.ctx, 0, errFrame(m.ref, refused))
+		return
+	}
 	h, ok := s.cur.Handlers[m.h]
 	if !ok {
 		writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h)

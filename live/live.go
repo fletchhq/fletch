@@ -15,6 +15,7 @@ import (
 	"errors"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -149,6 +150,14 @@ type Handler struct {
 	layout     func(w io.Writer, r *http.Request, root []byte) error
 	transport  TransportMode
 	observer   Observer
+	now        func() time.Time
+	requestID  func(*http.Request) string
+	csrfToken  func(*http.Request) string
+	devErrors  bool
+
+	eventLimit int
+	eventPer   time.Duration
+	authorizer EventAuthorizer
 
 	maxSessions int
 	maxDetached int
@@ -217,6 +226,16 @@ func WithMaxHandlers(n int) Option { return func(h *Handler) { h.maxHandlers = n
 // WithRuntimeURL sets the script URL the dead render loads. Default client.Path().
 func WithRuntimeURL(url string) Option { return func(h *Handler) { h.runtimeURL = url } }
 
+// WithCSRFToken sets how the dead render finds the request's CSRF token.
+// A non-empty token is written to the live root as data-f-csrf, and the
+// runtime sends it as the X-CSRF-Token header on its SSE join and event
+// POSTs, so CSRF middleware in front of the page accepts them. Without it,
+// or when the page has no root token, the runtime reads
+// <meta name="csrf-token">.
+func WithCSRFToken(fn func(*http.Request) string) Option {
+	return func(h *Handler) { h.csrfToken = fn }
+}
+
 // WithLayout wraps the dead render in a page. root is the live root element
 // followed by the runtime script tag. The default writes a minimal HTML
 // document.
@@ -234,6 +253,7 @@ func New(newView func() Component, opts ...Option) *Handler {
 		replay:      64,
 		runtimeURL:  client.Path(),
 		maxHandlers: 10000,
+		now:         time.Now,
 		sessions:    map[string]*session{},
 		detached:    list.New(),
 		streams:     map[string]*sseConn{},
@@ -287,12 +307,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		sid = h.sign(s.id, h.bindingKey(r))
 	case !errors.Is(err, errFull):
-		http.Error(w, "mount failed", http.StatusInternalServerError)
+		h.mountFailed(w, err)
 		return
 	}
 	var body bytes.Buffer
 	sig, _ := json.Marshal(signalPatch(nil, out.Signals))
 	body.WriteString(`<div data-f-live data-f-sid="` + sid + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `"`)
+	if h.csrfToken != nil {
+		if tok := h.csrfToken(r); tok != "" {
+			body.WriteString(` data-f-csrf="` + html.EscapeString(tok) + `"`)
+		}
+	}
 	switch {
 	case h.transport == TransportWebSocket:
 		body.WriteString(` data-f-transport="ws"`)
@@ -308,6 +333,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 var errFull = errors.New("live: session limit reached")
+
+// mountFailed answers a dead render whose Mount failed: the status of a
+// status error, else 500.
+func (h *Handler) mountFailed(w http.ResponseWriter, err error) {
+	if code, text, ok := statusOf(err); ok {
+		http.Error(w, text, code)
+		return
+	}
+	if h.devErrors {
+		w.Header().Set(DevErrorHeader, "mount")
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Error(w, "mount failed", http.StatusInternalServerError)
+}
+
+// logMountError logs a mount that failed with anything but a 4xx status
+// error. The Observer, when there is one, sees the error too; this keeps an
+// app without one from losing it.
+func (h *Handler) logMountError(r *http.Request, view string, err error) {
+	if code, _, ok := statusOf(err); ok && code < 500 {
+		return
+	}
+	id := ""
+	if h.requestID != nil {
+		id = h.requestID(r)
+	} else {
+		id = r.Header.Get("X-Request-ID")
+	}
+	slog.Default().Error("live: mount failed", "view", view, "request_id", id,
+		"method", r.Method, "path", r.URL.Path, "error", err)
+}
 
 // mount creates a session, runs Mount once (then Recover when rec is set),
 // renders it, and starts its goroutine in the pending state. It returns the
@@ -336,10 +393,12 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		return nil
 	})
 	if err != nil {
+		h.logMountError(r, s.view, err)
 		return nil, slot.Rendered{}, err
 	}
 	first, err := s.render()
 	if err != nil {
+		h.logMountError(r, s.view, err)
 		return nil, slot.Rendered{}, err
 	}
 	s.cur = first

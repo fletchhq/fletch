@@ -14,6 +14,10 @@ import (
 // unreachable is a DSN nothing listens on: any I/O would fail or hang.
 const unreachable = "postgres://app:hunter2secret@127.0.0.1:1/jobs?sslmode=disable&connect_timeout=1"
 
+type kJob struct{}
+
+func (kJob) Kind() string { return "k" }
+
 func TestOpenDoesNoIO(t *testing.T) {
 	start := time.Now()
 	q, err := quiverriver.Open(unreachable)
@@ -26,6 +30,9 @@ func TestOpenDoesNoIO(t *testing.T) {
 	}
 	q.HandleRaw("k", func(context.Context, quiver.Job) error { return nil })
 	if err := quiver.Every(q, "tick", quiver.Interval(time.Minute), func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := quiver.Backoff[kJob](q, func(int) time.Duration { return time.Minute }); err != nil {
 		t.Fatal(err)
 	}
 	if err := q.Start(t.Context()); err == nil {

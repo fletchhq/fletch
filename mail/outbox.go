@@ -3,12 +3,14 @@ package mail
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 // OutboxMailer records sent messages instead of delivering them.
 type OutboxMailer struct {
 	mu   sync.Mutex
 	sent []Message
+	at   []time.Time
 }
 
 // Outbox returns an in-process mailer for development and tests.
@@ -24,6 +26,7 @@ func (o *OutboxMailer) Send(ctx context.Context, m Message) error {
 	}
 	o.mu.Lock()
 	o.sent = append(o.sent, m.clone())
+	o.at = append(o.at, time.Now())
 	o.mu.Unlock()
 	return nil
 }
@@ -42,7 +45,7 @@ func (o *OutboxMailer) Messages() []Message {
 // Reset forgets all recorded messages.
 func (o *OutboxMailer) Reset() {
 	o.mu.Lock()
-	o.sent = nil
+	o.sent, o.at = nil, nil
 	o.mu.Unlock()
 }
 

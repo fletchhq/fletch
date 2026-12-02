@@ -48,7 +48,7 @@ type pureGo struct {
 }
 
 // NewProcessor returns the default pure-Go Processor. It decodes JPEG, PNG,
-// and GIF with the standard library and encodes JPEG and PNG.
+// GIF, and WebP, applies a JPEG's EXIF orientation, and encodes JPEG and PNG.
 func NewProcessor(limits Limits) Processor {
 	return &pureGo{limits: limits.withDefaults()}
 }
@@ -60,7 +60,7 @@ func (p *pureGo) Formats() []Format { return []Format{JPEG, PNG} }
 func (p *pureGo) Describe() ProcessorDescription {
 	return ProcessorDescription{
 		Name:      processorName,
-		Decodes:   []Format{JPEG, PNG, GIF},
+		Decodes:   []Format{JPEG, PNG, GIF, WebP},
 		Encodes:   p.Formats(),
 		MaxPixels: p.limits.MaxPixels,
 		MaxBytes:  p.limits.MaxBytes,
@@ -78,7 +78,7 @@ func (l *limitedReader) Read(b []byte) (int, error) {
 	if l.n < 0 {
 		return 0, fmt.Errorf("%w: over the byte limit", ErrTooLarge)
 	}
-	if int64(len(b)) > l.n+1 {
+	if int64(len(b))-1 > l.n {
 		b = b[:l.n+1]
 	}
 	n, err := l.r.Read(b)
@@ -93,11 +93,19 @@ func (p *pureGo) Probe(ctx context.Context, r io.Reader) (Info, error) {
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
-	return p.probe(bufio.NewReader(&limitedReader{r: r, n: p.limits.MaxBytes}))
+	return p.probe(&limitedReader{r: r, n: p.limits.MaxBytes}, p.limits)
 }
 
-func (p *pureGo) probe(r io.Reader) (Info, error) {
-	cfg, name, err := image.DecodeConfig(r)
+func (p *pureGo) probe(src io.Reader, lim Limits) (Info, error) {
+	r := bufio.NewReader(src)
+	orientation := 1
+	var hdr io.Reader = r
+	if head, _ := r.Peek(2); len(head) == 2 && head[0] == 0xFF && head[1] == 0xD8 {
+		var keep bytes.Buffer
+		orientation = scanJPEG(r, &keep)
+		hdr = io.MultiReader(&keep, r)
+	}
+	cfg, name, err := image.DecodeConfig(hdr)
 	if err != nil {
 		if errors.Is(err, ErrTooLarge) {
 			return Info{}, err
@@ -110,22 +118,25 @@ func (p *pureGo) probe(r io.Reader) (Info, error) {
 	if cfg.Width <= 0 || cfg.Height <= 0 {
 		return Info{}, fmt.Errorf("images: header declares %dx%d", cfg.Width, cfg.Height)
 	}
-	if int64(cfg.Width)*int64(cfg.Height) > int64(p.limits.MaxPixels) {
-		return Info{}, fmt.Errorf("%w: %dx%d is over the %d pixel limit", ErrTooLarge, cfg.Width, cfg.Height, p.limits.MaxPixels)
+	if int64(cfg.Width)*int64(cfg.Height) > int64(lim.MaxPixels) {
+		return Info{}, fmt.Errorf("%w: %dx%d is over the %d pixel limit", ErrTooLarge, cfg.Width, cfg.Height, lim.MaxPixels)
+	}
+	if orientation >= 5 {
+		cfg.Width, cfg.Height = cfg.Height, cfg.Width
 	}
 	return Info{Format: Format(name), Width: cfg.Width, Height: cfg.Height}, nil
 }
 
 // decode reads the whole original, probes its header, and only then decodes.
-func (p *pureGo) decode(ctx context.Context, r io.Reader) (image.Image, Info, error) {
+func (p *pureGo) decode(ctx context.Context, r io.Reader, lim Limits) (image.Image, Info, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, Info{}, err
 	}
-	data, err := io.ReadAll(&limitedReader{r: r, n: p.limits.MaxBytes})
+	data, err := io.ReadAll(&limitedReader{r: r, n: lim.MaxBytes})
 	if err != nil {
 		return nil, Info{}, err
 	}
-	info, err := p.probe(bytes.NewReader(data))
+	info, err := p.probe(bytes.NewReader(data), lim)
 	if err != nil {
 		return nil, Info{}, err
 	}
@@ -133,14 +144,17 @@ func (p *pureGo) decode(ctx context.Context, r io.Reader) (image.Image, Info, er
 	if err != nil {
 		return nil, Info{}, fmt.Errorf("images: decoding %s: %w", info.Format, err)
 	}
+	if info.Format == JPEG {
+		img = orient(img, jpegOrientation(data))
+	}
 	// A GIF's first frame can be smaller than, or offset inside, the logical
 	// screen that probe reads, so all later work uses the decoded bounds.
 	b := img.Bounds()
 	if b.Empty() {
 		return nil, Info{}, fmt.Errorf("images: decoded %s is empty", info.Format)
 	}
-	if int64(b.Dx())*int64(b.Dy()) > int64(p.limits.MaxPixels) {
-		return nil, Info{}, fmt.Errorf("%w: decoded %dx%d is over the %d pixel limit", ErrTooLarge, b.Dx(), b.Dy(), p.limits.MaxPixels)
+	if int64(b.Dx())*int64(b.Dy()) > int64(lim.MaxPixels) {
+		return nil, Info{}, fmt.Errorf("%w: decoded %dx%d is over the %d pixel limit", ErrTooLarge, b.Dx(), b.Dy(), lim.MaxPixels)
 	}
 	info.Width, info.Height = b.Dx(), b.Dy()
 	info.Size = int64(len(data))
@@ -148,7 +162,8 @@ func (p *pureGo) decode(ctx context.Context, r io.Reader) (image.Image, Info, er
 }
 
 func (p *pureGo) Process(ctx context.Context, r io.Reader, op Op, w io.Writer) (Info, error) {
-	src, in, err := p.decode(ctx, r)
+	lim := p.limitsFor(op)
+	src, in, err := p.decode(ctx, r, lim)
 	if err != nil {
 		return Info{}, err
 	}
@@ -160,8 +175,8 @@ func (p *pureGo) Process(ctx context.Context, r io.Reader, op Op, w io.Writer) (
 		return Info{}, fmt.Errorf("%w: cannot encode %q", ErrUnsupported, format)
 	}
 	dw, dh, crop := plan(in.Width, in.Height, op)
-	if int64(dw)*int64(dh) > int64(p.limits.MaxPixels) {
-		return Info{}, fmt.Errorf("%w: output %dx%d is over the %d pixel limit", ErrTooLarge, dw, dh, p.limits.MaxPixels)
+	if int64(dw)*int64(dh) > int64(lim.MaxPixels) {
+		return Info{}, fmt.Errorf("%w: output %dx%d is over the %d pixel limit", ErrTooLarge, dw, dh, lim.MaxPixels)
 	}
 	crop = crop.Add(src.Bounds().Min)
 	out := resample(ctx, src, crop, dw, dh)
@@ -175,6 +190,17 @@ func (p *pureGo) Process(ctx context.Context, r io.Reader, op Op, w io.Writer) (
 	return Info{Format: format, Width: dw, Height: dh, Size: cw.n}, nil
 }
 
+func (p *pureGo) limitsFor(op Op) Limits {
+	lim := p.limits
+	if op.MaxBytes > 0 {
+		lim.MaxBytes = op.MaxBytes
+	}
+	if op.MaxPixels > 0 {
+		lim.MaxPixels = int(min(op.MaxPixels, math.MaxInt))
+	}
+	return lim
+}
+
 func (p *pureGo) Placeholder(ctx context.Context, r io.Reader, spec PlaceholderSpec) (string, error) {
 	if spec.Kind == None || spec.Kind == "" {
 		return "", nil
@@ -182,7 +208,7 @@ func (p *pureGo) Placeholder(ctx context.Context, r io.Reader, spec PlaceholderS
 	if spec.Kind != Blur {
 		return "", fmt.Errorf("images: unknown placeholder %q", spec.Kind)
 	}
-	src, in, err := p.decode(ctx, r)
+	src, in, err := p.decode(ctx, r, p.limits)
 	if err != nil {
 		return "", err
 	}
@@ -240,11 +266,7 @@ func plan(srcW, srcH int, op Op) (w, h int, crop image.Rectangle) {
 // resample scales the crop of src to dw x dh by area averaging in
 // premultiplied RGBA, one output row at a time so memory stays O(width).
 func resample(ctx context.Context, src image.Image, crop image.Rectangle, dw, dh int) *image.RGBA {
-	rgba, ok := src.(*image.RGBA)
-	if !ok || rgba.Bounds() != src.Bounds() {
-		rgba = image.NewRGBA(src.Bounds())
-		draw.Draw(rgba, rgba.Bounds(), src, src.Bounds().Min, draw.Src)
-	}
+	rgba := toRGBA(src)
 	sw, sh := crop.Dx(), crop.Dy()
 	out := image.NewRGBA(image.Rect(0, 0, dw, dh))
 	xw := weights(sw, dw)
@@ -278,6 +300,15 @@ func resample(ctx context.Context, src image.Image, crop image.Rectangle, dw, dh
 		}
 	}
 	return out
+}
+
+func toRGBA(src image.Image) *image.RGBA {
+	if rgba, ok := src.(*image.RGBA); ok {
+		return rgba
+	}
+	rgba := image.NewRGBA(src.Bounds())
+	draw.Draw(rgba, rgba.Bounds(), src, src.Bounds().Min, draw.Src)
+	return rgba
 }
 
 type tap struct {

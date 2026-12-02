@@ -187,6 +187,11 @@ func (q *Queue) EveryRaw(name string, s quiver.Schedule, fn func(context.Context
 	return q.Queue.(quiver.Periodic).EveryRaw(name, s, fn)
 }
 
+// BackoffRaw implements quiver.KindBackoff.
+func (q *Queue) BackoffRaw(kind string, fn func(attempt int) time.Duration) {
+	q.Queue.(quiver.KindBackoff).BackoffRaw(kind, fn)
+}
+
 // Start runs River's migrations and creates the schedules table, if that has
 // not happened yet. Calling it is optional: the first operation does the same.
 func (q *Queue) Start(ctx context.Context) error { return q.b.init(ctx) }

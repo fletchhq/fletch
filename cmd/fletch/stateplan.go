@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -25,7 +26,7 @@ import (
 )
 
 const stateUsage = `usage:
-  fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount]
+  fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all]
   fletch state plan [dir] --write-manifest[=<file>]`
 
 var crestFingerprint = regexp.MustCompile(`Fingerprint:\s*"([^"]*)"`)
@@ -60,10 +61,11 @@ func stateCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	manifest := fl.String("manifest", "", "manifest path for --write-manifest")
 	asJSON := fl.Bool("json", false, "print JSON")
 	failOnRemount := fl.Bool("fail-on-remount", false, "exit 1 when any component would remount")
+	all := fl.Bool("all", false, "include static Crest views, not only Live components")
 	var write writeManifestFlag
 	fl.Var(&write, "write-manifest", "write the current manifest and exit")
 	fl.Var(&write, "write", "alias of --write-manifest")
-	if err := fl.Parse(interspersed(args[1:], "json", "fail-on-remount", "write-manifest", "write")); err != nil || fl.NArg() > 1 {
+	if err := fl.Parse(interspersed(args[1:], "json", "fail-on-remount", "all", "write-manifest", "write")); err != nil || fl.NArg() > 1 {
 		fmt.Fprintln(stderr, stateUsage)
 		return 2
 	}
@@ -104,6 +106,9 @@ func stateCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch state plan:", err)
 		return 1
+	}
+	if !*all {
+		plan = plan.LiveOnly()
 	}
 	if *asJSON {
 		if code := writeValue(stdout, stderr, plan); code != 0 {
@@ -152,7 +157,11 @@ func printStatePlan(w io.Writer, plan ax.StatePlan) {
 		fmt.Fprintln(w, "note:", plan.Note)
 	}
 	for _, e := range plan.Components {
-		fmt.Fprintf(w, "  %-9s %s.%s  %s\n", e.Class, path.Base(e.Package), e.Type, e.Reason)
+		kind := ""
+		if e.Kind == ax.KindStatic {
+			kind = " (static)"
+		}
+		fmt.Fprintf(w, "  %-9s %s.%s%s  %s\n", e.Class, path.Base(e.Package), e.Type, kind, e.Reason)
 	}
 }
 
@@ -217,7 +226,7 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 	types := map[string]*stateType{}
 	var order []string
 	var methods []*ast.FuncDecl
-	files := map[*ast.FuncDecl]bool{}
+	files := map[*ast.FuncDecl]*ast.File{}
 	for _, e := range entries {
 		n := e.Name()
 		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
@@ -239,7 +248,7 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 			case *ast.FuncDecl:
 				if d.Recv != nil && len(d.Recv.List) == 1 {
 					methods = append(methods, d)
-					files[d] = true
+					files[d] = f
 				}
 			}
 		}
@@ -253,7 +262,8 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 	var out []ax.StateComponent
 	for _, name := range order {
 		t := types[name]
-		if !isLiveComponent(t) {
+		kind := componentKind(t, files)
+		if kind == "" {
 			continue
 		}
 		stateHash, err := hashStateShape(t.spec)
@@ -264,6 +274,7 @@ func scanStateDir(dir, rel, module string) ([]ax.StateComponent, error) {
 			Package:      strings.TrimPrefix(pkgPath, "/"),
 			Type:         name,
 			File:         path.Join(rel, t.file),
+			Kind:         kind,
 			StateHash:    stateHash,
 			TemplateHash: hashTemplate(dir, t.file, name),
 		})
@@ -290,10 +301,21 @@ func recvName(e ast.Expr) string {
 	}
 }
 
-func isLiveComponent(t *stateType) bool {
-	if _, ok := t.methods["RenderSlots"]; ok {
-		return true
+// componentKind is KindLive for a type with Mount(*live.Ctx) error,
+// KindStatic for one that only has RenderSlots, and "" for any other.
+func componentKind(t *stateType, files map[*ast.FuncDecl]*ast.File) ax.StateKind {
+	if hasMount(t, files) {
+		return ax.KindLive
 	}
+	if _, ok := t.methods["RenderSlots"]; ok {
+		return ax.KindStatic
+	}
+	return ""
+}
+
+const livePkgPath = "github.com/fletchhq/fletch/live"
+
+func hasMount(t *stateType, files map[*ast.FuncDecl]*ast.File) bool {
 	m, ok := t.methods["Mount"]
 	if !ok {
 		return false
@@ -306,12 +328,40 @@ func isLiveComponent(t *stateType) bool {
 	if !ok {
 		return false
 	}
-	sel, ok := star.X.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Ctx" {
+	res, ok := ft.Results.List[0].Type.(*ast.Ident)
+	if !ok || res.Name != "error" {
 		return false
 	}
-	res, ok := ft.Results.List[0].Type.(*ast.Ident)
-	return ok && res.Name == "error"
+	switch x := star.X.(type) {
+	case *ast.SelectorExpr:
+		q, ok := x.X.(*ast.Ident)
+		return ok && x.Sel.Name == "Ctx" && importsLiveAs(files[m], q.Name)
+	case *ast.Ident:
+		return x.Name == "Ctx" && importsLiveAs(files[m], ".")
+	}
+	return false
+}
+
+// importsLiveAs reports whether f imports the live package under the
+// local name name, "." for a dot import.
+func importsLiveAs(f *ast.File, name string) bool {
+	if f == nil {
+		return false
+	}
+	for _, imp := range f.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || p != livePkgPath {
+			continue
+		}
+		local := path.Base(p)
+		if imp.Name != nil {
+			local = imp.Name.Name
+		}
+		if local == name {
+			return true
+		}
+	}
+	return false
 }
 
 func exprString(e ast.Expr) (string, error) {

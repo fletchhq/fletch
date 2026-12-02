@@ -393,3 +393,73 @@ func TestRuntimeIslandBridge(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+const runtimeSSECSRFTest = `
+import assert from "node:assert/strict";
+import { boot } from "./runtime.js";
+
+const tick = () => new Promise((r) => setImmediate(r));
+const timers = [];
+globalThis.location = { protocol: "http:", host: "h", pathname: "/p", search: "" };
+globalThis.setInterval = () => 0;
+globalThis.setTimeout = (fn) => timers.push(fn);
+globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+const calls = [];
+const replies = [];
+globalThis.fetch = async (url, init) => { calls.push(init); return replies.shift()(); };
+const attrs = (a) => ({ getAttribute(n) { return a[n] ?? null; }, querySelectorAll: () => [] });
+const button = attrs({ "data-f-click": "h0" });
+const listeners = {};
+const errors = [];
+const root = {
+  dataset: { fSid: "s", fFp: "fp", fSig: "{}", fTransport: "sse", fCsrf: "tok" },
+  firstChild: null,
+  querySelectorAll: () => [],
+  addEventListener(type, fn) { listeners[type] = fn; },
+  dispatchEvent(e) { errors.push(e.detail); },
+  contains: () => true,
+};
+
+// A refused join surfaces its structured error before the retry.
+replies.push(() => new Response('data: {"t":"err","d":{"code":"W0404","msg":"Not Found"}}\n\n', { status: 404 }));
+boot(root);
+await tick(); await tick(); await tick();
+assert.deepEqual(errors, [{ t: "err", d: { code: "W0404", msg: "Not Found" } }]);
+assert.equal(calls[0].headers["X-CSRF-Token"], "tok");
+assert.equal(timers.length, 1);
+
+// The retried join and its events carry the token too.
+let push;
+replies.push(() => new Response(new ReadableStream({ start(c) { push = (s) => c.enqueue(new TextEncoder().encode(s)); } })));
+replies.push(() => new Response(null, { status: 202 }));
+timers.shift()();
+await tick();
+push('data: {"t":"open","c":"c1"}\n\n');
+await tick(); await tick();
+listeners.click({ type: "click", key: "", target: { closest: () => button }, preventDefault() {}, stopPropagation() {} });
+await tick(); await tick();
+assert.equal(calls.length, 3);
+assert.equal(calls[1].headers["X-CSRF-Token"], "tok");
+assert.equal(calls[1].headers.Accept, "text/event-stream");
+assert.equal(calls[2].headers["X-CSRF-Token"], "tok");
+assert.deepEqual(JSON.parse(calls[2].body), { t: "evt", ref: 1, h: "h0", c: "c1" });
+
+// Without a root token the runtime reads the page's meta tag.
+globalThis.document = { querySelector: (q) => (q === 'meta[name="csrf-token"]' ? { content: "meta" } : null) };
+replies.push(() => new Response(null, { status: 503 }));
+boot({ ...root, dataset: { ...root.dataset, fCsrf: undefined } });
+await tick();
+assert.equal(calls[3].headers["X-CSRF-Token"], "meta");
+console.log("ok");
+`
+
+func TestRuntimeSSECSRFAndJoinError(t *testing.T) {
+	node := nodeForTests(t)
+	dir, _ := filepath.Abs(".")
+	cmd := exec.Command(node, "--input-type=module", "-e", runtimeSSECSRFTest)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

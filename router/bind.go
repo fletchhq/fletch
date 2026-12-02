@@ -1,7 +1,9 @@
 package router
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -28,6 +30,36 @@ func BindStruct(c *Ctx, in any) error {
 		return err
 	}
 	return b.bind(c, in, v.Elem())
+}
+
+// BindRequest is BindStruct for a plain net/http handler: path values come
+// from r.PathValue, which Router sets for Handle routes. The form body is
+// limited to 1 MiB; to accept more, parse it first with
+// r.ParseMultipartForm or r.ParseForm under your own limit.
+func BindRequest(r *http.Request, dst any) error {
+	v := reflect.ValueOf(dst)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return fmt.Errorf("router: BindRequest needs a non-nil pointer to a struct, got %T", dst)
+	}
+	b, err := binderFor(v.Elem().Type())
+	if err != nil {
+		return err
+	}
+	c := detachedCtx(r)
+	for _, f := range b.path {
+		if c.nparams < maxParams {
+			c.params[c.nparams] = param{name: f.name, value: r.PathValue(f.name)}
+			c.nparams++
+		}
+	}
+	return b.bind(c, dst, v.Elem())
+}
+
+// BindRequestAs is BindRequest into a new T.
+func BindRequestAs[T any](r *http.Request) (T, error) {
+	var v T
+	err := BindRequest(r, &v)
+	return v, err
 }
 
 var binders sync.Map
@@ -208,34 +240,66 @@ func tagName(f reflect.StructField) string {
 }
 
 func (b *binder) bind(c *Ctx, in any, v reflect.Value) error {
+	var first *BindError
+	// fail records e and reports whether binding stops. On a form or page
+	// route whose input embeds FormErrors, binding goes on to collect every
+	// field error.
+	fail := func(e *BindError) bool {
+		if first == nil {
+			first = e
+		}
+		if !c.collectBind {
+			return true
+		}
+		c.bindErrs = append(c.bindErrs, e)
+		return false
+	}
 	if len(b.form) == 0 {
 		if err := c.DecodeJSON(in); err != nil {
-			return err
+			var be *BindError
+			if !errors.As(err, &be) || fail(be) {
+				return err
+			}
+		}
+	} else if err := c.ParseForm(); err != nil {
+		if fail(&BindError{Msg: "invalid form body: " + err.Error()}) {
+			return first
 		}
 	} else {
-		if err := c.ParseForm(); err != nil {
-			return &BindError{Msg: "invalid form body: " + err.Error()}
-		}
 		for _, f := range b.form {
 			if err := setValues(fieldAt(v, f.index), c.FormAll(f.name)); err != nil {
-				return &BindError{Field: f.name, Msg: err.Error()}
+				if fail(&BindError{Field: f.name, Msg: err.Error()}) {
+					return first
+				}
 			}
 		}
 	}
 	for _, f := range b.path {
 		if err := setScalar(fieldAt(v, f.index), c.Param(f.name)); err != nil {
-			return &BindError{Field: f.name, Msg: err.Error()}
+			if fail(&BindError{Field: f.name, Msg: err.Error()}) {
+				return first
+			}
 		}
 	}
 	for _, f := range b.query {
 		if err := setValues(fieldAt(v, f.index), c.QueryAll(f.name)); err != nil {
-			return &BindError{Field: f.name, Msg: err.Error()}
+			if fail(&BindError{Field: f.name, Msg: err.Error()}) {
+				return first
+			}
 		}
 	}
 	for _, f := range b.validated {
-		if msg := check(fieldAt(v, f.index), f.rules); msg != "" {
-			return &BindError{Field: f.name, Msg: msg}
+		if c.hasBindErr(f.name) {
+			continue
 		}
+		if msg := check(fieldAt(v, f.index), f.rules); msg != "" {
+			if fail(&BindError{Field: f.name, Msg: msg}) {
+				return first
+			}
+		}
+	}
+	if first != nil {
+		return first
 	}
 	return nil
 }

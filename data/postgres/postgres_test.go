@@ -88,3 +88,14 @@ func TestIntegration(t *testing.T) {
 	}
 	_, _ = db.ExecContext(ctx, `DROP TABLE fletch_it_a, fletch_schema_migrations`)
 }
+
+func TestDialectOfPgx(t *testing.T) {
+	db, err := postgres.Open("postgres://app@127.0.0.1:1/app?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if d := data.DialectOf(db.DB); d != data.Postgres {
+		t.Fatalf("DialectOf = %q", d)
+	}
+}

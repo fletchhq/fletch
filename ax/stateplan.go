@@ -28,13 +28,27 @@ const (
 	StateRemount StateClass = "remount"
 )
 
-// StateComponent is the fingerprint of one Live component.
+// StateKind says whether a component holds session state.
+type StateKind string
+
+const (
+	// KindLive: the type has a Mount(*live.Ctx) method and holds state for
+	// each session. An empty kind means live, for manifests written before
+	// kinds existed.
+	KindLive StateKind = "live"
+	// KindStatic: a Crest view or component that renders slots but never
+	// mounts, so a deploy has nothing to resume.
+	KindStatic StateKind = "static"
+)
+
+// StateComponent is the fingerprint of one Live component or static view.
 type StateComponent struct {
-	Package      string `json:"package"`
-	Type         string `json:"type"`
-	File         string `json:"file"`
-	StateHash    string `json:"state_hash"`
-	TemplateHash string `json:"template_hash"`
+	Package      string    `json:"package"`
+	Type         string    `json:"type"`
+	File         string    `json:"file"`
+	Kind         StateKind `json:"kind,omitempty"`
+	StateHash    string    `json:"state_hash"`
+	TemplateHash string    `json:"template_hash"`
 }
 
 // Key identifies a component across manifests.
@@ -75,6 +89,7 @@ type StatePlanEntry struct {
 	Package string     `json:"package"`
 	Type    string     `json:"type"`
 	File    string     `json:"file,omitempty"`
+	Kind    StateKind  `json:"kind,omitempty"`
 	Class   StateClass `json:"class"`
 	Reason  string     `json:"reason"`
 }
@@ -106,7 +121,7 @@ func DiffState(baseline *StateManifest, current StateManifest) StatePlan {
 	seen := map[string]bool{}
 	for _, c := range current.Sorted().Components {
 		seen[c.Key()] = true
-		e := StatePlanEntry{Package: c.Package, Type: c.Type, File: c.File}
+		e := StatePlanEntry{Package: c.Package, Type: c.Type, File: c.File, Kind: c.Kind}
 		b, ok := old[c.Key()]
 		switch {
 		case baseline == nil:
@@ -126,7 +141,7 @@ func DiffState(baseline *StateManifest, current StateManifest) StatePlan {
 		for _, b := range baseline.Components {
 			if !seen[b.Key()] {
 				plan.Components = append(plan.Components, StatePlanEntry{
-					Package: b.Package, Type: b.Type, File: b.File, Class: StateRemount, Reason: "component removed",
+					Package: b.Package, Type: b.Type, File: b.File, Kind: b.Kind, Class: StateRemount, Reason: "component removed",
 				})
 			}
 		}
@@ -134,15 +149,27 @@ func DiffState(baseline *StateManifest, current StateManifest) StatePlan {
 	slices.SortFunc(plan.Components, func(a, b StatePlanEntry) int {
 		return strings.Compare(a.Package+"."+a.Type, b.Package+"."+b.Type)
 	})
-	for _, e := range plan.Components {
+	return plan.recount()
+}
+
+func (p StatePlan) recount() StatePlan {
+	p.Resume, p.Rerender, p.Remount = 0, 0, 0
+	for _, e := range p.Components {
 		switch e.Class {
 		case StateResume:
-			plan.Resume++
+			p.Resume++
 		case StateRerender:
-			plan.Rerender++
+			p.Rerender++
 		default:
-			plan.Remount++
+			p.Remount++
 		}
 	}
-	return plan
+	return p
+}
+
+// LiveOnly returns the plan without static views, and counts only what is
+// left. It is what `fletch state plan` reports unless given --all.
+func (p StatePlan) LiveOnly() StatePlan {
+	p.Components = slices.DeleteFunc(slices.Clone(p.Components), func(e StatePlanEntry) bool { return e.Kind == KindStatic })
+	return p.recount()
 }

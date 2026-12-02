@@ -165,3 +165,82 @@ func RunSessions(t *testing.T, newStore func(*testing.T, func() time.Time) auth.
 		}
 	})
 }
+
+// RunUserSessions exercises the UserSessionStore methods of a store from
+// newStore, which must use the given clock for expiry.
+func RunUserSessions(t *testing.T, newStore func(*testing.T, func() time.Time) auth.UserSessionStore) {
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T) (auth.UserSessionStore, *clock) {
+		clk := &clock{t: start}
+		return newStore(t, clk.Now), clk
+	}
+
+	t.Run("ListByUser", func(t *testing.T) {
+		s, clk := setup(t)
+		for _, x := range []auth.Session{
+			{ID: "b", Subject: "u1", Data: map[string]string{"ua": "firefox"}, ExpiresAt: start.Add(2 * time.Hour)},
+			{ID: "a", Subject: "u1", ExpiresAt: start.Add(time.Hour)},
+			{ID: "n", Subject: "u1"},
+			{ID: "x", Subject: "u1", ExpiresAt: start.Add(time.Minute)},
+			{ID: "c", Subject: "u2", ExpiresAt: start.Add(time.Hour)},
+		} {
+			if err := s.Save(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clk.Advance(2 * time.Minute)
+		got, err := s.ListByUser(ctx, "u1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, g := range got {
+			ids = append(ids, g.ID)
+		}
+		if fmt.Sprint(ids) != "[a b n]" {
+			t.Fatalf("ids = %v, want [a b n] (expired x dropped, soonest first, no expiry last)", ids)
+		}
+		if got[1].Data["ua"] != "firefox" || !got[1].ExpiresAt.Equal(start.Add(2*time.Hour)) {
+			t.Fatalf("got %+v", got[1])
+		}
+		if none, err := s.ListByUser(ctx, "nobody"); err != nil || len(none) != 0 {
+			t.Fatalf("none = %v %v", none, err)
+		}
+	})
+
+	t.Run("DeleteByUser", func(t *testing.T) {
+		s, _ := setup(t)
+		for _, x := range []auth.Session{{ID: "a", Subject: "u1"}, {ID: "b", Subject: "u1"}, {ID: "c", Subject: "u2"}} {
+			if err := s.Save(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.DeleteByUser(ctx, "u1"); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"a", "b"} {
+			if _, err := s.Load(ctx, id); !errors.Is(err, auth.ErrNotFound) {
+				t.Fatalf("%s: %v", id, err)
+			}
+		}
+		if _, err := s.Load(ctx, "c"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteByUser(ctx, "nobody"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("SubjectChange", func(t *testing.T) {
+		s, _ := setup(t)
+		_ = s.Save(ctx, auth.Session{ID: "a", Subject: "u1"})
+		_ = s.Save(ctx, auth.Session{ID: "a", Subject: "u2"})
+		if got, _ := s.ListByUser(ctx, "u1"); len(got) != 0 {
+			t.Fatalf("u1 = %v", got)
+		}
+		if got, _ := s.ListByUser(ctx, "u2"); len(got) != 1 {
+			t.Fatalf("u2 = %v", got)
+		}
+	})
+}

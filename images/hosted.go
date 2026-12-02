@@ -141,9 +141,12 @@ func (h *hosted) authorize(ctx context.Context, ref Ref) error {
 		return nil
 	}
 	if h.cfg.authorizer == nil {
-		return ErrNoAuthorizer
+		return &AuthError{ErrNoAuthorizer}
 	}
-	return h.cfg.authorizer.Authorize(ctx, ref)
+	if err := h.cfg.authorizer.Authorize(ctx, ref); err != nil {
+		return &AuthError{err}
+	}
+	return nil
 }
 
 func (h *hosted) preset(name string) (Preset, bool) {

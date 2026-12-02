@@ -137,7 +137,10 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
 	resp, err := m.httpClient().Do(req)
 	if err != nil {
-		return err
+		if errors.Is(err, errRedirect) {
+			return mail.NotSent(err)
+		}
+		return mail.HTTPError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 == 2 {
@@ -150,7 +153,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(b, &res)
-	return &APIError{Status: resp.StatusCode, Name: res.Name, Message: res.Message}
+	return mail.NotSent(&APIError{Status: resp.StatusCode, Name: res.Name, Message: res.Message})
 }
 
 // Describe reports the configuration with the API key redacted.

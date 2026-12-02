@@ -173,7 +173,9 @@ type engine struct {
 
 	mu       sync.RWMutex
 	handlers map[string]HandlerFunc
+	backoffs map[string]func(attempt int) time.Duration
 	periodic map[string]Schedule
+	anchors  map[string]time.Time
 	synced   map[string]bool
 }
 
@@ -185,7 +187,8 @@ func NewQueue(b Backend, cfg Config, desc Description) Queue {
 	desc.Settings = settings
 	return &engine{
 		b: b, cfg: cfg, desc: desc,
-		handlers: map[string]HandlerFunc{}, periodic: map[string]Schedule{}, synced: map[string]bool{},
+		handlers: map[string]HandlerFunc{}, backoffs: map[string]func(int) time.Duration{},
+		periodic: map[string]Schedule{}, anchors: map[string]time.Time{}, synced: map[string]bool{},
 	}
 }
 
@@ -199,6 +202,16 @@ func (e *engine) HandleRaw(kind string, h HandlerFunc) {
 	e.mu.Lock()
 	e.handlers[kind] = h
 	e.mu.Unlock()
+}
+
+func (e *engine) BackoffRaw(kind string, fn func(attempt int) time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if fn == nil {
+		delete(e.backoffs, kind)
+		return
+	}
+	e.backoffs[kind] = fn
 }
 
 func (e *engine) EnqueueRaw(ctx context.Context, kind string, payload []byte, o EnqueueOptions) error {
@@ -238,9 +251,11 @@ func (e *engine) EveryRaw(name string, s Schedule, fn func(context.Context) erro
 			return err
 		}
 	}
+	now := e.cfg.Clock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.periodic[name] = s
+	e.anchors[name] = now
 	delete(e.synced, name)
 	e.handlers[periodicPrefix+name] = func(ctx context.Context, _ Job) error { return fn(ctx) }
 	return nil
@@ -253,6 +268,7 @@ func (e *engine) tickSchedules(ctx context.Context) error {
 		return nil
 	}
 	local := maps.Clone(e.periodic)
+	anchors := maps.Clone(e.anchors)
 	synced := maps.Clone(e.synced)
 	e.mu.RUnlock()
 
@@ -261,7 +277,7 @@ func (e *engine) tickSchedules(ctx context.Context) error {
 		if synced[name] {
 			continue
 		}
-		if err := e.b.RegisterSchedule(ctx, name, s.String(), nextOrFar(s, now)); err != nil {
+		if err := e.b.RegisterSchedule(ctx, name, s.String(), nextOrFar(s, anchors[name])); err != nil {
 			return err
 		}
 		e.mu.Lock()
@@ -320,7 +336,11 @@ func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
 	}
 	e.mu.RLock()
 	h := e.handlers[j.Kind]
+	backoff := e.backoffs[j.Kind]
 	e.mu.RUnlock()
+	if backoff == nil {
+		backoff = e.cfg.Backoff
+	}
 
 	var herr error
 	if o := e.cfg.Observer; o != nil {
@@ -337,7 +357,7 @@ func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
 	case j.Attempt >= j.MaxAttempts:
 		return true, e.b.Bury(done, j, herr.Error())
 	default:
-		return true, e.b.Retry(done, j, e.cfg.Clock().Add(max(e.cfg.Backoff(j.Attempt), time.Nanosecond)))
+		return true, e.b.Retry(done, j, e.cfg.Clock().Add(max(backoff(j.Attempt), time.Nanosecond)))
 	}
 }
 

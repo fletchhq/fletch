@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -334,9 +335,12 @@ func (s *local) authorize(ctx context.Context, ref Ref) error {
 		return nil
 	}
 	if s.cfg.authorizer == nil {
-		return ErrNoAuthorizer
+		return &AuthError{ErrNoAuthorizer}
 	}
-	return s.cfg.authorizer.Authorize(ctx, ref)
+	if err := s.cfg.authorizer.Authorize(ctx, ref); err != nil {
+		return &AuthError{err}
+	}
+	return nil
 }
 
 func (s *local) source(ref Ref) (Source, error) {
@@ -359,7 +363,7 @@ func (s *local) load(ctx context.Context, ref Ref) ([]byte, original, error) {
 		return nil, original{}, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, s.cfg.maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(rc, min(s.cfg.maxBytes, math.MaxInt64-1)+1))
 	if err != nil {
 		return nil, original{}, err
 	}

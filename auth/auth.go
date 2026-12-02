@@ -58,3 +58,24 @@ func User(ctx context.Context) (string, bool) {
 	s, ok := ctx.Value(userKey{}).(string)
 	return s, ok
 }
+
+// SessionAuthenticator is an Authenticator that can return the whole
+// session; SessionCookie is one. SessionMiddleware uses it to make the
+// session available through SessionFromContext without a second load.
+type SessionAuthenticator interface {
+	Authenticator
+	AuthenticateSession(r *http.Request) (Session, error)
+}
+
+type sessionKey struct{}
+
+// WithSession returns a context that carries the authenticated session.
+func WithSession(ctx context.Context, s Session) context.Context {
+	return context.WithValue(ctx, sessionKey{}, s)
+}
+
+// SessionFromContext returns the session stored by WithSession.
+func SessionFromContext(ctx context.Context) (Session, bool) {
+	s, ok := ctx.Value(sessionKey{}).(Session)
+	return s, ok
+}

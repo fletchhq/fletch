@@ -37,6 +37,7 @@ const (
 type config struct {
 	transformers []Transformer
 	devDir       string
+	noTailwind   bool
 }
 
 // Option configures New.
@@ -48,10 +49,17 @@ func WithTransformers(ts ...Transformer) Option {
 	return func(c *config) { c.transformers = append(c.transformers, ts...) }
 }
 
+// WithoutTailwind never runs or downloads Tailwind: every stylesheet is
+// bundled with CSSImports. Without this option, only a stylesheet that uses
+// a Tailwind directive (directly or through a relative @import) goes to
+// Tailwind.
+func WithoutTailwind() Option { return func(c *config) { c.noTailwind = true } }
+
 // WithDevDir sets where dev builds are written. Default: .fletch/dev/assets.
 func WithDevDir(dir string) Option { return func(c *config) { c.devDir = dir } }
 
-// Default is the default Pipeline: Tailwind for CSS, esbuild for entry
+// Default is the default Pipeline: Tailwind for CSS that uses it and
+// bundled @imports for the rest, esbuild for entry
 // points under js/, and copy for the rest, with fingerprinting, url()
 // rewriting, SRI, and .br/.gz siblings.
 type Default struct {
@@ -75,7 +83,11 @@ func New(root string, opts ...Option) *Default {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	ts := append(cfg.transformers, Tailwind(root), ESBuild(root), Copy())
+	css := Transformer(cssAuto{tailwind: Tailwind(root), plain: CSSImports()})
+	if cfg.noTailwind {
+		css = CSSImports()
+	}
+	ts := append(cfg.transformers, css, ESBuild(root), Copy())
 	return &Default{root: root, transformers: ts, devDir: cfg.devDir, devDeps: map[string][]string{}}
 }
 

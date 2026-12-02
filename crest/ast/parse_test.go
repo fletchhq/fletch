@@ -184,3 +184,31 @@ func TestMalformedTagsTerminate(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOptionalAndSpreadAttrs(t *testing.T) {
+	f := Parse("c.crest", []byte(`<a aria-current?={p.Current} alt={""}></a><Card {...p.Card} title="x" />`))
+	if len(f.Errors) > 0 {
+		t.Fatalf("errors: %v", f.Errors)
+	}
+	a := f.Nodes[0].(*Element)
+	if o := a.Attr("aria-current"); o == nil || !o.Optional || o.Kind != AttrExpr || o.Value != "p.Current" {
+		t.Fatalf("aria-current = %+v", o)
+	}
+	if alt := a.Attr("alt"); alt == nil || alt.Optional {
+		t.Fatalf("alt = %+v", alt)
+	}
+	card := f.Nodes[1].(*Element)
+	s := card.Attrs[0]
+	if !s.Spread || s.Name != "..." || s.Value != "p.Card" || s.Pos.Col != 49 || s.ValuePos.Col != 53 {
+		t.Fatalf("spread = %+v", s)
+	}
+	if card.StaticAttr("title") != "x" {
+		t.Fatalf("title = %+v", card.Attrs[1])
+	}
+
+	for _, src := range []string{`<a x?="y"></a>`, `<a x?></a>`} {
+		if f := Parse("e.crest", []byte(src)); len(f.Errors) == 0 || !strings.Contains(f.Errors[0].Msg, "x? needs a {expression}") {
+			t.Errorf("%s: errors = %v", src, f.Errors)
+		}
+	}
+}

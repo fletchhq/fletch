@@ -30,3 +30,9 @@ func (s *state) acquire(w http.ResponseWriter, r *http.Request) *Ctx {
 func (s *state) release(c *Ctx) {
 	c.gen.Store(0)
 }
+
+func detachedCtx(r *http.Request) *Ctx {
+	c := &Ctx{r: r}
+	c.gen.Store(generation.Add(1))
+	return c
+}

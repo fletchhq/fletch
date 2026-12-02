@@ -13,6 +13,8 @@ import (
 
 const maxParams = 8
 
+const maxMultipartMemory = 32 << 20
+
 type param struct {
 	name  string
 	value string
@@ -28,6 +30,9 @@ type Ctx struct {
 	params  [maxParams]param
 	nparams int
 	query   url.Values
+
+	collectBind bool
+	bindErrs    []*BindError
 	debugState
 }
 
@@ -116,18 +121,58 @@ func (c *Ctx) QueryAll(name string) []string {
 // ParseForm parses a urlencoded or multipart request body, at most 1 MiB.
 // It is safe to call more than once.
 func (c *Ctx) ParseForm() error {
+	return c.ParseFormLimit(maxBodyBytes)
+}
+
+// ParseFormLimit is ParseForm with a body limit of maxBytes, for uploads
+// larger than 1 MiB. Multipart files past 32 MiB spill to temporary files.
+// Call it in a Bind method before BindStruct, which then reuses the parsed
+// form.
+func (c *Ctx) ParseFormLimit(maxBytes int64) error {
 	c.check()
 	if c.r.PostForm != nil {
 		return nil
 	}
 	if c.r.Body != nil {
-		c.r.Body = http.MaxBytesReader(c.w, c.r.Body, maxBodyBytes)
+		c.r.Body = http.MaxBytesReader(c.w, c.r.Body, maxBytes)
 	}
 	ct, _, _ := mime.ParseMediaType(c.r.Header.Get("Content-Type"))
 	if ct == "multipart/form-data" {
-		return c.r.ParseMultipartForm(maxBodyBytes)
+		return c.r.ParseMultipartForm(min(maxBytes, maxMultipartMemory))
 	}
-	return c.r.ParseForm()
+	if err := c.r.ParseForm(); err != nil {
+		return err
+	}
+	if c.r.Method == http.MethodDelete && ct == "application/x-www-form-urlencoded" {
+		return parseDeleteBody(c.r)
+	}
+	return nil
+}
+
+// parseDeleteBody parses a urlencoded DELETE body into r.PostForm and r.Form,
+// which net/http does only for POST, PUT and PATCH. Body values come before
+// query values in r.Form, as net/http orders them.
+func parseDeleteBody(r *http.Request) error {
+	if r.Body == nil {
+		return nil
+	}
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	body, err := url.ParseQuery(string(b))
+	if err != nil {
+		return err
+	}
+	form := make(url.Values, len(body)+len(r.Form))
+	for k, v := range body {
+		form[k] = append([]string(nil), v...)
+	}
+	for k, v := range r.Form {
+		form[k] = append(form[k], v...)
+	}
+	r.PostForm, r.Form = body, form
+	return nil
 }
 
 // FormValue returns the first body form value of name and whether it was
@@ -173,6 +218,15 @@ func (c *Ctx) Text(status int, s string) error {
 	c.w.WriteHeader(status)
 	_, err := io.WriteString(c.w, s)
 	return err
+}
+
+func (c *Ctx) hasBindErr(field string) bool {
+	for _, e := range c.bindErrs {
+		if e.Field == field {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Ctx) setPathValues() {

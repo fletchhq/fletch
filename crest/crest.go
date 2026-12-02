@@ -23,6 +23,23 @@ type ComponentFunc func(ctx context.Context, w io.Writer) error
 
 func (f ComponentFunc) Render(ctx context.Context, w io.Writer) error { return f(ctx, w) }
 
+// Raw returns a Component that writes b unescaped, such as markup a
+// layout receives already rendered.
+func Raw(b []byte) Component {
+	return ComponentFunc(func(_ context.Context, w io.Writer) error {
+		_, err := w.Write(b)
+		return err
+	})
+}
+
+// RawString is Raw for a string.
+func RawString(s string) Component {
+	return ComponentFunc(func(_ context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, s)
+		return err
+	})
+}
+
 // AssetResolver maps a logical asset name to the URL the page should use.
 type AssetResolver interface {
 	AssetURL(logical string) string
@@ -97,6 +114,37 @@ func AttrValue(v any) any {
 	return Stringify(v)
 }
 
+// isARIA reports whether name is an aria-* attribute, whose false is the
+// text "false": a bare or missing aria attribute does not mean false.
+func isARIA(name string) bool {
+	return len(name) > 5 && strings.EqualFold(name[:5], "aria-")
+}
+
+// NamedAttrValue is AttrValue for the attribute name: an aria-* bool
+// becomes "true" or "false" instead of toggling the attribute.
+func NamedAttrValue(name string, v any) any {
+	if b, ok := v.(bool); ok && isARIA(name) {
+		return strconv.FormatBool(b)
+	}
+	return AttrValue(v)
+}
+
+// OptionalAttrValue is the slot value of an attr?={v} attribute: false
+// (left out) when v is false or renders as "", else NamedAttrValue. It
+// converts v once, so a Stringer is called once.
+func OptionalAttrValue(name string, v any) any {
+	if b, ok := v.(bool); ok {
+		if !b {
+			return false
+		}
+		return NamedAttrValue(name, b)
+	}
+	if s := Stringify(v); s != "" {
+		return s
+	}
+	return false
+}
+
 // ClassIf returns name when on is true, else "".
 func ClassIf(on bool, name string) string {
 	if on {
@@ -145,10 +193,11 @@ func (w *Writer) TextString(s string) { w.Raw(EscapeHTML(s)) }
 // TextInt writes n as text.
 func (w *Writer) TextInt(n int64) { w.Raw(strconv.FormatInt(n, 10)) }
 
-// Attr writes ` name="v"`; a bool v writes ` name` or nothing. Event
-// handler and unsafe URL values are neutralized as slot.SafeAttr does.
+// Attr writes ` name="v"`; a bool v writes ` name` or nothing, except on
+// aria-* attributes, where it writes ` name="true"` or ` name="false"`.
+// Event handler and unsafe URL values are neutralized as slot.SafeAttr does.
 func (w *Writer) Attr(name string, v any) {
-	switch x := slot.SafeAttr(name, AttrValue(v)).(type) {
+	switch x := slot.SafeAttr(name, NamedAttrValue(name, v)).(type) {
 	case bool:
 		if x {
 			w.Raw(" " + name)
@@ -156,6 +205,15 @@ func (w *Writer) Attr(name string, v any) {
 	case string:
 		w.Raw(" " + name + `="` + EscapeHTML(x) + `"`)
 	}
+}
+
+// OptionalAttr writes v as Attr does, or nothing when v is false or "".
+func (w *Writer) OptionalAttr(name string, v any) {
+	x := OptionalAttrValue(name, v)
+	if b, ok := x.(bool); ok && !b {
+		return
+	}
+	w.Attr(name, x)
 }
 
 // Component renders c in place.

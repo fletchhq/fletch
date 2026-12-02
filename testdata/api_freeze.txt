@@ -101,7 +101,9 @@ crest/ast: const RawTok TokenKind = 11
 crest/ast: const TextTok TokenKind = 1
 crest/ast: field Attribute.Kind AttrKind
 crest/ast: field Attribute.Name string
+crest/ast: field Attribute.Optional bool
 crest/ast: field Attribute.Pos Pos
+crest/ast: field Attribute.Spread bool
 crest/ast: field Attribute.Value string
 crest/ast: field Attribute.ValuePos Pos
 crest/ast: field Element.Attrs []*Attribute
@@ -254,6 +256,7 @@ assets/pipeline: field Input.Mode Mode
 assets/pipeline: field Input.Src io/fs.FS
 assets/pipeline: field Output.Deps []string
 assets/pipeline: field Output.Files []File
+assets/pipeline: func CSSImports() Transformer
 assets/pipeline: func Copy() Transformer
 assets/pipeline: func ESBuild(string) Transformer
 assets/pipeline: func New(string, ...Option) *Default
@@ -268,6 +271,7 @@ assets/pipeline: func ViteDevLog(io.Writer) ViteOption
 assets/pipeline: func ViteDevServer(string) ViteOption
 assets/pipeline: func WithDevDir(string) Option
 assets/pipeline: func WithTransformers(...Transformer) Option
+assets/pipeline: func WithoutTailwind() Option
 assets/pipeline: imethod Pipeline.Build(context.Context, string) (*assets.Manifest, error)
 assets/pipeline: imethod Pipeline.Changed(context.Context, []string) ([]DevEvent, error)
 assets/pipeline: imethod Pipeline.DevHandler() net/http.Handler
@@ -314,6 +318,7 @@ images: const WebP Format = "webp"
 images: const Within Fit = "within"
 images: field Aspect.H int
 images: field Aspect.W int
+images: field AuthError.Err error
 images: field Description.Formats []Format `json:"formats,omitempty"`
 images: field Description.MaxPixels int `json:"max_pixels,omitempty"`
 images: field Description.Presets []Preset `json:"presets,omitempty"`
@@ -331,6 +336,8 @@ images: field Limits.MaxPixels int
 images: field Op.Fit Fit
 images: field Op.Format Format
 images: field Op.Height int
+images: field Op.MaxBytes int64
+images: field Op.MaxPixels int64
 images: field Op.Quality int
 images: field Op.Width int
 images: field Picture.Height int
@@ -410,6 +417,8 @@ images: imethod VariantStore.Get(context.Context, VariantKey) (io.ReadCloser, In
 images: imethod VariantStore.Name() string
 images: imethod VariantStore.PublicURL(context.Context, VariantKey) (string, bool)
 images: imethod VariantStore.Put(context.Context, VariantKey, io.Reader, Info) error
+images: method (*AuthError) Error() string
+images: method (*AuthError) Unwrap() error
 images: method (Aspect) MarshalText() ([]byte, error)
 images: method (AuthorizerFunc) Authorize(context.Context, Ref) error
 images: method (Format) MediaType() string
@@ -419,6 +428,7 @@ images: method (Ref) Kind() RefKind
 images: method (Ref) String() string
 images: method (VariantKey) String() string
 images: type Aspect struct
+images: type AuthError struct
 images: type Authorizer interface
 images: type AuthorizerFunc func(context.Context, Ref) error
 images: type Description struct
@@ -513,7 +523,9 @@ quiver: field Job.MaxAttempts int
 quiver: field Job.Payload []byte
 quiver: field Job.Trace string
 quiver: func At(time.Time) EnqueueOption
+quiver: func Backoff[T JobArgs](Queue, func(int) time.Duration) error
 quiver: func Cron(string) (Schedule, error)
+quiver: func CronIn(string, *time.Location) (Schedule, error)
 quiver: func DefaultBackoff(int) time.Duration
 quiver: func Enqueue[T JobArgs](context.Context, Queue, T, ...EnqueueOption) error
 quiver: func Every(Queue, string, Schedule, func(context.Context) error) error
@@ -542,6 +554,7 @@ quiver: imethod Backend.Enqueue(context.Context, Job, time.Time) error
 quiver: imethod Backend.RegisterSchedule(context.Context, string, string, time.Time) error
 quiver: imethod Backend.Retry(context.Context, Job, time.Time) error
 quiver: imethod JobArgs.Kind() string
+quiver: imethod KindBackoff.BackoffRaw(string, func(int) time.Duration)
 quiver: imethod Observer.StartEnqueue(context.Context, string) (context.Context, string, func(error))
 quiver: imethod Observer.StartJob(context.Context, Job) (context.Context, func(error))
 quiver: imethod Periodic.EveryRaw(string, Schedule, func(context.Context) error) error
@@ -562,12 +575,17 @@ quiver: type EnqueueOptions struct
 quiver: type HandlerFunc func(context.Context, Job) error
 quiver: type Job struct
 quiver: type JobArgs interface
+quiver: type KindBackoff interface
 quiver: type Observer interface
 quiver: type Option func(*Config)
 quiver: type Periodic interface
 quiver: type Queue interface
 quiver: type Schedule interface
+quiver: var ErrNoKindBackoff error
 quiver: var ErrNoPeriodic error
+auth: const DefaultCSRFField untyped string = "_csrf"
+auth: const DefaultCSRFHeader untyped string = "X-CSRF-Token"
+auth: const DefaultCSRFMaxBodyBytes untyped int = 1048576
 auth: const MinSecretLen untyped int = 32
 auth: const Redacted untyped string = "[redacted]"
 auth: field Description.Provider string `json:"provider"`
@@ -576,6 +594,10 @@ auth: field Session.Data map[string]string `json:"data,omitempty"`
 auth: field Session.ExpiresAt time.Time `json:"expires_at"`
 auth: field Session.ID string `json:"id"`
 auth: field Session.Subject string `json:"subject"`
+auth: func CSRF([]byte, ...CSRFOption) (func(net/http.Handler) net/http.Handler, error)
+auth: func CSRFError(*net/http.Request) error
+auth: func CSRFToken(context.Context) string
+auth: func CSRFTokenFromRequest(*net/http.Request) string
 auth: func DBSessions(*database/sql.DB, ...SessionOption) SessionStore
 auth: func MemorySessions(...SessionOption) SessionStore
 auth: func NewPasswordHasher(...HasherOption) *PasswordHasher
@@ -584,40 +606,69 @@ auth: func NewSessionID() (string, error)
 auth: func NoAuth() Authenticator
 auth: func OriginProtection(...string) (func(net/http.Handler) net/http.Handler, error)
 auth: func RequireUser(net/http.Handler) net/http.Handler
+auth: func SessionFromContext(context.Context) (Session, bool)
 auth: func SessionMiddleware(Authenticator) func(net/http.Handler) net/http.Handler
+auth: func SortSessions([]Session)
 auth: func User(context.Context) (string, bool)
 auth: func WithArgon2(uint32, uint32, uint8) HasherOption
+auth: func WithCSRFContext(func(context.Context, string) context.Context) CSRFOption
+auth: func WithCSRFCookie(string) CSRFOption
+auth: func WithCSRFErrorHandler(net/http.Handler) CSRFOption
+auth: func WithCSRFField(string) CSRFOption
+auth: func WithCSRFHeader(string) CSRFOption
+auth: func WithCSRFMaxBodyBytes(int64) CSRFOption
+auth: func WithCSRFPath(string) CSRFOption
+auth: func WithCSRFSecure(bool) CSRFOption
+auth: func WithCSRFToken(context.Context, string) context.Context
 auth: func WithClock(func() time.Time) SessionOption
 auth: func WithCookieClock(func() time.Time) CookieOption
 auth: func WithCookieName(string) CookieOption
 auth: func WithPath(string) CookieOption
 auth: func WithPostgres() SessionOption
 auth: func WithSecure(bool) CookieOption
+auth: func WithSession(context.Context, Session) context.Context
 auth: func WithTTL(time.Duration) CookieOption
 auth: func WithTable(string) SessionOption
 auth: func WithUser(context.Context, string) context.Context
 auth: imethod Authenticator.Authenticate(*net/http.Request) (string, error)
 auth: imethod Authenticator.Describe() Description
+auth: imethod SessionAuthenticator embeds Authenticator
+auth: imethod SessionAuthenticator.Authenticate(*net/http.Request) (string, error)
+auth: imethod SessionAuthenticator.AuthenticateSession(*net/http.Request) (Session, error)
+auth: imethod SessionAuthenticator.Describe() Description
 auth: imethod SessionStore.Delete(context.Context, string) error
 auth: imethod SessionStore.Describe() Description
 auth: imethod SessionStore.Load(context.Context, string) (Session, error)
 auth: imethod SessionStore.Save(context.Context, Session) error
+auth: imethod UserSessionStore embeds SessionStore
+auth: imethod UserSessionStore.Delete(context.Context, string) error
+auth: imethod UserSessionStore.DeleteByUser(context.Context, string) error
+auth: imethod UserSessionStore.Describe() Description
+auth: imethod UserSessionStore.ListByUser(context.Context, string) ([]Session, error)
+auth: imethod UserSessionStore.Load(context.Context, string) (Session, error)
+auth: imethod UserSessionStore.Save(context.Context, Session) error
 auth: method (*PasswordHasher) Describe() Description
 auth: method (*PasswordHasher) Hash(string) (string, error)
 auth: method (*PasswordHasher) Verify(string, string) (bool, error)
 auth: method (*SessionCookie) Authenticate(*net/http.Request) (string, error)
+auth: method (*SessionCookie) AuthenticateSession(*net/http.Request) (Session, error)
 auth: method (*SessionCookie) Describe() Description
 auth: method (*SessionCookie) Login(net/http.ResponseWriter, *net/http.Request, string, map[string]string) error
 auth: method (*SessionCookie) Logout(net/http.ResponseWriter, *net/http.Request) error
+auth: method (*SessionCookie) Session(*net/http.Request) (Session, bool)
 auth: type Authenticator interface
+auth: type CSRFOption func(*csrfConfig)
 auth: type CookieOption func(*SessionCookie)
 auth: type Description struct
 auth: type HasherOption func(*PasswordHasher)
 auth: type PasswordHasher struct
 auth: type Session struct
+auth: type SessionAuthenticator interface
 auth: type SessionCookie struct
 auth: type SessionOption func(*sessionConfig)
 auth: type SessionStore interface
+auth: type UserSessionStore interface
+auth: var ErrCSRF error
 auth: var ErrForbidden error
 auth: var ErrInvalidHash error
 auth: var ErrNotFound error
@@ -640,7 +691,12 @@ pubsub: type Broker interface
 pubsub: type Description struct
 pubsub: type Topic[T any] struct
 pubsub: type TypedTopic[T any] struct
+mail: const DeliveryNotSent DeliveryState = 1
+mail: const DeliverySent DeliveryState = 3
+mail: const DeliveryUncertain DeliveryState = 2
 mail: const Redacted untyped string = "[redacted]"
+mail: field DeliveryError.Err error
+mail: field DeliveryError.State DeliveryState
 mail: field Description.Provider string `json:"provider"`
 mail: field Description.Settings map[string]string `json:"settings,omitempty"`
 mail: field Message.BCC []string `json:"bcc,omitempty"`
@@ -659,21 +715,33 @@ mail: field SMTPConfig.RequireTLS bool
 mail: field SMTPConfig.TLSConfig *crypto/tls.Config
 mail: field SMTPConfig.Timeout time.Duration
 mail: field SMTPConfig.Username string
+mail: func DevHandler(*OutboxMailer) net/http.Handler
+mail: func HTTPError(error) error
+mail: func NotSent(error) error
 mail: func Outbox() *OutboxMailer
 mail: func SMTP(SMTPConfig) Mailer
+mail: func Uncertain(error) error
 mail: imethod Mailer.Describe() Description
 mail: imethod Mailer.Send(context.Context, Message) error
+mail: method (*DeliveryError) Error() string
+mail: method (*DeliveryError) Is(error) bool
+mail: method (*DeliveryError) Unwrap() error
 mail: method (*OutboxMailer) Describe() Description
+mail: method (*OutboxMailer) Handler() net/http.Handler
 mail: method (*OutboxMailer) Messages() []Message
 mail: method (*OutboxMailer) Reset()
 mail: method (*OutboxMailer) Send(context.Context, Message) error
+mail: method (DeliveryState) String() string
 mail: method (Message) Validate() error
+mail: type DeliveryError struct
+mail: type DeliveryState int
 mail: type Description struct
 mail: type Mailer interface
 mail: type Message struct
 mail: type OutboxMailer struct
 mail: type SMTPConfig struct
 mail: var ErrInvalidMessage error
+mail: var ErrNotSent error
 data: const MigrationsTable untyped string = "fletch_schema_migrations"
 data: const OpExec untyped string = "exec"
 data: const OpQuery untyped string = "query"
@@ -684,18 +752,30 @@ data: field Description.Provider string `json:"provider"`
 data: field Description.Settings map[string]string `json:"settings,omitempty"`
 data: field Migration.SQL string
 data: field Migration.Version string
+data: field NullTime.Time time.Time
+data: field NullTime.Valid bool
+data: field Time embeds time.Time
 data: func DB(context.Context) *database/sql.DB
+data: func DialectMigrations(io/fs.FS, Dialect) ([]Migration, error)
+data: func DialectOf(*database/sql.DB) Dialect
 data: func MigrateDir(context.Context, *database/sql.DB, io/fs.FS) ([]string, error)
 data: func Migrations(io/fs.FS) ([]Migration, error)
 data: func ObserveConnector(database/sql/driver.Connector, Observer) database/sql/driver.Connector
 data: func OpenObserved(string, string, Observer) (*database/sql.DB, error)
 data: func ReadOnlyTx(context.Context, *database/sql.DB, Dialect, func(context.Context, *database/sql.Tx) error) error
 data: func RedactDSN(string) string
+data: func ScanTime(any) (time.Time, error)
 data: func WithDB(context.Context, *database/sql.DB) context.Context
 data: imethod Describer.Describe() Description
 data: imethod Observer.StartQuery(context.Context, string, string) (context.Context, func(error))
+data: method (*NullTime) Scan(any) error
+data: method (*Time) Scan(any) error
+data: method (NullTime) Value() (database/sql/driver.Value, error)
+data: method (Time) Value() (database/sql/driver.Value, error)
 data: type Describer interface
 data: type Description struct
 data: type Dialect string
 data: type Migration struct
+data: type NullTime struct
 data: type Observer interface
+data: type Time struct

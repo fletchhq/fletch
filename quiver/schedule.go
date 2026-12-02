@@ -53,25 +53,42 @@ func (s intervalSchedule) validate() error {
 
 type cronSchedule struct {
 	spec                     string
+	loc                      *time.Location
 	min, hour, dom, mon, dow uint64
 	domStar, dowStar         bool
+	hourStar                 bool
 }
 
 // Cron parses a standard 5-field expression: minute hour day-of-month month
 // day-of-week. Fields accept *, lists, ranges, and steps (*/5, 1-10/2), and
 // month and weekday names (jan, mon). A day matches when day-of-month or
-// day-of-week matches if both are restricted. Times are in UTC.
-func Cron(expr string) (Schedule, error) {
+// day-of-week matches if both are restricted. Times are in UTC; CronIn
+// takes a time zone.
+func Cron(expr string) (Schedule, error) { return CronIn(expr, time.UTC) }
+
+// CronIn is Cron with the fields read on the wall clock of loc (nil is UTC),
+// so "0 5 * * *" in America/Denver fires at 5:00 local time on both sides of
+// a daylight saving change. A wall time that a change skips (2:30 on the
+// spring-forward night) does not fire that day. A wall time that a change
+// repeats fires once, unless the hour field starts with *: then it fires in
+// both passes, so "*/15 * * * *" keeps firing every 15 minutes of real time.
+func CronIn(expr string, loc *time.Location) (Schedule, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
 	f := strings.Fields(expr)
 	if len(f) != 5 {
 		return nil, fmt.Errorf("quiver: cron %q: want 5 fields, got %d", expr, len(f))
 	}
-	c := &cronSchedule{spec: "cron:" + strings.Join(f, " ")}
+	c := &cronSchedule{spec: "cron:" + strings.Join(f, " "), loc: loc}
+	if loc != time.UTC {
+		c.spec += " in " + loc.String()
+	}
 	var err error
 	if c.min, _, err = parseField(f[0], 0, 59, nil); err != nil {
 		return nil, fmt.Errorf("quiver: cron minute: %w", err)
 	}
-	if c.hour, _, err = parseField(f[1], 0, 23, nil); err != nil {
+	if c.hour, c.hourStar, err = parseField(f[1], 0, 23, nil); err != nil {
 		return nil, fmt.Errorf("quiver: cron hour: %w", err)
 	}
 	if c.dom, c.domStar, err = parseField(f[2], 1, 31, nil); err != nil {
@@ -164,21 +181,66 @@ func (c *cronSchedule) dayMatches(t time.Time) bool {
 }
 
 func (c *cronSchedule) Next(after time.Time) time.Time {
-	t := after.UTC().Truncate(time.Minute).Add(time.Minute)
+	loc := c.loc
+	t := after.In(loc).Truncate(time.Minute).Add(time.Minute)
 	limit := t.AddDate(8, 0, 0)
 	for t.Before(limit) {
 		switch {
 		case c.mon&(1<<uint(t.Month())) == 0:
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+			t = dayStart(t, t.Year(), t.Month()+1, 1)
 		case !c.dayMatches(t):
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
+			t = dayStart(t, t.Year(), t.Month(), t.Day()+1)
 		case c.hour&(1<<uint(t.Hour())) == 0:
-			t = t.Truncate(time.Hour).Add(time.Hour)
-		case c.min&(1<<uint(t.Minute())) == 0:
+			t = nextHour(t)
+		case c.min&(1<<uint(t.Minute())) == 0, !c.hourStar && repeatedWallTime(t):
 			t = t.Add(time.Minute)
 		default:
 			return t
 		}
 	}
 	return time.Time{}
+}
+
+// dayStart is the first instant of local date y-m-d that is after t. Where
+// daylight saving time starts at midnight, as in America/Havana, time.Date
+// can resolve 00:00 to the previous evening, so it steps forward a minute at
+// a time to the first instant that falls on that date.
+func dayStart(t time.Time, y int, m time.Month, d int) time.Time {
+	loc := t.Location()
+	noon := time.Date(y, m, d, 12, 0, 0, 0, loc)
+	y, m, d = noon.Date()
+	n := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	for {
+		ny, nm, nd := n.Date()
+		if ny == y && nm == m && nd == d && n.After(t) {
+			return n
+		}
+		if !n.Before(noon) {
+			return t.Truncate(time.Minute).Add(time.Minute)
+		}
+		n = n.Add(time.Minute)
+	}
+}
+
+// nextHour is the start of the wall-clock hour after t's. Going through
+// time.Date skips an hour a daylight saving change removes.
+func nextHour(t time.Time) time.Time {
+	n := time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
+	if !n.After(t) {
+		n = t.Truncate(time.Minute).Add(time.Minute)
+	}
+	return n
+}
+
+// repeatedWallTime reports whether t's wall-clock time already happened
+// earlier, as in the hour repeated when daylight saving time ends.
+func repeatedWallTime(t time.Time) bool {
+	_, off := t.Zone()
+	_, before := t.Add(-24 * time.Hour).Zone()
+	if before <= off {
+		return false
+	}
+	earlier := t.Add(-time.Duration(before-off) * time.Second)
+	_, eoff := earlier.Zone()
+	return eoff == before
 }

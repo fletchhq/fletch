@@ -20,5 +20,10 @@ func (s *state) release(c *Ctx) {
 	}
 	c.nparams = 0
 	c.w, c.r, c.query = nil, nil, nil
+	c.collectBind, c.bindErrs = false, nil
 	s.pool.Put(c)
+}
+
+func detachedCtx(r *http.Request) *Ctx {
+	return &Ctx{r: r}
 }

@@ -9,15 +9,19 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/auth"
@@ -27,6 +31,7 @@ import (
 	"github.com/fletchhq/fletch/crest/plugin"
 	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/data"
+	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
 	imgrt "github.com/fletchhq/fletch/elements/img/rt"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
@@ -56,6 +61,7 @@ type App struct {
 	router   *router.Router
 	assets   assets.Resolver
 	images   images.Service
+	imageOpt []images.Option
 	storage  storage.Store
 	cache    cache.Cache
 	queue    quiver.Queue
@@ -66,6 +72,11 @@ type App struct {
 	db       *sql.DB
 	elements []plugin.ElementPlugin
 	obs      Observability
+	now      func() time.Time
+	noWorker bool
+
+	started atomic.Bool
+	working atomic.Bool
 }
 
 // devAX mounts the runtime AX tools; it is set only in fletchdev builds.
@@ -83,15 +94,28 @@ func WithRoutes(fn func(*router.Router)) Option {
 // WithAssets sets the asset Resolver. Default: an empty manifest.
 func WithAssets(r assets.Resolver) Option { return func(a *App) { a.assets = r } }
 
-// WithImages sets the image Service. Default: images.New().
+// WithImages sets the image Service. Default: images.New() reading stored
+// images from the app's storage (see WithStorage). A service given here
+// replaces that wiring.
 func WithImages(s images.Service) Option { return func(a *App) { a.images = s } }
+
+// WithImageOptions configures the default image Service, such as
+// images.WithPresets and images.WithAuthorizer, on top of its storage
+// wiring. They can override that wiring. It has no effect when WithImages
+// is given.
+func WithImageOptions(opts ...images.Option) Option {
+	return func(a *App) { a.imageOpt = append(a.imageOpt, opts...) }
+}
 
 // WithDB sets the application database. Handlers and Live sessions reach it
 // with DB(ctx). When no queue or session store is given, a SQLite database
 // also backs them: a goqite queue and database-backed sessions.
 func WithDB(db *sql.DB) Option { return func(a *App) { a.db = db } }
 
-// WithStorage sets the upload store. Default: disk under data/uploads.
+// WithStorage sets the upload store. Default: disk under data/uploads. The
+// default image Service reads images.Stored refs from it, and keeps variants
+// in memory when the store is in memory. Stored refs still need an
+// images.Authorizer, so an app that renders them passes its own WithImages.
 func WithStorage(s storage.Store) Option { return func(a *App) { a.storage = s } }
 
 // WithCache sets the cache. Default: a 64 MiB in-process LRU.
@@ -132,6 +156,27 @@ type Observability interface {
 	Describe() (provider string, settings map[string]string)
 }
 
+// WithClock sets the clock of the app. The default session store, the
+// default job queue, and App.SessionCookie read it, so a session's expiry in
+// the store and in its cookie never disagree and delayed jobs and schedules
+// run on the same time as the app. App.Clock hands it to anything else that
+// needs the same time (live.WithClock, a queue given to WithQuiver). A store,
+// cookie, or queue you build yourself reads its own clock: give it the same
+// one (auth.WithClock, auth.WithCookieClock, quiver.WithClock) or sessions
+// can look expired right after login.
+func WithClock(now func() time.Time) Option {
+	return func(a *App) {
+		if now != nil {
+			a.now = now
+		}
+	}
+}
+
+// WithoutQueueWorker keeps Start and ListenAndServe from running the job
+// queue's workers, for a web process whose jobs run elsewhere or a main that
+// calls Quiver().Run itself.
+func WithoutQueueWorker() Option { return func(a *App) { a.noWorker = true } }
+
 // WithObservability traces and measures the app with o: every request the
 // router serves, every Live page made with Live or MountLive, and the
 // default queue. A queue given to WithQuiver needs
@@ -156,24 +201,27 @@ func New(opts ...Option) *App {
 	if a.assets == nil {
 		a.assets = assets.NewFSResolver(noAssets{}, assets.Manifest{})
 	}
-	if a.images == nil {
-		a.images = images.New()
-	}
 	if a.storage == nil {
 		a.storage = defaultStorage()
+	}
+	if a.images == nil {
+		a.images = defaultImages(a.storage, a.imageOpt)
 	}
 	if a.cache == nil {
 		a.cache = defaultCache()
 	}
+	if a.now == nil {
+		a.now = time.Now
+	}
 	if a.queue == nil {
-		var qopts []quiver.Option
+		qopts := []quiver.Option{quiver.WithClock(a.now)}
 		if a.obs != nil {
 			qopts = append(qopts, quiver.WithObserver(a.obs.QuiverObserver()))
 		}
 		a.queue = defaultQueue(a.db, qopts...)
 	}
 	if a.sessions == nil {
-		a.sessions = defaultSessions(a.db)
+		a.sessions = defaultSessions(a.db, a.now)
 	}
 	if a.auth == nil {
 		a.auth = defaultAuth()
@@ -215,6 +263,75 @@ func New(opts ...Option) *App {
 	return a
 }
 
+// Start runs the app's background work until ctx is done: the job queue's
+// workers (Quiver().Run), unless WithoutQueueWorker. It returns at once with
+// a channel that is closed once that work has stopped, after in-flight jobs
+// finish. An App starts once; a second call is an error.
+func (a *App) Start(ctx context.Context) (<-chan struct{}, error) {
+	if !a.started.CompareAndSwap(false, true) {
+		return nil, errors.New("fletch: App.Start called twice")
+	}
+	done := make(chan struct{})
+	if a.noWorker {
+		go func() {
+			<-ctx.Done()
+			close(done)
+		}()
+		return done, nil
+	}
+	a.working.Store(true)
+	go func() {
+		defer close(done)
+		defer a.working.Store(false)
+		if err := a.queue.Run(ctx); err != nil {
+			slog.Error("fletch: job queue stopped", "error", err)
+		}
+	}()
+	return done, nil
+}
+
+// shutdownGrace is how long ListenAndServe gives open requests once ctx is
+// done.
+const shutdownGrace = 10 * time.Second
+
+// ListenAndServe serves the app on addr and runs its background work (see
+// Start) until ctx is done. It then stops accepting requests, gives open
+// ones up to 10 seconds, and waits for in-flight jobs before it returns.
+func (a *App) ListenAndServe(ctx context.Context, addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return a.serve(ctx, ln)
+}
+
+func (a *App) serve(ctx context.Context, ln net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done, err := a.Start(ctx)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	srv := &http.Server{Handler: a.router, ReadHeaderTimeout: 10 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case <-ctx.Done():
+		shutdown, stop := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+		defer stop()
+		err = srv.Shutdown(shutdown)
+		<-served
+	case err = <-served:
+		cancel()
+	}
+	<-done
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
 // Router returns the app's router, with the routes from WithRoutes, the
 // asset handler mounted at /assets/, and the Live runtime.
 func (a *App) Router() *router.Router { return a.router }
@@ -230,6 +347,16 @@ func (a *App) Cache() cache.Cache { return a.cache }
 
 // Quiver returns the job queue.
 func (a *App) Quiver() quiver.Queue { return a.queue }
+
+// Clock returns the app's clock: time.Now, or the one given to WithClock.
+func (a *App) Clock() func() time.Time { return a.now }
+
+// SessionCookie returns a SessionCookie over the app's session store that
+// shares the app's clock. Options given to it override that default.
+func (a *App) SessionCookie(secret []byte, opts ...auth.CookieOption) (*auth.SessionCookie, error) {
+	opts = append([]auth.CookieOption{auth.WithCookieClock(a.now)}, opts...)
+	return auth.NewSessionCookie(a.sessions, secret, opts...)
+}
 
 // Sessions returns the session store.
 func (a *App) Sessions() auth.SessionStore { return a.sessions }
@@ -261,7 +388,12 @@ func (a *App) DB() *sql.DB { return a.db }
 // router serves it. A live.WithObserver in opts replaces that.
 func Live(fn func() live.Component, opts ...live.Option) http.Handler {
 	fwd := &liveForward{}
-	opts = append([]live.Option{live.WithObserver(fwd)}, opts...)
+	opts = append([]live.Option{
+		live.WithObserver(fwd),
+		live.WithRequestID(func(r *http.Request) string { return RequestIDFrom(r.Context()) }),
+		live.WithDevErrors(os.Getenv("FLETCH_DEV") == "1"),
+		live.WithCSRFToken(func(r *http.Request) string { return csrfrt.Token(r.Context()) }),
+	}, opts...)
 	return live.New(func() live.Component {
 		c := fn()
 		fwd.setView(c)
@@ -382,6 +514,9 @@ func (v *envView) Mount(c *live.Ctx) error {
 		if env, _ := r.Context().Value(renderEnvKey{}).(*renderEnv); env != nil {
 			c.Context = withRenderEnv(c.Context, env)
 		}
+		if tok := csrfrt.Token(r.Context()); tok != "" {
+			c.Context = csrfrt.WithToken(c.Context, tok)
+		}
 	}
 	if err := v.Component.Mount(c); err != nil {
 		return err
@@ -411,6 +546,18 @@ func MountLive(r *router.Router, name, path string, fn func() live.Component, op
 	h := Live(fn, opts...)
 	r.Handle(http.MethodGet, path, h, router.WithName(name), router.WithKind("live"))
 	r.Handle(http.MethodPost, path, h, router.WithKind("live"))
+}
+
+// CSRF returns the auth.CSRF middleware with the token also installed where
+// <f:csrf /> reads it, in the request context and in the context of a Live
+// view mounted by that request. Install it with Router.Use after
+// auth.OriginProtection; opts are those of auth.CSRF. Live pages served by
+// Live or MountLive carry the token on their root, and the Live runtime
+// sends it in the X-CSRF-Token header, so keep the default header name when
+// the app has Live pages.
+func CSRF(secret []byte, opts ...auth.CSRFOption) (func(http.Handler) http.Handler, error) {
+	opts = append(opts, auth.WithCSRFContext(csrfrt.WithToken))
+	return auth.CSRF(secret, opts...)
 }
 
 // DB returns the database of the request that reached ctx: the one given to
@@ -511,7 +658,7 @@ func (a *App) Registry() *ax.Registry {
 	for name, s := range map[string]ax.SubsystemInfo{
 		"storage":  describeStorage(a.storage),
 		"cache":    describeCache(a.cache),
-		"quiver":   describeQueue(a.queue),
+		"quiver":   a.describeQueue(),
 		"sessions": describeSessions(a.sessions),
 		"auth":     describeAuth(a.auth),
 		"pubsub":   describeBroker(a.pubsub),
@@ -528,6 +675,26 @@ func (a *App) Registry() *ax.Registry {
 		reg.AddElement(elementInspect(p))
 	}
 	return reg
+}
+
+// describeQueue adds whether Start runs the queue's workers
+// (workers_enabled). workers_running appears only while this process runs
+// them: fletch ax inspect reads a cold --fletch-inspect process, where
+// "false" would wrongly describe a deployed app whose workers are running.
+func (a *App) describeQueue() ax.SubsystemInfo {
+	qi := describeQueue(a.queue)
+	settings := make(map[string]string, len(qi.Settings)+2)
+	for k, v := range qi.Settings {
+		settings[k] = v
+	}
+	settings["workers_enabled"] = strconv.FormatBool(!a.noWorker)
+	if a.working.Load() {
+		settings["workers_running"] = "true"
+	} else {
+		delete(settings, "workers_running")
+	}
+	qi.Settings = settings
+	return qi
 }
 
 // Inspect returns the fletch ax inspect document.

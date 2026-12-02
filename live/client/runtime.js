@@ -409,6 +409,10 @@ export function boot(root) {
   const mode = root.dataset.fTransport;
   const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, sse: mode === "sse" || typeof WebSocket === "undefined" };
   const here = () => location.pathname + location.search;
+  // POST headers for SSE+POST: CSRF middleware in front of the page wants
+  // the token the dead render put on the root, or the page's meta tag.
+  const csrf = root.dataset.fCsrf || globalThis.document?.querySelector('meta[name="csrf-token"]')?.content;
+  const hdrs = (h) => (csrf && (h["X-CSRF-Token"] = csrf), h);
 
   const setSig = (id, v) => { sig[id] = v; };
   const setText = (el, v) => {
@@ -460,7 +464,7 @@ export function boot(root) {
     if (!st.c || m.t !== "evt") return;
     const es = st.es;
     m.c = st.c;
-    const post = () => fetch(here(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(m) })
+    const post = () => fetch(here(), { method: "POST", headers: hdrs({ "Content-Type": "application/json" }), body: JSON.stringify(m) })
       .then((r) => { if (!r.ok) drop(es); }, () => drop(es));
     st.q = st.q ? st.q.then(post) : post();
   };
@@ -562,9 +566,14 @@ export function boot(root) {
   const sse = () => {
     const s = new AbortController();
     st.es = s;
-    fetch(here(), { method: "POST", signal: s.signal, headers: { Accept: "text/event-stream", "Content-Type": "application/json" }, body: JSON.stringify(join()) })
+    fetch(here(), { method: "POST", signal: s.signal, headers: hdrs({ Accept: "text/event-stream", "Content-Type": "application/json" }), body: JSON.stringify(join()) })
       .then(async (r) => {
-        if (!r.ok) throw 0;
+        if (!r.ok) {
+          // A refused join answers its error frame, such as W0404 from Mount.
+          const d = /^data: (.*)$/m.exec(await r.text());
+          if (d && st.es === s) frame(JSON.parse(d[1]));
+          throw 0;
+        }
         const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
         let buf = "";
         for (;;) {

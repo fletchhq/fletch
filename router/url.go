@@ -7,8 +7,9 @@ import (
 )
 
 // URL builds the path of a named route. pairs are alternating parameter names
-// and values; values are path-escaped. Every parameter of the pattern must be
-// given, and every pair must name one.
+// and values; values are path-escaped, a catch-all value one segment at a
+// time. Every parameter of the pattern must be given, every pair must name
+// one, and a value must match its parameter's constraint.
 func (rt *Router) URL(name string, pairs ...string) (string, error) {
 	r, ok := rt.st.names[name]
 	if !ok {
@@ -21,36 +22,42 @@ func (rt *Router) URL(name string, pairs ...string) (string, error) {
 	for i := 0; i < len(pairs); i += 2 {
 		values[pairs[i]] = pairs[i+1]
 	}
+	for k := range values {
+		known := false
+		for _, s := range r.params {
+			known = known || s.name == k
+		}
+		if !known {
+			return "", fmt.Errorf("router: URL(%q): unknown parameter %q", name, k)
+		}
+	}
 
 	pattern := r.info.Pattern
 	var b strings.Builder
-	used := 0
-	for len(pattern) > 0 {
+	for _, spec := range r.params {
 		i := strings.IndexByte(pattern, '{')
-		if i < 0 {
-			b.WriteString(pattern)
-			break
-		}
 		b.WriteString(pattern[:i])
-		end := strings.IndexByte(pattern, '}')
-		key := pattern[i+1 : end]
-		v, ok := values[key]
+		v, ok := values[spec.name]
 		if !ok {
-			return "", fmt.Errorf("router: URL(%q): missing parameter %q", name, key)
+			return "", fmt.Errorf("router: URL(%q): missing parameter %q", name, spec.name)
 		}
 		if v == "" {
-			return "", fmt.Errorf("router: URL(%q): empty value for parameter %q", name, key)
+			return "", fmt.Errorf("router: URL(%q): empty value for parameter %q", name, spec.name)
 		}
-		b.WriteString(url.PathEscape(v))
-		used++
-		pattern = pattern[end+1:]
-	}
-	if used != len(values) {
-		for k := range values {
-			if !strings.Contains(r.info.Pattern, "{"+k+"}") {
-				return "", fmt.Errorf("router: URL(%q): unknown parameter %q", name, k)
+		if spec.re != nil && !spec.re.MatchString(v) {
+			return "", fmt.Errorf("router: URL(%q): parameter %q value %q does not match %s", name, spec.name, v, spec.expr)
+		}
+		if spec.catchAll {
+			segs := strings.Split(v, "/")
+			for j, s := range segs {
+				segs[j] = url.PathEscape(s)
 			}
+			b.WriteString(strings.Join(segs, "/"))
+		} else {
+			b.WriteString(url.PathEscape(v))
 		}
+		pattern = pattern[paramClose(pattern, i)+1:]
 	}
+	b.WriteString(pattern)
 	return b.String(), nil
 }

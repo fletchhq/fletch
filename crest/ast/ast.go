@@ -66,13 +66,17 @@ const (
 )
 
 // Attribute is one attribute of an element. For AttrExpr, Value is the Go
-// source between the braces.
+// source between the braces. Optional is set for name?={expr}, which
+// leaves the attribute out when the value is false or "". Spread is set for
+// {...expr} on a component; Name is then "...".
 type Attribute struct {
 	Pos      Pos
 	Name     string
 	Kind     AttrKind
 	Value    string
 	ValuePos Pos
+	Optional bool
+	Spread   bool
 }
 
 // IfNode is `{if}...{else if}...{else}...{/if}`.

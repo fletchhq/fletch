@@ -158,7 +158,10 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	req.Header.Set("X-Postmark-Server-Token", m.token)
 	resp, err := m.httpClient().Do(req)
 	if err != nil {
-		return err
+		if errors.Is(err, errRedirect) {
+			return mail.NotSent(err)
+		}
+		return mail.HTTPError(err)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -168,7 +171,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	}
 	_ = json.Unmarshal(b, &res)
 	if resp.StatusCode/100 != 2 || res.ErrorCode != 0 {
-		return &APIError{Status: resp.StatusCode, Code: res.ErrorCode, Message: res.Message}
+		return mail.NotSent(&APIError{Status: resp.StatusCode, Code: res.ErrorCode, Message: res.Message})
 	}
 	return nil
 }

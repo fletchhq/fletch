@@ -401,3 +401,25 @@ func TestAutoModePrefersSSEOverHTTP2(t *testing.T) {
 		t.Fatalf("an HTTP/2 page in auto mode lacks the SSE hint:\n%s", w.Body.String())
 	}
 }
+
+func TestDeadRenderCarriesCSRFToken(t *testing.T) {
+	for tok, want := range map[string]string{
+		`a<b"c`: ` data-f-csrf="a&lt;b&#34;c"`,
+		"":      "",
+	} {
+		h, _ := newPageHarness(t, live.WithCSRFToken(func(*http.Request) string { return tok }))
+		res, err := http.Get(h.srv.URL + "/page")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		got := ""
+		if i := bytes.Index(body, []byte(" data-f-csrf=")); i >= 0 {
+			got = string(body[i : i+bytes.IndexByte(body[i+14:], '"')+15])
+		}
+		if got != want {
+			t.Errorf("token %q: root has %q, want %q", tok, got, want)
+		}
+	}
+}

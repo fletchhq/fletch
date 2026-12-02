@@ -51,7 +51,26 @@ func (s storageSource) Open(ctx context.Context, key string) (io.ReadCloser, err
 	if key == "" {
 		return nil, fmt.Errorf("%w: empty storage key", ErrNotFound)
 	}
-	return s.o.Open(ctx, key)
+	rc, err := s.o.Open(ctx, key)
+	if err != nil && isNotFound(err) {
+		return nil, fmt.Errorf("%w: %s: %w", ErrNotFound, key, err)
+	}
+	return rc, err
+}
+
+// isNotFound reports whether a store error means the object does not exist.
+// images cannot import storage, so storage.ErrNotFound is matched by its
+// message, next to fs.ErrNotExist.
+func isNotFound(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if e.Error() == "storage: not found" {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrForbiddenOrigin is returned by the remote source for a URL, redirect,

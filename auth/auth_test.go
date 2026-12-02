@@ -23,6 +23,12 @@ func TestMemorySessions(t *testing.T) {
 	})
 }
 
+func TestMemoryUserSessions(t *testing.T) {
+	authtest.RunUserSessions(t, func(_ *testing.T, now func() time.Time) auth.UserSessionStore {
+		return auth.MemorySessions(auth.WithClock(now)).(auth.UserSessionStore)
+	})
+}
+
 func TestDBSessionsRejectsBadConfigWithoutIO(t *testing.T) {
 	if _, err := auth.DBSessions(nil).Load(context.Background(), "x"); err == nil {
 		t.Fatal("nil db accepted")

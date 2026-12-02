@@ -413,3 +413,43 @@ func TestBrowserExplicitSSE(t *testing.T) {
 	}
 	urls.check(t, sid)
 }
+
+// TestBrowserSSEWithCSRF puts a CSRF check in front of a Live page: every
+// POST needs the X-CSRF-Token header that matches the token on the root.
+func TestBrowserSSEWithCSRF(t *testing.T) {
+	findChrome(t)
+	topic := &browserTopic{}
+	var mounts atomic.Int32
+	lh := New(func() Component { return &counterView{topic: topic, mounts: &mounts} },
+		WithTransport(TransportSSE), WithCSRFToken(func(*http.Request) string { return `t"ok` }))
+	var refused, posts atomic.Int32
+	mux := http.NewServeMux()
+	mux.Handle(client.Path(), client.Handler())
+	mux.Handle("/page", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if r.Header.Get("X-CSRF-Token") != `t"ok` {
+				refused.Add(1)
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			posts.Add(1)
+		}
+		lh.ServeHTTP(w, r)
+	}))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	page := launchChrome(t)
+
+	page.call("Page.navigate", map[string]any{"url": srv.URL + "/page"})
+	page.waitFor("dead render", `document.querySelector("#n")?.textContent`, "0")
+	topic.Publish("ready")
+	page.waitFor("SSE join through CSRF", `document.querySelector("#notes").textContent`, "ready")
+	page.eval(`document.querySelector("#inc").click()`)
+	page.waitFor("event POST through CSRF", `document.querySelector("#n").textContent`, "1")
+	if n := refused.Load(); n != 0 {
+		t.Fatalf("CSRF refused %d runtime POSTs", n)
+	}
+	if n := posts.Load(); n < 2 {
+		t.Fatalf("POSTs = %d, want the join and an event", n)
+	}
+}
