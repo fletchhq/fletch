@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ import (
 )
 
 // inspectSections are the sections of `fletch ax inspect`.
-var inspectSections = []string{"subsystems", "assets", "images", "elements"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "commands"}
 
 // appSource describes the app in the working directory.
 type appSource int
@@ -35,13 +36,21 @@ const (
 	noApp appSource = iota
 	// inspectableApp: the main package calls HandleInspectFlag.
 	inspectableApp
+	// cliApp: the main package runs App.RunCLI or App.Main, which answer
+	// --fletch-inspect and --fletch-commands and run the app's commands.
+	cliApp
 	// opaqueApp: an app whose main does not answer --fletch-inspect.
 	opaqueApp
 )
 
+// runCLIRE matches a main that hands its command line to App.RunCLI or
+// App.Main.
+var runCLIRE = regexp.MustCompile(`\.RunCLI\(|\.Main\((ctx|context\.)`)
+
 // detectApp finds the app's main package (see mainPackage) and reports
-// whether it answers --fletch-inspect. pkg is the package to build, such
-// as "." or "./cmd/taskflow".
+// whether it runs the app's command line or at least answers
+// --fletch-inspect. pkg is the package to build, such as "." or
+// "./cmd/taskflow".
 func detectApp() (src appSource, pkg string, err error) {
 	if _, err := os.Stat("go.mod"); err != nil {
 		return noApp, "", nil
@@ -50,12 +59,20 @@ func detectApp() (src appSource, pkg string, err error) {
 	if err != nil || pkg == "" {
 		return noApp, "", err
 	}
+	src = opaqueApp
 	for _, f := range files {
-		if b, err := os.ReadFile(f); err == nil && bytes.Contains(b, []byte("HandleInspectFlag")) {
-			return inspectableApp, pkg, nil
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if runCLIRE.Match(b) {
+			return cliApp, pkg, nil
+		}
+		if bytes.Contains(b, []byte("HandleInspectFlag")) {
+			src = inspectableApp
 		}
 	}
-	return opaqueApp, pkg, nil
+	return src, pkg, nil
 }
 
 // mainPackage returns the app's main package and its Go files: the root
@@ -112,8 +129,8 @@ func mainPackage() (pkg string, files []string, err error) {
 func opaqueAppError(pkg string) *ax.ToolError {
 	return &ax.ToolError{
 		Code:    "app_not_inspectable",
-		Message: "the main package " + pkg + " does not call HandleInspectFlag, so the app cannot be inspected without starting it",
-		Hint:    "call app.HandleInspectFlag(os.Args[1:], os.Stdout) in main before serving, and return when it reports true",
+		Message: "the main package " + pkg + " does not call App.Main, App.RunCLI, or HandleInspectFlag, so the app cannot be inspected without starting it",
+		Hint:    "end main with app.Main(context.Background()), or call app.HandleInspectFlag(os.Args[1:], os.Stdout) before serving and return when it reports true",
 	}
 }
 
@@ -255,7 +272,7 @@ func loadApp(ctx context.Context, stderr io.Writer) (*appView, error) {
 	switch src {
 	case opaqueApp:
 		return nil, opaqueAppError(pkg)
-	case inspectableApp:
+	case inspectableApp, cliApp:
 		bin, err := ensureAppBinary(ctx, stderr, pkg)
 		if err != nil {
 			return nil, err
@@ -346,6 +363,11 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 		return rep.Images, nil
 	case "elements":
 		return rep.Elements, nil
+	case "commands":
+		if rep.Commands == nil {
+			return []ax.CommandInspect{}, nil
+		}
+		return rep.Commands, nil
 	}
 	return nil, &ax.ToolError{Code: "bad_arguments", Message: "unknown section " + section, Hint: "one of all, " + strings.Join(inspectSections, ", ")}
 }

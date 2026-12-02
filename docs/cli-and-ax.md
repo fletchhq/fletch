@@ -14,7 +14,7 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 
 ## fletch gen
 
-Writes `_crest.go` (Crest), `_bind.go` (router binders), and Bob models when `bobgen.yaml` exists. Directories default to `./...`.
+Writes `_crest.go` (Crest), `_bind.go` (router binders), and Bob models when `bobgen.yaml` exists. Directories default to `./...`. With an `app/commands/` package it also writes `app/commands/commands_gen.go` (see App commands).
 
 ## fletch check --json
 
@@ -31,12 +31,36 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 
 `fletch db diff <name>` and `fletch db migrate`; see data-and-migrations.
 
+## App commands
+
+An app's binary has its own command line when `main` ends with `app.Main(ctx)` (or calls `app.RunCLI(ctx, os.Args[1:])`):
+
+```go
+func main() { app.New().Main(context.Background()) }
+```
+
+Built-in commands:
+
+| Command | Does |
+| --- | --- |
+| `serve [--addr host:port]` | Serves HTTP and runs the job queue's workers (unless `fletch.WithoutQueueWorker`) until SIGINT or SIGTERM, then shuts down gracefully. Address: `--addr`, then `FLETCH_ADDR`, then `:$PORT`, then `:8080`. It is the default: no command, or a leading flag, runs `serve`, so `go run ./cmd/<name>` and `fletch dev` work unchanged. |
+| `migrate [--dir db/migrations] [--dsn <dsn> [--driver sqlite]] [--status] [--dry-run]` | Applies pending `*.sql` migrations to the `fletch.WithDB` database, or to `--dsn` opened with a `database/sql` driver the app links. `--status` lists each as applied or pending; `--dry-run` lists what would run. Neither writes to the database. |
+| `work` | Runs the job queue's workers without HTTP until SIGINT or SIGTERM, also when the web process uses `fletch.WithoutQueueWorker`. It refuses the in-process default queue, which another process cannot share. |
+| `routes [--json]` | Lists the registered routes. |
+| `help [command]` | Lists the commands, or one command's flags. |
+
+Add commands with `fletch.WithCommands(...)` or `app.Command(...)`. A command is a `cli.Command` from `github.com/fletchhq/fletch/cli`, a standard-library-only module: a name, a summary, a usage line, a `Flags func(*flag.FlagSet)`, and `Run(ctx, *cli.Context) error`. Flags may come before or after positional arguments. `fletch.AppFrom(ctx)` returns the app and `fletch.DB(ctx)` its database. Return `cli.Exit(code)` to exit with a specific code; a bad command line exits 2 and any other error 1. A command named like a built-in replaces it.
+
+Put commands in `app/commands/`: every exported `func X() cli.Command`, and every exported type with a `Command() cli.Command` method, is collected by `fletch gen` into `app/commands/commands_gen.go`, which provides `All() []cli.Command` and `Register(*fletch.App)`. The app passes `fletch.WithCommands(commands.All()...)`.
+
+The fletch CLI runs them too. In an app directory, any command that is not a fletch command runs as an app command: `fletch seed-demo --reset`, `fletch serve`, `fletch migrate --status`. It builds the app into `.fletch/bin/app` when its sources changed and runs it with the terminal's stdin, stdout, and stderr, relays SIGINT and SIGTERM, and exits with its exit code. `fletch app <command> [args...]` (or `fletch run`) always runs the app, for a command that shares a name with a fletch command such as `dev`. `fletch help` lists the app's commands under "App commands", from `.fletch/bin/app --fletch-commands --json`, cached in `.fletch/bin/app.commands.json` until the binary is rebuilt. `fletch db migrate` is unchanged: it migrates a SQLite file without building the app.
+
 ## fletch ax
 
-- `fletch ax inspect [subsystems|assets|images|elements] --json`: the active providers, asset pipeline, image presets, and Crest elements. It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
+- `fletch ax inspect [subsystems|assets|images|elements|commands] --json`: the active providers, asset pipeline, image presets, Crest elements, and the app's commands. It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
 - `fletch ax sync`: writes the `AGENTS.md` block, `CLAUDE.md` (once), `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`.
 
-The app's `main` must call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
+The app's `main` must end with `app.Main(ctx)` or `app.RunCLI(ctx, args)`, or call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
 
 ## fletch state plan
 
@@ -56,7 +80,7 @@ Tier 3 islands are small Go packages under `islands/<name>` that TinyGo compiles
 
 ## fletch inspect and fletch mcp
 
-`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP. Static tools (`app_info`, `routes`, `components`, `schema`, `check`, `state_plan`, `docs_search`, `ax_inspect`) work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
+`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP. Static tools (`app_info`, `routes`, `components`, `commands`, `schema`, `check`, `state_plan`, `docs_search`, `ax_inspect`) work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
 
 ## fletch docs
 

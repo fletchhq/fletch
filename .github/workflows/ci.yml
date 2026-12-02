@@ -34,6 +34,7 @@ jobs:
           - cache
           - cache/redis
           - cache/sqlitecheck
+          - cli
           - mail
           - mail/postmark
           - mail/resend

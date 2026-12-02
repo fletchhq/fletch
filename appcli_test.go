@@ -1,0 +1,312 @@
+package fletch
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/cli"
+	"github.com/fletchhq/fletch/quiver"
+	"github.com/fletchhq/fletch/quiver/goqite"
+	"github.com/fletchhq/fletch/router"
+)
+
+func cliApp(opts ...Option) *App {
+	return New(append([]Option{WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/hello", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte("hello"))
+		}), router.WithName("hello"))
+	})}, opts...)...)
+}
+
+func runApp(t *testing.T, a *App, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	err = a.runCLI(context.Background(), args, strings.NewReader(""), &out, &errOut)
+	return out.String(), errOut.String(), err
+}
+
+func TestRunCLIDefaultsToServe(t *testing.T) {
+	for _, args := range [][]string{nil, {"serve"}, {"--addr", "127.0.0.1:0"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Setenv("FLETCH_ADDR", "127.0.0.1:0")
+			a := cliApp()
+			pr, pw := io.Pipe()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- a.runCLI(ctx, args, strings.NewReader(""), pw, io.Discard); pw.Close() }()
+			line, err := bufio.NewReader(pr).ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, addr, ok := strings.Cut(strings.TrimSpace(line), " listening on ")
+			if !ok {
+				t.Fatalf("first line %q", line)
+			}
+			go io.Copy(io.Discard, pr)
+			resp, err := http.Get("http://" + addr + "/hello")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if string(body) != "hello" {
+				t.Fatalf("GET /hello = %q", body)
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("serve returned %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve did not stop when its context ended")
+			}
+		})
+	}
+}
+
+func TestListenAddr(t *testing.T) {
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"FLETCH_ADDR": "127.0.0.1:3001", "PORT": "9"}, "127.0.0.1:3001"},
+		{map[string]string{"PORT": "4000"}, ":4000"},
+		{map[string]string{"PORT": "0.0.0.0:5000"}, "0.0.0.0:5000"},
+		{nil, ":8080"},
+	} {
+		if got := listenAddr(func(k string) string { return c.env[k] }); got != c.want {
+			t.Errorf("%v: %q, want %q", c.env, got, c.want)
+		}
+	}
+}
+
+func seedCommand(got *[]string) cli.Command {
+	return cli.Command{
+		Name: "seed-demo", Summary: "Seed demo rows", Usage: "seed-demo [--reset]",
+		Flags: func(fs *flag.FlagSet) { fs.Bool("reset", false, "drop rows first") },
+		Run: func(ctx context.Context, c *cli.Context) error {
+			a := AppFrom(ctx)
+			if a == nil {
+				return cli.Exit(9)
+			}
+			*got = append(*got, c.Name, strings.Join(c.Args, ","), func() string {
+				if c.Bool("reset") {
+					return "reset"
+				}
+				return ""
+			}())
+			if DB(ctx) != a.DB() {
+				return cli.Exit(8)
+			}
+			if c.Arg(0) == "fail" {
+				return cli.Exit(4)
+			}
+			return nil
+		},
+	}
+}
+
+func TestAppCommandsRunWithTheAppInContext(t *testing.T) {
+	var got []string
+	db := openMemoryDB(t).DB
+	a := cliApp(WithDB(db), WithCommands(seedCommand(&got)))
+	a.Command(cli.Command{Name: "hello", Summary: "Say hello", Run: func(ctx context.Context, c *cli.Context) error {
+		_, err := io.WriteString(c.Stdout, "hi\n")
+		return err
+	}})
+	if _, _, err := runApp(t, a, "seed-demo", "a", "--reset", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, "|") != "seed-demo|a,b|reset" {
+		t.Fatalf("got %q", got)
+	}
+	if out, _, err := runApp(t, a, "hello"); err != nil || out != "hi\n" {
+		t.Fatalf("hello: %q %v", out, err)
+	}
+	if _, _, err := runApp(t, a, "seed-demo", "fail"); cli.ExitCode(err) != 4 {
+		t.Fatalf("exit code passthrough: %v", err)
+	}
+	out, _, err := runApp(t, a, "help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"serve (default)", "migrate", "work", "routes", "seed-demo", "Seed demo rows", "hello"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help lacks %q:\n%s", want, out)
+		}
+	}
+	if _, errOut, err := runApp(t, a, "nope"); cli.ExitCode(err) != 2 || !strings.Contains(errOut, `unknown command "nope"`) {
+		t.Fatalf("unknown command: %v %q", err, errOut)
+	}
+}
+
+func TestCommandManifestAndInspect(t *testing.T) {
+	var got []string
+	a := cliApp(WithCommands(seedCommand(&got)))
+	out, _, err := runApp(t, a, "--fletch-commands", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m cli.Manifest
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if m.Default != "serve" {
+		t.Fatalf("default = %q", m.Default)
+	}
+	byName := map[string]cli.CommandSpec{}
+	for _, c := range m.Commands {
+		byName[c.Name] = c
+	}
+	for _, name := range []string{"serve", "migrate", "work", "routes"} {
+		if !byName[name].BuiltIn {
+			t.Errorf("%s is missing or not built in: %+v", name, byName[name])
+		}
+	}
+	seed := byName["seed-demo"]
+	if seed.BuiltIn || seed.Summary != "Seed demo rows" || len(seed.Flags) != 1 || seed.Flags[0].Type != "bool" {
+		t.Fatalf("seed-demo = %+v", seed)
+	}
+
+	out, _, err = runApp(t, a, "--fletch-inspect", "commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmds []ax.CommandInspect
+	if err := json.Unmarshal([]byte(out), &cmds); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(cmds) != 5 || cmds[0].Name != "migrate" || !cmds[0].BuiltIn || cmds[4].Name != "seed-demo" || cmds[4].BuiltIn {
+		t.Fatalf("inspect commands = %+v", cmds)
+	}
+	if rep := a.Inspect(); len(rep.Commands) != 5 {
+		t.Fatalf("report commands = %+v", rep.Commands)
+	}
+	var routes []ax.RouteInfo
+	if out, _, err = runApp(t, a, "--fletch-inspect", "routes"); err != nil || json.Unmarshal([]byte(out), &routes) != nil || len(routes) == 0 {
+		t.Fatalf("--fletch-inspect routes still works: %v %s", err, out)
+	}
+}
+
+func TestRoutesCommand(t *testing.T) {
+	a := cliApp()
+	out, _, err := runApp(t, a, "routes")
+	if err != nil || !strings.Contains(out, "METHOD") || !strings.Contains(out, "/hello") {
+		t.Fatalf("routes: %v\n%s", err, out)
+	}
+	out, _, err = runApp(t, a, "routes", "--json")
+	var routes []ax.RouteInfo
+	if err != nil || json.Unmarshal([]byte(out), &routes) != nil {
+		t.Fatalf("routes --json: %v\n%s", err, out)
+	}
+	found := false
+	for _, r := range routes {
+		found = found || (r.Pattern == "/hello" && r.Name == "hello")
+	}
+	if !found {
+		t.Fatalf("routes --json lacks /hello: %+v", routes)
+	}
+}
+
+func TestMigrateCommand(t *testing.T) {
+	dir := t.TempDir()
+	for name, sql := range map[string]string{
+		"0001_init.sql":  "CREATE TABLE notes (id INTEGER PRIMARY KEY);",
+		"0002_title.sql": "ALTER TABLE notes ADD COLUMN title TEXT;",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := openMemoryDB(t).DB
+	a := cliApp(WithDB(db))
+	out, _, err := runApp(t, a, "migrate", "--dir", dir, "--status")
+	if err != nil || out != "pending  0001_init\npending  0002_title\n" {
+		t.Fatalf("status before: %v %q", err, out)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'fletch_schema_migrations'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("--status created the migrations table: n=%d err=%v", n, err)
+	}
+	out, _, err = runApp(t, a, "migrate", "--dir", dir, "--dry-run")
+	if err != nil || out != "would apply 0001_init\nwould apply 0002_title\n" {
+		t.Fatalf("dry run: %v %q", err, out)
+	}
+	if out, _, err = runApp(t, a, "migrate", "--dir", dir); err != nil || out != "applied 0001_init\napplied 0002_title\n" {
+		t.Fatalf("migrate: %v %q", err, out)
+	}
+	if _, err := db.Exec(`INSERT INTO notes (title) VALUES ('x')`); err != nil {
+		t.Fatalf("migrations did not apply: %v", err)
+	}
+	out, _, err = runApp(t, a, "migrate", "--dir", dir, "--status")
+	if err != nil || out != "applied  0001_init\napplied  0002_title\n" {
+		t.Fatalf("status after: %v %q", err, out)
+	}
+	if out, _, err = runApp(t, a, "migrate", "--dir", dir, "--dry-run"); err != nil || out != "up to date\n" {
+		t.Fatalf("dry run after: %v %q", err, out)
+	}
+	if out, _, err = runApp(t, a, "migrate", "--dir", dir); err != nil || out != "up to date\n" {
+		t.Fatalf("migrate again: %v %q", err, out)
+	}
+
+	if _, _, err := runApp(t, cliApp(), "migrate", "--dir", dir); err == nil || !strings.Contains(err.Error(), "no database") {
+		t.Fatalf("no db: %v", err)
+	}
+	if _, _, err := runApp(t, cliApp(), "migrate", "--dir", dir, "--dsn", "x.db", "--driver", "nodriver"); err == nil || !strings.Contains(err.Error(), "nodriver") {
+		t.Fatalf("unknown driver: %v", err)
+	}
+	if _, _, err := runApp(t, a, "migrate", "--dir", filepath.Join(dir, "missing")); err == nil || !strings.Contains(err.Error(), "no migrations directory") {
+		t.Fatalf("missing dir: %v", err)
+	}
+	fileDSN := filepath.Join(t.TempDir(), "other.db")
+	if out, _, err = runApp(t, cliApp(), "migrate", "--dir", dir, "--dsn", fileDSN); err != nil || !strings.Contains(out, "applied 0002_title") {
+		t.Fatalf("--dsn: %v %q", err, out)
+	}
+}
+
+type cliPing struct{}
+
+func (cliPing) Kind() string { return "fletch.test.cli_ping" }
+
+func TestWorkCommand(t *testing.T) {
+	if _, _, err := runApp(t, cliApp(), "work"); err == nil || !strings.Contains(err.Error(), "quiver.memory") {
+		t.Fatalf("work on an in-process queue: %v", err)
+	}
+	db := openMemoryDB(t).DB
+	a := cliApp(WithDB(db), WithoutQueueWorker(), WithQuiver(goqite.New(db, quiver.WithPollInterval(5*time.Millisecond))))
+	ran := make(chan struct{}, 1)
+	quiver.Handle(a.Quiver(), func(context.Context, cliPing) error { ran <- struct{}{}; return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := quiver.Enqueue(ctx, a.Quiver(), cliPing{}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- a.runCLI(ctx, []string{"work"}, strings.NewReader(""), io.Discard, io.Discard) }()
+	select {
+	case <-ran:
+	case <-time.After(10 * time.Second):
+		t.Fatal("work did not run the queued job (even though WithoutQueueWorker only applies to serve)")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("work did not stop when its context ended")
+	}
+}

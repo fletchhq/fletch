@@ -27,6 +27,7 @@ import (
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cache"
+	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/plugin"
 	"github.com/fletchhq/fletch/crest/slot"
@@ -74,6 +75,7 @@ type App struct {
 	obs      Observability
 	now      func() time.Time
 	noWorker bool
+	commands []cli.Command
 
 	started atomic.Bool
 	working atomic.Bool
@@ -584,7 +586,7 @@ func dbMiddleware(db *sql.DB) func(http.Handler) http.Handler {
 }
 
 // inspectSections are the sections --fletch-inspect can print.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components", "commands"}
 
 // HandleInspectFlag answers --fletch-inspect [section] (or
 // --fletch-inspect=section) in args by writing the inspect document as JSON
@@ -625,6 +627,8 @@ func (a *App) HandleInspectFlag(args []string, w io.Writer) bool {
 			enc.Encode(reg.Routes())
 		case "components":
 			enc.Encode(reg.Components())
+		case "commands":
+			enc.Encode(reg.Commands())
 		default:
 			enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
 		}
@@ -673,6 +677,9 @@ func (a *App) Registry() *ax.Registry {
 
 	for _, p := range a.elements {
 		reg.AddElement(elementInspect(p))
+	}
+	for _, c := range a.Commands() {
+		reg.AddCommand(commandInspect(c))
 	}
 	return reg
 }

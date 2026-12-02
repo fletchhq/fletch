@@ -50,7 +50,12 @@ const usage = `usage:
                                            Crest language server on stdio (wraps gopls)
   fletch island gen|build ...              generate island codecs or build a TinyGo island
   fletch docs path                         the docs directory of this app's Fletch version
-  fletch docs search <query> [--json]      search the bundled docs`
+  fletch docs search <query> [--json]      search the bundled docs
+  fletch app <command> [args...]           run the app's own command line (also: fletch run), even when a
+                                           command shares a name with a fletch command
+  fletch <app command> [args...]           any other command runs as an app command: serve, migrate, work,
+                                           routes, and the commands in app/commands
+  fletch help                              this help, plus the app's commands when run in an app`
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -89,6 +94,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return stateCmd(ctx, args[1:], stdout, stderr)
 	case "island":
 		return islandCmd(ctx, args[1:], stdout, stderr)
+	case "app", "run":
+		return appCmd(ctx, args[1:], stdout, stderr)
+	case "help", "-h", "-help", "--help":
+		return helpCmd(ctx, stdout, stderr)
 	case "ax":
 		if len(args) > 1 {
 			switch args[1] {
@@ -96,6 +105,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return axInspect(ctx, args[2:], stdout, stderr)
 			case "sync":
 				return axSync(ctx, args[2:], stdout, stderr)
+			}
+		}
+	default:
+		if !strings.HasPrefix(args[0], "-") {
+			if code, ok := proxyApp(ctx, args, stdout, stderr); ok {
+				return code
 			}
 		}
 	}
@@ -202,6 +217,16 @@ func printInspect(w io.Writer, rep ax.InspectReport) {
 	for _, e := range rep.Elements {
 		fmt.Fprintf(w, "  <%s> %s (%s)\n", e.Tag, e.Mode, e.Source)
 	}
+	if len(rep.Commands) > 0 {
+		fmt.Fprintln(w, "\ncommands:")
+		for _, c := range rep.Commands {
+			kind := "app"
+			if c.BuiltIn {
+				kind = "built-in"
+			}
+			fmt.Fprintf(w, "  %-12s %s (%s)\n", c.Name, c.Summary, kind)
+		}
+	}
 }
 
 func orNone(s []string) string {
@@ -213,7 +238,8 @@ func orNone(s []string) string {
 
 const pluginsFile = "fletch.plugins.go"
 
-// gen writes router binders for the Go packages in dirs, compiles their
+// gen writes app/commands/commands_gen.go and router binders for the Go
+// packages in dirs, compiles their
 // templates, and runs Bob when bobgen.yaml exists. With a fletch.plugins.go
 // in the working directory templates go through the app's own compiler,
 // built into .fletch/bin and rebuilt only when its inputs change; without
@@ -221,6 +247,10 @@ const pluginsFile = "fletch.plugins.go"
 func gen(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
 	if len(dirs) == 0 {
 		dirs = []string{"./..."}
+	}
+	if err := genCommands("."); err != nil {
+		fmt.Fprintln(stderr, "fletch gen:", err)
+		return 1
 	}
 	if err := genBinders(dirs); err != nil {
 		fmt.Fprintln(stderr, "fletch gen:", err)
