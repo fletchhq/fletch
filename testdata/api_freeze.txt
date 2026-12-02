@@ -748,10 +748,14 @@ mail: const DeliveryNotSent DeliveryState = 1
 mail: const DeliverySent DeliveryState = 3
 mail: const DeliveryUncertain DeliveryState = 2
 mail: const Redacted untyped string = "[redacted]"
+mail: field Attachment.ContentType string `json:"content_type,omitempty"`
+mail: field Attachment.Data []byte `json:"data"`
+mail: field Attachment.Filename string `json:"filename"`
 mail: field DeliveryError.Err error
 mail: field DeliveryError.State DeliveryState
 mail: field Description.Provider string `json:"provider"`
 mail: field Description.Settings map[string]string `json:"settings,omitempty"`
+mail: field Message.Attachments []Attachment `json:"attachments,omitempty"`
 mail: field Message.BCC []string `json:"bcc,omitempty"`
 mail: field Message.CC []string `json:"cc,omitempty"`
 mail: field Message.From string `json:"from"`
@@ -791,9 +795,11 @@ mail: method (*OutboxMailer) Handler() net/http.Handler
 mail: method (*OutboxMailer) Messages() []Message
 mail: method (*OutboxMailer) Reset()
 mail: method (*OutboxMailer) Send(context.Context, Message) error
+mail: method (Attachment) MediaType() string
 mail: method (DeliveryState) String() string
 mail: method (Message) Validate() error
 mail: method (OutboxEntry) Raw() ([]byte, error)
+mail: type Attachment struct
 mail: type DeliveryError struct
 mail: type DeliveryState int
 mail: type Description struct

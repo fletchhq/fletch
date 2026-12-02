@@ -13,7 +13,7 @@ Where it listens: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr`
 | Requests | The last 200 requests, live. Each has query, redacted headers, remote address, request ID, and the panic and stack of a recovered panic. Clearable. |
 | Database | SQLite and Postgres. Tables with row counts; a table view with columns, indexes, sorting, paging (50 rows by default, 200 at most), and a text filter; a SQL runner with history; and the migrations directory with a button that applies the pending migrations. |
 | Jobs | The queue provider, handlers, and schedules. For queues that can list jobs: pending, running, failed, and completed jobs with payloads and errors. Retry a failed job, delete a job, purge by kind and state, or run a schedule now. |
-| Mail | Every message the dev outbox received: HTML in a sandboxed frame (desktop and mobile widths), text, headers, the raw RFC 5322 source, and (once `mail.Message` has them) attachments. Search, delete, clear. |
+| Mail | Every message the dev outbox received: HTML in a sandboxed frame (desktop and mobile widths), text, headers, the raw RFC 5322 source, and attachments (filename, type, size). Search, delete, clear. |
 | Commands | The app's commands with usage and flags. Run one and watch stdout and stderr stream live, with its exit code. `serve` and `work` cannot run here. |
 | Logs | The last 500 `slog` records of any level, plus `log.Printf` output, filtered by level and text. The app's own log output is unchanged. |
 | Dumps | Values sent with `fletch.Dump`, with file, line, function, and request. |

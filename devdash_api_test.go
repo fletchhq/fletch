@@ -3,6 +3,7 @@ package fletch
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -245,6 +247,33 @@ func TestDashboardJobs(t *testing.T) {
 		t.Errorf("purge deleted %d, want the completed failing job", purged.Deleted)
 	}
 	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"state": "running"}, 400, nil)
+}
+
+func TestDashboardMailAttachments(t *testing.T) {
+	clearDevEnv(t)
+	a := dashApp(t)
+	pdf := []byte("%PDF-1.7 fake invoice")
+	if err := a.Mailer().Send(context.Background(), mail.Message{From: "app@example.com", To: []string{"grace@example.com"}, Subject: "Invoice", Text: "attached",
+		Attachments: []mail.Attachment{{Filename: "invoice.pdf", ContentType: "application/pdf", Data: pdf}, {Filename: "notes.bin", Data: []byte{0, 1, 2}}}}); err != nil {
+		t.Fatal(err)
+	}
+	s := newDashServer(t, a)
+	var list struct{ Messages []json.RawMessage }
+	s.json(http.MethodGet, "/api/mail", nil, 200, &list)
+	if len(list.Messages) == 0 || !strings.Contains(string(list.Messages[0]), `"invoice.pdf"`) || strings.Contains(string(list.Messages[0]), `"data"`) {
+		t.Fatalf("the list must describe attachments without their data: %s", list.Messages)
+	}
+	var head struct{ ID string }
+	json.Unmarshal(list.Messages[0], &head)
+	var detail dashMailDetail
+	s.json(http.MethodGet, "/api/mail/"+head.ID, nil, 200, &detail)
+	want := []dashAttachment{{"invoice.pdf", "application/pdf", len(pdf)}, {"notes.bin", "application/octet-stream", 3}}
+	if !slices.Equal(detail.Attachments, want) {
+		t.Errorf("attachments = %+v, want %+v", detail.Attachments, want)
+	}
+	if !strings.Contains(detail.Raw, "multipart/mixed") || !strings.Contains(detail.Raw, `filename=invoice.pdf`) || !strings.Contains(detail.Raw, base64.StdEncoding.EncodeToString(pdf)) {
+		t.Errorf("raw source lacks the attachment: %s", detail.Raw)
+	}
 }
 
 func TestDashboardMail(t *testing.T) {

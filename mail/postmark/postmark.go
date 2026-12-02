@@ -91,16 +91,23 @@ type header struct {
 }
 
 type payload struct {
-	From          string   `json:"From"`
-	To            string   `json:"To,omitempty"`
-	Cc            string   `json:"Cc,omitempty"`
-	Bcc           string   `json:"Bcc,omitempty"`
-	ReplyTo       string   `json:"ReplyTo,omitempty"`
-	Subject       string   `json:"Subject,omitempty"`
-	TextBody      string   `json:"TextBody,omitempty"`
-	HTMLBody      string   `json:"HtmlBody,omitempty"`
-	Headers       []header `json:"Headers,omitempty"`
-	MessageStream string   `json:"MessageStream,omitempty"`
+	From          string       `json:"From"`
+	To            string       `json:"To,omitempty"`
+	Cc            string       `json:"Cc,omitempty"`
+	Bcc           string       `json:"Bcc,omitempty"`
+	ReplyTo       string       `json:"ReplyTo,omitempty"`
+	Subject       string       `json:"Subject,omitempty"`
+	TextBody      string       `json:"TextBody,omitempty"`
+	HTMLBody      string       `json:"HtmlBody,omitempty"`
+	Headers       []header     `json:"Headers,omitempty"`
+	Attachments   []attachment `json:"Attachments,omitempty"`
+	MessageStream string       `json:"MessageStream,omitempty"`
+}
+
+type attachment struct {
+	Name        string `json:"Name"`
+	Content     []byte `json:"Content"`
+	ContentType string `json:"ContentType"`
 }
 
 func (m *Mailer) payload(msg mail.Message) payload {
@@ -122,6 +129,9 @@ func (m *Mailer) payload(msg mail.Message) payload {
 		p.Headers = append(p.Headers, header{k, v})
 	}
 	sortHeaders(p.Headers)
+	for _, a := range msg.Attachments {
+		p.Attachments = append(p.Attachments, attachment{a.Filename, a.Data, a.MediaType()})
+	}
 	return p
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"mime"
@@ -189,33 +190,85 @@ func buildAt(m Message, date time.Time) ([]byte, error) {
 		h(k, m.Headers[k])
 	}
 
-	switch {
-	case m.Text != "" && m.HTML != "":
-		mw := multipart.NewWriter(&b)
-		h("Content-Type", "multipart/alternative; boundary="+mw.Boundary())
+	ctype, cte, body, err := buildBody(m)
+	if err != nil {
+		return nil, err
+	}
+	if len(m.Attachments) == 0 {
+		h("Content-Type", ctype)
+		if cte != "" {
+			h("Content-Transfer-Encoding", cte)
+		}
 		b.WriteString("\r\n")
+		b.Write(body)
+		return b.Bytes(), nil
+	}
+	mw := multipart.NewWriter(&b)
+	h("Content-Type", "multipart/mixed; boundary="+mw.Boundary())
+	b.WriteString("\r\n")
+	ph := textproto.MIMEHeader{"Content-Type": {ctype}}
+	if cte != "" {
+		ph.Set("Content-Transfer-Encoding", cte)
+	}
+	pw, err := mw.CreatePart(ph)
+	if err != nil {
+		return nil, err
+	}
+	pw.Write(body)
+	for _, a := range m.Attachments {
+		mt, params, err := mime.ParseMediaType(a.MediaType())
+		if err != nil {
+			return nil, fmt.Errorf("%w: attachment %q: %v", ErrInvalidMessage, a.Filename, err)
+		}
+		pw, err := mw.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {mime.FormatMediaType(mt, params)},
+			"Content-Disposition":       {mime.FormatMediaType("attachment", map[string]string{"filename": a.Filename})},
+			"Content-Transfer-Encoding": {"base64"},
+		})
+		if err != nil {
+			return nil, err
+		}
+		writeBase64(pw, a.Data)
+	}
+	mw.Close()
+	return b.Bytes(), nil
+}
+
+// buildBody renders the text and HTML of m as one MIME entity: its
+// Content-Type, its Content-Transfer-Encoding ("" for none), and its body.
+func buildBody(m Message) (ctype, cte string, body []byte, err error) {
+	var b bytes.Buffer
+	if m.Text != "" && m.HTML != "" {
+		mw := multipart.NewWriter(&b)
 		for _, p := range []struct{ typ, body string }{{"text/plain", m.Text}, {"text/html", m.HTML}} {
 			pw, err := mw.CreatePart(textproto.MIMEHeader{
 				"Content-Type":              {p.typ + "; charset=utf-8"},
 				"Content-Transfer-Encoding": {"quoted-printable"},
 			})
 			if err != nil {
-				return nil, err
+				return "", "", nil, err
 			}
 			writeQP(pw, p.body)
 		}
 		mw.Close()
-	default:
-		typ, body := "text/plain", m.Text
-		if m.HTML != "" {
-			typ, body = "text/html", m.HTML
-		}
-		h("Content-Type", typ+"; charset=utf-8")
-		h("Content-Transfer-Encoding", "quoted-printable")
-		b.WriteString("\r\n")
-		writeQP(&b, body)
+		return "multipart/alternative; boundary=" + mw.Boundary(), "", b.Bytes(), nil
 	}
-	return b.Bytes(), nil
+	typ, text := "text/plain", m.Text
+	if m.HTML != "" {
+		typ, text = "text/html", m.HTML
+	}
+	writeQP(&b, text)
+	return typ + "; charset=utf-8", "quoted-printable", b.Bytes(), nil
+}
+
+// writeBase64 writes data as base64 in lines of 76 characters.
+func writeBase64(w interface{ Write([]byte) (int, error) }, data []byte) {
+	enc := base64.StdEncoding.EncodeToString(data)
+	for len(enc) > 76 {
+		w.Write([]byte(enc[:76] + "\r\n"))
+		enc = enc[76:]
+	}
+	w.Write([]byte(enc + "\r\n"))
 }
 
 func writeQP(w interface{ Write([]byte) (int, error) }, s string) {

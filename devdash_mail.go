@@ -12,14 +12,15 @@ import (
 	"github.com/fletchhq/fletch/mail"
 )
 
-// dashMail is one sent message in the mail panel, newest first.
+// dashMail is one sent message in the mail panel, newest first. Its
+// Attachments shadow the message's so the JSON lists them without their
+// data; the raw source carries the bytes.
 type dashMail struct {
 	mail.OutboxEntry
 	Attachments []dashAttachment `json:"attachments"`
 }
 
-// dashAttachment describes one attachment. mail.Message has none yet, so
-// the list is always empty; the field keeps the contract stable.
+// dashAttachment describes one attachment.
 type dashAttachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"content_type"`
@@ -34,7 +35,11 @@ type dashMailDetail struct {
 }
 
 func newDashMail(e mail.OutboxEntry) dashMail {
-	return dashMail{OutboxEntry: e, Attachments: []dashAttachment{}}
+	atts := make([]dashAttachment, len(e.Attachments))
+	for i, a := range e.Attachments {
+		atts[i] = dashAttachment{Filename: a.Filename, ContentType: a.MediaType(), Size: len(a.Data)}
+	}
+	return dashMail{OutboxEntry: e, Attachments: atts}
 }
 
 // mailMatches reports whether q is in the subject or a recipient, case

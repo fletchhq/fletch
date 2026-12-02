@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mime"
 	netmail "net/mail"
 	"strings"
 )
@@ -27,6 +28,26 @@ type Message struct {
 	Text    string            `json:"text,omitempty"`
 	HTML    string            `json:"html,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
+	// Attachments are sent after the body, in order.
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// Attachment is a file sent with a Message.
+type Attachment struct {
+	Filename string `json:"filename"`
+	// ContentType is a MIME type such as "application/pdf"; empty means
+	// application/octet-stream.
+	ContentType string `json:"content_type,omitempty"`
+	Data        []byte `json:"data"`
+}
+
+// MediaType is the attachment's ContentType, or application/octet-stream
+// when it has none.
+func (a Attachment) MediaType() string {
+	if a.ContentType == "" {
+		return "application/octet-stream"
+	}
+	return a.ContentType
 }
 
 // Description is what a Mailer reports about itself for `fletch ax inspect`.
@@ -73,6 +94,16 @@ func (m Message) Validate() error {
 			return fmt.Errorf("%w: bad header %q", ErrInvalidMessage, k)
 		}
 	}
+	for i, a := range m.Attachments {
+		if strings.TrimSpace(a.Filename) == "" || strings.ContainsAny(a.Filename, "\r\n") {
+			return fmt.Errorf("%w: attachment %d: bad filename %q", ErrInvalidMessage, i, a.Filename)
+		}
+		if a.ContentType != "" {
+			if _, _, err := mime.ParseMediaType(a.ContentType); err != nil || strings.ContainsAny(a.ContentType, "\r\n") {
+				return fmt.Errorf("%w: attachment %q: bad content type %q", ErrInvalidMessage, a.Filename, a.ContentType)
+			}
+		}
+	}
 	return nil
 }
 
@@ -88,6 +119,13 @@ func (m Message) clone() Message {
 	c.To = append([]string(nil), m.To...)
 	c.CC = append([]string(nil), m.CC...)
 	c.BCC = append([]string(nil), m.BCC...)
+	if m.Attachments != nil {
+		c.Attachments = make([]Attachment, len(m.Attachments))
+		for i, a := range m.Attachments {
+			a.Data = append([]byte(nil), a.Data...)
+			c.Attachments[i] = a
+		}
+	}
 	if m.Headers != nil {
 		c.Headers = make(map[string]string, len(m.Headers))
 		for k, v := range m.Headers {

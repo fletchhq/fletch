@@ -82,15 +82,22 @@ func (e *APIError) Error() string {
 }
 
 type payload struct {
-	From    string            `json:"from"`
-	To      []string          `json:"to,omitempty"`
-	Cc      []string          `json:"cc,omitempty"`
-	Bcc     []string          `json:"bcc,omitempty"`
-	ReplyTo string            `json:"reply_to,omitempty"`
-	Subject string            `json:"subject,omitempty"`
-	Text    string            `json:"text,omitempty"`
-	HTML    string            `json:"html,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	From        string            `json:"from"`
+	To          []string          `json:"to,omitempty"`
+	Cc          []string          `json:"cc,omitempty"`
+	Bcc         []string          `json:"bcc,omitempty"`
+	ReplyTo     string            `json:"reply_to,omitempty"`
+	Subject     string            `json:"subject,omitempty"`
+	Text        string            `json:"text,omitempty"`
+	HTML        string            `json:"html,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Attachments []attachment      `json:"attachments,omitempty"`
+}
+
+type attachment struct {
+	Filename    string `json:"filename"`
+	Content     []byte `json:"content"`
+	ContentType string `json:"content_type"`
 }
 
 func buildPayload(msg mail.Message) payload {
@@ -107,6 +114,9 @@ func buildPayload(msg mail.Message) payload {
 			p.Headers = map[string]string{}
 		}
 		p.Headers[k] = v
+	}
+	for _, a := range msg.Attachments {
+		p.Attachments = append(p.Attachments, attachment{a.Filename, a.Data, a.MediaType()})
 	}
 	return p
 }
