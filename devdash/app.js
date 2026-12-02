@@ -631,7 +631,8 @@ function route() {
   const h = location.hash.slice(1);
   const i = h.indexOf("/");
   let id = i < 0 ? h : h.slice(0, i);
-  let sub = i < 0 ? "" : decodeURIComponent(h.slice(i + 1));
+  let sub = i < 0 ? "" : h.slice(i + 1);
+  try { sub = decodeURIComponent(sub); } catch { /* a hand-typed malformed escape stays as typed */ }
   if (id === "p") { id = "p:" + sub; sub = ""; }
   if (!id.startsWith("p:") && !VIEWS[id]) id = "overview";
   if (ctx && ctx.id === id && ctx.onSub) { ctx.sub = sub; ctx.onSub(sub); return; }
@@ -994,7 +995,8 @@ VIEWS.database = {
     const list = el("div", { class: "subrail__list" });
     const pane = el("div", { class: "pane" });
     const pendingCount = () => (info.migrations || []).filter((m) => m.state === "pending").length;
-    const go = (sub) => { location.hash = "#database/" + sub; };
+    // Subs are decoded names (route() decodes the hash once); go encodes them.
+    const go = (sub) => { location.hash = "#database/" + sub.split("/").map(enc).join("/"); };
     const back = () => iconBtn("arrow-left", "Back to tables", () => { location.hash = "#database"; }, "btn--ghost backbtn");
     const updateMeta = () => { c.meta(`${info.dialect} · ${info.tables.length} tables`); badges.database = info.tables.length; updateBadges(); };
 
@@ -1008,7 +1010,7 @@ VIEWS.database = {
         item("sql", "sql", "SQL runner"),
         item("migrations", "migrations", "Migrations", pend ? `${pend} pending` : ""),
         el("div", { class: "subrail__group" }, "Tables"),
-        ...tables.map((t) => item("table/" + enc(t.name), null, t.name, t.rows == null ? "?" : num(t.rows))),
+        ...tables.map((t) => item("table/" + t.name, null, t.name, t.rows == null ? "?" : num(t.rows))),
         tables.length ? null : el("div", { class: "note", style: "padding:8px" }, "No tables match."));
     };
     const refreshInfo = async () => {
@@ -1211,11 +1213,11 @@ VIEWS.database = {
     const select = (sub) => {
       if (sub) c.root.dataset.detail = "open"; else c.root.removeAttribute("data-detail");
       const first = info.tables.find((t) => !/^(quiver_|fletch_)/.test(t.name)) || info.tables[0];
-      current = sub || (first ? "table/" + enc(first.name) : "sql");
+      current = sub || (first ? "table/" + first.name : "sql");
       drawRail();
       if (current === "sql") showSQL();
       else if (current === "migrations") showMigrations();
-      else showTable(decodeURIComponent(current.slice(6)));
+      else showTable(current.slice(6));
     };
     c.onSub = select;
     updateMeta();
@@ -1392,6 +1394,15 @@ VIEWS.commands = {
 // --------------------------------------------------------------------- jobs
 
 let jobsTab = "";
+// purgePrompt describes exactly what POST /api/jobs/purge deletes: every job
+// in state (of kind, when set), whatever the search box hides. listed is the
+// dashboard's capped list for state, total that state's full count.
+function purgePrompt(state, kind, listed, total, searching) {
+  const n = kind ? listed.filter((j) => j.kind === kind).length : total;
+  const more = kind && listed.length < total ? "+" : "";
+  const what = kind ? `${num(n)}${more} ${state} ${kind} job${n === 1 && !more ? "" : "s"}` : n === 1 ? `the 1 ${state} job` : `all ${num(n)} ${state} jobs`;
+  return { count: n, text: `Purge ${what}?${searching ? " The search filter does not limit it." : ""}` };
+}
 const JOB_STATES = ["pending", "running", "failed", "completed"];
 const JOB_TONE = { pending: "info", running: "acc", failed: "err", completed: "ok" };
 VIEWS.jobs = {
@@ -1405,9 +1416,10 @@ VIEWS.jobs = {
     const tableSlot = el("div", { class: "fill" });
     const stateOf = () => (jobsTab === "scheduled" ? null : jobsTab);
     const visible = () => ((data && data.jobs && data.jobs[jobsTab]) || []).filter((j) => (!kind || j.kind === kind) && (!q || `${j.id} ${j.kind} ${j.error || ""}`.toLowerCase().includes(q)));
+    const purgeInfo = () => purgePrompt(jobsTab, kind, (data && data.jobs && data.jobs[jobsTab]) || [], ((data && data.counts) || {})[jobsTab] || 0, !!q);
     const purge = confirmAction({
       label: "Purge queue", icon: "trash",
-      prompt: () => `Purge ${kind || "all queues"} · ${visible().length} ${jobsTab} jobs?`,
+      prompt: () => purgeInfo().text,
       confirmLabel: "Purge",
       onConfirm: async () => { const b = { state: jobsTab }; if (kind) b.kind = kind; await send("jobs/purge", b); await load(); },
     });
@@ -1492,7 +1504,7 @@ VIEWS.jobs = {
       }
       kindSel.value = kind;
       const st = stateOf();
-      purge.firstChild.disabled = !(st === "pending" || st === "failed" || st === "completed") || !visible().length;
+      purge.firstChild.disabled = !(st === "pending" || st === "failed" || st === "completed") || !purgeInfo().count;
       drawTable();
       drawn = true;
     };

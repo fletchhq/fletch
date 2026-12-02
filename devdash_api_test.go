@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -337,6 +338,7 @@ func sqliteApp(t *testing.T, opts ...Option) *App {
 	for _, stmt := range []string{
 		`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT DEFAULT 'anon', avatar BLOB)`,
 		`CREATE TABLE "odd ""name""" (x INTEGER)`,
+		`CREATE TABLE "50%_off/x" (x INTEGER)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatal(err)
@@ -398,6 +400,7 @@ func TestDashboardDatabase(t *testing.T) {
 		t.Errorf("filter = %d rows of %d", len(tb.Rows), tb.Total)
 	}
 	s.json(http.MethodGet, "/api/database/tables/"+urlPath(`odd "name"`), nil, 200, nil)
+	s.json(http.MethodGet, "/api/database/tables/"+url.PathEscape("50%_off/x"), nil, 200, nil)
 	s.json(http.MethodGet, "/api/database/tables/"+urlPath(`users; DROP TABLE users`), nil, 404, nil)
 	s.json(http.MethodGet, "/api/database/tables/users?sort="+urlPath(`id; DROP TABLE users`), nil, 400, nil)
 	s.json(http.MethodGet, "/api/database/tables/users?filter=x&filter_column="+urlPath(`1=1) --`), nil, 400, nil)
