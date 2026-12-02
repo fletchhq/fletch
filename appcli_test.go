@@ -45,16 +45,9 @@ func TestRunCLIDefaultsToServe(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() { done <- a.runCLI(ctx, args, strings.NewReader(""), pw, io.Discard); pw.Close() }()
-			line, err := bufio.NewReader(pr).ReadString('\n')
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, addr, ok := strings.Cut(strings.TrimSpace(line), " listening on ")
-			if !ok {
-				t.Fatalf("first line %q", line)
-			}
+			appURL := bannerURL(t, bufio.NewReader(pr), "App:")
 			go io.Copy(io.Discard, pr)
-			resp, err := http.Get("http://" + addr + "/hello")
+			resp, err := http.Get(appURL + "/hello")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,6 +66,21 @@ func TestRunCLIDefaultsToServe(t *testing.T) {
 				t.Fatal("serve did not stop when its context ended")
 			}
 		})
+	}
+}
+
+// bannerURL reads banner lines until the one labelled label and returns
+// its URL.
+func bannerURL(t *testing.T, r *bufio.Reader, label string) string {
+	t.Helper()
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("no %s line in the banner: %v", label, err)
+		}
+		if _, rest, ok := strings.Cut(line, label); ok {
+			return strings.TrimSpace(rest)
+		}
 	}
 }
 
