@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -174,10 +175,43 @@ func hasScheme(s string) bool {
 }
 
 var (
-	tailwindDirective = regexp.MustCompile(`@tailwind\b|@import\s+(?:url\(\s*)?["']tailwindcss(?:["'/]|$)|@(?:apply|theme|plugin|source|config|utility|custom-variant)\b|@reference\b`)
-	cssImportRef      = regexp.MustCompile(`@import\s+(?:url\(\s*)?["']([^"')]+)["']`)
-	cssComments       = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	tailwindAtRule = regexp.MustCompile(`@(?:tailwind|apply|theme|plugin|source|config|utility|custom-variant|reference)\b`)
+	cssImportRef   = regexp.MustCompile(`@import\s+(?:"#(\d+)"|url\(\s*(?:"#(\d+)"|([^\s"'()]+))\s*\))`)
 )
+
+// cssStrip drops comments from css and replaces each quoted string with
+// "#N", where N indexes the string's contents in strs, so at-rules are
+// matched only in code.
+func cssStrip(css string) (code string, strs []string) {
+	var b strings.Builder
+	for i := 0; i < len(css); i++ {
+		c := css[i]
+		switch {
+		case c == '/' && i+1 < len(css) && css[i+1] == '*':
+			end := strings.Index(css[i+2:], "*/")
+			if end < 0 {
+				return b.String(), strs
+			}
+			i += end + 3
+			b.WriteByte(' ')
+		case c == '"' || c == '\'':
+			var v strings.Builder
+			j := i + 1
+			for ; j < len(css) && css[j] != c && css[j] != '\n'; j++ {
+				if css[j] == '\\' && j+1 < len(css) {
+					j++
+				}
+				v.WriteByte(css[j])
+			}
+			i = j
+			fmt.Fprintf(&b, `"#%d"`, len(strs))
+			strs = append(strs, v.String())
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), strs
+}
 
 // usesTailwind reports whether the stylesheet logical, or a stylesheet it
 // imports through a relative path, uses a Tailwind directive.
@@ -193,13 +227,20 @@ func usesTailwind(src fs.FS, logical string) bool {
 		if err != nil {
 			return false
 		}
-		text := cssComments.ReplaceAllString(string(data), "")
-		if tailwindDirective.MatchString(text) {
+		code, strs := cssStrip(string(data))
+		if tailwindAtRule.MatchString(code) {
 			return true
 		}
-		for _, m := range cssImportRef.FindAllStringSubmatch(text, -1) {
-			ref := m[1]
-			if hasScheme(ref) || strings.HasPrefix(ref, "//") {
+		for _, m := range cssImportRef.FindAllStringSubmatch(code, -1) {
+			ref := m[3]
+			if n := m[1] + m[2]; n != "" {
+				i, _ := strconv.Atoi(n)
+				ref = strs[i]
+			}
+			if ref == "tailwindcss" || strings.HasPrefix(ref, "tailwindcss/") {
+				return true
+			}
+			if ref == "" || hasScheme(ref) || strings.HasPrefix(ref, "//") {
 				continue
 			}
 			var next string

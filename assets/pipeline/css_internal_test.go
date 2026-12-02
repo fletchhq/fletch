@@ -48,3 +48,27 @@ func TestCSSAutoRoutesWithoutNetwork(t *testing.T) {
 		t.Fatalf("Tailwind stylesheet routed to %q, %v", tw, err)
 	}
 }
+
+func TestUsesTailwindIgnoresStringsAndFollowsURLImports(t *testing.T) {
+	src := fstest.MapFS{
+		"quoted.css":     {Data: []byte(`.hint::before{content: "Write @apply here"} .b{content:'@tailwind base; @theme'}`)},
+		"escaped.css":    {Data: []byte(`.a{content:"\"@apply"} .b{content:'it\'s @source'}`)},
+		"commentq.css":   {Data: []byte(`/* "unclosed */ .a{b:c}`)},
+		"url-bare.css":   {Data: []byte(`@import url(child.css);`)},
+		"url-single.css": {Data: []byte(`@import url( 'child.css' ) screen;`)},
+		"url-double.css": {Data: []byte(`@import url("child.css");`)},
+		"url-quoted.css": {Data: []byte(`@import url(quoted.css);`)},
+		"url-tw.css":     {Data: []byte(`@import url(tailwindcss);`)},
+		"child.css":      {Data: []byte(`.c{@apply p-4}`)},
+	}
+	want := map[string]bool{
+		"quoted.css": false, "escaped.css": false, "commentq.css": false,
+		"url-bare.css": true, "url-single.css": true, "url-double.css": true,
+		"url-quoted.css": false, "url-tw.css": true,
+	}
+	for name, w := range want {
+		if got := usesTailwind(src, name); got != w {
+			t.Errorf("usesTailwind(%s) = %v, want %v", name, got, w)
+		}
+	}
+}
