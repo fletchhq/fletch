@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"runtime"
 	"slices"
 	"strconv"
@@ -43,6 +45,9 @@ type devServer struct {
 	log    io.Writer
 	build  buildFunc
 	assets pipeline.Pipeline
+	// textSwap, when set, handles a change to .crest files alone without a
+	// restart when only their static text changed.
+	textSwap textSwapFunc
 
 	// hold is how long a request waits for an app process before it gets
 	// an error page.
@@ -90,6 +95,21 @@ type appProc struct {
 	active  int
 	retired bool
 	idle    chan struct{}
+	// rewrites patch the static text this process still renders from the
+	// templates it was built with.
+	rewrites []htmlPatch
+}
+
+func (p *appProc) addRewrites(r []htmlPatch) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rewrites = append(p.rewrites, r...)
+}
+
+func (p *appProc) currentRewrites() []htmlPatch {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.rewrites)
 }
 
 func (p *appProc) release() {
@@ -121,8 +141,9 @@ func (p *appProc) exited() bool {
 
 // devEvent is one message on /_fletch/dev.
 type devEvent struct {
-	Type  string   `json:"type"`
-	Paths []string `json:"paths,omitempty"`
+	Type    string      `json:"type"`
+	Paths   []string    `json:"paths,omitempty"`
+	Patches []textPatch `json:"patches,omitempty"`
 }
 
 type eventHub struct {
@@ -251,8 +272,12 @@ func (s *devServer) fail(diags []ax.Diagnostic) {
 }
 
 // changed reacts to changed files: assets first, since a CSS swap needs no
-// restart, then a rebuild for Go, template, and module changes.
+// restart, then a rebuild for Go, template, and module changes. A change to
+// the static text of templates alone is patched into the page instead.
 func (s *devServer) changed(ctx context.Context, paths []string) {
+	if s.swapStatics(ctx, paths) {
+		return
+	}
 	var assetPaths []string
 	rebuild := false
 	for _, p := range paths {
@@ -272,6 +297,34 @@ func (s *devServer) changed(ctx context.Context, paths []string) {
 	if rebuild {
 		s.rebuild(ctx)
 	}
+}
+
+// swapStatics handles paths when they are all .crest files whose new
+// templates differ from the running build only in static text: the running
+// process stays up, its HTML is patched from now on, and browsers get a
+// statics event to patch the page in place.
+func (s *devServer) swapStatics(ctx context.Context, paths []string) bool {
+	if s.textSwap == nil || len(paths) == 0 || slices.ContainsFunc(paths, func(p string) bool { return !strings.HasSuffix(p, ".crest") }) {
+		return false
+	}
+	s.mu.Lock()
+	p := s.cur
+	broken := s.currentDiags() != nil
+	s.mu.Unlock()
+	if p == nil || broken {
+		return false
+	}
+	text, rewrites, ok := s.textSwap(ctx, paths)
+	if !ok {
+		return false
+	}
+	p.addRewrites(rewrites)
+	if s.assets != nil {
+		s.assetsChanged(ctx, paths, true)
+	}
+	s.logf("patched template text in place (%d change(s)); the app keeps running at %s", len(text), p.addr)
+	s.hub.broadcast(devEvent{Type: "statics", Paths: paths, Patches: text})
+	return true
 }
 
 func (s *devServer) assetsChanged(ctx context.Context, paths []string, notify bool) {
@@ -355,7 +408,7 @@ func (s *devServer) start(ctx context.Context, l launch) (*appProc, error) {
 			r.Out.Header.Del("Accept-Encoding")
 		},
 		FlushInterval:  -1,
-		ModifyResponse: injectDevScript,
+		ModifyResponse: func(resp *http.Response) error { return injectDevScript(resp, p.currentRewrites()) },
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			s.overlay(w, r, http.StatusBadGateway, []ax.Diagnostic{devDiag("W5000", "the app did not answer: "+err.Error(), "see the app log above")})
 		},
@@ -508,6 +561,11 @@ func (s *devServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case s.assetsProxy != nil && strings.HasPrefix(r.URL.Path, "/assets/"):
 		s.assetsProxy.ServeHTTP(w, r)
 		return
+	case strings.HasPrefix(path.Clean("/"+r.URL.Path)+"/", "/_fletch/ax/"):
+		// Runtime tools go through the dev socket only; a page must not reach
+		// the app's query tool through the proxy.
+		http.NotFound(w, r)
+		return
 	}
 	p, diags := s.acquire(r.Context())
 	if p == nil {
@@ -553,8 +611,9 @@ var devScript string
 
 const devScriptTag = `<script src="/_fletch/dev.js" defer></script>`
 
-// injectDevScript adds the dev client to HTML pages.
-func injectDevScript(resp *http.Response) error {
+// injectDevScript adds the dev client to HTML pages and applies the
+// template text rewrites of the process that answered.
+func injectDevScript(resp *http.Response, rewrites []htmlPatch) error {
 	ct := resp.Header.Get("Content-Type")
 	if !strings.HasPrefix(ct, "text/html") || resp.Header.Get("Content-Encoding") != "" || resp.Request.Method == http.MethodHead {
 		return nil
@@ -573,7 +632,7 @@ func injectDevScript(resp *http.Response) error {
 		return nil
 	}
 	resp.Body.Close()
-	out := addScript(body)
+	out := addScript(applyHTMLPatches(body, rewrites))
 	resp.Body = io.NopCloser(bytes.NewReader(out))
 	resp.ContentLength = int64(len(out))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
@@ -743,6 +802,14 @@ func (s *devServer) forwardTool(w http.ResponseWriter, r *http.Request, name str
 		}
 		writeAXError(w, resp.StatusCode, e.Error)
 	default:
+		if mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mt != "application/json" || !json.Valid(body) {
+			writeAXError(w, http.StatusBadGateway, &ax.ToolError{
+				Code:    "app_bad_response",
+				Message: fmt.Sprintf("the app answered the %s tool with %q, not JSON; a catch-all route may have caught it", name, resp.Header.Get("Content-Type")),
+				Hint:    "build the app with the fletchdev tag (fletch dev does) so fletch.New mounts POST /_fletch/ax/" + name,
+			})
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(body)
 	}

@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/build"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -28,32 +30,91 @@ var inspectSections = []string{"subsystems", "assets", "images", "elements"}
 type appSource int
 
 const (
-	// noApp: no go.mod and main.go here; the CLI reports its own defaults.
+	// noApp: no go.mod or no main package here; the CLI reports its own
+	// defaults.
 	noApp appSource = iota
-	// inspectableApp: main.go calls HandleInspectFlag.
+	// inspectableApp: the main package calls HandleInspectFlag.
 	inspectableApp
 	// opaqueApp: an app whose main does not answer --fletch-inspect.
 	opaqueApp
 )
 
-func detectApp() appSource {
+// detectApp finds the app's main package (see mainPackage) and reports
+// whether it answers --fletch-inspect. pkg is the package to build, such
+// as "." or "./cmd/taskflow".
+func detectApp() (src appSource, pkg string, err error) {
 	if _, err := os.Stat("go.mod"); err != nil {
-		return noApp
+		return noApp, "", nil
 	}
-	b, err := os.ReadFile("main.go")
-	if err != nil {
-		return noApp
+	pkg, files, err := mainPackage()
+	if err != nil || pkg == "" {
+		return noApp, "", err
 	}
-	if bytes.Contains(b, []byte("HandleInspectFlag")) {
-		return inspectableApp
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil && bytes.Contains(b, []byte("HandleInspectFlag")) {
+			return inspectableApp, pkg, nil
+		}
 	}
-	return opaqueApp
+	return opaqueApp, pkg, nil
 }
 
-var errOpaqueApp = &ax.ToolError{
-	Code:    "app_not_inspectable",
-	Message: "main.go does not call HandleInspectFlag, so the app cannot be inspected without starting it",
-	Hint:    "call app.HandleInspectFlag(os.Args[1:], os.Stdout) in main before serving, and return when it reports true",
+// mainPackage returns the app's main package and its Go files: the root
+// when it is package main, else the one main package under ./cmd, or, when
+// there are several, the one named after the last element of the module
+// path. pkg is "" when there is none.
+func mainPackage() (pkg string, files []string, err error) {
+	bctx := build.Default
+	bctx.CgoEnabled = false
+	mainFiles := func(dir string) []string {
+		p, err := bctx.ImportDir(dir, 0)
+		if err != nil || p.Name != "main" {
+			return nil
+		}
+		out := make([]string, len(p.GoFiles))
+		for i, f := range p.GoFiles {
+			out[i] = filepath.Join(dir, f)
+		}
+		return out
+	}
+	if files := mainFiles("."); files != nil {
+		return ".", files, nil
+	}
+	entries, _ := os.ReadDir("cmd")
+	var names []string
+	byName := map[string][]string{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if files := mainFiles(filepath.Join("cmd", e.Name())); files != nil {
+			names = append(names, e.Name())
+			byName[e.Name()] = files
+		}
+	}
+	switch len(names) {
+	case 0:
+		return "", nil, nil
+	case 1:
+		return "./cmd/" + names[0], byName[names[0]], nil
+	}
+	if mod, err := modulePath(); err == nil {
+		if files, ok := byName[path.Base(mod)]; ok {
+			return "./cmd/" + path.Base(mod), files, nil
+		}
+	}
+	return "", nil, &ax.ToolError{
+		Code:    "app_ambiguous",
+		Message: "the root is not package main and ./cmd holds several main packages: " + strings.Join(names, ", "),
+		Hint:    "name the app's command directory after the module (cmd/<module name>), or put its main package in the root",
+	}
+}
+
+func opaqueAppError(pkg string) *ax.ToolError {
+	return &ax.ToolError{
+		Code:    "app_not_inspectable",
+		Message: "the main package " + pkg + " does not call HandleInspectFlag, so the app cannot be inspected without starting it",
+		Hint:    "call app.HandleInspectFlag(os.Args[1:], os.Stdout) in main before serving, and return when it reports true",
+	}
 }
 
 func exeName(name string) string {
@@ -63,14 +124,16 @@ func exeName(name string) string {
 	return name
 }
 
-// ensureAppBinary builds the app into .fletch/bin/app, reusing the binary
-// while no Go source, go.mod, go.sum, or the Go version changed.
-func ensureAppBinary(ctx context.Context, stderr io.Writer) (string, error) {
+// ensureAppBinary builds the main package pkg into .fletch/bin/app,
+// reusing the binary while pkg, the Go sources, go.mod, go.sum, and the Go
+// version are unchanged.
+func ensureAppBinary(ctx context.Context, stderr io.Writer, pkg string) (string, error) {
 	bin := filepath.Join(".fletch", "bin", exeName("app"))
 	key, err := sourceKey(ctx, ".")
 	if err != nil {
 		return "", err
 	}
+	key = pkg + "\x00" + key
 	keyFile := bin + ".key"
 	if old, err := os.ReadFile(keyFile); err == nil && string(old) == key {
 		if _, err := os.Stat(bin); err == nil {
@@ -79,7 +142,7 @@ func ensureAppBinary(ctx context.Context, stderr io.Writer) (string, error) {
 	}
 	fmt.Fprintln(stderr, "fletch: building", bin)
 	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, ".")
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, pkg)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
@@ -90,6 +153,7 @@ func ensureAppBinary(ctx context.Context, stderr io.Writer) (string, error) {
 	if key, err = sourceKey(ctx, "."); err != nil {
 		return "", err
 	}
+	key = pkg + "\x00" + key
 	return bin, os.WriteFile(keyFile, []byte(key), 0o644)
 }
 
@@ -184,11 +248,15 @@ type appView struct {
 // compiler that `fletch gen` uses.
 func loadApp(ctx context.Context, stderr io.Writer) (*appView, error) {
 	var v appView
-	switch detectApp() {
+	src, pkg, err := detectApp()
+	if err != nil {
+		return nil, err
+	}
+	switch src {
 	case opaqueApp:
-		return nil, errOpaqueApp
+		return nil, opaqueAppError(pkg)
 	case inspectableApp:
-		bin, err := ensureAppBinary(ctx, stderr)
+		bin, err := ensureAppBinary(ctx, stderr, pkg)
 		if err != nil {
 			return nil, err
 		}
@@ -240,6 +308,8 @@ func compilerElements(ctx context.Context, stderr io.Writer, fromApp []ax.Elemen
 	}
 	var specs []struct {
 		Tag         string           `json:"tag"`
+		Prefix      bool             `json:"prefix"`
+		Version     string           `json:"version"`
 		Description string           `json:"description"`
 		RawBody     bool             `json:"raw_body"`
 		Mode        string           `json:"mode"`
@@ -250,7 +320,7 @@ func compilerElements(ctx context.Context, stderr io.Writer, fromApp []ax.Elemen
 	}
 	out := make([]ax.ElementInspect, 0, len(specs))
 	for _, s := range specs {
-		e := ax.ElementInspect{Tag: s.Tag, Mode: s.Mode, RawBody: s.RawBody, Description: s.Description, Attrs: s.Attrs}
+		e := ax.ElementInspect{Tag: s.Tag, Prefix: s.Prefix, Version: s.Version, Mode: s.Mode, RawBody: s.RawBody, Description: s.Description, Attrs: s.Attrs}
 		if e.Attrs == nil {
 			e.Attrs = []ax.AttrInspect{}
 		}

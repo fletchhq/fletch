@@ -507,3 +507,36 @@ func TestDevBuilderRealApp(t *testing.T) {
 		t.Fatalf("Go error: %+v %v", diags, err)
 	}
 }
+
+// TestDevRuntimeToolsNeedJSON: a runtime tool answered with an HTML 200,
+// as a catch-all route would, is an error, and the proxy does not expose
+// the app's AX tools to pages.
+func TestDevRuntimeToolsNeedJSON(t *testing.T) {
+	dir := t.TempDir()
+	s, ts := newTestDev(t, &fakeBuild{}, nil)
+	closeAX, err := s.listenAX(dir, ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAX()
+	s.rebuild(t.Context())
+	out, err := callDev(t.Context(), dir, "jobs", json.RawMessage(`{}`))
+	var te *ax.ToolError
+	if !errors.As(err, &te) || te.Code != "app_bad_response" || strings.Contains(string(out), "catch-all") {
+		t.Fatalf("HTML answer to jobs: %s %v", out, err)
+	}
+	if out, err := callDev(t.Context(), dir, "query", json.RawMessage(`{"sql":"select 1"}`)); err != nil || !strings.Contains(string(out), `"read_only":true`) {
+		t.Fatalf("JSON answer to query: %s %v", out, err)
+	}
+	for _, p := range []string{"/_fletch/ax/query", "/_fletch//ax/query", "/x/../_fletch/ax/query"} {
+		resp, err := http.Post(ts.URL+p, "application/json", strings.NewReader(`{"sql":"select 1"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || strings.Contains(string(b), "read_only") {
+			t.Fatalf("POST %s through the proxy: %d %s", p, resp.StatusCode, b)
+		}
+	}
+}

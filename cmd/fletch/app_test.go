@@ -468,3 +468,64 @@ func TestDocsCommands(t *testing.T) {
 		t.Fatalf("search without a query: exit %d", code)
 	}
 }
+
+func TestCheckReportsNonPositionalGoErrors(t *testing.T) {
+	fletchApp(t, map[string]string{
+		"main.go":  "package main\n\nfunc main() {}\n",
+		"other.go": "package other\n",
+	})
+	out, errOut, code := runCLI(t, "check", "--json")
+	var diags []ax.Diagnostic
+	if err := json.Unmarshal([]byte(out), &diags); err != nil {
+		t.Fatalf("%v\n%s%s", err, out, errOut)
+	}
+	if code != 1 || len(diags) != 1 || diags[0].Code != "GO001" || diags[0].Severity != ax.SeverityError ||
+		!strings.Contains(diags[0].Message, "found packages main") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+}
+
+// TestAppUnderCmd: an app whose main package is ./cmd/<name> is found by
+// fletch ax inspect and built by fletch dev.
+func TestAppUnderCmd(t *testing.T) {
+	fletchApp(t, map[string]string{
+		"cmd/app/main.go":   appMain,
+		"cmd/tool/main.go":  "package main\n\nfunc main() {}\n",
+		"fletch.plugins.go": pluginsGo,
+	})
+	out, errOut, code := runCLI(t, "inspect", "routes", "--json")
+	if code != 0 || !strings.Contains(out, `"/hello"`) {
+		t.Fatalf("inspect routes: exit %d\n%s%s", code, out, errOut)
+	}
+	if out, errOut, code := runCLI(t, "ax", "inspect", "--json"); code != 0 || !strings.Contains(out, `"subsystems"`) {
+		t.Fatalf("ax inspect: exit %d\n%s%s", code, out, errOut)
+	}
+
+	s, ts := newTestDev(t, &fakeBuild{}, nil)
+	s.build = newDevBuilder(testLog{t}).build
+	s.rebuild(t.Context())
+	if code, body := get(t, ts.URL+"/hello", ""); code != 200 || body != "hello" {
+		t.Fatalf("GET /hello through fletch dev: %d %q", code, body)
+	}
+}
+
+func TestMainPackageDiscovery(t *testing.T) {
+	fletchApp(t, map[string]string{
+		"lib.go":             "package lib\n",
+		"cmd/a/main.go":      "package main\n\nfunc main() {}\n",
+		"cmd/b/main.go":      "package main\n\nfunc main() {}\n",
+		"cmd/notmain/lib.go": "package notmain\n",
+	})
+	if _, _, err := mainPackage(); err == nil || !strings.Contains(err.Error(), "a, b") {
+		t.Fatalf("two commands, neither named after the module: %v", err)
+	}
+	os.MkdirAll("cmd/app", 0o755)
+	os.WriteFile("cmd/app/main.go", []byte("package main\n\nfunc main() {}\n"), 0o644)
+	if pkg, files, err := mainPackage(); err != nil || pkg != "./cmd/app" || len(files) != 1 {
+		t.Fatalf("several commands, one named after the module: %q %v %v", pkg, files, err)
+	}
+	os.WriteFile("lib.go", []byte("package main\n\nfunc main() {}\n"), 0o644)
+	if pkg, _, err := mainPackage(); err != nil || pkg != "." {
+		t.Fatalf("root main package: %q %v", pkg, err)
+	}
+}

@@ -16,7 +16,19 @@
       link.after(next);
     }
   };
+  const RAW = /^(SCRIPT|STYLE|TEXTAREA)$/;
+  const patchText = (patches) => {
+    const walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walk.nextNode()) if (!RAW.test(walk.currentNode.parentNode.nodeName)) nodes.push(walk.currentNode);
+    for (const p of patches || []) {
+      for (const n of nodes) {
+        if (p.whole ? n.data === p.from : n.data.includes(p.from)) n.data = p.whole ? p.to : n.data.split(p.from).join(p.to);
+      }
+    }
+  };
   es.addEventListener("css", (e) => swapCSS(JSON.parse(e.data).paths));
+  es.addEventListener("statics", (e) => patchText(JSON.parse(e.data).patches));
   es.addEventListener("reload", () => location.reload());
   es.addEventListener("error", (e) => { if (e.data) location.reload(); });
 })();

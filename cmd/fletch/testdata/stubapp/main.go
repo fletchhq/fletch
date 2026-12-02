@@ -31,6 +31,10 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"columns":["n"],"rows":[[1]],"read_only":true}`)
 	})
+	mux.HandleFunc("POST /_fletch/ax/jobs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<html><body>catch-all page</body></html>")
+	})
 	srv := &http.Server{Addr: os.Getenv("FLETCH_ADDR"), Handler: mux}
 	done := make(chan struct{})
 	go func() {

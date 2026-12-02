@@ -552,9 +552,17 @@ func checkTemplates(ctx context.Context, stderr io.Writer, t *sourceTree, opts c
 	return diags, nil
 }
 
+// pluginAssetsDir is where plugin artifacts go and where --cold-plugins
+// finds the committed ones; the app serves it at /assets/gen.
+const pluginAssetsDir = "assets/gen"
+
 // runCompiler runs the template compiler with args: the app's own compiler
-// when it has fletch.plugins.go, else the built-in one in process.
+// when it has fletch.plugins.go, else the built-in one in process. Compile
+// and check write plugin artifacts to pluginAssetsDir.
 func runCompiler(ctx context.Context, args []string, stdout, stderr, log io.Writer) (int, error) {
+	if len(args) > 0 && slices.Contains([]string{"compile", "gen", "check"}, args[0]) {
+		args = append([]string{args[0], "--assets", filepath.FromSlash(pluginAssetsDir), "--asset-prefix", "/" + pluginAssetsDir}, args[1:]...)
+	}
 	if _, err := os.Stat(pluginsFile); errors.Is(err, fs.ErrNotExist) {
 		return compilerhost.Run(ctx, args, stdout, stderr, compilerhost.Elements(icon.Element())), nil
 	}
@@ -590,10 +598,15 @@ func goVet(ctx context.Context, t *sourceTree) ([]ax.Diagnostic, error) {
 		return nil, nil
 	}
 	var diags []ax.Diagnostic
+	inTemplates := false
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		m := goErrRE.FindStringSubmatch(strings.TrimSpace(sc.Text()))
-		if m == nil || strings.HasSuffix(m[1], "_crest.go") {
+		if m == nil {
+			continue
+		}
+		if strings.HasSuffix(m[1], "_crest.go") {
+			inTemplates = true
 			continue
 		}
 		line, _ := strconv.Atoi(m[2])
@@ -604,6 +617,10 @@ func goVet(ctx context.Context, t *sourceTree) ([]ax.Diagnostic, error) {
 	var exit *exec.ExitError
 	if len(diags) == 0 && !errors.As(err, &exit) {
 		return nil, fmt.Errorf("go vet: %v\n%s", err, out)
+	}
+	if len(diags) == 0 && !inTemplates {
+		diags = append(diags, diag("GO001", ax.SeverityError, "", 0, 0, "go vet failed: "+strings.TrimSpace(string(out)),
+			"fix the package layout or build error above; go vet ./... must pass"))
 	}
 	return diags, nil
 }

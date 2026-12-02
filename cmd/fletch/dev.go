@@ -34,8 +34,11 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if detectApp() == noApp {
-		fmt.Fprintln(stderr, "fletch dev: run it in the app root, next to go.mod and main.go")
+	if src, _, err := detectApp(); err != nil {
+		fmt.Fprintln(stderr, "fletch dev:", err)
+		return 1
+	} else if src == noApp {
+		fmt.Fprintln(stderr, "fletch dev: run it in the app root, next to go.mod, with a main package in the root or under ./cmd")
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
@@ -45,7 +48,9 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if st, err := os.Stat("assets"); err == nil && st.IsDir() {
 		assets = pipeline.New("assets")
 	}
-	s := newDevServer(stderr, newDevBuilder(stderr).build, assets)
+	b := newDevBuilder(stderr)
+	s := newDevServer(stderr, b.build, assets)
+	s.textSwap = b.swapText
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -190,7 +195,14 @@ func (b *devBuilder) build(ctx context.Context) (launch, []ax.Diagnostic, error)
 		return launch{}, nil, err
 	}
 	b.prune(dir, bin)
-	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fletchdev", "-o", bin, ".")
+	_, pkg, err := detectApp()
+	if err != nil {
+		return launch{}, nil, err
+	}
+	if pkg == "" {
+		return launch{}, nil, errors.New("no main package in the app root or under ./cmd")
+	}
+	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fletchdev", "-o", bin, pkg)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	buildOut, err := cmd.CombinedOutput()
 	if err == nil {
