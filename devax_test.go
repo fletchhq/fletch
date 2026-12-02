@@ -30,6 +30,7 @@ func withDevAX(t *testing.T) {
 func callAX(app *App, tool, args, remote, ct string) (int, string) {
 	req := httptest.NewRequest(http.MethodPost, "/_fletch/ax/"+tool, strings.NewReader(args))
 	req.RemoteAddr = remote
+	req.Host = "127.0.0.1:3001"
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(rec, req)
@@ -119,5 +120,46 @@ func TestDevAXIsOffWithoutTheTag(t *testing.T) {
 	}
 	if code, _ := callAX(New(), "query", `{"sql":"SELECT 1"}`, "127.0.0.1:1", "application/json"); code == 200 {
 		t.Fatal("runtime AX tools are mounted in a build without the fletchdev tag")
+	}
+}
+
+func TestDevAXRefusesRebindingBrowsersAndProxies(t *testing.T) {
+	withDevAX(t)
+	app := New()
+	call := func(edit func(*http.Request)) int {
+		req := httptest.NewRequest(http.MethodPost, "/_fletch/ax/live_state", strings.NewReader(`{}`))
+		req.RemoteAddr = "127.0.0.1:5555"
+		req.Host = "127.0.0.1:3000"
+		req.Header.Set("Content-Type", "application/json")
+		edit(req)
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, host := range []string{"127.0.0.1:3000", "localhost:3000", "[::1]:3000", "localhost", "127.0.0.2"} {
+		if code := call(func(r *http.Request) { r.Host = host }); code != 200 {
+			t.Fatalf("loopback Host %q: %d", host, code)
+		}
+	}
+	if code := call(func(r *http.Request) { r.RemoteAddr = "[::1]:5555" }); code != 200 {
+		t.Fatalf("IPv6 loopback caller: %d", code)
+	}
+	for name, edit := range map[string]func(*http.Request){
+		"remote caller":         func(r *http.Request) { r.RemoteAddr = "192.0.2.1:5555" },
+		"rebound Host":          func(r *http.Request) { r.Host = "evil.example:3000" },
+		"LAN Host":              func(r *http.Request) { r.Host = "192.168.1.20:3000" },
+		"localhost suffix Host": func(r *http.Request) { r.Host = "localhost.evil.example" },
+		"empty Host":            func(r *http.Request) { r.Host = "" },
+		"browser Origin":        func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:3000") },
+		"null Origin":           func(r *http.Request) { r.Header.Set("Origin", "null") },
+		"fetch metadata":        func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-origin") },
+		"X-Forwarded-For":       func(r *http.Request) { r.Header.Set("X-Forwarded-For", "203.0.113.9") },
+		"Forwarded":             func(r *http.Request) { r.Header.Set("Forwarded", "for=203.0.113.9") },
+		"X-Real-IP":             func(r *http.Request) { r.Header.Set("X-Real-IP", "203.0.113.9") },
+		"X-Forwarded-Host":      func(r *http.Request) { r.Header.Set("X-Forwarded-Host", "app.example") },
+	} {
+		if code := call(edit); code != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", name, code)
+		}
 	}
 }

@@ -3,6 +3,7 @@
 //	crest gen [dirs]           write _crest.go files
 //	crest check --json [dirs]  print diagnostics
 //	crest describe --json      list plugin element specs
+//	crest lsp [flags]          language server on stdio (wraps gopls)
 //
 // When the current directory has a crest.plugins.go (build tag crestbuild),
 // crest builds it into .crest/bin/compiler, rebuilding only when its inputs
@@ -27,11 +28,15 @@ import (
 	"strings"
 
 	"github.com/fletchhq/fletch/crest/tools/compilerhost"
+	"github.com/fletchhq/fletch/crest/tools/lsp"
 )
 
 const pluginsFile = "crest.plugins.go"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "lsp" {
+		os.Exit(lspCmd(os.Args[2:]))
+	}
 	bin, err := pluginCompiler(".")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "crest:", err)
@@ -50,6 +55,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "crest:", err)
 		os.Exit(1)
 	}
+}
+
+// lspCmd serves the language server. With a crest.plugins.go it reads
+// element specs from the plugin compiler, building it first if needed.
+func lspCmd(args []string) int {
+	var opts []lsp.Option
+	bin, err := pluginCompiler(".")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "crest lsp:", err)
+	} else if bin != "" {
+		opts = append(opts, lsp.WithCompilerBinary(bin))
+	}
+	return lsp.Run(context.Background(), args, os.Stdin, os.Stdout, os.Stderr, opts...)
 }
 
 // pluginCompiler returns the path of the plugin compiler for dir, building

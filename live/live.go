@@ -152,6 +152,7 @@ type Handler struct {
 
 	maxSessions int
 	maxDetached int
+	maxHandlers int
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -208,6 +209,11 @@ func WithMaxSessions(n int) Option { return func(h *Handler) { h.maxSessions = n
 // over the cap the least recently detached is evicted. Default 0, no cap.
 func WithMaxDetached(n int) Option { return func(h *Handler) { h.maxDetached = n } }
 
+// WithMaxHandlers caps the handler refs one render may bind. A render over
+// the cap fails: the dead render answers 500 and a live session is evicted
+// with err W6012. Default 10000; n <= 0 removes the cap.
+func WithMaxHandlers(n int) Option { return func(h *Handler) { h.maxHandlers = n } }
+
 // WithRuntimeURL sets the script URL the dead render loads. Default client.Path().
 func WithRuntimeURL(url string) Option { return func(h *Handler) { h.runtimeURL = url } }
 
@@ -221,15 +227,16 @@ func WithLayout(fn func(w io.Writer, r *http.Request, root []byte) error) Option
 // New returns a Handler that builds a fresh view per session.
 func New(newView func() Component, opts ...Option) *Handler {
 	h := &Handler{
-		newView:    newView,
-		pendingTTL: 15 * time.Second,
-		grace:      30 * time.Second,
-		mailbox:    256,
-		replay:     64,
-		runtimeURL: client.Path(),
-		sessions:   map[string]*session{},
-		detached:   list.New(),
-		streams:    map[string]*sseConn{},
+		newView:     newView,
+		pendingTTL:  15 * time.Second,
+		grace:       30 * time.Second,
+		mailbox:     256,
+		replay:      64,
+		runtimeURL:  client.Path(),
+		maxHandlers: 10000,
+		sessions:    map[string]*session{},
+		detached:    list.New(),
+		streams:     map[string]*sseConn{},
 	}
 	for _, o := range opts {
 		o(h)
@@ -331,7 +338,10 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 	if err != nil {
 		return nil, slot.Rendered{}, err
 	}
-	first := s.render()
+	first, err := s.render()
+	if err != nil {
+		return nil, slot.Rendered{}, err
+	}
 	s.cur = first
 	if !registered {
 		return nil, first, errFull
@@ -499,7 +509,7 @@ func formValues(f map[string]json.RawMessage) url.Values {
 }
 
 func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: h.origins})
+	c, err := acceptSocket(w, r, h.origins)
 	if err != nil {
 		return
 	}
@@ -508,7 +518,7 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 
 	joinCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	var j clientMsg
-	_, data, err := c.Read(joinCtx)
+	_, data, err := readMessage(joinCtx, c)
 	cancel()
 	if err != nil || json.Unmarshal(data, &j) != nil || j.T != "join" {
 		c.Close(websocket.StatusPolicyViolation, "expected join")
@@ -528,7 +538,7 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for {
-		_, data, err := c.Read(ctx)
+		_, data, err := readMessage(ctx, c)
 		if err != nil {
 			s.post(context.Background(), detachMsg{conn: wc})
 			return

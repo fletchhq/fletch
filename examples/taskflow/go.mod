@@ -17,6 +17,7 @@ require (
 	github.com/fletchhq/fletch/images v0.0.0
 	github.com/fletchhq/fletch/images/prewarm v0.0.0
 	github.com/fletchhq/fletch/live v0.0.0
+	github.com/fletchhq/fletch/live/wasm v0.0.0
 	github.com/fletchhq/fletch/mail v0.0.0
 	github.com/fletchhq/fletch/mail/postmark v0.0.0
 	github.com/fletchhq/fletch/pubsub v0.0.0
@@ -65,6 +66,7 @@ replace (
 	github.com/fletchhq/fletch/images => ../../images
 	github.com/fletchhq/fletch/images/prewarm => ../../images/prewarm
 	github.com/fletchhq/fletch/live => ../../live
+	github.com/fletchhq/fletch/live/wasm => ../../live/wasm
 	github.com/fletchhq/fletch/mail => ../../mail
 	github.com/fletchhq/fletch/mail/postmark => ../../mail/postmark
 	github.com/fletchhq/fletch/pubsub => ../../pubsub

@@ -217,6 +217,8 @@ func RenderAgentsBlock(in SyncInput) string {
 		"`fletch check --json`: route, auth, template, and asset checks",
 		"`fletch db diff <name>`, `fletch db migrate`",
 		"`fletch state plan [--fail-on-remount]`: what a deploy does to live sessions (see `multi-node` docs)",
+		"`fletch island build <name>`: build a TinyGo island under `islands/` and check its size budget",
+		"`fletch lsp`: the Crest language server for editors (wraps gopls)",
 		"`fletch docs search \"<query>\"`: bundled docs for this version",
 		"`fletch ax inspect [section] --json`, `fletch ax sync`",
 	} {

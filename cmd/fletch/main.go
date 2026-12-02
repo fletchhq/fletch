@@ -42,6 +42,9 @@ const usage = `usage:
   fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--write-manifest[=<file>]]
                                            classify each Live component on deploy: resume, rerender, or remount
   fletch mcp                               serve the agent tools over stdio MCP
+  fletch lsp [--gopls path] [--no-gopls] [--compiler path] [--log file]
+                                           Crest language server on stdio (wraps gopls)
+  fletch island gen|build ...              generate island codecs or build a TinyGo island
   fletch docs path                         the docs directory of this app's Fletch version
   fletch docs search <query> [--json]      search the bundled docs`
 
@@ -72,10 +75,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return inspectTool(ctx, args[1:], stdout, stderr)
 	case "mcp":
 		return mcpCmd(ctx, args[1:], os.Stdin, stdout, stderr)
+	case "lsp":
+		return lspCmd(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "docs":
 		return docsCmd(ctx, args[1:], stdout, stderr)
 	case "state":
 		return stateCmd(ctx, args[1:], stdout, stderr)
+	case "island":
+		return islandCmd(ctx, args[1:], stdout, stderr)
 	case "ax":
 		if len(args) > 1 {
 			switch args[1] {

@@ -19,6 +19,9 @@ type gen struct {
 	nTpl  int
 	nArg  int
 	marks []ast.Pos
+	// markExprs holds, per mark, the Go expression written right after it,
+	// or "" when the mark does not precede a template expression.
+	markExprs []string
 	// needH is set once any handler, component, or outlet is generated,
 	// so a view without them skips the handler map.
 	needH bool
@@ -28,7 +31,16 @@ type gen struct {
 // source-map entries and are stripped after formatting.
 func (g *gen) mark(p ast.Pos) string {
 	g.marks = append(g.marks, p)
+	g.markExprs = append(g.markExprs, "")
 	return fmt.Sprintf("/*crest:%d*/", len(g.marks)-1)
+}
+
+// markExpr marks expr, the Go form of the template expression at p, and
+// returns it with its marker. Its tokens get column-exact source-map segments.
+func (g *gen) markExpr(p ast.Pos, expr string) string {
+	m := g.mark(p)
+	g.markExprs[len(g.markExprs)-1] = expr
+	return m + expr
 }
 
 // isStatic reports whether nodes render the same markup every time.
@@ -76,17 +88,17 @@ func (g *gen) plain(w *strings.Builder, nodes []irNode, cw string) {
 			flush()
 			switch n.kind {
 			case "string":
-				fmt.Fprintf(w, "%s.TextString(%s%s)\n", cw, g.mark(n.pos), n.expr)
+				fmt.Fprintf(w, "%s.TextString(%s)\n", cw, g.markExpr(n.pos, n.expr))
 			case "int":
-				fmt.Fprintf(w, "%s.TextInt(int64(%s%s))\n", cw, g.mark(n.pos), n.expr)
+				fmt.Fprintf(w, "%s.TextInt(int64(%s))\n", cw, g.markExpr(n.pos, n.expr))
 			default:
-				fmt.Fprintf(w, "%s.Text(%s%s)\n", cw, g.mark(n.pos), n.expr)
+				fmt.Fprintf(w, "%s.Text(%s)\n", cw, g.markExpr(n.pos, n.expr))
 			}
 		case *irOpen:
 			pending.WriteString("<" + n.tag + n.static)
 			for _, a := range n.attrs {
 				flush()
-				fmt.Fprintf(w, "%s.Attr(%q, %s%s)\n", cw, a.name, g.mark(a.pos), a.expr)
+				fmt.Fprintf(w, "%s.Attr(%q, %s)\n", cw, a.name, g.markExpr(a.pos, a.expr))
 			}
 			pending.WriteString(">")
 		case *irIf:
@@ -95,7 +107,7 @@ func (g *gen) plain(w *strings.Builder, nodes []irNode, cw string) {
 				if i > 0 {
 					w.WriteString("} else ")
 				}
-				fmt.Fprintf(w, "if %s%s {\n", g.mark(n.pos[i]), c)
+				fmt.Fprintf(w, "if %s {\n", g.markExpr(n.pos[i], c))
 				g.plain(w, n.bodies[i], cw)
 			}
 			if n.hasElse {
@@ -105,7 +117,7 @@ func (g *gen) plain(w *strings.Builder, nodes []irNode, cw string) {
 			w.WriteString("}\n")
 		case *irFor:
 			flush()
-			fmt.Fprintf(w, "for %s%s {\n", g.mark(n.pos), n.clause)
+			fmt.Fprintf(w, "for %s {\n", g.markExpr(n.pos, n.clause))
 			g.plain(w, n.body, cw)
 			w.WriteString("}\n")
 		case *irComp:
@@ -143,7 +155,7 @@ func (g *gen) plainFunc(nodes []irNode) string {
 // handlers inside them reach this view.
 func (g *gen) compExpr(n *irComp, s *scope) string {
 	if n.expr != "" {
-		return g.mark(n.pos) + n.expr
+		return g.markExpr(n.pos, n.expr)
 	}
 	var b strings.Builder
 	b.WriteString(g.mark(n.pos) + "&" + n.typ + "{")
@@ -280,13 +292,15 @@ func (g *gen) live(s *scope, nodes []irNode) {
 				s.push(slot.Text, "")
 				s.cur.WriteString(slot.CloseAnchor(i))
 			}
-			val := "crest.Stringify(" + g.mark(n.pos) + n.expr + ")"
+			var val string
 			switch n.kind {
 			case "string":
-				val = g.mark(n.pos) + n.expr
+				val = g.markExpr(n.pos, n.expr)
 			case "int":
 				g.u.imports["strconv"] = true
-				val = "strconv.FormatInt(int64(" + g.mark(n.pos) + n.expr + "), 10)"
+				val = "strconv.FormatInt(int64(" + g.markExpr(n.pos, n.expr) + "), 10)"
+			default:
+				val = "crest.Stringify(" + g.markExpr(n.pos, n.expr) + ")"
 			}
 			s.guard(n.d, fmt.Sprintf("%s[%d] = %s\n", s.d(), i, val))
 		case *irOpen:
@@ -302,7 +316,7 @@ func (g *gen) live(s *scope, nodes []irNode) {
 				if j > 0 {
 					b.WriteString("} else ")
 				}
-				fmt.Fprintf(&b, "if %s%s {\n", g.mark(n.pos[j]), cond)
+				fmt.Fprintf(&b, "if %s {\n", g.markExpr(n.pos[j], cond))
 				g.branch(&b, s, i, n.bodies[j])
 			}
 			if n.hasElse {
@@ -328,7 +342,7 @@ func (g *gen) live(s *scope, nodes []irNode) {
 				fmt.Fprintf(&b, "%s := 0\n", ix)
 				key = "crest.Stringify(" + ix + ")"
 			}
-			fmt.Fprintf(&b, "for %s%s {\n%s := %s\n", g.mark(n.pos), n.clause, k, key)
+			fmt.Fprintf(&b, "for %s {\n%s := %s\n", g.markExpr(n.pos, n.clause), k, key)
 			if n.key == "" {
 				fmt.Fprintf(&b, "%s++\n", ix)
 			}
@@ -410,11 +424,11 @@ func (g *gen) liveOpen(s *scope, n *irOpen) {
 	}
 	for _, a := range attrs {
 		i := s.push(slot.Attr, a.name)
-		mark := ""
+		val := a.expr
 		if a.pos.Line > 0 {
-			mark = g.mark(a.pos)
+			val = g.markExpr(a.pos, a.expr)
 		}
-		s.guard(a.d, fmt.Sprintf("%s[%d] = crest.AttrValue(%s%s)\n", s.d(), i, mark, a.expr))
+		s.guard(a.d, fmt.Sprintf("%s[%d] = crest.AttrValue(%s)\n", s.d(), i, val))
 	}
 	s.cur.WriteString(">")
 }
@@ -444,7 +458,7 @@ func (g *gen) handlerCode(s *scope, ref string, h *irHandler) {
 	for _, p := range pre {
 		s.code.WriteString(p + "\n")
 	}
-	fmt.Fprintf(&s.code, "crestH[%s+%q] = func(ctx context.Context) error {\n%s%sreturn %s%s\n}\n}\n", s.p(), ref, strings.Join(auth, ""), body.String(), g.mark(h.pos), call)
+	fmt.Fprintf(&s.code, "crestH[%s+%q] = func(ctx context.Context) error {\n%s%sreturn %s\n}\n}\n", s.p(), ref, strings.Join(auth, ""), body.String(), g.markExpr(h.pos, call))
 }
 
 func (g *gen) file(nodes []irNode) string {
@@ -481,7 +495,10 @@ func (g *gen) file(nodes []irNode) string {
 	imports = append(std, imports...)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "// Code generated by crest from %s. DO NOT EDIT.\n\npackage %s\n\nimport (\n%s\n", baseName(u.file), u.pkg.name, strings.Join(imports, "\n"))
+	if !u.c.skipHeader {
+		fmt.Fprintf(&b, "// Code generated by crest from %s. DO NOT EDIT.\n\n", baseName(u.file))
+	}
+	fmt.Fprintf(&b, "package %s\n\nimport (\n%s\n", u.pkg.name, strings.Join(imports, "\n"))
 	if len(extra) > 0 {
 		b.WriteString("\n" + strings.Join(extra, "\n") + "\n")
 	}

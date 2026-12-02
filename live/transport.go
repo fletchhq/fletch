@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -47,6 +48,36 @@ type transport interface {
 	// drop ends the connection at once.
 	drop()
 }
+
+// wsReadLimit is the largest client message, in bytes. Client frames are
+// small JSON events; the limit bounds what one message can make the server
+// buffer and decode.
+const wsReadLimit = 32 << 10
+
+// acceptSocket upgrades r: the Origin must be r's own host or match one of
+// origins, and permessage-deflate is off.
+func acceptSocket(w http.ResponseWriter, r *http.Request, origins []string) (*websocket.Conn, error) {
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: origins, CompressionMode: websocket.CompressionDisabled})
+	if err != nil {
+		return nil, err
+	}
+	c.SetReadLimit(wsReadLimit)
+	return c, nil
+}
+
+// readMessage reads one message. A text message that is not valid UTF-8
+// fails the connection with 1007, as RFC 6455 section 8.1 requires; the
+// websocket library leaves that check to the application.
+func readMessage(ctx context.Context, c *websocket.Conn) (websocket.MessageType, []byte, error) {
+	typ, b, err := c.Read(ctx)
+	if err == nil && typ == websocket.MessageText && !utf8.Valid(b) {
+		c.Close(websocket.StatusInvalidFramePayloadData, "invalid UTF-8")
+		return typ, nil, errInvalidUTF8
+	}
+	return typ, b, err
+}
+
+var errInvalidUTF8 = errors.New("live: text message is not valid UTF-8")
 
 type wsConn struct{ c *websocket.Conn }
 

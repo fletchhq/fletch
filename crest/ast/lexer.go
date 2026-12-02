@@ -2,6 +2,7 @@ package ast
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -287,7 +288,7 @@ func (l *Lexer) lexTag() Token {
 		return Token{Kind: CloseTok, Pos: l.pos(start), Tag: name}
 	}
 	l.off++
-	tok := Token{Kind: OpenTok, Pos: l.pos(start), Tag: l.readName("/>{")}
+	tok := Token{Kind: OpenTok, Pos: l.pos(start), Tag: l.readName("/>{<")}
 	for {
 		l.skipSpace()
 		if l.off >= len(l.src) {
@@ -322,7 +323,13 @@ func (l *Lexer) lexAttr(tok *Token) bool {
 		l.errorf(at, "expected attribute name in <"+tok.Tag+">")
 		return false
 	}
-	a := &Attribute{Pos: l.pos(at), Name: l.readName("=/>"), Kind: AttrBare}
+	name := l.readName("=/>")
+	if name == "" {
+		l.errorf(at, "unexpected "+strconv.QuoteRune(rune(l.src[at]))+" in <"+tok.Tag+">")
+		l.off = at + 1
+		return false
+	}
+	a := &Attribute{Pos: l.pos(at), Name: name, Kind: AttrBare}
 	tok.Attrs = append(tok.Attrs, a)
 	save := l.off
 	l.skipSpace()

@@ -19,6 +19,7 @@ use (
 	./images
 	./images/prewarm
 	./live
+	./live/wasm
 	./mail
 	./mail/postmark
 	./mail/resend

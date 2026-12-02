@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +47,8 @@ type config struct {
 	sources    map[RefKind]Source
 	authorizer Authorizer
 	hosted     hostedConfig
+
+	concurrency int
 }
 
 // Option configures New.
@@ -99,12 +104,19 @@ func WithRemote(origins ...string) Option {
 	return WithSource(KindRemote, RemoteSource(origins...))
 }
 
+// WithConcurrency caps how many originals are read and variants generated
+// at once; a request over the cap waits. Each holds an original of up to
+// MaxBytes, and a generation its decoded pixels too, in memory. Values of
+// zero or less keep the default of GOMAXPROCS.
+func WithConcurrency(n int) Option { return func(c *config) { c.concurrency = n } }
+
 // WithAuthorizer sets the check every Stored ref passes before it is read.
 func WithAuthorizer(a Authorizer) Option { return func(c *config) { c.authorizer = a } }
 
 type local struct {
 	cfg     config
 	flights flightGroup
+	gen     chan struct{}
 
 	mu   sync.Mutex
 	memo map[Ref]original
@@ -133,9 +145,40 @@ func New(opts ...Option) Service {
 		cfg.store = DiskVariants("data/variants")
 	}
 	if cfg.sources[KindStatic] == nil {
-		cfg.sources[KindStatic] = StaticSource(os.DirFS("assets"))
+		cfg.sources[KindStatic] = StaticSource(rootDir("assets"))
 	}
-	return &local{cfg: cfg, memo: map[Ref]original{}}
+	if cfg.concurrency <= 0 {
+		cfg.concurrency = runtime.GOMAXPROCS(0)
+	}
+	return &local{cfg: cfg, memo: map[Ref]original{}, gen: make(chan struct{}, cfg.concurrency)}
+}
+
+// rootDir opens files through os.Root, so neither ".." nor a symlink leads
+// out of the directory. It does no I/O until Open.
+type rootDir string
+
+func (d rootDir) Open(name string) (fs.File, error) {
+	r, err := os.OpenRoot(string(d))
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	f, err := r.FS().Open(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return f, err
+}
+
+// generate runs fn once a generation slot is free.
+func (s *local) generate(ctx context.Context, fn func() error) error {
+	select {
+	case s.gen <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.gen }()
+	return fn()
 }
 
 func (s *local) Presets() []Preset { return clonePresets(s.cfg.presets) }
@@ -181,8 +224,21 @@ func checkOp(op Op, maxPixels int) error {
 	if op.Width > 0 && op.Height > 0 && int64(op.Width)*int64(op.Height) > int64(maxPixels) {
 		return fmt.Errorf("images: %dx%d exceeds the %d pixel limit", op.Width, op.Height, maxPixels)
 	}
+	switch op.Fit {
+	case "", Cover, Contain, Within:
+	default:
+		return fmt.Errorf("images: unknown fit %q", op.Fit)
+	}
+	if !formatName.MatchString(string(op.Format)) {
+		return fmt.Errorf("images: invalid format %q", op.Format)
+	}
 	return nil
 }
+
+// formatName keeps the op's free-text fields out of the signed string's
+// separators: with fit and format from fixed alphabets, the last "?" of the
+// MAC input always splits the ref from the op.
+var formatName = regexp.MustCompile(`^[a-z0-9]{0,16}$`)
 
 func (s *local) sign(ref Ref, query string) string { return hex.EncodeToString(s.mac(ref, query)) }
 
@@ -338,7 +394,11 @@ func (s *local) inspect(ctx context.Context, ref Ref) (original, error) {
 	if ok {
 		return o, nil
 	}
-	_, o, err := s.load(ctx, ref)
+	err := s.generate(ctx, func() error {
+		var err error
+		_, o, err = s.load(ctx, ref)
+		return err
+	})
 	return o, err
 }
 
@@ -379,19 +439,21 @@ func (s *local) variant(ctx context.Context, ref Ref, orig original, op Op, gen 
 			rc.Close()
 			return nil
 		}
-		data, fresh, err := s.load(ctx, ref)
-		if err != nil {
-			return err
-		}
-		if fresh.hash != orig.hash {
-			return fmt.Errorf("images: %s changed while it was being read; retry", ref)
-		}
-		var out bytes.Buffer
-		info, err := gen(data, &out)
-		if err != nil {
-			return err
-		}
-		return s.cfg.store.Put(ctx, key, &out, info)
+		return s.generate(ctx, func() error {
+			data, fresh, err := s.load(ctx, ref)
+			if err != nil {
+				return err
+			}
+			if fresh.hash != orig.hash {
+				return fmt.Errorf("images: %s changed while it was being read; retry", ref)
+			}
+			var out bytes.Buffer
+			info, err := gen(data, &out)
+			if err != nil {
+				return err
+			}
+			return s.cfg.store.Put(ctx, key, &out, info)
+		})
 	})
 	if err != nil {
 		return nil, Info{}, err
@@ -424,49 +486,50 @@ func (s *local) Prewarm(ctx context.Context, ref Ref, names ...string) error {
 			presets = append(presets, p)
 		}
 	}
-	data, orig, err := s.load(ctx, ref)
-	if err != nil {
-		return err
-	}
-	name := s.cfg.processor.Name()
-	for _, p := range presets {
-		for _, v := range PresetVariants(p, orig.info, s.cfg.processor.Formats()) {
-			err := s.ensure(ctx, NewVariantKey(orig.hash, v.Op, name), func(w io.Writer) (Info, error) {
-				return s.cfg.processor.Process(ctx, bytes.NewReader(data), v.Op, w)
-			})
-			if err != nil {
-				return fmt.Errorf("images: prewarming %s %s %dw %s: %w", ref, p.Name, v.PresetWidth, v.Op.Format, err)
-			}
-		}
-		if p.Placeholder == Blur {
-			err := s.ensure(ctx, NewVariantKey(orig.hash, placeholderOp, name), func(w io.Writer) (Info, error) {
-				return s.genPlaceholder(ctx, data, w)
-			})
-			if err != nil {
-				return fmt.Errorf("images: prewarming %s %s placeholder: %w", ref, p.Name, err)
-			}
-		}
-	}
-	return nil
-}
-
-// ensure stores the variant key from gen unless it is already stored.
-func (s *local) ensure(ctx context.Context, key VariantKey, gen func(io.Writer) (Info, error)) error {
-	return s.flights.do(ctx, key, func() error {
-		rc, _, err := s.cfg.store.Get(ctx, key)
-		if err == nil {
-			return rc.Close()
-		}
-		if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		var out bytes.Buffer
-		info, err := gen(&out)
+	return s.generate(ctx, func() error {
+		data, orig, err := s.load(ctx, ref)
 		if err != nil {
 			return err
 		}
-		return s.cfg.store.Put(ctx, key, &out, info)
+		name := s.cfg.processor.Name()
+		for _, p := range presets {
+			for _, v := range PresetVariants(p, orig.info, s.cfg.processor.Formats()) {
+				err := s.ensure(ctx, NewVariantKey(orig.hash, v.Op, name), func(w io.Writer) (Info, error) {
+					return s.cfg.processor.Process(ctx, bytes.NewReader(data), v.Op, w)
+				})
+				if err != nil {
+					return fmt.Errorf("images: prewarming %s %s %dw %s: %w", ref, p.Name, v.PresetWidth, v.Op.Format, err)
+				}
+			}
+			if p.Placeholder == Blur {
+				err := s.ensure(ctx, NewVariantKey(orig.hash, placeholderOp, name), func(w io.Writer) (Info, error) {
+					return s.genPlaceholder(ctx, data, w)
+				})
+				if err != nil {
+					return fmt.Errorf("images: prewarming %s %s placeholder: %w", ref, p.Name, err)
+				}
+			}
+		}
+		return nil
 	})
+}
+
+// ensure stores the variant key from gen unless it is already stored.
+// Caller must hold a concurrency slot from s.generate.
+func (s *local) ensure(ctx context.Context, key VariantKey, gen func(io.Writer) (Info, error)) error {
+	rc, _, err := s.cfg.store.Get(ctx, key)
+	if err == nil {
+		return rc.Close()
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	var out bytes.Buffer
+	info, err := gen(&out)
+	if err != nil {
+		return err
+	}
+	return s.cfg.store.Put(ctx, key, &out, info)
 }
 
 func (s *local) Handler() http.Handler { return http.HandlerFunc(s.serve) }
@@ -516,7 +579,14 @@ func (s *local) serve(w http.ResponseWriter, req *http.Request) {
 	}
 	defer rc.Close()
 	h := w.Header()
-	h.Set("Content-Type", info.Format.MediaType())
+	ct := info.Format.MediaType()
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	h.Set("Content-Type", ct)
+	// A variant is only ever an image: if one is ever served as a document,
+	// it gets no script, styles from elsewhere, or same-origin access.
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	if ref.kind == KindStored {
 		// Stored originals pass the Authorizer per request; a shared cache must not skip it.
 		h.Set("Cache-Control", "private, no-store")

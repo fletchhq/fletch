@@ -74,6 +74,11 @@ func runCheck(ctx context.Context, stderr io.Writer, opts checkOptions) ([]ax.Di
 	diags = append(diags, checkRoutes(tree)...)
 	diags = append(diags, checkAuth(tree)...)
 	diags = append(diags, checkAssets(tree)...)
+	islands, err := checkIslands(ctx, ".")
+	if err != nil {
+		return nil, err
+	}
+	diags = append(diags, islands...)
 	tmpl, err := checkTemplates(ctx, stderr, tree, opts)
 	if err != nil {
 		return nil, err

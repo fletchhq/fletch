@@ -77,11 +77,11 @@ func requiredModules(t *testing.T, dir string) []string {
 }
 
 // TestStdlibOnlyLeaves: crest (all of crest, crest/ast, crest/plugin,
-// crest/slot), router, assets, ax, storage, cache, mail, and pubsub need
+// crest/slot), router, assets, ax, storage, cache, mail, pubsub, and live/wasm need
 // nothing outside the standard library and import no other Fletch module,
 // tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "ax", "storage", "cache", "mail", "pubsub"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "storage", "cache", "mail", "pubsub", "live/wasm"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {
@@ -90,6 +90,29 @@ func TestStdlibOnlyLeaves(t *testing.T) {
 			for _, p := range deps(t, dir, true, "./...") {
 				if !p.std && p.module != self {
 					t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
+				}
+			}
+		})
+	}
+}
+
+// TestIslandSDKIsTinyGoSafe: the packages an island links (live/wasm,
+// without its tests) import none of the packages TinyGo cannot build well,
+// and the quickparse island adds only its own shared code.
+func TestIslandSDKIsTinyGoSafe(t *testing.T) {
+	forbidden := []string{"fmt", "encoding/json", "reflect", "regexp", "net/http", "html/template", "text/template"}
+	for _, dir := range []string{"live/wasm", "examples/taskflow/islands/quickparse"} {
+		t.Run(dir, func(t *testing.T) {
+			cmd := exec.Command("go", "list", "-deps", "-tags", "tinygo", "-f", "{{.ImportPath}}", "./...")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("go list in %s: %v", dir, err)
+			}
+			for line := range strings.Lines(string(out)) {
+				if p := strings.TrimSpace(line); slices.Contains(forbidden, p) {
+					t.Errorf("%s links %s", dir, p)
 				}
 			}
 		})
