@@ -165,7 +165,9 @@ func (s *smtpMailer) Send(ctx context.Context, m Message) error {
 	return nil
 }
 
-func build(m Message) ([]byte, error) {
+func build(m Message) ([]byte, error) { return buildAt(m, time.Now()) }
+
+func buildAt(m Message, date time.Time) ([]byte, error) {
 	var b bytes.Buffer
 	h := func(k, v string) { fmt.Fprintf(&b, "%s: %s\r\n", k, v) }
 	h("From", m.From)
@@ -176,7 +178,7 @@ func build(m Message) ([]byte, error) {
 		h("Cc", join(m.CC))
 	}
 	h("Subject", mime.QEncoding.Encode("utf-8", m.Subject))
-	h("Date", time.Now().Format(time.RFC1123Z))
+	h("Date", date.Format(time.RFC1123Z))
 	h("MIME-Version", "1.0")
 	keys := make([]string, 0, len(m.Headers))
 	for k := range m.Headers {

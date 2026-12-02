@@ -378,6 +378,11 @@ func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
 	case j.Attempt >= j.MaxAttempts:
 		return true, e.b.Bury(done, j, herr.Error())
 	default:
+		if fr, ok := e.b.(FailureRecorder); ok {
+			if err := fr.RecordFailure(done, j, herr.Error()); err != nil {
+				e.report(err)
+			}
+		}
 		return true, e.b.Retry(done, j, e.cfg.Clock().Add(max(backoff(j.Attempt), time.Nanosecond)))
 	}
 }
