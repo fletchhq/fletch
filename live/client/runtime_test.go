@@ -12,7 +12,7 @@ import (
 // FLETCH_TEST_NODE_RUNTIME is set: the default go test never runs Node.
 const runtimeTest = `
 import assert from "node:assert/strict";
-import { run, runOptimistic, rollback, modsMatch, formPayload, renderScope } from "./runtime.js";
+import { run, runOptimistic, rollback, modsMatch, formPayload, renderScope, encodeWire, decodeWire } from "./runtime.js";
 
 const sig = [false, false, "draft"];
 const set = (id, v) => { sig[id] = v; };
@@ -37,6 +37,18 @@ assert.deepEqual(formPayload([["title", "Fix"], ["tag", "a"], ["tag", "b"], ["fi
 
 const tpls = { r: { s: ["<p>", "</p><b", ">"], sk: ["text", "attr"], sn: ["", "hidden"] } };
 assert.equal(renderScope(tpls, "r", { 0: "<x>", 1: true }), "<p>&lt;x&gt;</p><b hidden>");
+const task = { title: "Fix", assignee: "c", tags: ["bug"], due: "fri" };
+const bytes = encodeWire("title:s,assignee:s,tags:S,due:s", task);
+assert.deepEqual([...bytes], [3,0,0,0,70,105,120, 1,0,0,0,99, 1,0,0,0,3,0,0,0,98,117,103, 3,0,0,0,102,114,105]);
+assert.deepEqual(decodeWire("title:s,assignee:s,tags:S,due:s", bytes), task);
+assert.deepEqual([...encodeWire("s", "é")], [2,0,0,0,195,169]);
+assert.equal(decodeWire("s", encodeWire("s", "héllo")), "héllo");
+assert.equal(decodeWire("b", encodeWire("b", true)), true);
+assert.equal(decodeWire("i", encodeWire("i", -7)), -7);
+assert.equal(decodeWire("f", encodeWire("f", 1.5)), 1.5);
+assert.deepEqual([...encodeWire("i", 1)], [1,0,0,0]);
+assert.deepEqual(decodeWire("S", encodeWire("S", [])), []);
+assert.deepEqual(decodeWire("n:i,on:b", encodeWire("n:i,on:b", { n: 2, on: true })), { n: 2, on: true });
 console.log("ok");
 `
 
@@ -317,6 +329,65 @@ func TestRuntimeSendsLocallySetSignals(t *testing.T) {
 	dir, _ := filepath.Abs(".")
 	cmd := exec.Command(node, "--input-type=module", "-e", runtimeLocalSignalTest)
 	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// An island loaded on first interaction reads $draft and writes $preview,
+// which a text binding renders. It needs a built island, so it runs only
+// when FLETCH_TEST_ISLAND_WASM names the quickparse .wasm.
+const runtimeIslandTest = `
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { boot } from "./runtime.js";
+
+globalThis.location = { protocol: "http:", host: "h", pathname: "/p", search: "" };
+globalThis.setInterval = () => 0;
+globalThis.WebSocket = class { constructor() { this.readyState = 1; } send() {} };
+const bytes = readFileSync(process.env.FLETCH_TEST_ISLAND_WASM);
+globalThis.fetch = async () => ({ arrayBuffer: async () => bytes });
+const real = WebAssembly.instantiateStreaming;
+WebAssembly.instantiateStreaming = async (p, imports) => WebAssembly.instantiate(await (await p).arrayBuffer(), imports);
+
+const attrs = (o, a) => Object.assign(o, { getAttribute(n) { return a[n] ?? null; }, hasAttribute(n) { return n in a; }, querySelectorAll: () => [] });
+const hostListeners = {};
+const parent = { addEventListener(type, fn) { hostListeners[type] = fn; } };
+const isl = attrs({ parentElement: parent }, { "data-f-island": "quickparse", "data-f-src": "/q.wasm", "data-f-load": "interaction", "data-f-sigs": "draft:0 preview:1" });
+const title = attrs({ textContent: "" }, { "data-f-text": '[["g",1],[".","title"]]' });
+const due = attrs({ textContent: "" }, { "data-f-text": '[["g",1],[".","tags"],[".","length"]]' });
+const input = attrs({ value: "" }, { "data-f-bind": '{"value":0}' });
+const listeners = {};
+const root = {
+  dataset: { fSid: "s", fFp: "fp", fSig: '{"0":""}' },
+  firstChild: null,
+  querySelectorAll: (sel) => (sel.includes("data-f-island") ? [isl] : sel.includes("data-f-text") ? [title, due] : []),
+  addEventListener(type, fn) { listeners[type] = fn; },
+  dispatchEvent(e) { throw new Error("fletch:error " + (e.detail && e.detail.message)); },
+  contains: () => true,
+};
+boot(root);
+assert.equal(title.textContent, "", "island must not load before interaction");
+hostListeners.focusin();
+for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 10));
+input.value = "Fix login @chris #bug #ui due:fri";
+listeners.input({ type: "input", target: Object.assign(input, { closest: () => null }) });
+assert.equal(title.textContent, "Fix login");
+assert.equal(due.textContent, "2");
+console.log("ok");
+`
+
+func TestRuntimeIslandBridge(t *testing.T) {
+	wasm := os.Getenv("FLETCH_TEST_ISLAND_WASM")
+	if wasm == "" {
+		t.Skip("set FLETCH_TEST_ISLAND_WASM to a built quickparse.wasm")
+	}
+	node := nodeForTests(t)
+	dir, _ := filepath.Abs(".")
+	cmd := exec.Command(node, "--input-type=module", "-e", runtimeIslandTest)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "FLETCH_TEST_ISLAND_WASM="+wasm)
 	out, err := cmd.CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "ok" {
 		t.Fatalf("%v\n%s", err, out)

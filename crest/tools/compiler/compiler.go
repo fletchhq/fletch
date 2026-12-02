@@ -22,6 +22,8 @@ type Compiler struct {
 	specs   []plugin.ElementSpec
 	sink    plugin.AssetSink
 	cache   plugin.BuildCache
+
+	skipHeader bool
 }
 
 // Option configures a Compiler.
@@ -37,6 +39,14 @@ func WithSink(s plugin.AssetSink) Option { return func(c *Compiler) { c.sink = s
 
 // WithCache sets the plugin build cache. Default: FileCache(".crest/cache").
 func WithCache(bc plugin.BuildCache) Option { return func(c *Compiler) { c.cache = bc } }
+
+// WithSkipCodeGeneratedComment leaves out the "// Code generated ... DO NOT
+// EDIT." header. It is for in-memory copies handed to gopls, which refuses
+// edits and some features on generated files; leave it unset for code
+// written to disk.
+func WithSkipCodeGeneratedComment(skip bool) Option {
+	return func(c *Compiler) { c.skipHeader = skip }
+}
 
 func New(opts ...Option) *Compiler {
 	c := &Compiler{}
@@ -95,6 +105,7 @@ type unit struct {
 	c        *Compiler
 	ctx      context.Context
 	file     string
+	src      []byte
 	pkg      *pkgInfo
 	typ      *typeInfo
 	diags    []plugin.Diagnostic
@@ -156,7 +167,7 @@ func (c *Compiler) CompileDir(ctx context.Context, dir string) ([]*Output, error
 
 func (c *Compiler) compile(ctx context.Context, path string, src []byte, pkg *pkgInfo) *Output {
 	out := &Output{Source: path, GoFile: strings.TrimSuffix(path, ".crest") + "_crest.go"}
-	u := &unit{c: c, ctx: ctx, file: path, pkg: pkg, imports: map[string]bool{}}
+	u := &unit{c: c, ctx: ctx, file: path, src: src, pkg: pkg, imports: map[string]bool{}}
 	name := typeNameFor(path)
 	u.typ = pkg.types[name]
 	if u.typ == nil || pkg.name == "" {
@@ -177,7 +188,9 @@ func (c *Compiler) compile(ctx context.Context, path string, src []byte, pkg *pk
 		return out
 	}
 	g := &gen{u: u}
-	raw := hoistMarks(g.file(ir))
+	code := g.file(ir)
+	tokenAt := markTokenIndex(code)
+	raw := hoistMarks(code)
 	formatted, err := format.Source([]byte(raw))
 	if err != nil {
 		out.Diagnostics = append(out.Diagnostics, plugin.DiagnosticAt("W0399", plugin.SeverityError, ast.Pos{File: path, Line: 1, Col: 1},
@@ -185,7 +198,18 @@ func (c *Compiler) compile(ctx context.Context, path string, src []byte, pkg *pk
 		return out
 	}
 	out.Code, out.Map = stripMarks(formatted, g.marks, path, filepath.Base(out.GoFile))
+	out.Map.addSegments(src, out.Code, g.marks, g.markExprs, tokenAt)
 	return out
+}
+
+// CompileSource compiles one template from src, reading the Go files next
+// to path from disk. Nothing is written.
+func (c *Compiler) CompileSource(ctx context.Context, path string, src []byte) (*Output, error) {
+	pkg, err := loadPackage(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	return c.compile(ctx, path, src, pkg), nil
 }
 
 // Generate compiles every template in dirs and writes the _crest.go files

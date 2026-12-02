@@ -87,6 +87,100 @@ export function formPayload(entries) {
   return out;
 }
 
+// Island wire layouts, the same bytes as live/wasm: s string, b bool, i int32,
+// f float64, S string list, and "name:k,name:k" for a struct. Little-endian,
+// no padding.
+const td = new TextDecoder();
+const te = new TextEncoder();
+const fields = (l) => (l.includes(":") ? l.split(",").map((f) => f.split(":")) : [[null, l]]);
+
+export function encodeWire(layout, v) {
+  const parts = [];
+  const num = (n, f) => {
+    const a = new Uint8Array(n);
+    f(new DataView(a.buffer));
+    parts.push(a);
+  };
+  const str = (s) => {
+    const b = te.encode(s ?? "");
+    num(4, (d) => d.setUint32(0, b.length, true));
+    parts.push(b);
+  };
+  const one = (k, x) => {
+    if (k === "s") str(x);
+    else if (k === "S") {
+      num(4, (d) => d.setUint32(0, (x || []).length, true));
+      (x || []).forEach(str);
+    } else if (k === "b") num(1, (d) => d.setUint8(0, x ? 1 : 0));
+    else if (k === "i") num(4, (d) => d.setInt32(0, x | 0, true));
+    else num(8, (d) => d.setFloat64(0, +x || 0, true));
+  };
+  for (const [n, k] of fields(layout)) one(k, n === null ? v : v?.[n]);
+  const out = new Uint8Array(parts.reduce((n, a) => n + a.length, 0));
+  let p = 0;
+  for (const a of parts) out.set(a, (p += a.length) - a.length);
+  return out;
+}
+
+export function decodeWire(layout, b) {
+  const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let p = 0;
+  const u32 = () => ((p += 4), d.getUint32(p - 4, true));
+  const str = () => {
+    const n = u32();
+    return td.decode(b.subarray(p, (p += n)));
+  };
+  const one = (k) =>
+    k === "s" ? str() : k === "S" ? Array.from({ length: u32() }, str) : k === "b" ? b[p++] === 1 : k === "i" ? ((p += 4), d.getInt32(p - 4, true)) : ((p += 8), d.getFloat64(p - 8, true));
+  const f = fields(layout);
+  if (f[0][0] === null) return one(f[0][1]);
+  const o = {};
+  for (const [n, k] of f) o[n] = one(k);
+  return o;
+}
+
+// island instantiates the TinyGo module src (a URL or the bytes) and bridges
+// its signals: ids maps each island signal name to its id in sig, and set
+// stores a value the island wrote. It returns push, which sends the island
+// every signal that changed since the last push.
+export async function island(src, ids, sig, set) {
+  let ex;
+  const lay = {};
+  const sent = {};
+  const str = (p, n) => td.decode(new Uint8Array(ex.memory.buffer, p, n));
+  const push = () => {
+    for (const n in lay) {
+      const v = sig[ids[n]];
+      if (v == null || v === sent[n]) continue;
+      sent[n] = v;
+      const nb = te.encode(n);
+      const vb = encodeWire(lay[n], v);
+      const p = ex.fletch_alloc(nb.length + vb.length);
+      const m = new Uint8Array(ex.memory.buffer, p);
+      m.set(nb);
+      m.set(vb, nb.length);
+      ex.fletch_signal(p, nb.length, vb.length);
+    }
+  };
+  const imports = {
+    fletch: {
+      declare: (np, nl, lp, ll) => { lay[str(np, nl)] = str(lp, ll); },
+      set: (np, nl, vp, vl) => {
+        const n = str(np, nl);
+        if (!(n in ids)) return;
+        sent[n] = decodeWire(lay[n], new Uint8Array(ex.memory.buffer.slice(vp, vp + vl)));
+        set(ids[n], sent[n]);
+      },
+      ready: push,
+    },
+  };
+  const r = await (typeof src === "string" ? WebAssembly.instantiateStreaming(fetch(src), imports) : WebAssembly.instantiate(src, imports));
+  ex = r.instance.exports;
+  ex._initialize();
+  ex.fletch_start();
+  return push;
+}
+
 function binop(op, x, y) {
   switch (op) {
     case "&&": return x && y;
@@ -334,6 +428,7 @@ export function boot(root) {
     else el.setAttribute(name, v === true ? "" : v);
     if (name in el && typeof el[name] === "boolean") el[name] = !!v;
   };
+  const pushers = [];
   const bindings = () => {
     for (const el of root.querySelectorAll("[data-f-show],[data-f-text],[data-f-attr],[data-f-bind]")) {
       const show = el.getAttribute("data-f-show");
@@ -348,6 +443,7 @@ export function boot(root) {
         else if (el.value !== String(sig[id] ?? "")) el.value = sig[id] ?? "";
       }
     }
+    for (const push of pushers) push();
   };
   const signals = (patch) => {
     for (const id in patch || {}) {
@@ -526,6 +622,29 @@ export function boot(root) {
       if (snap.size) pending.set(m.ref, { snap, server: new Set(), acked: false });
       send(m);
     });
+  }
+
+  // <island> compiles to an element with data-f-island, data-f-src (the
+  // .wasm URL), data-f-load (eager, visible, or interaction), and data-f-sigs
+  // ("name:id" pairs). visible and interaction watch the element's parent.
+  for (const el of root.querySelectorAll("[data-f-island]")) {
+    const src = el.getAttribute("data-f-src");
+    if (!src) continue;
+    const ids = {};
+    for (const part of (el.getAttribute("data-f-sigs") || "").split(" ")) {
+      const at = part.indexOf(":");
+      if (at > 0) ids[part.slice(0, at)] = Number(part.slice(at + 1));
+    }
+    let once;
+    const go = () => once || (once = island(src, ids, sig, (id, v) => { sig[id] = v; bindings(); })
+      .then((push) => { pushers.push(push); push(); }, (e) => root.dispatchEvent(new CustomEvent("fletch:error", { detail: e }))));
+    const host = el.parentElement || el;
+    const load = el.getAttribute("data-f-load");
+    if (load === "visible" && typeof IntersectionObserver !== "undefined") {
+      new IntersectionObserver((es, o) => es.some((e) => e.isIntersecting) && (o.disconnect(), go())).observe(host);
+    } else if (load === "interaction") {
+      for (const type of ["pointerdown", "focusin", "keydown", "input"]) host.addEventListener(type, go, { once: true });
+    } else go();
   }
   if (!st.sid) return st;
   setInterval(() => send({ t: "ping" }), 25000);

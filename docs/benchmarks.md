@@ -66,3 +66,43 @@ FLETCH_BENCH_BINSIZE=1 GOWORK=off CGO_ENABLED=0 go test -run=TestTaskFlowRelease
 
 - Timings vary by machine and load; compare runs on the same hardware. The allocation counts and the byte sizes are deterministic.
 - The idle-session figure is a floor: it counts a view with a three-row list. A view that holds more state costs more, which `Handler.Stats().MemoryBytes` reports for a running app.
+
+## Tier 3 TinyGo islands (Phase 4 spike)
+
+Measured by compiling `examples/taskflow/islands/quickparse` for real with the pinned TinyGo. The island shares `examples/taskflow/app/quick` with the server and talks to the page through `live/wasm` and the host glue in `live/client/runtime.js`.
+
+| | |
+|---|---|
+| TinyGo | 0.45.0 (linux/arm64, go1.27.4, LLVM 22.1.4), image `tinygo/tinygo:0.45.0@sha256:55310a4043437608fe15e75b8dfbd4df2681664e9d563b38d3e9d60f138a1353` |
+| Host | Apple M5 Pro, Docker 29.8.2 (Linux VM), image already pulled |
+| Flags | `-target=wasm-unknown -no-debug -opt=z -panic=trap -gc=conservative` |
+| Reproduce | `FLETCH_TEST_TINYGO=1 GOWORK=off go test ./cmd/fletch -run TestBuildQuickParse -v` |
+
+| Build | Raw `.wasm` | Brotli (quality 11) | Build time |
+|---|---|---|---|
+| `quickparse`, release (`-opt=z`) | **29,146 B** | **11,407 B** (11.1 KiB) | 1.28 s cold container, 0.73 s warm (3 runs: 0.73, 0.76, 0.73) |
+| `quickparse`, dev (`-opt=1`) | 38,592 B | 13,223 B | 1.13 s |
+| Island that only declares one signal (SDK floor) | 12,365 B | 5,320 B | not timed |
+| `quickparse`, release, `-gc=leaking` (TinyGo's `wasm-unknown` default) | 22,657 B | 8,802 B | 0.65 s warm |
+
+Build times include starting the container and mounting the repository; "cold" is a fresh container and an empty Go and TinyGo cache volume, "warm" reuses the volume. The release build is byte-for-byte reproducible (same SHA-256 on the cold and the warm runs). The JS host glue added 973 bytes to the Live runtime: 4,032 B to 5,005 B brotli, against the 12,288 B budget.
+
+### Risk R10: island size
+
+Budget: target ≤ 64 KiB (65,536 B), warning above 100 KiB (102,400 B), failure above 200 KiB (204,800 B), brotli-compressed. `fletch island build` reports W0502 (warning) and W0503 (error) at those lines.
+
+**Verdict: R10 does not trigger for a leaf-logic island.** `quickparse` is 11,407 B brotli, 17% of the 64 KiB target and far below the 150 KiB line that would keep Tier 3 experimental. What this does not show:
+
+- It is one small island. A parser with real dependencies (the 192 KB anchor in the blueprint) was not built. The SDK floor is 5.3 KB brotli and the parser adds about 6.1 KB; how the cost grows with a larger parser is untested.
+- Each island is its own module instance with its own runtime, so N islands cost about N times the floor.
+- Tier 3 can leave "experimental" for leaf-logic islands under the budget; keep the W0501 guard and the size check in CI.
+
+### Decision: GC mode (the spike's open question)
+
+`-gc=conservative`, not TinyGo's `wasm-unknown` default. That target defaults to `-gc=leaking`, and the island then never frees a byte: with the real host glue, 20,000 `draft` writes grew linear memory from 128 KiB to 16 MiB (about 832 B per write). With `-gc=conservative` the same run stayed at 128 KiB. It costs 6,489 B raw and 2,605 B brotli.
+
+### Findings that changed the design
+
+- `wasm-unknown` builds a reactor: `main` is not run, and imports reachable only from `main` are dropped. `live/wasm` exports `fletch_start` (a `//go:linkname` to `main.main`), and the host calls `_initialize` and then `fletch_start`.
+- Build time is about a second, not the 3 minutes in R12, for one small package; the 5 s dev-rebuild limit in R12 holds with margin. A large island was not measured.
+- TinyGo 0.45.0 builds against go1.27.4 without a `go` directive change; `examples/taskflow/go.mod` stays at `go 1.27`.
