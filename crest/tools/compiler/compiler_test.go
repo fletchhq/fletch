@@ -188,12 +188,12 @@ func TestRenderSlots(t *testing.T) {
 	if r.Signals[0] != false {
 		t.Fatalf("signals = %v", r.Signals)
 	}
-	list := r.Dynamic[2].(*slot.Keyed)
-	if len(list.Items) != 2 || list.Items[1].Key != "2" || list.Items[1].Dynamic[2] != "2.k2.h0" {
+	list := r.Dynamic[3].(*slot.Keyed)
+	if len(list.Items) != 2 || list.Items[1].Key != "2" || list.Items[1].Dynamic[2] != "3.k2.h0" {
 		t.Fatalf("list = %+v", list.Items)
 	}
 
-	if err := r.Handlers["2.k2.h0"](context.Background()); err != nil {
+	if err := r.Handlers["3.k2.h0"](context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !b.Tasks[1].Done || len(Authorized) != 1 || Authorized[0] != 2 {
@@ -206,10 +206,10 @@ func TestRenderSlots(t *testing.T) {
 	tr := slot.NewTrack(context.Background())
 	tr.Mark("Name")
 	part := b.RenderSlots(tr)
-	if _, ok := part.Dynamic[0]; !ok {
+	if _, ok := part.Dynamic[1]; !ok {
 		t.Fatal("dirty Name slot was skipped")
 	}
-	if _, ok := part.Dynamic[2]; ok {
+	if _, ok := part.Dynamic[3]; ok {
 		t.Fatal("clean Tasks list was re-evaluated")
 	}
 }
@@ -340,7 +340,7 @@ func TestStaticOrRuntimeEmitsRuntimeCall(t *testing.T) {
 	for _, want := range []string{
 		`"example.com/app/avatarrt"`,
 		`crestCW.Component(ctx, avatarrt.Img(ctx, p.Photo, 32))`,
-		`slot.RenderComponent(crestTrack, avatarrt.Img(ctx, p.Photo, 32))`,
+		`slot.RenderComponent(crestTrack, crestP0+"0.", avatarrt.Img(ctx, p.Photo, 32))`,
 		`<img class=\"avatar\" src=\"/a.png\" width=\"48\" height=\"48\">`,
 	} {
 		if !strings.Contains(code, want) {

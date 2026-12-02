@@ -1,15 +1,21 @@
 package live
 
 import (
+	"container/list"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -33,17 +39,34 @@ type session struct {
 	cur      slot.Rendered
 	conn     *websocket.Conn
 	attached bool
-	enc      *encoder
-	seq      int
-	base     int
-	ring     []ringFrame
-	ringSize int
-	timer    *time.Timer
+	// stale is set when the view changed before the first attach, so the
+	// dead render the client holds is out of date.
+	stale      bool
+	recoverErr error
+	enc        *encoder
+	seq        int
+	base       int
+	ring       []ringFrame
+	ringSize   int
+	timer      *time.Timer
+
+	// elem is the session's entry in Handler.detached; guarded by h.mu.
+	elem *list.Element
+
+	// The subscription inbox: pub/sub goroutines append, run drains.
+	subMu     sync.Mutex
+	subQ      []func() error
+	subOver   bool
+	closed    bool
+	unsubs    []func()
+	subWake   chan struct{}
+	closeOnce sync.Once
 }
 
+// ringFrame is the diff frame one sequence number sent.
 type ringFrame struct {
-	seq  int
-	data json.RawMessage
+	seq   int
+	frame json.RawMessage
 }
 
 type attachMsg struct {
@@ -55,24 +78,85 @@ type attachMsg struct {
 
 type detachMsg struct{ conn *websocket.Conn }
 
+// evtMsg is a client event. sig holds the client's values of the signals
+// the event touched or binds, so the diff after the action re-asserts the
+// server's values for them.
 type evtMsg struct {
 	conn *websocket.Conn
 	ref  int
 	h    string
+	form url.Values
+	sig  map[string]json.RawMessage
+	// state holds the client's signals that are not in sig. Its values of
+	// Shared signals join sig, so an action's Set always reaches a client that changed a
+	// Shared signal on its own, as a local op does.
+	state map[string]json.RawMessage
 }
+
+type subMsg struct{}
 
 func newSession(h *Handler, r *http.Request) *session {
 	ctx, cancel := context.WithCancel(context.Background())
 	id := make([]byte, 16)
 	rand.Read(id)
-	return &session{
-		h:      h,
-		id:     base64.RawURLEncoding.EncodeToString(id),
-		comp:   h.newView(),
-		vctx:   &Ctx{Context: ctx, req: r},
-		ctx:    ctx,
-		cancel: cancel,
-		mail:   make(chan any, h.mailbox),
+	s := &session{
+		h:       h,
+		id:      base64.RawURLEncoding.EncodeToString(id),
+		comp:    h.newView(),
+		ctx:     ctx,
+		cancel:  cancel,
+		mail:    make(chan any, h.mailbox),
+		subWake: make(chan struct{}, 1),
+	}
+	s.vctx = &Ctx{Context: ctx, req: r, s: s}
+	return s
+}
+
+// close ends the session: its context is cancelled and its subscriptions
+// are cancelled. It is safe to call more than once.
+func (s *session) close() {
+	s.closeOnce.Do(func() {
+		s.cancel()
+		s.subMu.Lock()
+		s.closed = true
+		unsubs := s.unsubs
+		s.unsubs, s.subQ = nil, nil
+		s.subMu.Unlock()
+		for _, u := range unsubs {
+			u()
+		}
+	})
+}
+
+// onClose runs cancel when the session ends, or now if it already has.
+func (s *session) onClose(cancel func()) {
+	s.subMu.Lock()
+	if !s.closed {
+		s.unsubs = append(s.unsubs, cancel)
+		s.subMu.Unlock()
+		return
+	}
+	s.subMu.Unlock()
+	cancel()
+}
+
+// deliver queues a subscription message without blocking, so a publisher,
+// even one running on this session's goroutine, never waits on it.
+func (s *session) deliver(fn func() error) {
+	s.subMu.Lock()
+	if s.closed {
+		s.subMu.Unlock()
+		return
+	}
+	if len(s.subQ) >= s.h.mailbox {
+		s.subOver = true
+	} else {
+		s.subQ = append(s.subQ, fn)
+	}
+	s.subMu.Unlock()
+	select {
+	case s.subWake <- struct{}{}:
+	default:
 	}
 }
 
@@ -132,6 +216,10 @@ func (s *session) run() {
 			if !s.handle(m) {
 				return
 			}
+		case <-s.subWake:
+			if !s.handle(subMsg{}) {
+				return
+			}
 		}
 	}
 }
@@ -154,12 +242,45 @@ func (s *session) handle(m any) (alive bool) {
 		if m.conn == s.conn {
 			s.conn = nil
 			s.timer.Reset(s.h.grace)
+			s.h.detach(s)
 		}
 	case evtMsg:
 		if m.conn == s.conn {
 			s.dispatch(m)
 		}
+	case subMsg:
+		return s.drain()
 	}
+	return true
+}
+
+// drain runs the queued subscription messages and pushes one diff for the
+// batch. A session whose inbox overflowed is evicted.
+func (s *session) drain() bool {
+	s.subMu.Lock()
+	q, over := s.subQ, s.subOver
+	s.subQ, s.subOver = nil, false
+	s.subMu.Unlock()
+	if over {
+		if s.conn != nil {
+			writeErr(s.ctx, s.conn, 0, "W6002", "subscription backlog overflowed")
+		}
+		s.h.evict(s)
+		if s.conn != nil {
+			s.conn.Close(websocket.StatusTryAgainLater, "subscription backlog overflowed")
+		}
+		return false
+	}
+	if len(q) == 0 {
+		return true
+	}
+	var failed map[string]string
+	for _, fn := range q {
+		if err := s.call(fn); err != nil && failed == nil {
+			failed = map[string]string{"code": "W6008", "msg": "subscription handler failed"}
+		}
+	}
+	s.push(0, failed)
 	return true
 }
 
@@ -170,14 +291,20 @@ func (s *session) attach(m attachMsg) {
 	s.conn = m.conn
 	s.vctx.req = m.req
 	s.timer.Stop()
+	s.h.attach(s)
 	s.enc = newEncoder()
 	j := m.join
 	first := !s.attached
 	s.attached = true
 	switch {
 	case m.remount:
-		s.sendMount("remount")
-	case first && j.FP == s.cur.Fingerprint:
+		s.sendMount("remount", s.h.sign(s.id, s.h.bindingKey(m.req)))
+		if s.recoverErr != nil {
+			writeErr(s.ctx, s.conn, 0, "W6009", "recover failed")
+		}
+	case j.FP != s.cur.Fingerprint:
+		s.sendMount("rerender", "")
+	case first && !s.stale:
 		s.seq++
 		s.base, s.ring, s.ringSize = s.seq, nil, 0
 		s.write(mustJSON(map[string]any{"t": "mount", "seq": s.seq, "d": map[string]any{"fp": s.cur.Fingerprint}}))
@@ -185,12 +312,12 @@ func (s *session) attach(m attachMsg) {
 		frames := []json.RawMessage{}
 		for _, f := range s.ring {
 			if f.seq > *j.Last {
-				frames = append(frames, f.data)
+				frames = append(frames, f.frame)
 			}
 		}
 		s.write(mustJSON(map[string]any{"t": "resume", "rec": "replay", "seq": s.seq, "frames": frames}))
 	default:
-		s.sendMount("rerender")
+		s.sendMount("rerender", "")
 	}
 }
 
@@ -202,7 +329,9 @@ func (s *session) canReplay(last int) bool {
 	return last == s.seq || len(s.ring) > 0 && s.ring[0].seq <= last+1
 }
 
-func (s *session) sendMount(rec string) {
+// sendMount sends a full render. A remount also carries sid, the signed id
+// of the new session, which the client joins with from then on.
+func (s *session) sendMount(rec, sid string) {
 	s.seq++
 	s.base, s.ring, s.ringSize = s.seq, nil, 0
 	d := s.enc.slots(&s.cur.Template, s.cur.Dynamic)
@@ -211,35 +340,118 @@ func (s *session) sendMount(rec string) {
 		d["sig"] = sig
 	}
 	s.enc.flush(d)
-	s.write(mustJSON(map[string]any{"t": "mount", "seq": s.seq, "rec": rec, "d": d}))
+	f := map[string]any{"t": "mount", "seq": s.seq, "rec": rec, "d": d}
+	if sid != "" {
+		f["sid"] = sid
+	}
+	s.write(mustJSON(f))
 }
 
+// dispatch runs one event's action and sends the diff, carrying the err
+// when the action failed, so the client rolls back the optimistic ops it
+// ran for that ref.
 func (s *session) dispatch(m evtMsg) {
 	h, ok := s.cur.Handlers[m.h]
 	if !ok {
 		writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h)
 		return
 	}
-	actErr := s.call(h)
+	if sig := s.clientSignals(m); len(sig) > 0 {
+		s.cur.Signals = withClientSignals(s.cur.Signals, sig)
+	}
+	s.vctx.form = m.form
+	actErr := s.call(func() error { return h(s.vctx) })
+	s.vctx.form = nil
+	var failed map[string]string
+	var fe *slot.FieldError
+	switch {
+	case errors.As(actErr, &fe):
+		failed = map[string]string{"code": "W6010", "msg": fe.Msg, "field": fe.Field}
+	case actErr != nil:
+		failed = map[string]string{"code": "W6005", "msg": "action failed"}
+	}
+	s.push(m.ref, failed)
+}
+
+// clientSignals is the event's sig plus the client's values of the view's
+// Shared signals. Local signals the event did not touch stay out: the
+// client owns them, and the server sends them only when its code changes
+// them.
+func (s *session) clientSignals(m evtMsg) map[string]json.RawMessage {
+	src, ok := s.comp.(slot.SignalSource)
+	if !ok || len(m.state) == 0 {
+		return m.sig
+	}
+	out := maps.Clone(m.sig)
+	for id, ref := range src.CrestSignals() {
+		k := strconv.Itoa(id)
+		raw, ok := m.state[k]
+		if !ok || !slot.IsShared(ref) {
+			continue
+		}
+		if _, touched := out[k]; touched {
+			continue
+		}
+		if out == nil {
+			out = map[string]json.RawMessage{}
+		}
+		out[k] = raw
+	}
+	return out
+}
+
+// withClientSignals returns cur with the client's values for known signal
+// ids, the baseline the next signal patch is computed against.
+func withClientSignals(cur map[int]any, client map[string]json.RawMessage) map[int]any {
+	out := maps.Clone(cur)
+	for k, raw := range client {
+		id, err := strconv.Atoi(k)
+		if err != nil {
+			continue
+		}
+		if _, ok := cur[id]; !ok {
+			continue
+		}
+		var v any
+		if json.Unmarshal(raw, &v) == nil {
+			out[id] = v
+		}
+	}
+	return out
+}
+
+// push renders the view and sends the diff from the last render, then an
+// err frame with failed when it is set, keeping both in the replay ring
+// under one sequence number. Before the first attach there is no client to
+// diff against: the new render replaces the dead render's state.
+func (s *session) push(ref int, failed map[string]string) {
 	next := s.render()
+	if s.enc == nil {
+		s.cur, s.stale = next, true
+		return
+	}
 	d := s.enc.diff(&s.cur, &next)
 	s.cur = next
 	s.seq++
-	f := mustJSON(map[string]any{"t": "diff", "seq": s.seq, "ref": m.ref, "d": d})
-	s.remember(f)
-	s.write(f)
-	if actErr != nil {
-		writeErr(s.ctx, s.conn, m.ref, "W6005", "action failed")
+	f := map[string]any{"t": "diff", "seq": s.seq, "d": d}
+	if ref != 0 {
+		f["ref"] = ref
 	}
+	if failed != nil {
+		f["err"] = failed
+	}
+	b := mustJSON(f)
+	s.remember(b)
+	s.write(b)
 }
 
-func (s *session) call(h slot.Handler) (err error) {
+func (s *session) call(fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("live: action panicked: %v", r)
 		}
 	}()
-	return h(s.vctx)
+	return fn()
 }
 
 func (s *session) render() slot.Rendered {
@@ -248,11 +460,11 @@ func (s *session) render() slot.Rendered {
 	return s.comp.RenderSlots(t)
 }
 
-func (s *session) remember(data []byte) {
-	s.ring = append(s.ring, ringFrame{seq: s.seq, data: data})
-	s.ringSize += len(data)
+func (s *session) remember(b json.RawMessage) {
+	s.ring = append(s.ring, ringFrame{seq: s.seq, frame: b})
+	s.ringSize += len(b)
 	for len(s.ring) > 1 && (len(s.ring) > s.h.replay || s.ringSize > replayBytes) {
-		s.ringSize -= len(s.ring[0].data)
+		s.ringSize -= len(s.ring[0].frame)
 		s.ring = s.ring[1:]
 	}
 }

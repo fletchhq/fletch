@@ -8,12 +8,16 @@ package live
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"html"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,11 +46,75 @@ type Component interface {
 // when the session is evicted.
 type Ctx struct {
 	context.Context
-	req *http.Request
+	req  *http.Request
+	s    *session
+	form url.Values
 }
 
 // Request is the HTTP request that created or last attached the session.
 func (c *Ctx) Request() *http.Request { return c.req }
+
+// FormValues is the form submitted with the event being handled, or nil.
+// Crest-generated form actions read it through slot.Form.
+func (c *Ctx) FormValues() url.Values { return c.form }
+
+// Recoverer is implemented by views that restore client state after a
+// remount: the session was gone (restart, eviction, another node), so Mount
+// ran again and Recover gets what the client still had. Only what Recover
+// reads comes back, and it is client input: never trust it for server-only
+// fields.
+type Recoverer interface {
+	Recover(c *Ctx, r Recovery) error
+}
+
+// Recovery is the client state a reconnecting client sent with its join.
+type Recovery struct {
+	// URL is the page URL the client was on.
+	URL     string
+	signals map[string]json.RawMessage
+	form    url.Values
+	refs    []any
+}
+
+// Signal decodes the client's value of a signal into ptr, which must point
+// to a Local or Shared field of the view (Signal(&b.Draft)). It reports
+// whether the client sent a value that decoded.
+func (r Recovery) Signal(ptr any) bool {
+	for id, ref := range r.refs {
+		if ref != ptr {
+			continue
+		}
+		raw, ok := r.signals[strconv.Itoa(id)]
+		return ok && json.Unmarshal(raw, ptr) == nil
+	}
+	return false
+}
+
+// Form returns the value the client had in the form control named name.
+func (r Recovery) Form(name string) string { return r.form.Get(name) }
+
+// Subscribe delivers every message src publishes to fn on the session's
+// goroutine, serialized with user events, and pushes one diff after each
+// batch. pubsub.Topic[T] satisfies src structurally. The subscription is
+// cancelled when the session ends. When messages arrive faster than the
+// session handles them (more than the mailbox size queued), the session is
+// evicted and the client remounts.
+func Subscribe[T any](c *Ctx, src interface {
+	Subscribe(context.Context, func(T)) (func(), error)
+}, fn func(*Ctx, T) error) error {
+	s := c.s
+	if s == nil {
+		return errors.New("live: Subscribe needs the *live.Ctx of a session")
+	}
+	cancel, err := src.Subscribe(s.ctx, func(v T) {
+		s.deliver(func() error { return fn(s.vctx, v) })
+	})
+	if err != nil {
+		return err
+	}
+	s.onClose(cancel)
+	return nil
+}
 
 // Handler serves one Live page. A plain GET gets the dead render; a
 // WebSocket upgrade on the same URL attaches to a session. Mount it on any
@@ -63,8 +131,13 @@ type Handler struct {
 	runtimeURL string
 	layout     func(w io.Writer, r *http.Request, root []byte) error
 
+	maxSessions int
+	maxDetached int
+
 	mu       sync.Mutex
 	sessions map[string]*session
+	// detached holds detached sessions, least recently detached first.
+	detached *list.List
 }
 
 // Option configures a Handler.
@@ -102,6 +175,16 @@ func WithMailbox(n int) Option { return func(h *Handler) { h.mailbox = n } }
 // WithReplay sets how many frames the replay ring keeps. Default 64.
 func WithReplay(frames int) Option { return func(h *Handler) { h.replay = frames } }
 
+// WithMaxSessions caps the sessions of this handler. When it is full, the
+// least recently detached session is evicted to make room; with none
+// detached, a new page is a dead render without a session and a join that
+// needs a new session gets err W6001. Default 0, no cap.
+func WithMaxSessions(n int) Option { return func(h *Handler) { h.maxSessions = n } }
+
+// WithMaxDetached caps how many detached sessions wait for their client;
+// over the cap the least recently detached is evicted. Default 0, no cap.
+func WithMaxDetached(n int) Option { return func(h *Handler) { h.maxDetached = n } }
+
 // WithRuntimeURL sets the script URL the dead render loads. Default client.Path().
 func WithRuntimeURL(url string) Option { return func(h *Handler) { h.runtimeURL = url } }
 
@@ -122,6 +205,7 @@ func New(newView func() Component, opts ...Option) *Handler {
 		replay:     64,
 		runtimeURL: client.Path(),
 		sessions:   map[string]*session{},
+		detached:   list.New(),
 	}
 	for _, o := range opts {
 		o(h)
@@ -151,14 +235,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s, out, err := h.mount(r)
-	if err != nil {
+	s, out, err := h.mount(r, nil)
+	sid := ""
+	switch {
+	case err == nil:
+		sid = h.sign(s.id, h.bindingKey(r))
+	case !errors.Is(err, errFull):
 		http.Error(w, "mount failed", http.StatusInternalServerError)
 		return
 	}
 	var body bytes.Buffer
 	sig, _ := json.Marshal(signalPatch(nil, out.Signals))
-	body.WriteString(`<div data-f-live data-f-sid="` + h.sign(s.id, h.bindingKey(r)) + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `">`)
+	body.WriteString(`<div data-f-live data-f-sid="` + sid + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `">`)
 	slot.WriteHTML(&body, &out)
 	body.WriteString(`</div><script type="module" src="` + html.EscapeString(h.runtimeURL) + `"></script>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -166,22 +254,99 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.layout(w, r, body.Bytes())
 }
 
-// mount creates a session, runs Mount once, renders it, and starts its
-// goroutine in the pending state. It returns the first render, since the
-// session's goroutine owns s.cur from then on.
-func (h *Handler) mount(r *http.Request) (*session, slot.Rendered, error) {
+var errFull = errors.New("live: session limit reached")
+
+// mount creates a session, runs Mount once (then Recover when rec is set),
+// renders it, and starts its goroutine in the pending state. It returns the
+// first render, since the session's goroutine owns s.cur from then on.
+// When the handler is full it still renders, and returns errFull with no
+// session.
+func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered, error) {
 	s := newSession(h, r)
+	registered := h.register(s)
+	started := false
+	defer func() {
+		if !started {
+			h.evict(s)
+		}
+	}()
 	if err := s.comp.Mount(s.vctx); err != nil {
-		s.cancel()
 		return nil, slot.Rendered{}, err
 	}
-	s.cur = s.render()
-	out := s.cur
+	if rv, ok := s.comp.(Recoverer); ok && rec != nil {
+		if src, ok := s.comp.(slot.SignalSource); ok {
+			rec.refs = src.CrestSignals()
+		}
+		s.recoverErr = rv.Recover(s.vctx, *rec)
+	}
+	first := s.render()
+	s.cur = first
+	if !registered {
+		return nil, first, errFull
+	}
+	started = true
+	go s.run()
+	return s, first, nil
+}
+
+// register adds s, first evicting the least recently detached session when
+// the handler is at its cap. It reports false when there is no room.
+func (h *Handler) register(s *session) bool {
 	h.mu.Lock()
+	var victim *session
+	if h.maxSessions > 0 && len(h.sessions) >= h.maxSessions {
+		front := h.detached.Front()
+		if front == nil {
+			h.mu.Unlock()
+			return false
+		}
+		victim = front.Value.(*session)
+		h.removeLocked(victim)
+	}
 	h.sessions[s.id] = s
 	h.mu.Unlock()
-	go s.run()
-	return s, out, nil
+	if victim != nil {
+		victim.close()
+	}
+	return true
+}
+
+// detach records that s lost its socket, evicting the least recently
+// detached session when there are more than maxDetached.
+func (h *Handler) detach(s *session) {
+	h.mu.Lock()
+	var victim *session
+	if h.sessions[s.id] == s && s.elem == nil {
+		s.elem = h.detached.PushBack(s)
+		if h.maxDetached > 0 && h.detached.Len() > h.maxDetached {
+			victim = h.detached.Front().Value.(*session)
+			h.removeLocked(victim)
+		}
+	}
+	h.mu.Unlock()
+	if victim != nil {
+		victim.close()
+	}
+}
+
+// attach records that s has a socket again.
+func (h *Handler) attach(s *session) {
+	h.mu.Lock()
+	if s.elem != nil {
+		h.detached.Remove(s.elem)
+		s.elem = nil
+	}
+	h.mu.Unlock()
+}
+
+func (h *Handler) removeLocked(s *session) {
+	if h.sessions[s.id] == s {
+		delete(h.sessions, s.id)
+	}
+	if s.elem != nil {
+		h.detached.Remove(s.elem)
+		s.elem = nil
+	}
 }
 
 // lookup finds the session a join names. With a session binding, a sid
@@ -206,23 +371,44 @@ func (h *Handler) bindingKey(r *http.Request) string {
 
 func (h *Handler) evict(s *session) {
 	h.mu.Lock()
-	if h.sessions[s.id] == s {
-		delete(h.sessions, s.id)
-	}
+	h.removeLocked(s)
 	h.mu.Unlock()
-	s.cancel()
+	s.close()
 }
 
 // clientMsg is any client-to-server frame.
 type clientMsg struct {
-	T    string         `json:"t"`
-	Sid  string         `json:"sid,omitempty"`
-	FP   string         `json:"fp,omitempty"`
-	Last *int           `json:"last,omitempty"`
-	URL  string         `json:"url,omitempty"`
-	Ref  int            `json:"ref,omitempty"`
-	H    string         `json:"h,omitempty"`
-	Sig  map[string]any `json:"sig,omitempty"`
+	T     string                     `json:"t"`
+	Sid   string                     `json:"sid,omitempty"`
+	FP    string                     `json:"fp,omitempty"`
+	Last  *int                       `json:"last,omitempty"`
+	URL   string                     `json:"url,omitempty"`
+	Ref   int                        `json:"ref,omitempty"`
+	H     string                     `json:"h,omitempty"`
+	Sig   map[string]json.RawMessage `json:"sig,omitempty"`
+	State map[string]json.RawMessage `json:"state,omitempty"`
+	Form  map[string]json.RawMessage `json:"form,omitempty"`
+}
+
+// formValues converts a frame's form, whose values are strings or string
+// arrays, to url.Values.
+func formValues(f map[string]json.RawMessage) url.Values {
+	if f == nil {
+		return nil
+	}
+	out := make(url.Values, len(f))
+	for k, raw := range f {
+		var one string
+		if json.Unmarshal(raw, &one) == nil {
+			out[k] = []string{one}
+			continue
+		}
+		var many []string
+		if json.Unmarshal(raw, &many) == nil {
+			out[k] = many
+		}
+	}
+	return out
 }
 
 func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +436,13 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	remount := false
 	if s == nil {
-		if s, _, err = h.mount(r); err != nil {
+		rec := &Recovery{URL: j.URL, signals: j.Sig, form: formValues(j.Form)}
+		if s, _, err = h.mount(r, rec); err != nil {
+			if errors.Is(err, errFull) {
+				writeErr(ctx, c, 0, "W6001", "session limit reached")
+				c.Close(websocket.StatusTryAgainLater, "session limit reached")
+				return
+			}
 			writeErr(ctx, c, 0, "W6003", "mount failed")
 			c.Close(websocket.StatusInternalError, "mount failed")
 			return
@@ -276,7 +468,7 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 		case "ping":
 			writeFrame(ctx, c, map[string]any{"t": "pong"})
 		case "evt":
-			if !s.offer(evtMsg{conn: c, ref: m.Ref, h: m.H}) {
+			if !s.offer(evtMsg{conn: c, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}) {
 				writeErr(ctx, c, m.Ref, "W6002", "session mailbox is full")
 				c.Close(websocket.StatusTryAgainLater, "mailbox full")
 				s.post(context.Background(), detachMsg{conn: c})
@@ -301,9 +493,17 @@ func writeRaw(ctx context.Context, c *websocket.Conn, b []byte) error {
 }
 
 func writeErr(ctx context.Context, c *websocket.Conn, ref int, code, msg string) error {
-	f := map[string]any{"t": "err", "d": map[string]string{"code": code, "msg": msg}}
+	return writeErrData(ctx, c, ref, map[string]string{"code": code, "msg": msg})
+}
+
+func writeErrData(ctx context.Context, c *websocket.Conn, ref int, d map[string]string) error {
+	return writeRaw(ctx, c, errFrame(ref, d))
+}
+
+func errFrame(ref int, d map[string]string) []byte {
+	f := map[string]any{"t": "err", "d": d}
 	if ref != 0 {
 		f["ref"] = ref
 	}
-	return writeFrame(ctx, c, f)
+	return mustJSON(f)
 }

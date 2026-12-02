@@ -131,7 +131,7 @@ func writeValue(b *bytes.Buffer, k SlotKind, name string, v any) {
 		s, _ := v.(string)
 		b.WriteString(html.EscapeString(s))
 	case Attr:
-		switch x := v.(type) {
+		switch x := SafeAttr(name, v).(type) {
 		case bool:
 			if x {
 				b.WriteString(" " + name)
@@ -154,16 +154,20 @@ func writeValue(b *bytes.Buffer, k SlotKind, name string, v any) {
 	}
 }
 
-// RenderComponent renders a child component as a Component slot value. A
+// RenderComponent renders a child component as a Component slot value.
+// prefix is the full path that qualifies the child's handler refs (the
+// parent's prefix plus "3." for slot 3), so refs in the child's markup and
+// in the returned Handlers are unique within the root view. A
 // child that implements Renderer is rendered through RenderSlots with a
 // fresh all-dirty track; any other Render-only component becomes a single
 // static scope.
-func RenderComponent(t *Track, c any) *Rendered {
+func RenderComponent(t *Track, prefix string, c any) *Rendered {
 	if c == nil {
 		return nil
 	}
 	if r, ok := c.(Renderer); ok {
 		child := NewTrack(t.Context())
+		child.prefix = prefix
 		child.MarkAll()
 		out := r.RenderSlots(child)
 		return &out
@@ -181,6 +185,26 @@ func RenderComponent(t *Track, c any) *Rendered {
 	}
 	s := b.String()
 	return &Rendered{Template: Template{Fingerprint: Fingerprint([]string{s}, nil, nil), Statics: []string{s}}}
+}
+
+// Fragment is markup passed into a component: its default children or a
+// named slot. Crest generates one per use site, with Plain for Render and
+// Live for RenderSlots, so handlers inside the fragment still reach the
+// parent view.
+type Fragment struct {
+	Plain func(ctx context.Context, w io.Writer) error
+	Live  func(t *Track) Rendered
+}
+
+func (f Fragment) Render(ctx context.Context, w io.Writer) error { return f.Plain(ctx, w) }
+
+func (f Fragment) RenderSlots(t *Track) Rendered { return f.Live(t) }
+
+// SignalSource lists pointers to a view's signal fields in signal-id order.
+// Crest generates it for views with pointer receivers; Live uses it to
+// restore recovered signals.
+type SignalSource interface {
+	CrestSignals() []any
 }
 
 // Authorizer must be implemented by every server action input. Embed

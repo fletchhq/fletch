@@ -9,4 +9,9 @@
       <li class:done={t.Done} on:click={c.Toggle(ToggleTodo{ID: t.ID})}>{t.Title}</li>
     {/for}
   </ul>
+  <form on:submit={$saving = true; c.Create}>
+    <input name="title" bind:value={$draft} on:keydown.escape={$draft = ""}>
+    <button disabled={$saving}>Save</button>
+  </form>
+  <p class="preview" text={$draft}></p>
 </main>

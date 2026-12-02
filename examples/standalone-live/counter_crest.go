@@ -7,6 +7,8 @@ import (
 	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/slot"
 	"io"
+	"strconv"
+	"unicode/utf8"
 )
 
 var crestTplCounter0 = slot.Template{
@@ -22,22 +24,28 @@ var crestTplCounter0 = slot.Template{
 }
 
 var crestTplCounter1 = slot.Template{
-	Fingerprint: "b3fe1896bf6a3653",
+	Fingerprint: "b7a29c97a1971124",
 	Statics: []string{
 		"<main>\n  <h1>Count: <!--f0-->",
-		"<!--/f0--></h1>\n  <button data-f-click=\"h0\">+</button>\n  <button data-f-click=\"h1\">add</button>\n  <button data-f-click-op=\"[[&#34;g&#34;,0],[&#34;!&#34;],[&#34;s&#34;,0]]\">details</button>\n  <p data-f-show=\"[[&#34;g&#34;,0]]\" data-fa=\"1:hidden\"",
-		">note: <!--f2-->",
-		"<!--/f2--></p>\n  <ul>\n    <!--f3-->",
-		"<!--/f3-->\n  </ul>\n</main>\n",
+		"<!--/f0--></h1>\n  <button data-fa=\"1:data-f-click\"",
+		">+</button>\n  <button data-fa=\"2:data-f-click\"",
+		">add</button>\n  <button data-f-click-op=\"[[&#34;g&#34;,0],[&#34;!&#34;],[&#34;s&#34;,0]]\">details</button>\n  <p data-f-show=\"[[&#34;g&#34;,0]]\" data-fa=\"3:hidden\"",
+		">note: <!--f4-->",
+		"<!--/f4--></p>\n  <ul>\n    <!--f5-->",
+		"<!--/f5-->\n  </ul>\n  <form data-f-submit-op=\"[[&#34;c&#34;,true],[&#34;s&#34;,3]]\" data-fa=\"6:data-f-submit\"",
+		">\n    <input name=\"title\" data-f-bind=\"{&#34;value&#34;:2}\" data-f-keydown-op=\"[[&#34;c&#34;,&#34;&#34;],[&#34;s&#34;,2]]\" data-f-keydown-mod=\"escape\" data-fa=\"7:value\"",
+		">\n    <button data-f-attr=\"{&#34;disabled&#34;:[[&#34;g&#34;,3]]}\" data-fa=\"8:disabled\"",
+		">Save</button>\n  </form>\n  <p class=\"preview\" data-f-text=\"[[&#34;g&#34;,2]]\"><!--f9-->",
+		"<!--/f9--></p>\n</main>\n",
 	},
-	Kinds: []slot.SlotKind{slot.Text, slot.Attr, slot.Text, slot.List},
-	Names: []string{"", "hidden", "", ""},
+	Kinds: []slot.SlotKind{slot.Text, slot.Attr, slot.Attr, slot.Attr, slot.Text, slot.List, slot.Attr, slot.Attr, slot.Attr, slot.Text},
+	Names: []string{"", "data-f-click", "data-f-click", "hidden", "", "", "data-f-submit", "value", "disabled", ""},
 }
 
 func (c *Counter) Render(ctx context.Context, crestW io.Writer) error {
 	crestCW := crest.NewWriter(crestW)
 	crestCW.Raw("<main>\n  <h1>Count: ")
-	crestCW.Text(c.Count)
+	crestCW.TextInt(int64(c.Count))
 	crestCW.Raw("</h1>\n  <button>+</button>\n  <button>add</button>\n  <button>details</button>\n  <p")
 	crestCW.Attr("hidden", !(c.Open.Get()))
 	crestCW.Raw(">note: ")
@@ -50,42 +58,54 @@ func (c *Counter) Render(ctx context.Context, crestW io.Writer) error {
 		crestCW.Text(t.Title)
 		crestCW.Raw("</li>\n    ")
 	}
-	crestCW.Raw("\n  </ul>\n</main>\n")
+	crestCW.Raw("\n  </ul>\n  <form>\n    <input name=\"title\"")
+	crestCW.Attr("value", c.Draft.Get())
+	crestCW.Raw(">\n    <button")
+	crestCW.Attr("disabled", c.Saving.Get())
+	crestCW.Raw(">Save</button>\n  </form>\n  <p class=\"preview\">")
+	crestCW.Text(c.Draft.Get())
+	crestCW.Raw("</p>\n</main>\n")
 	return crestCW.Err()
 }
 
 func (c *Counter) RenderSlots(crestTrack *slot.Track) slot.Rendered {
+	crestH := map[string]slot.Handler{}
 	ctx := crestTrack.Context()
 	_ = ctx
-	crestH := map[string]slot.Handler{}
 	crestD0 := map[int]any{}
-	crestP0 := ""
+	crestP0 := crestTrack.Prefix()
 	_ = crestP0
 	if crestTrack.Dirty("Count") {
-		crestD0[0] = crest.Stringify(c.Count)
+		crestD0[0] = strconv.FormatInt(int64(c.Count), 10)
 	}
 	{
 		crestH[crestP0+"h0"] = func(ctx context.Context) error {
 			return c.Inc(ctx)
 		}
 	}
+	if crestTrack.Dirty() {
+		crestD0[1] = crest.AttrValue(crestP0 + "h0")
+	}
 	{
 		crestH[crestP0+"h1"] = func(ctx context.Context) error {
 			return c.Add(ctx)
 		}
 	}
+	if crestTrack.Dirty() {
+		crestD0[2] = crest.AttrValue(crestP0 + "h1")
+	}
 	if crestTrack.Dirty("Open") {
-		crestD0[1] = crest.AttrValue(!(c.Open.Get()))
+		crestD0[3] = crest.AttrValue(!(c.Open.Get()))
 	}
 	if crestTrack.Dirty("Note") {
-		crestD0[2] = crest.Stringify(c.Note.Get())
+		crestD0[4] = crest.Stringify(c.Note.Get())
 	}
 	if crestTrack.Dirty("Todos") {
 		{
 			crestL1 := &slot.Keyed{Template: crestTplCounter0}
 			for _, t := range c.Todos {
 				crestK1 := crest.Stringify(t.ID)
-				crestP1 := crestP0 + "3.k" + crestK1 + "."
+				crestP1 := crestP0 + "5.k" + crestK1 + "."
 				_ = crestP1
 				crestD1 := map[int]any{}
 				{
@@ -102,8 +122,41 @@ func (c *Counter) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestD1[2] = crest.Stringify(t.Title)
 				crestL1.Items = append(crestL1.Items, slot.Item{Key: crestK1, Dynamic: crestD1})
 			}
-			crestD0[3] = crestL1
+			crestD0[5] = crestL1
 		}
 	}
-	return slot.Rendered{Template: crestTplCounter1, Dynamic: crestD0, Signals: map[int]any{0: c.Open.Get(), 1: c.Note.Get()}, Handlers: crestH}
+	{
+		crestH[crestP0+"h2"] = func(ctx context.Context) error {
+			crestIn := &NewTodo{}
+			crestF := slot.Form(ctx)
+			crestIn.Title = crestF.Get("title")
+			if crestIn.Title == "" {
+				return &slot.FieldError{Field: "title", Msg: "is required"}
+			}
+			if utf8.RuneCountInString(crestIn.Title) > 40 {
+				return &slot.FieldError{Field: "title", Msg: "must be at most 40 characters"}
+			}
+			if err := slot.Authorize(ctx, crestIn); err != nil {
+				return err
+			}
+			return c.Create(ctx, crestIn)
+		}
+	}
+	if crestTrack.Dirty() {
+		crestD0[6] = crest.AttrValue(crestP0 + "h2")
+	}
+	if crestTrack.Dirty("Draft") {
+		crestD0[7] = crest.AttrValue(c.Draft.Get())
+	}
+	if crestTrack.Dirty("Saving") {
+		crestD0[8] = crest.AttrValue(c.Saving.Get())
+	}
+	if crestTrack.Dirty("Draft") {
+		crestD0[9] = crest.Stringify(c.Draft.Get())
+	}
+	return slot.Rendered{Template: crestTplCounter1, Dynamic: crestD0, Signals: map[int]any{0: c.Open.Get(), 1: c.Note.Get(), 2: c.Draft.Get(), 3: c.Saving.Get()}, Handlers: crestH}
+}
+
+func (c *Counter) CrestSignals() []any {
+	return []any{&c.Open, &c.Note, &c.Draft, &c.Saving}
 }

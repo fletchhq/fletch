@@ -25,6 +25,8 @@ type Diagnostic struct {
 }
 
 // Fix is a machine-applicable remedy. Kind is "edit", "command", or "none".
+// An edit either inserts Insert at Line:Col, or replaces the text Replace
+// that starts there with With.
 type Fix struct {
 	Kind    string `json:"kind"`
 	File    string `json:"file,omitempty"`
@@ -32,6 +34,7 @@ type Fix struct {
 	Col     int    `json:"col,omitempty"`
 	Insert  string `json:"insert,omitempty"`
 	Replace string `json:"replace,omitempty"`
+	With    string `json:"with,omitempty"`
 	Command string `json:"command,omitempty"`
 }
 

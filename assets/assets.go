@@ -6,7 +6,10 @@ package assets
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 )
 
@@ -31,6 +34,30 @@ type Manifest struct {
 	Entries map[string]Asset `json:"entries"`
 	// Built is the RFC 3339 time of the build.
 	Built string `json:"built,omitempty"`
+}
+
+// ManifestFile is the name the pipeline gives the manifest in the build
+// output.
+const ManifestFile = "manifest.json"
+
+// ReadManifest reads manifest.json from the root of fsys, such as the
+// embedded build output.
+func ReadManifest(fsys fs.FS) (Manifest, error) {
+	b, err := fs.ReadFile(fsys, ManifestFile)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("assets: %w", err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Manifest{}, fmt.Errorf("assets: %s: %w", ManifestFile, err)
+	}
+	for logical, a := range m.Entries {
+		if a.Logical == "" {
+			a.Logical = logical
+			m.Entries[logical] = a
+		}
+	}
+	return m, nil
 }
 
 // Description is what a Resolver reports about itself for `fletch ax inspect`.

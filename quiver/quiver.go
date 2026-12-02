@@ -1,0 +1,110 @@
+// Package quiver is Fletch's background job contract: typed jobs, retries
+// with backoff, scheduled and periodic work, and a queue engine that storage
+// backends plug into. It depends on nothing outside the standard library; the
+// SQLite backend lives in quiver/goqite.
+package quiver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Redacted replaces secret setting values in a Description.
+const Redacted = "[redacted]"
+
+// ErrNoPeriodic is returned by Every when the queue cannot run periodic jobs.
+var ErrNoPeriodic = errors.New("quiver: queue does not support periodic jobs")
+
+// Description is what a Queue reports about itself for `fletch ax inspect`.
+// Settings are already redacted.
+type Description struct {
+	Provider string            `json:"provider"`
+	Settings map[string]string `json:"settings,omitempty"`
+}
+
+// JobArgs is the typed payload of a job. Kind names the job type and must be
+// the same on every value of the type, so implement it on a struct value.
+type JobArgs interface {
+	Kind() string
+}
+
+// Job is one unit of work as a handler sees it.
+type Job struct {
+	ID          string
+	Kind        string
+	Payload     []byte
+	Attempt     int // 1 on the first delivery
+	MaxAttempts int
+}
+
+// HandlerFunc processes a job. Returning an error, or panicking, fails the
+// attempt; the job is retried with backoff until MaxAttempts is reached.
+type HandlerFunc func(ctx context.Context, job Job) error
+
+// EnqueueOptions is the resolved form of the EnqueueOption values.
+type EnqueueOptions struct {
+	// RunAt is the earliest delivery time. Zero means now plus Delay.
+	RunAt time.Time
+	// Delay postpones delivery relative to the queue's clock.
+	Delay time.Duration
+	// MaxAttempts overrides the queue default when positive.
+	MaxAttempts int
+}
+
+// EnqueueOption customizes one Enqueue call.
+type EnqueueOption func(*EnqueueOptions)
+
+// At delivers the job no earlier than t.
+func At(t time.Time) EnqueueOption { return func(o *EnqueueOptions) { o.RunAt = t } }
+
+// In delivers the job no earlier than d from now, by the queue's clock.
+func In(d time.Duration) EnqueueOption { return func(o *EnqueueOptions) { o.Delay = d } }
+
+// MaxAttempts sets how many times the job is delivered before it is buried.
+func MaxAttempts(n int) EnqueueOption { return func(o *EnqueueOptions) { o.MaxAttempts = n } }
+
+// Queue is a job queue with at-least-once delivery. Implementations must not
+// do I/O in their constructors.
+type Queue interface {
+	// EnqueueRaw adds a job of the given kind.
+	EnqueueRaw(ctx context.Context, kind string, payload []byte, opts EnqueueOptions) error
+	// HandleRaw registers the handler for a kind. Jobs of kinds without a
+	// handler stay queued.
+	HandleRaw(kind string, h HandlerFunc)
+	// Run delivers jobs until ctx is done, then waits for in-flight handlers
+	// to finish. Handlers are not canceled by ctx.
+	Run(ctx context.Context) error
+	// RunDue delivers every job that is due now, on the calling goroutine,
+	// and returns how many it handled. It makes tests deterministic.
+	RunDue(ctx context.Context) (int, error)
+	// Describe reports the provider for AX inspection.
+	Describe() Description
+}
+
+// Handle registers a typed handler. The JSON payload is decoded into T.
+func Handle[T JobArgs](q Queue, fn func(ctx context.Context, args T) error) {
+	var zero T
+	q.HandleRaw(zero.Kind(), func(ctx context.Context, j Job) error {
+		var args T
+		if err := json.Unmarshal(j.Payload, &args); err != nil {
+			return fmt.Errorf("quiver: decode %s job %s: %w", j.Kind, j.ID, err)
+		}
+		return fn(ctx, args)
+	})
+}
+
+// Enqueue adds a typed job.
+func Enqueue[T JobArgs](ctx context.Context, q Queue, args T, opts ...EnqueueOption) error {
+	payload, err := json.Marshal(args)
+	if err != nil {
+		return fmt.Errorf("quiver: encode %s: %w", args.Kind(), err)
+	}
+	var o EnqueueOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return q.EnqueueRaw(ctx, args.Kind(), payload, o)
+}

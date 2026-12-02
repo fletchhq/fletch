@@ -1,10 +1,14 @@
 <section class="counter">
   <h1>{c.Label}</h1>
   <p class="count">Count: {c.Count}</p>
-  <ul>
-    {for _, t := range c.Tags key t}
-      <li>{t}</li>
-    {/for}
-  </ul>
+  <Panel tone="muted">
+    <slot:title>Tags</slot:title>
+    <ul>
+      {for _, t := range c.Tags key t}
+        <li>{t}</li>
+      {/for}
+    </ul>
+  </Panel>
+  <Panel tone="plain"><p>no title</p></Panel>
   {if c.Count > 0}<p class="positive">positive</p>{else}<p class="zero">at zero</p>{/if}
 </section>

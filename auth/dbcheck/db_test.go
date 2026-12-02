@@ -1,0 +1,50 @@
+package dbcheck
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/auth/authtest"
+	_ "modernc.org/sqlite"
+)
+
+func openDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := "file:" + filepath.Join(t.TempDir(), "s.db") + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func TestDBSessions(t *testing.T) {
+	authtest.RunSessions(t, func(t *testing.T, now func() time.Time) auth.SessionStore {
+		return auth.DBSessions(openDB(t), auth.WithClock(now))
+	})
+}
+
+func TestDBSessionsCreatesTableLazily(t *testing.T) {
+	db := openDB(t)
+	s := auth.DBSessions(db)
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'fletch_sessions'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("constructor created the table: n=%d err=%v", n, err)
+	}
+	if err := s.Save(t.Context(), auth.Session{ID: "a", Subject: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM fletch_sessions`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if s.Describe().Provider != "auth.dbsessions" {
+		t.Fatal("provider")
+	}
+	if _, err := auth.DBSessions(db, auth.WithTable("a b")).Load(t.Context(), "x"); err == nil {
+		t.Fatal("unsafe table accepted")
+	}
+}

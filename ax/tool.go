@@ -1,0 +1,108 @@
+package ax
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+)
+
+// Needs says what a Tool must have to answer.
+type Needs string
+
+const (
+	// Static tools work from the source tree and an app build; no app runs.
+	Static Needs = "static"
+	// Runtime tools ask a running `fletch dev` app.
+	Runtime Needs = "runtime"
+)
+
+// Tool is one introspection capability. The same name and input schema
+// back `fletch inspect <name> --json`, the MCP tool of the same name, and
+// the tool table in AGENTS.md.
+type Tool struct {
+	Name    string
+	Summary string
+	// Input is a compact JSON Schema for the arguments object.
+	Input    json.RawMessage
+	ReadOnly bool
+	Needs    Needs
+}
+
+const noArgs = `{"type":"object","properties":{}}`
+
+var canonicalTools = []Tool{
+	{ReadOnly: true, Name: "app_info", Needs: Static, Input: json.RawMessage(noArgs),
+		Summary: "Fletch and Go versions, module path, subsystem providers, route and component counts"},
+	{ReadOnly: true, Name: "routes", Needs: Static, Input: json.RawMessage(noArgs),
+		Summary: "Registered routes: method, pattern, name, input and output types"},
+	{ReadOnly: true, Name: "components", Needs: Static, Input: json.RawMessage(noArgs),
+		Summary: "Registered Live and static components"},
+	{ReadOnly: true, Name: "live_state", Needs: Runtime,
+		Input:   json.RawMessage(`{"type":"object","properties":{"session":{"type":"string"}},"required":["session"]}`),
+		Summary: "One Live session: fields (redacted), signals, seq, fingerprint"},
+	{ReadOnly: true, Name: "schema", Needs: Static,
+		Input:   json.RawMessage(`{"type":"object","properties":{"table":{"type":"string"}}}`),
+		Summary: "Tables, columns, foreign keys, and indexes from db/schema.sql"},
+	{ReadOnly: true, Name: "query", Needs: Runtime,
+		Input:   json.RawMessage(`{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`),
+		Summary: "Run SQL in a read-only transaction against the dev database (200 rows max)"},
+	{ReadOnly: true, Name: "jobs", Needs: Runtime,
+		Input:   json.RawMessage(`{"type":"object","properties":{"state":{"enum":["queued","running","failed","scheduled"]}}}`),
+		Summary: "Queued, running, and failed jobs, and schedules with their next run"},
+	{ReadOnly: true, Name: "logs", Needs: Runtime,
+		Input:   json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"},"contains":{"type":"string"}}}`),
+		Summary: "The last N log lines of the dev app and the dev orchestrator"},
+	{ReadOnly: true, Name: "last_error", Needs: Runtime, Input: json.RawMessage(noArgs),
+		Summary: "The last build or runtime error as a diagnostic"},
+	{ReadOnly: true, Name: "check", Needs: Static,
+		Input:   json.RawMessage(`{"type":"object","properties":{"cold_plugins":{"type":"boolean"}}}`),
+		Summary: "fletch check: route, auth, template, and asset diagnostics"},
+	{ReadOnly: true, Name: "docs_search", Needs: Static,
+		Input:   json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`),
+		Summary: "Search the bundled docs for this Fletch version"},
+	{ReadOnly: true, Name: "ax_inspect", Needs: Static,
+		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements"]}}}`),
+		Summary: "Active subsystem providers, asset pipeline, image presets, and Crest elements"},
+}
+
+// Tools lists the canonical tools in a fixed order.
+func Tools() []Tool { return slices.Clone(canonicalTools) }
+
+// LookupTool finds a canonical tool by name.
+func LookupTool(name string) (Tool, bool) {
+	i := slices.IndexFunc(canonicalTools, func(t Tool) bool { return t.Name == name })
+	if i < 0 {
+		return Tool{}, false
+	}
+	return canonicalTools[i], true
+}
+
+// Tools lists the tools the registry serves: the canonical set.
+func (r *Registry) Tools() []Tool { return Tools() }
+
+// Tool finds a tool the registry serves.
+func (r *Registry) Tool(name string) (Tool, bool) { return LookupTool(name) }
+
+// ToolError is a tool failure an agent can act on, such as a runtime tool
+// called with no dev server running.
+type ToolError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+func (e *ToolError) Error() string {
+	if e.Hint == "" {
+		return e.Message
+	}
+	return e.Message + " (" + e.Hint + ")"
+}
+
+// ToolNames joins the canonical tool names, for usage text.
+func ToolNames() string {
+	names := make([]string, len(canonicalTools))
+	for i, t := range canonicalTools {
+		names[i] = t.Name
+	}
+	return strings.Join(names, ", ")
+}

@@ -12,12 +12,33 @@ import (
 //
 // Client to server:
 //
-//	{"t":"join","sid":"...","fp":"...","last":7}
+//	{"t":"join","sid":"...","fp":"...","last":7,"url":"/boards/42",
+//	 "sig":{"2":"Fix login"},"form":{"title":"Fix login"}}
 //	{"t":"evt","ref":4,"h":"3.k2.h0"}
+//	{"t":"evt","ref":5,"h":"h3","form":{"title":"Fix login"},"sig":{"1":true},
+//	 "state":{"0":""}}
 //	{"t":"ping"}
 //
+// A join carries the client's signals and named form values; a remounted
+// session hands them to the view's Recover. A submit event carries its
+// form. An event's "sig" holds the client's values of the signals it set
+// optimistically or binds; the diff after the action is computed against
+// them, so it carries the server's values wherever they differ. "state"
+// holds the client's other signals; its values of the view's Shared
+// signals join "sig", so a Shared signal a local op changed is re-asserted
+// too. Local signals in "state" are ignored.
+//
 // Server to client: mount, diff, resume, err, pong. Envelope keys: t type,
-// seq server sequence, ref the client event ref, d payload.
+// seq server sequence, ref the client event ref, d payload. A mount's
+// "rec" is "remount" (Mount ran again), "rerender" (same session, full
+// render), or absent after a dead render that is still current. A remount
+// carries "sid", the signed id of the new session, which replaces the one
+// the client joins with. A resume with "rec":"replay" carries the missed
+// frames. An event whose action fails gets its diff with "err" set to the
+// error payload, in the same frame so a reconnect can never split them; it
+// tells the client to roll back the optimistic ops it ran for that ref. A
+// subscription batch that fails also sets "err". Diffs pushed by
+// subscriptions have no ref.
 //
 // A scope payload holds its dynamic slots by position ("0", "1", ...).
 // In a diff, unchanged slots are omitted. Slot values:
@@ -66,7 +87,7 @@ func (e *encoder) flush(d map[string]any) {
 func (e *encoder) slots(t *slot.Template, dyn map[int]any) map[string]any {
 	out := make(map[string]any, len(t.Kinds))
 	for i, k := range t.Kinds {
-		out[strconv.Itoa(i)] = e.value(k, dyn[i])
+		out[strconv.Itoa(i)] = e.value(k, attrName(t, i), dyn[i])
 	}
 	return out
 }
@@ -77,12 +98,22 @@ func (e *encoder) scope(r *slot.Rendered) map[string]any {
 	return out
 }
 
-func (e *encoder) value(k slot.SlotKind, v any) any {
+func attrName(t *slot.Template, i int) string {
+	if i < len(t.Names) {
+		return t.Names[i]
+	}
+	return ""
+}
+
+// value encodes slot value v. An Attr value goes through slot.SafeAttr, as
+// it does in the dead render.
+func (e *encoder) value(k slot.SlotKind, name string, v any) any {
 	switch k {
 	case slot.Text:
 		s, _ := v.(string)
 		return s
 	case slot.Attr:
+		v = slot.SafeAttr(name, v)
 		if b, ok := v.(bool); ok {
 			return b
 		}
@@ -138,20 +169,20 @@ func (e *encoder) diffSlots(t *slot.Template, prev, next map[int]any) map[string
 		if !ok {
 			continue
 		}
-		if v, changed := e.diffValue(k, prev[i], nv); changed {
+		if v, changed := e.diffValue(k, attrName(t, i), prev[i], nv); changed {
 			out[strconv.Itoa(i)] = v
 		}
 	}
 	return out
 }
 
-func (e *encoder) diffValue(k slot.SlotKind, pv, nv any) (any, bool) {
+func (e *encoder) diffValue(k slot.SlotKind, name string, pv, nv any) (any, bool) {
 	switch k {
 	case slot.Text, slot.Attr:
 		if pv == nv {
 			return nil, false
 		}
-		return e.value(k, nv), true
+		return e.value(k, name, nv), true
 	case slot.Block, slot.Component:
 		pr, _ := pv.(*slot.Rendered)
 		nr, _ := nv.(*slot.Rendered)

@@ -24,75 +24,131 @@ import (
 
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/crest/tools/compilerhost"
 	"github.com/fletchhq/fletch/elements/icon"
 )
 
 const usage = `usage:
-  fletch ax inspect [--json]          subsystems, assets, images, and Crest elements
-  fletch inspect routes [--json]      registered routes
-  fletch inspect components [--json]  registered components
-  fletch gen [dir...]                 compile .crest files; uses fletch.plugins.go when present`
+  fletch dev [--addr 127.0.0.1:3000]       run the app with rebuilds, CSS swap, and an error overlay
+  fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
+  fletch check [--json] [--cold-plugins] [--go=false]
+                                           route, auth, template, and asset diagnostics
+  fletch db diff <name> [--env dev]        write a migration with Atlas
+  fletch db migrate [--dsn data/app.db] [--dir db/migrations] [--atlas --env <env>]
+                                           apply migrations
+  fletch inspect <tool> [--json] [--args '{...}']
+                                           run one agent tool (fletch ax sync lists them)
+  fletch ax inspect [section] [--json]     subsystems, assets, images, and elements; or one section
+  fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
+  fletch mcp                               serve the agent tools over stdio MCP
+  fletch docs path                         the docs directory of this app's Fletch version
+  fletch docs search <query> [--json]      search the bundled docs`
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
-// newApp is the app the CLI inspects: the defaults plus the built-in elements.
+// newApp is the app the CLI reports when the working directory holds no
+// app: the defaults plus the built-in elements.
 func newApp() *fletch.App {
 	return fletch.New(fletch.WithElements(icon.Element()))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "gen" {
-		return gen(context.Background(), args[1:], stdout, stderr)
-	}
-	if len(args) < 2 {
+	ctx := context.Background()
+	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	fl := flag.NewFlagSet(args[0]+" "+args[1], flag.ContinueOnError)
-	fl.SetOutput(stderr)
-	asJSON := fl.Bool("json", false, "print JSON")
-	if err := fl.Parse(args[2:]); err != nil {
-		return 2
-	}
-	if fl.NArg() > 0 {
-		fmt.Fprintln(stderr, usage)
-		return 2
-	}
-	reg := newApp().Registry()
-	switch args[0] + " " + args[1] {
-	case "ax inspect":
-		if *asJSON {
-			return write(stdout, stderr, reg.InspectJSON)
-		}
-		printInspect(stdout, reg.Report())
-		return 0
-	case "inspect routes":
-		if *asJSON {
-			return write(stdout, stderr, reg.RoutesJSON)
-		}
-		for _, r := range reg.Routes() {
-			fmt.Fprintf(stdout, "%-6s %s\n", r.Method, r.Pattern)
-		}
-		return 0
-	case "inspect components":
-		comps := reg.Components()
-		if *asJSON {
-			if comps == nil {
-				comps = []ax.ComponentInfo{}
+	switch args[0] {
+	case "gen":
+		return gen(ctx, args[1:], stdout, stderr)
+	case "check":
+		return checkCmd(ctx, args[1:], stdout, stderr)
+	case "dev":
+		return devCmd(ctx, args[1:], stdout, stderr)
+	case "db":
+		return dbCmd(ctx, args[1:], stdout, stderr)
+	case "inspect":
+		return inspectTool(ctx, args[1:], stdout, stderr)
+	case "mcp":
+		return mcpCmd(ctx, args[1:], os.Stdin, stdout, stderr)
+	case "docs":
+		return docsCmd(ctx, args[1:], stdout, stderr)
+	case "ax":
+		if len(args) > 1 {
+			switch args[1] {
+			case "inspect":
+				return axInspect(ctx, args[2:], stdout, stderr)
+			case "sync":
+				return axSync(ctx, args[2:], stdout, stderr)
 			}
-			return write(stdout, stderr, func() ([]byte, error) {
-				b, err := json.MarshalIndent(comps, "", "  ")
-				return append(b, '\n'), err
-			})
 		}
-		for _, c := range comps {
-			fmt.Fprintf(stdout, "%-24s %s\n", c.Name, c.Package)
-		}
-		return 0
 	}
 	fmt.Fprintln(stderr, usage)
 	return 2
+}
+
+func newFlags(name string, stderr io.Writer) *flag.FlagSet {
+	fl := flag.NewFlagSet(name, flag.ContinueOnError)
+	fl.SetOutput(stderr)
+	return fl
+}
+
+// interspersed moves flags in front of positional arguments, so
+// `fletch docs search keyed list --json` parses. boolFlags take no value.
+func interspersed(args []string, boolFlags ...string) []string {
+	var flags, rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			rest = append(rest, a)
+			continue
+		}
+		flags = append(flags, a)
+		name := strings.TrimLeft(a, "-")
+		if !strings.Contains(name, "=") && !slices.Contains(boolFlags, name) && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	return append(flags, rest...)
+}
+
+func axInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("ax inspect", stderr)
+	asJSON := fl.Bool("json", false, "print JSON")
+	if err := fl.Parse(interspersed(args, "json")); err != nil || fl.NArg() > 1 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	section := fl.Arg(0)
+	if section != "" && section != "all" && !slices.Contains(inspectSections, section) {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	app, err := loadApp(ctx, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch ax inspect:", err)
+		return 1
+	}
+	v, _ := inspectSection(app.report, section)
+	if *asJSON {
+		return writeValue(stdout, stderr, v)
+	}
+	if section == "" || section == "all" {
+		printInspect(stdout, app.report)
+		return 0
+	}
+	return writeValue(stdout, stderr, v)
+}
+
+func writeValue(stdout, stderr io.Writer, v any) int {
+	return write(stdout, stderr, func() ([]byte, error) {
+		b, err := json.MarshalIndent(v, "", "  ")
+		return append(b, '\n'), err
+	})
 }
 
 func write(stdout, stderr io.Writer, render func() ([]byte, error)) int {
@@ -140,30 +196,36 @@ func orNone(s []string) string {
 
 const pluginsFile = "fletch.plugins.go"
 
-// gen compiles templates. With a fletch.plugins.go in the working directory
-// it runs the app's own compiler, built into .fletch/bin and rebuilt only
-// when its inputs change; without one it uses the built-in elements.
+// gen writes router binders for the Go packages in dirs, compiles their
+// templates, and runs Bob when bobgen.yaml exists. With a fletch.plugins.go
+// in the working directory templates go through the app's own compiler,
+// built into .fletch/bin and rebuilt only when its inputs change; without
+// one they use the built-in elements.
 func gen(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
-	args := append([]string{"compile"}, dirs...)
-	if _, err := os.Stat(pluginsFile); errors.Is(err, fs.ErrNotExist) {
-		return compilerhost.Run(ctx, args, stdout, stderr, compilerhost.Elements(icon.Element()))
+	if len(dirs) == 0 {
+		dirs = []string{"./..."}
 	}
-	bin, err := ensureCompiler(ctx, stderr)
-	if err != nil {
+	if err := genBinders(dirs); err != nil {
 		fmt.Fprintln(stderr, "fletch gen:", err)
 		return 1
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return exit.ExitCode()
-		}
+	if code := genTemplates(ctx, dirs, stdout, stderr); code != 0 {
+		return code
+	}
+	if err := genModels(ctx, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "fletch gen:", err)
 		return 1
 	}
 	return 0
+}
+
+func genTemplates(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
+	code, err := runCompiler(ctx, append([]string{"compile"}, dirs...), stdout, stderr, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch gen:", err)
+		return 1
+	}
+	return code
 }
 
 // ensureCompiler returns the path of .fletch/bin/compiler, building it when

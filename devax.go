@@ -1,0 +1,287 @@
+package fletch
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"mime"
+	"net"
+	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/data"
+	"github.com/fletchhq/fletch/live"
+)
+
+// devLive tracks mounted Live views for the live_state tool. It is nil,
+// and nothing is tracked, unless the app is built with the fletchdev tag.
+var devLive *liveSessions
+
+// queryRowLimit caps the rows the query tool returns.
+const queryRowLimit = 200
+
+// mountDevAX registers the runtime AX tools fletch dev forwards to the app:
+// POST /_fletch/ax/{live_state,query,jobs}. They answer loopback callers
+// only.
+func mountDevAX(a *App) {
+	tools := map[string]func(*http.Request, json.RawMessage) (any, *ax.ToolError){
+		"live_state": func(_ *http.Request, args json.RawMessage) (any, *ax.ToolError) { return devLive.state(args) },
+		"query":      a.devQuery,
+		"jobs":       a.devJobs,
+	}
+	for name, fn := range tools {
+		a.router.Handle(http.MethodPost, "/_fletch/ax/"+name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !loopback(r.RemoteAddr) {
+				writeDevAX(w, http.StatusForbidden, nil, &ax.ToolError{Code: "forbidden", Message: "runtime AX tools answer loopback callers only"})
+				return
+			}
+			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+				writeDevAX(w, http.StatusUnsupportedMediaType, nil, &ax.ToolError{Code: "bad_arguments", Message: "send the arguments as application/json"})
+				return
+			}
+			var args json.RawMessage
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&args); err != nil {
+				writeDevAX(w, http.StatusBadRequest, nil, &ax.ToolError{Code: "bad_arguments", Message: err.Error()})
+				return
+			}
+			v, terr := fn(r, args)
+			if terr != nil {
+				writeDevAX(w, http.StatusBadRequest, nil, terr)
+				return
+			}
+			writeDevAX(w, http.StatusOK, v, nil)
+		}))
+	}
+}
+
+func loopback(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func writeDevAX(w http.ResponseWriter, status int, v any, terr *ax.ToolError) {
+	if terr != nil {
+		v = map[string]*ax.ToolError{"error": terr}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
+}
+
+// QueryResult is the answer of the query tool.
+type QueryResult struct {
+	Columns   []string `json:"columns"`
+	Rows      [][]any  `json:"rows"`
+	Truncated bool     `json:"truncated"`
+	ReadOnly  bool     `json:"read_only"`
+}
+
+func (a *App) devQuery(r *http.Request, args json.RawMessage) (any, *ax.ToolError) {
+	var in struct {
+		SQL string `json:"sql"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil || in.SQL == "" {
+		return nil, &ax.ToolError{Code: "bad_arguments", Message: "query needs {\"sql\": \"...\"}"}
+	}
+	if a.db == nil {
+		return nil, &ax.ToolError{Code: "no_database", Message: "the app has no database", Hint: "give fletch.New a database with fletch.WithDB"}
+	}
+	dialect := data.SQLite
+	if isPostgres(a.db) {
+		dialect = data.Postgres
+	}
+	res := QueryResult{Columns: []string{}, Rows: [][]any{}, ReadOnly: true}
+	err := data.ReadOnlyTx(r.Context(), a.db, dialect, func(ctx context.Context, tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, in.SQL)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if res.Columns, err = rows.Columns(); err != nil {
+			return err
+		}
+		for rows.Next() {
+			if len(res.Rows) == queryRowLimit {
+				res.Truncated = true
+				break
+			}
+			vals := make([]any, len(res.Columns))
+			ptrs := make([]any, len(vals))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				return err
+			}
+			for i, v := range vals {
+				if b, ok := v.([]byte); ok {
+					vals[i] = string(b)
+				}
+			}
+			res.Rows = append(res.Rows, vals)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, &ax.ToolError{Code: "query_failed", Message: err.Error(), Hint: "the query runs in a read-only transaction; writes are refused"}
+	}
+	return res, nil
+}
+
+// JobsResult is the answer of the jobs tool. Summary is nil when the queue
+// provider cannot be summarized.
+type JobsResult struct {
+	Provider string            `json:"provider"`
+	Settings map[string]string `json:"settings,omitempty"`
+	Summary  *JobsSummary      `json:"summary"`
+}
+
+// JobsSummary counts the jobs of a database-backed queue. Delayed jobs
+// include jobs in flight, whose visibility the worker has pushed out.
+type JobsSummary struct {
+	Pending   int              `json:"pending"`
+	Delayed   int              `json:"delayed"`
+	Dead      int              `json:"dead"`
+	Schedules []ScheduleStatus `json:"schedules"`
+}
+
+// ScheduleStatus is one periodic job and its next run.
+type ScheduleStatus struct {
+	Name    string `json:"name"`
+	Spec    string `json:"spec"`
+	NextRun string `json:"next_run"`
+}
+
+var sqlIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func (a *App) devJobs(r *http.Request, _ json.RawMessage) (any, *ax.ToolError) {
+	d := a.queue.Describe()
+	res := JobsResult{Provider: d.Provider, Settings: d.Settings}
+	jobs, sched := d.Settings["jobs_table"], d.Settings["schedules_table"]
+	if d.Provider != "quiver.goqite" || a.db == nil || !sqlIdent.MatchString(jobs) || !sqlIdent.MatchString(sched) {
+		return res, nil
+	}
+	sum := &JobsSummary{Schedules: []ScheduleStatus{}}
+	err := data.ReadOnlyTx(r.Context(), a.db, data.SQLite, func(ctx context.Context, tx *sql.Tx) error {
+		now := time.Now().UnixNano()
+		err := tx.QueryRowContext(ctx, `SELECT
+			COALESCE(SUM(CASE WHEN dead = 0 AND visible_at <= ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN dead = 0 AND visible_at > ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN dead <> 0 THEN 1 ELSE 0 END), 0)
+			FROM `+jobs, now, now).Scan(&sum.Pending, &sum.Delayed, &sum.Dead)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT name, spec, next_run FROM `+sched+` ORDER BY name`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s ScheduleStatus
+			var next int64
+			if err := rows.Scan(&s.Name, &s.Spec, &next); err != nil {
+				return err
+			}
+			s.NextRun = time.Unix(0, next).UTC().Format(time.RFC3339)
+			sum.Schedules = append(sum.Schedules, s)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		// The queue creates its tables on first use; before that there is
+		// nothing to summarize.
+		if strings.Contains(err.Error(), "no such table") {
+			return res, nil
+		}
+		return nil, &ax.ToolError{Code: "jobs_failed", Message: err.Error()}
+	}
+	res.Summary = sum
+	return res, nil
+}
+
+// liveSessions is the set of mounted Live views.
+type liveSessions struct {
+	mu   sync.Mutex
+	next int
+	all  []*LiveSessionInfo
+}
+
+// LiveSessionInfo is one mounted Live view in the live_state answer.
+type LiveSessionInfo struct {
+	ID      string `json:"id"`
+	Path    string `json:"path"`
+	View    string `json:"view"`
+	Mounted string `json:"mounted"`
+}
+
+func (l *liveSessions) add(c *live.Ctx, comp live.Component) {
+	if l == nil {
+		return
+	}
+	info := &LiveSessionInfo{View: viewName(comp), Mounted: time.Now().UTC().Format(time.RFC3339)}
+	if r := c.Request(); r != nil {
+		info.Path = r.URL.Path
+	}
+	l.mu.Lock()
+	l.next++
+	info.ID = strconv.Itoa(l.next)
+	l.all = append(l.all, info)
+	l.mu.Unlock()
+	context.AfterFunc(c.Context, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.all = slices.DeleteFunc(l.all, func(x *LiveSessionInfo) bool { return x == info })
+	})
+}
+
+func (l *liveSessions) state(args json.RawMessage) (any, *ax.ToolError) {
+	var in struct {
+		Session string `json:"session"`
+	}
+	if len(args) > 0 && string(args) != "null" {
+		if err := json.Unmarshal(args, &in); err != nil {
+			return nil, &ax.ToolError{Code: "bad_arguments", Message: err.Error()}
+		}
+	}
+	out := []LiveSessionInfo{}
+	if l != nil {
+		l.mu.Lock()
+		for _, s := range l.all {
+			if in.Session == "" || s.ID == in.Session {
+				out = append(out, *s)
+			}
+		}
+		l.mu.Unlock()
+	}
+	if in.Session != "" && len(out) == 0 {
+		return nil, &ax.ToolError{Code: "unknown_session", Message: fmt.Sprintf("no Live session %q", in.Session), Hint: "call live_state with no session to list them"}
+	}
+	return map[string][]LiveSessionInfo{"sessions": out}, nil
+}
+
+func viewName(c live.Component) string {
+	t := reflect.TypeOf(c)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil {
+		return ""
+	}
+	return t.PkgPath() + "." + t.Name()
+}

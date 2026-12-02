@@ -1,0 +1,33 @@
+# Assets and images
+
+## Assets
+
+Source assets live under `assets/`: `app.css`, `js/`, `img/`, `icons/`, `static/`, and plugin artifacts in `gen/`. Templates reference them with `asset("app.css")`; the resolver returns the fingerprinted URL from the manifest when there is one.
+
+- CSS goes through Tailwind v4. Fletch pins the standalone CLI (4.3.5) and its SHA-256 for each OS and architecture, downloads it once into the user cache, and refuses to run a binary whose hash does not match.
+- `assets/app.css` starts with `@import "tailwindcss";`. Tailwind scans `.crest` files for classes. Never build a class name from parts (`text-{color}-600`): Tailwind cannot see it.
+- JavaScript and TypeScript entry points under `js/` go through esbuild.
+- Everything else is copied.
+- The production build (`Build` in `assets/pipeline`) fingerprints, rewrites `url()` references, adds SRI hashes and `.br`/`.gz` siblings, and writes `manifest.json`.
+- `fletch check --json` reports W0401 when `asset("...")` names a file that is not under `assets/`.
+
+## In dev
+
+`fletch dev` serves `/assets/*` from the dev pipeline. A CSS change, or a `.crest` change that may add classes, rebuilds the stylesheets and pushes a `css` event: the browser swaps the stylesheet without a reload. Other asset changes push a `reload`.
+
+## Images
+
+`images.New(...)` is the image service: a pure-Go processor, a variant store, sources (`static` for repo images, `storage` for uploads, optional remote allowlist), and presets.
+
+```go
+var Hero = images.Preset{Name: "hero", Widths: []int{640, 960, 1280}, Fit: images.Cover}
+app := fletch.New(fletch.WithImages(images.New(images.WithPresets(Hero))))
+```
+
+Render with `<f:img src="img/hero.jpg" preset="hero" alt="...">`: srcset, intrinsic size, `<picture>` sources, and an optional placeholder. Put presets in a package both `app.go` and `fletch.plugins.go` import, so templates and the compiler agree.
+
+## Uploads
+
+Store uploads with the storage subsystem (`app.Storage()`, disk under `data/uploads` by default) and render them with `images.Stored(key)`. Arbitrary transforms need `images.WithSignedTransforms(key)`.
+
+`fletch ax inspect images --json` lists formats, sources, and presets.

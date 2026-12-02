@@ -19,6 +19,6 @@ func (s *state) release(c *Ctx) {
 		c.params[i] = param{}
 	}
 	c.nparams = 0
-	c.w, c.r = nil, nil
+	c.w, c.r, c.query = nil, nil, nil
 	s.pool.Put(c)
 }

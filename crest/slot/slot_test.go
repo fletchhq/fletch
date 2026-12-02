@@ -54,3 +54,13 @@ func TestTrack(t *testing.T) {
 		t.Fatal("MarkAll")
 	}
 }
+
+func TestIsShared(t *testing.T) {
+	var (
+		s Shared[bool]
+		l Local[bool]
+	)
+	if !IsShared(&s) || IsShared(&l) || IsShared(s) || IsShared(nil) {
+		t.Fatal("IsShared must hold for a *Shared only")
+	}
+}

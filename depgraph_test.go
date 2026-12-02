@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// The module graph rules of the blueprint (3.1, Phase 0 item 5), checked
+// The module graph rules of the blueprint (3.1), checked
 // with the go command in module mode so go.work cannot hide a missing or
 // forbidden requirement.
 
@@ -77,10 +77,11 @@ func requiredModules(t *testing.T, dir string) []string {
 }
 
 // TestStdlibOnlyLeaves: crest (all of crest, crest/ast, crest/plugin,
-// crest/slot), router, assets, images, and ax need nothing outside the
-// standard library and import no other Fletch module, tests included.
+// crest/slot), router, assets, ax, storage, cache, mail, and pubsub need
+// nothing outside the standard library and import no other Fletch module,
+// tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "images", "ax"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "storage", "cache", "mail", "pubsub"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {
@@ -88,6 +89,27 @@ func TestStdlibOnlyLeaves(t *testing.T) {
 			}
 			for _, p := range deps(t, dir, true, "./...") {
 				if !p.std && p.module != self {
+					t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
+				}
+			}
+		})
+	}
+}
+
+// TestNoCrossFletchLeaves: images, auth, quiver, and data import no other
+// Fletch module, tests included. They may use their own pure-Go external
+// dependencies (x/crypto, x/image, and so on).
+func TestNoCrossFletchLeaves(t *testing.T) {
+	for _, dir := range []string{"images", "auth", "quiver", "data"} {
+		t.Run(dir, func(t *testing.T) {
+			self := modulePath(t, dir)
+			for _, m := range requiredModules(t, dir) {
+				if isFletch(m) && m != self {
+					t.Errorf("%s requires %s", self, m)
+				}
+			}
+			for _, p := range deps(t, dir, true, "./...") {
+				if isFletch(p.path) && p.module != self {
 					t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
 				}
 			}
@@ -112,24 +134,50 @@ func TestLiveImportsOnlyCrestSlot(t *testing.T) {
 }
 
 // TestElementsUseOnlyPublicPluginAPI: built-in elements import only
-// crest/ast and crest/plugin from Crest, so a third-party plugin can do
-// anything a built-in can. Their tests may use the compiler.
+// crest/ast and crest/plugin from Crest, plus images and assets, so a
+// third-party plugin can do anything a built-in can. They never import
+// crest/tools or other compiler internals. Their tests may use the compiler.
 func TestElementsUseOnlyPublicPluginAPI(t *testing.T) {
-	allowed := []string{root + "/crest/ast", root + "/crest/plugin"}
-	for _, p := range deps(t, ".", false, "./elements/...") {
+	allowedPkgs := []string{root + "/crest/ast", root + "/crest/plugin"}
+	allowedModules := []string{root, root + "/crest", root + "/images", root + "/assets"}
+
+	external := map[string]bool{}
+	for _, dir := range []string{"images", "assets"} {
+		for _, p := range deps(t, dir, false, "./...") {
+			if !p.std && !isFletch(p.path) {
+				external[p.module] = true
+			}
+		}
+	}
+
+	pkgs := deps(t, ".", false, "./elements/...")
+	moduleOf := map[string]string{}
+	for _, p := range pkgs {
+		moduleOf[p.path] = p.module
+	}
+	for _, p := range pkgs {
 		if p.std {
 			continue
 		}
-		if p.module != root && p.module != root+"/crest" {
-			t.Errorf("%s pulls in module %q", p.path, p.module)
+		switch {
+		case isFletch(p.path):
+			if !slices.Contains(allowedModules, p.module) {
+				t.Errorf("%s pulls in module %q", p.path, p.module)
+			}
+		case !external[p.module]:
+			t.Errorf("%s pulls in %q, which neither images nor assets use", p.path, p.module)
 		}
 		if !strings.HasPrefix(p.path, root+"/elements/") {
 			continue
 		}
 		for _, imp := range p.imports {
-			if isFletch(imp) && !strings.HasPrefix(imp, root+"/elements/") && !slices.Contains(allowed, imp) {
-				t.Errorf("%s imports %s; elements may import only %v from Fletch", p.path, imp, allowed)
+			if !isFletch(imp) || strings.HasPrefix(imp, root+"/elements/") || slices.Contains(allowedPkgs, imp) {
+				continue
 			}
+			if m := moduleOf[imp]; m == root+"/images" || m == root+"/assets" {
+				continue
+			}
+			t.Errorf("%s imports %s; elements may import only %v, images, and assets from Fletch", p.path, imp, allowedPkgs)
 		}
 	}
 }

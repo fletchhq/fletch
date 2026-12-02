@@ -1,14 +1,18 @@
 package slot
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 // Track records which view fields changed since the last render. Generated
 // RenderSlots methods re-evaluate a slot only when one of the fields it
 // reads is dirty. A nil Track is all-dirty.
 type Track struct {
-	ctx   context.Context
-	all   bool
-	dirty map[string]struct{}
+	ctx    context.Context
+	all    bool
+	dirty  map[string]struct{}
+	prefix string
 }
 
 // NewTrack returns a Track with nothing dirty whose Context is ctx.
@@ -60,3 +64,24 @@ type Shared[T any] struct{ v T }
 
 func (s Shared[T]) Get() T   { return s.v }
 func (s *Shared[T]) Set(v T) { s.v = v }
+func (s *Shared[T]) shared() {}
+
+// IsShared reports whether ptr points to a Shared signal.
+func IsShared(ptr any) bool {
+	_, ok := ptr.(interface{ shared() })
+	return ok
+}
+
+func (s Local[T]) MarshalJSON() ([]byte, error)   { return json.Marshal(s.v) }
+func (s *Local[T]) UnmarshalJSON(b []byte) error  { return json.Unmarshal(b, &s.v) }
+func (s Shared[T]) MarshalJSON() ([]byte, error)  { return json.Marshal(s.v) }
+func (s *Shared[T]) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &s.v) }
+
+// Prefix is prepended to every handler ref rendered with this track. It is
+// "" for a top-level view.
+func (t *Track) Prefix() string {
+	if t == nil {
+		return ""
+	}
+	return t.prefix
+}

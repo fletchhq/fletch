@@ -9,14 +9,15 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 )
 
-// RouteInfo describes one registered route for introspection. InputType and
-// OutputType are empty for plain net/http handlers.
+// RouteInfo is the compact description of a route that Routes returns.
+// InputType and OutputType are empty for plain net/http handlers.
 type RouteInfo struct {
 	Method     string `json:"method"`
 	Pattern    string `json:"pattern"`
@@ -25,16 +26,45 @@ type RouteInfo struct {
 	OutputType string `json:"output_type,omitempty"`
 }
 
-// RouteOption customizes one route registration.
+// Route is the full description of a route that RouteTable returns.
+// Kind is "json", "text", or "html" for typed routes, "mount" for mounts,
+// "http" for Handle unless WithKind set another (such as "live").
+// Middleware lists the functions wrapping the route, outermost first.
+type Route struct {
+	Name       string         `json:"name,omitempty"`
+	Method     string         `json:"method"`
+	Path       string         `json:"path"`
+	Kind       string         `json:"kind"`
+	Handler    string         `json:"handler,omitempty"`
+	Input      string         `json:"input,omitempty"`
+	Output     string         `json:"output,omitempty"`
+	Authorize  *AuthorizeInfo `json:"authorize,omitempty"`
+	Middleware []string       `json:"middleware"`
+}
+
+// AuthorizeInfo names the Authorize method a typed route runs.
+type AuthorizeInfo struct {
+	Method string `json:"method"`
+	Public bool   `json:"public,omitempty"`
+}
+
+// RouteOption customizes one Handle registration.
 type RouteOption func(*routeConfig)
 
 type routeConfig struct {
 	name string
+	kind string
 }
 
 // WithName names the route so URL can build its path.
 func WithName(name string) RouteOption {
 	return func(c *routeConfig) { c.name = name }
+}
+
+// WithKind sets the kind RouteTable reports for a Handle route, such as
+// "live" for a Live page. Default "http".
+func WithKind(kind string) RouteOption {
+	return func(c *routeConfig) { c.kind = kind }
 }
 
 type ctxKey struct{}
@@ -45,11 +75,14 @@ type scope struct {
 }
 
 type route struct {
-	info  RouteInfo
-	sc    *scope
-	typed func(*Ctx)
-	std   http.Handler
-	chain http.Handler
+	info      RouteInfo
+	sc        *scope
+	typed     func(*Ctx)
+	std       http.Handler
+	chain     http.Handler
+	kind      string
+	handler   string
+	authorize *AuthorizeInfo
 }
 
 type mount struct {
@@ -95,20 +128,23 @@ func (rt *Router) Use(mw ...func(http.Handler) http.Handler) {
 	rt.sc.mws = append(rt.sc.mws, mw...)
 }
 
-// Group registers routes under prefix with their own middleware scope.
-func (rt *Router) Group(prefix string, fn func(*Router)) {
-	fn(&Router{
+// Group returns a router for routes under prefix that share this router's
+// table. mw wraps every route and mount of the group, inside the parent's
+// middleware.
+func (rt *Router) Group(prefix string, mw ...func(http.Handler) http.Handler) *Router {
+	rt.st.mustNotBeFrozen()
+	return &Router{
 		st:     rt.st,
-		sc:     &scope{parent: rt.sc},
+		sc:     &scope{parent: rt.sc, mws: mw},
 		prefix: rt.prefix + cleanPrefix(prefix),
-	})
+	}
 }
 
 // Handle registers a net/http handler. Path parameters are also set on the
 // request, so h can read them with r.PathValue. It panics on an invalid or
 // duplicate route.
 func (rt *Router) Handle(method, pattern string, h http.Handler, opts ...RouteOption) {
-	rt.add(&route{std: h, info: RouteInfo{Method: method}}, pattern, opts)
+	rt.add(&route{std: h, info: RouteInfo{Method: method}, kind: "http", handler: handlerName(h)}, pattern, opts)
 }
 
 // Mount serves every request under prefix with h, unless a registered route
@@ -131,6 +167,63 @@ func (rt *Router) Routes() []RouteInfo {
 		out = append(out, RouteInfo{Method: "ANY", Pattern: m.prefix + "/"})
 	}
 	return out
+}
+
+// RouteTable lists every route and mount with its full metadata, in
+// registration order, mounts last.
+func (rt *Router) RouteTable() []Route {
+	out := make([]Route, 0, len(rt.st.routes)+len(rt.st.mounts))
+	for _, r := range rt.st.routes {
+		out = append(out, Route{
+			Name:       r.info.Name,
+			Method:     r.info.Method,
+			Path:       r.info.Pattern,
+			Kind:       r.kind,
+			Handler:    r.handler,
+			Input:      r.info.InputType,
+			Output:     r.info.OutputType,
+			Authorize:  r.authorize,
+			Middleware: middlewareNames(r.sc),
+		})
+	}
+	for _, m := range rt.st.mounts {
+		out = append(out, Route{Method: "ANY", Path: m.prefix + "/", Kind: "mount", Handler: handlerName(m.h), Middleware: middlewareNames(m.sc)})
+	}
+	return out
+}
+
+func middlewareNames(sc *scope) []string {
+	var chain []*scope
+	for s := sc; s != nil; s = s.parent {
+		chain = append(chain, s)
+	}
+	names := []string{}
+	for i := len(chain) - 1; i >= 0; i-- {
+		for _, mw := range chain[i].mws {
+			names = append(names, shortName(funcName(mw)))
+		}
+	}
+	return names
+}
+
+// shortName drops the import path: "example.com/app/policy.Session" is
+// "policy.Session".
+func shortName(name string) string {
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		return name[i+1:]
+	}
+	return name
+}
+
+func handlerName(h http.Handler) string {
+	if f, ok := h.(http.HandlerFunc); ok {
+		return funcName(f)
+	}
+	t := reflect.TypeOf(h)
+	if t == nil {
+		return ""
+	}
+	return t.String()
 }
 
 func cleanPrefix(prefix string) string {
@@ -164,6 +257,9 @@ func (rt *Router) add(r *route, pattern string, opts []RouteOption) {
 	r.sc = rt.sc
 	r.info.Pattern = full
 	r.info.Name = cfg.name
+	if cfg.kind != "" {
+		r.kind = cfg.kind
+	}
 	if cfg.name != "" {
 		if _, dup := s.names[cfg.name]; dup {
 			panic(fmt.Sprintf("router: duplicate route name %q", cfg.name))

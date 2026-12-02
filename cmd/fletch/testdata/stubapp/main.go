@@ -1,0 +1,55 @@
+// Command stubapp stands in for an app under fletch dev in tests. It
+// serves its STUB_VERSION and exits cleanly on an interrupt.
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"time"
+)
+
+func main() {
+	ver := os.Getenv("STUB_VERSION")
+	fmt.Println("stub", ver, "starting")
+	if os.Getenv("STUB_FAIL") == "1" {
+		fmt.Println("stub", ver, "crashing")
+		os.Exit(3)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<html><body><p>v=%s</p></body></html>", ver)
+	})
+	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		fmt.Fprintf(w, "v=%s", ver)
+	})
+	mux.HandleFunc("POST /_fletch/ax/query", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"columns":["n"],"rows":[[1]],"read_only":true}`)
+	})
+	mux.HandleFunc("POST /_fletch/ax/jobs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<html><body>catch-all page</body></html>")
+	})
+	srv := &http.Server{Addr: os.Getenv("FLETCH_ADDR"), Handler: mux}
+	done := make(chan struct{})
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt)
+		<-sig
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(ctx)
+		close(done)
+	}()
+	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+		fmt.Println("stub", ver, err)
+		os.Exit(1)
+	}
+	<-done
+	fmt.Println("stub", ver, "stopped")
+}

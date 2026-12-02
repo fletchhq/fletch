@@ -79,11 +79,14 @@ func (c *Compiler) isRaw(tag string) bool {
 
 // Output is the result of compiling one template.
 type Output struct {
-	Source      string
-	GoFile      string
-	Code        []byte
-	Map         *SourceMap
-	Assets      []plugin.AssetRef
+	Source string
+	GoFile string
+	Code   []byte
+	Map    *SourceMap
+	Assets []plugin.AssetRef
+	// AssetPos is the position of the plugin element that emitted each of
+	// Assets.
+	AssetPos    []ast.Pos
 	Diagnostics []plugin.Diagnostic
 }
 
@@ -97,6 +100,7 @@ type unit struct {
 	diags    []plugin.Diagnostic
 	imports  map[string]bool
 	assets   []plugin.AssetRef
+	assetPos []ast.Pos
 	fallback ast.Pos
 }
 
@@ -167,7 +171,7 @@ func (c *Compiler) compile(ctx context.Context, path string, src []byte, pkg *pk
 		u.report("W0300", plugin.SeverityError, e.Pos, e.Msg)
 	}
 	ir := u.lower(tree.Nodes, 0)
-	out.Assets = u.assets
+	out.Assets, out.AssetPos = u.assets, u.assetPos
 	out.Diagnostics = u.diags
 	if HasErrors(u.diags) {
 		return out

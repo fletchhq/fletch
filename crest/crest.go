@@ -9,6 +9,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/fletchhq/fletch/crest/slot"
 )
 
 // Component is anything that renders HTML. Crest-generated views implement it.
@@ -137,9 +139,16 @@ func (w *Writer) Raw(s string) {
 // Text writes v as escaped text.
 func (w *Writer) Text(v any) { w.Raw(EscapeHTML(Stringify(v))) }
 
-// Attr writes ` name="v"`; a bool v writes ` name` or nothing.
+// TextString writes s as escaped text without boxing it into an interface.
+func (w *Writer) TextString(s string) { w.Raw(EscapeHTML(s)) }
+
+// TextInt writes n as text.
+func (w *Writer) TextInt(n int64) { w.Raw(strconv.FormatInt(n, 10)) }
+
+// Attr writes ` name="v"`; a bool v writes ` name` or nothing. Event
+// handler and unsafe URL values are neutralized as slot.SafeAttr does.
 func (w *Writer) Attr(name string, v any) {
-	switch x := AttrValue(v).(type) {
+	switch x := slot.SafeAttr(name, AttrValue(v)).(type) {
 	case bool:
 		if x {
 			w.Raw(" " + name)

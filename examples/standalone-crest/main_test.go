@@ -36,6 +36,18 @@ func TestRendersComponent(t *testing.T) {
 	}
 }
 
+func TestComponentSlots(t *testing.T) {
+	_, body := get(t, "/")
+	for _, want := range []string{
+		`<div class="panel" data-tone="muted"><h2>Tags</h2>`,
+		`<div class="panel" data-tone="plain"><h2>Untitled</h2><p>no title</p></div>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in\n%s", want, body)
+		}
+	}
+}
+
 func TestDynamicValues(t *testing.T) {
 	_, body := get(t, "/?n=7&label=Clicks")
 	for _, want := range []string{"<h1>Clicks</h1>", "Count: 7", `<p class="positive">positive</p>`} {

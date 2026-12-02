@@ -1,0 +1,19 @@
+# Fletch docs
+
+These docs ship with the `github.com/fletchhq/fletch` module, so the copy in your module cache matches the version in your `go.mod`.
+
+- `fletch docs path` prints this directory for the Fletch version the app uses.
+- `fletch docs search "keyed list"` searches them offline (BM25). `fletch ax sync` writes the index to `.fletch/docs.index.json`.
+- Agents can call the `docs_search` tool: `fletch inspect docs_search --json` or MCP server "fletch".
+
+| Doc | Covers |
+| --- | --- |
+| `crest-templates.md` | `.crest` syntax, expressions, control flow, components, slots |
+| `live-components.md` | Live pages: Mount, actions, signals, forms, recovery |
+| `routing-and-auth.md` | Router, typed inputs, `Authorize`, sessions |
+| `crest-plugins.md` | Element plugins, `fletch.plugins.go`, `ElementSpec` |
+| `data-and-migrations.md` | SQLite and Postgres, migrations, Atlas, Bob |
+| `jobs-and-schedule.md` | Quiver jobs and schedules |
+| `assets-and-images.md` | Asset pipeline, Tailwind, images and presets |
+| `testing.md` | `testkit`: in-process apps, Live driver, virtual clock |
+| `cli-and-ax.md` | `fletch dev`, `check`, `gen`, `db`, `ax`, `mcp` |

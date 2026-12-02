@@ -1,0 +1,50 @@
+# Crest templates
+
+A `.crest` file is HTML with Go expressions. The compiler turns `name.crest` into `name_crest.go` beside it: a typed Go file that `go build` checks like any other. Generated files are committed, so builds never need the compiler.
+
+## Pairing with Go
+
+`task_board.crest` renders the Go type `TaskBoard` declared in the same package. Expressions use the receiver name of that type's methods (`b` for `func (b *TaskBoard) ...`).
+
+```crest
+<section>
+  <h1>{b.Name}</h1>
+  <p class:done={b.Done}>{len(b.Tasks)} tasks</p>
+</section>
+```
+
+## Expressions
+
+- `{expr}` prints an escaped Go expression.
+- `attr={expr}` sets an attribute; `class:name={cond}` toggles one class.
+- `asset("app.css")` resolves an asset URL through the app's asset resolver. `fletch check` reports W0401 when the file is not under `assets/`.
+
+## Control flow
+
+```crest
+{if b.Count > 0}<p>positive</p>{else}<p>zero</p>{/if}
+<ul>
+  {for _, t := range b.Tasks key t.ID}
+    <li>{t.Title}</li>
+  {/for}
+</ul>
+```
+
+A `{for}` without `key` diffs rows by position (warning W0310). Use a stable key.
+
+## Components and slots
+
+A tag that starts with an upper-case letter is a component of the same package. Attributes set its fields; children fill its default `<slot />`, and `<slot:name>` fills a named slot.
+
+```crest
+<Card title="Tasks">
+  <slot:header><h2>Board</h2></slot:header>
+  <p>body</p>
+</Card>
+```
+
+## Generating and checking
+
+- `fletch gen` (or `crest gen` without Fletch) writes `_crest.go` files.
+- `fletch check --json` compiles every template and type-checks the generated code. A Go error in a `_crest.go` file is reported at its `.crest` line and column (code `GO`).
+- W0300 parse error, W0301 invalid expression, W0302 form field not in the action input, W0303 unknown signal, W0304 to W0313 handler, binding, and slot rules.
