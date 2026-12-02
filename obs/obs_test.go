@@ -84,10 +84,12 @@ var orderTpl = func() slot.Template {
 }()
 
 // orderView reads the database and enqueues a job on mount and in h0; h1
-// runs a failing statement.
+// runs a failing statement; h2 makes the next render panic, which evicts
+// the session.
 type orderView struct {
-	env *env
-	n   int
+	env   *env
+	n     int
+	crash bool
 }
 
 func (v *orderView) Mount(c *live.Ctx) error {
@@ -99,6 +101,9 @@ func (v *orderView) Mount(c *live.Ctx) error {
 }
 
 func (v *orderView) RenderSlots(*slot.Track) slot.Rendered {
+	if v.crash {
+		panic("crash")
+	}
 	return slot.Rendered{Template: orderTpl, Dynamic: map[int]any{0: strconv.Itoa(v.n)}, Handlers: map[string]slot.Handler{
 		"h0": func(ctx context.Context) error {
 			v.n++
@@ -110,6 +115,10 @@ func (v *orderView) RenderSlots(*slot.Track) slot.Rendered {
 		"h1": func(ctx context.Context) error {
 			_, err := v.env.db.ExecContext(ctx, "fail")
 			return err
+		},
+		"h2": func(context.Context) error {
+			v.crash = true
+			return nil
 		},
 	}}
 }
@@ -193,17 +202,22 @@ type wsConn struct {
 
 func (e *env) join(sid, fp string) *wsConn {
 	e.t.Helper()
+	return joinURL(e.t, e.srv.URL+"/page", sid, fp)
+}
+
+func joinURL(t *testing.T, url, sid, fp string) *wsConn {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/page", nil)
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http"), nil)
 	if err != nil {
-		e.t.Fatal(err)
+		t.Fatal(err)
 	}
-	e.t.Cleanup(func() { c.CloseNow() })
-	w := &wsConn{t: e.t, c: c}
+	t.Cleanup(func() { c.CloseNow() })
+	w := &wsConn{t: t, c: c}
 	w.send(map[string]any{"t": "join", "sid": sid, "fp": fp})
 	if got := w.recv(); !strings.Contains(got, `"t":"mount"`) {
-		e.t.Fatalf("join answered %s", got)
+		t.Fatalf("join answered %s", got)
 	}
 	return w
 }

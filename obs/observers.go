@@ -92,19 +92,21 @@ func (o liveObserver) StartEvent(ctx context.Context, view, event string) (conte
 	}
 }
 
-func (o liveObserver) SessionChanged(view, change string, active, detached int) {
+func (o liveObserver) SessionChanged(view, change string, dActive, dDetached int) {
 	m := o.p.metrics
-	m.liveActive.set(float64(active), view)
-	m.liveDetached.set(float64(detached), view)
+	m.liveActive.add(float64(dActive), view)
+	m.liveDetached.add(float64(dDetached), view)
 	if change == live.SessionEvict {
 		m.liveEvictions.add(1, view)
 	}
 }
 
-func (o liveObserver) SessionMemory(view string, sessionBytes, totalBytes int64) {
+func (o liveObserver) SessionMemory(view string, sessionBytes, dBytes int64) {
 	m := o.p.metrics
-	m.liveSessMem.observe(float64(sessionBytes), view)
-	m.liveMemTotal.set(float64(totalBytes), view)
+	if sessionBytes > 0 {
+		m.liveSessMem.observe(float64(sessionBytes), view)
+	}
+	m.liveMemTotal.add(float64(dBytes), view)
 }
 
 var traceContext = propagation.TraceContext{}

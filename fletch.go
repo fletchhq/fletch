@@ -332,15 +332,15 @@ func (f *liveForward) StartEvent(ctx context.Context, view, event string) (conte
 	return ctx, noEnd
 }
 
-func (f *liveForward) SessionChanged(view, change string, active, detached int) {
+func (f *liveForward) SessionChanged(view, change string, dActive, dDetached int) {
 	if t := f.to.Load(); t != nil {
-		t.SessionChanged(f.name(view), change, active, detached)
+		t.SessionChanged(f.name(view), change, dActive, dDetached)
 	}
 }
 
-func (f *liveForward) SessionMemory(view string, sessionBytes, totalBytes int64) {
+func (f *liveForward) SessionMemory(view string, sessionBytes, dBytes int64) {
 	if t := f.to.Load(); t != nil {
-		t.SessionMemory(f.name(view), sessionBytes, totalBytes)
+		t.SessionMemory(f.name(view), sessionBytes, dBytes)
 	}
 }
 

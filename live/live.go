@@ -337,7 +337,7 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		return nil, first, errFull
 	}
 	started = true
-	h.changed(s, SessionOpen)
+	h.changed(s, SessionOpen, 1, 0)
 	s.updateMemory()
 	go s.run()
 	return s, first, nil
@@ -348,6 +348,7 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 func (h *Handler) register(s *session) bool {
 	h.mu.Lock()
 	var victim *session
+	var gone removal
 	if h.maxSessions > 0 && len(h.sessions) >= h.maxSessions {
 		front := h.detached.Front()
 		if front == nil {
@@ -355,12 +356,12 @@ func (h *Handler) register(s *session) bool {
 			return false
 		}
 		victim = front.Value.(*session)
-		h.removeLocked(victim)
+		gone = h.removeLocked(victim)
 	}
 	h.sessions[s.id] = s
 	h.mu.Unlock()
 	if victim != nil {
-		h.evicted(victim)
+		h.evicted(victim, gone)
 	}
 	return true
 }
@@ -370,37 +371,44 @@ func (h *Handler) register(s *session) bool {
 func (h *Handler) detach(s *session) {
 	h.mu.Lock()
 	var victim *session
+	var gone removal
 	detached := false
 	if h.sessions[s.id] == s && s.elem == nil {
 		detached = true
 		s.elem = h.detached.PushBack(s)
 		if h.maxDetached > 0 && h.detached.Len() > h.maxDetached {
 			victim = h.detached.Front().Value.(*session)
-			h.removeLocked(victim)
+			gone = h.removeLocked(victim)
 		}
 	}
 	h.mu.Unlock()
 	if detached {
-		h.changed(s, SessionDetach)
+		h.changed(s, SessionDetach, -1, 1)
 	}
 	if victim != nil {
-		h.evicted(victim)
+		h.evicted(victim, gone)
 	}
 }
 
 // attach records that s has a socket again.
 func (h *Handler) attach(s *session) {
 	h.mu.Lock()
-	if s.elem != nil {
+	resumed := s.elem != nil
+	if resumed {
 		h.detached.Remove(s.elem)
 		s.elem = nil
 	}
 	h.mu.Unlock()
-	h.changed(s, SessionAttach)
+	if resumed {
+		h.changed(s, SessionAttach, 1, -1)
+	} else {
+		h.changed(s, SessionAttach, 0, 0)
+	}
 }
 
-func (h *Handler) removeLocked(s *session) {
+func (h *Handler) removeLocked(s *session) (r removal) {
 	if h.sessions[s.id] == s {
+		r = removal{live: true, detached: s.elem != nil, mem: s.mem}
 		delete(h.sessions, s.id)
 		h.memBytes -= s.mem
 		s.mem = 0
@@ -409,6 +417,7 @@ func (h *Handler) removeLocked(s *session) {
 		h.detached.Remove(s.elem)
 		s.elem = nil
 	}
+	return r
 }
 
 // lookup finds the session a join names. With a session binding, a sid
@@ -435,25 +444,22 @@ func (h *Handler) bindingKey(r *http.Request) string {
 // SessionExpire or SessionEvict, or "" for a session that never opened.
 func (h *Handler) end(s *session, change string) {
 	h.mu.Lock()
-	live := h.sessions[s.id] == s
-	h.removeLocked(s)
-	if live && change == SessionEvict {
+	gone := h.removeLocked(s)
+	if gone.live && change == SessionEvict {
 		h.evictions++
 	}
 	h.mu.Unlock()
 	s.close()
-	if live && change != "" {
-		h.changed(s, change)
-	}
+	h.removed(s, change, gone)
 }
 
 // evicted closes a session that was already removed to make room.
-func (h *Handler) evicted(s *session) {
+func (h *Handler) evicted(s *session, gone removal) {
 	h.mu.Lock()
 	h.evictions++
 	h.mu.Unlock()
 	s.close()
-	h.changed(s, SessionEvict)
+	h.removed(s, SessionEvict, gone)
 }
 
 // clientMsg is any client-to-server frame.

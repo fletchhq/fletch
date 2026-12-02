@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/obs"
 	"github.com/fletchhq/fletch/quiver"
@@ -141,6 +143,135 @@ func TestMetricsScrape(t *testing.T) {
 	}
 	if got := s[`fletch_http_requests_total{method="GET",route="/metrics",status="200"}`]; got != 1 {
 		t.Errorf("the first scrape counted %v times", got)
+	}
+}
+
+const orderGauges = `{view="obs_test.orderView"}`
+
+// waitGauges scrapes until the orderView Live gauges read active, detached,
+// and memory total bytes, and returns that scrape.
+func waitGauges(t *testing.T, e *env, active, detached, memory float64) map[string]float64 {
+	t.Helper()
+	want := [3]float64{active, detached, memory}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		s := scrape(t, e)
+		got := [3]float64{
+			s[`fletch_live_sessions_active`+orderGauges],
+			s[`fletch_live_sessions_detached`+orderGauges],
+			s[`fletch_live_memory_bytes_total`+orderGauges],
+		}
+		if got == want {
+			return s
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("active, detached, memory bytes = %v, want %v", got, want)
+		}
+	}
+}
+
+// noEndSamples fails when a session's end was sampled into the per-session
+// memory histogram: every real estimate is above its first bucket.
+func noEndSamples(t *testing.T, s map[string]float64) {
+	t.Helper()
+	first := `fletch_live_session_memory_bytes_bucket{view="obs_test.orderView",le="1024"}`
+	if got, ok := s[first]; !ok || got != 0 {
+		t.Errorf("%s = %v (present %v), want 0", first, got, ok)
+	}
+	positive(t, s, `fletch_live_session_memory_bytes_count`+orderGauges)
+}
+
+func TestLiveGaugesZeroAfterLastSessionEnds(t *testing.T) {
+	t.Run("expired before attach", func(t *testing.T) {
+		e := newEnv(t, live.WithPendingTTL(50*time.Millisecond))
+		e.deadRender()
+		noEndSamples(t, waitGauges(t, e, 0, 0, 0))
+	})
+	t.Run("expired after detach", func(t *testing.T) {
+		e := newEnv(t, live.WithGrace(300*time.Millisecond))
+		sid, fp := e.deadRender()
+		ws := e.join(sid, fp)
+		ws.event(1, "h0")
+		ws.c.CloseNow()
+		eventually(t, "the session to detach", func() bool { return e.lh.Stats().Detached == 1 })
+		waitGauges(t, e, 0, 1, float64(e.lh.Stats().MemoryBytes))
+		noEndSamples(t, waitGauges(t, e, 0, 0, 0))
+	})
+	t.Run("evicted after a crash", func(t *testing.T) {
+		e := newEnv(t)
+		sid, fp := e.deadRender()
+		ws := e.join(sid, fp)
+		ws.send(map[string]any{"t": "evt", "ref": 1, "h": "h2"})
+		if got := ws.recv(); !strings.Contains(got, "W6006") {
+			t.Fatalf("crash answered %s", got)
+		}
+		if _, _, err := ws.c.Read(context.Background()); websocket.CloseStatus(err) != websocket.StatusInternalError {
+			t.Fatalf("after the crash the socket read %v", err)
+		}
+		s := waitGauges(t, e, 0, 0, 0)
+		if got := s[`fletch_live_session_evictions_total`+orderGauges]; got != 1 {
+			t.Errorf("evictions = %v, want 1", got)
+		}
+		noEndSamples(t, s)
+	})
+}
+
+func deadRenderURL(t *testing.T, url string) (sid, fp string) {
+	t.Helper()
+	res, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	m := sidRE.FindSubmatch(b)
+	if res.StatusCode != 200 || m == nil {
+		t.Fatalf("dead render %d:\n%s", res.StatusCode, b)
+	}
+	return string(m[1]), string(fpRE.FindSubmatch(b)[1])
+}
+
+// Two handlers of the same view report the sum of their sessions, whether
+// each has its own LiveObserver or they share one.
+func TestLiveGaugesSumAcrossHandlers(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		name := "observer per handler"
+		if shared {
+			name = "shared observer"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			obsA, obsB := e.p.LiveObserver(), e.p.LiveObserver()
+			if shared {
+				obsB = obsA
+			}
+			newView := func() live.Component { return &orderView{env: e} }
+			opts := []live.Option{live.WithSecret([]byte("k")), live.WithGrace(300 * time.Millisecond)}
+			a := live.New(newView, append(opts, live.WithObserver(obsA))...)
+			b := live.New(newView, append(opts, live.WithObserver(obsB))...)
+			mux := http.NewServeMux()
+			mux.Handle("/a", a)
+			mux.Handle("/b", b)
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			sidA, fpA := deadRenderURL(t, srv.URL+"/a")
+			sidB, fpB := deadRenderURL(t, srv.URL+"/b")
+			one := a.Stats().MemoryBytes
+			if one <= 0 || b.Stats().MemoryBytes != one {
+				t.Fatalf("session memory a=%d b=%d", one, b.Stats().MemoryBytes)
+			}
+			waitGauges(t, e, 2, 0, float64(2*one))
+
+			wa := joinURL(t, srv.URL+"/a", sidA, fpA)
+			wb := joinURL(t, srv.URL+"/b", sidB, fpB)
+			waitGauges(t, e, 2, 0, float64(a.Stats().MemoryBytes+b.Stats().MemoryBytes))
+			wa.c.CloseNow()
+			wb.c.CloseNow()
+			eventually(t, "both sessions to detach", func() bool { return a.Stats().Detached == 1 && b.Stats().Detached == 1 })
+			waitGauges(t, e, 0, 2, float64(a.Stats().MemoryBytes+b.Stats().MemoryBytes))
+
+			noEndSamples(t, waitGauges(t, e, 0, 0, 0))
+		})
 	}
 }
 

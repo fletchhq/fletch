@@ -24,11 +24,12 @@ type Observer interface {
 	StartEvent(ctx context.Context, view, event string) (context.Context, func(err error))
 	// SessionChanged reports a session of view that opened, attached,
 	// detached, expired, or was evicted (SessionOpen and the others), with
-	// the handler's counts after the change.
-	SessionChanged(view, change string, active, detached int)
-	// SessionMemory reports a session's estimated memory after it changed,
-	// and the estimate for all of the handler's sessions.
-	SessionMemory(view string, sessionBytes, totalBytes int64)
+	// how the change moved the handler's active and detached counts. The
+	// moves of every handler sharing an Observer sum to their total counts.
+	SessionChanged(view, change string, dActive, dDetached int)
+	// SessionMemory reports a session's new memory estimate, or 0 when the
+	// session ended, and how that moved the handler's total estimate.
+	SessionMemory(view string, sessionBytes, dBytes int64)
 }
 
 // The changes SessionChanged reports.
@@ -77,15 +78,33 @@ func (h *Handler) Stats() Stats {
 	}
 }
 
-func (h *Handler) changed(s *session, change string) {
-	if h.observer == nil {
+func (h *Handler) changed(s *session, change string, dActive, dDetached int) {
+	if h.observer != nil {
+		h.observer.SessionChanged(s.view, change, dActive, dDetached)
+	}
+}
+
+// removal is what removeLocked took out of the handler's counts.
+type removal struct {
+	live, detached bool
+	mem            int64
+}
+
+// removed reports a removal to the Observer. change is SessionExpire,
+// SessionEvict, or "" for a session that never opened and so was never
+// reported.
+func (h *Handler) removed(s *session, change string, r removal) {
+	if h.observer == nil || !r.live || change == "" {
 		return
 	}
-	h.mu.Lock()
-	detached := h.detached.Len()
-	active := len(h.sessions) - detached
-	h.mu.Unlock()
-	h.observer.SessionChanged(s.view, change, active, detached)
+	if r.detached {
+		h.observer.SessionChanged(s.view, change, 0, -1)
+	} else {
+		h.observer.SessionChanged(s.view, change, -1, 0)
+	}
+	if r.mem != 0 {
+		h.observer.SessionMemory(s.view, 0, -r.mem)
+	}
 }
 
 type startFunc func() (context.Context, func(error))
@@ -129,12 +148,12 @@ func (s *session) updateMemory() {
 		h.mu.Unlock()
 		return
 	}
-	h.memBytes += n - s.mem
+	delta := n - s.mem
+	h.memBytes += delta
 	s.mem = n
-	total := h.memBytes
 	h.mu.Unlock()
 	if h.observer != nil {
-		h.observer.SessionMemory(s.view, n, total)
+		h.observer.SessionMemory(s.view, n, delta)
 	}
 }
 

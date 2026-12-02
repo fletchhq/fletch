@@ -23,6 +23,9 @@ type recorder struct {
 	ends    []error
 	session []string
 	mem     [][2]int64
+	// Running sums of the reported changes.
+	active, detached int
+	memTotal         int64
 }
 
 func (r *recorder) add(s string) {
@@ -49,15 +52,18 @@ func (r *recorder) StartEvent(ctx context.Context, view, event string) (context.
 	}
 }
 
-func (r *recorder) SessionChanged(view, change string, active, detached int) {
+func (r *recorder) SessionChanged(view, change string, dActive, dDetached int) {
 	r.mu.Lock()
-	r.session = append(r.session, view+" "+change+" "+string(rune('0'+active))+string(rune('0'+detached)))
+	r.active += dActive
+	r.detached += dDetached
+	r.session = append(r.session, view+" "+change+" "+string(rune('0'+r.active))+string(rune('0'+r.detached)))
 	r.mu.Unlock()
 }
 
-func (r *recorder) SessionMemory(view string, sessionBytes, totalBytes int64) {
+func (r *recorder) SessionMemory(view string, sessionBytes, dBytes int64) {
 	r.mu.Lock()
-	r.mem = append(r.mem, [2]int64{sessionBytes, totalBytes})
+	r.memTotal += dBytes
+	r.mem = append(r.mem, [2]int64{sessionBytes, r.memTotal})
 	r.mu.Unlock()
 }
 
@@ -162,6 +168,11 @@ func TestObserverAndStats(t *testing.T) {
 		st := lh.Stats()
 		return st.Active == 0 && st.Detached == 0 && st.MemoryBytes == 0
 	})
+	eventually(t, "the observer to see both sessions end", func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return rec.active == 0 && rec.detached == 0 && rec.memTotal == 0 && slices.Contains(rec.session, "live_test.spanView expire 00")
+	})
 
 	calls, ends, session, mem := rec.snapshot()
 	view := "live_test.spanView"
@@ -182,6 +193,9 @@ func TestObserverAndStats(t *testing.T) {
 	}
 	if len(mem) == 0 || mem[0][0] <= 0 || mem[0][1] < mem[0][0] {
 		t.Fatalf("memory reports = %v", mem)
+	}
+	if last := mem[len(mem)-1]; last != [2]int64{0, 0} {
+		t.Fatalf("after both sessions expired the last memory report is %v, want the session ended and a total of 0", last)
 	}
 	if st := lh.Stats(); st.Evictions != 0 {
 		t.Fatalf("expiry counted as eviction: %+v", st)
