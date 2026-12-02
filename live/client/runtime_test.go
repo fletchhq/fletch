@@ -79,3 +79,59 @@ func TestRuntimeHelpers(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+const runtimeFixesTest = `
+import assert from "node:assert/strict";
+import { safeAttr, renderScope, boot, UNSAFE_URL } from "./runtime.js";
+
+assert.equal(safeAttr("onclick", "alert(1)"), false);
+assert.equal(safeAttr("OnError", true), false);
+assert.equal(safeAttr("href", " \u0001\tJaVa\nScRiPt:alert(1)"), UNSAFE_URL);
+assert.equal(safeAttr("src", "vbscript:x"), UNSAFE_URL);
+assert.equal(safeAttr("action", "data:text/html,<script>"), UNSAFE_URL);
+assert.equal(safeAttr("poster", "data:image/svg+xml,<svg>"), UNSAFE_URL);
+assert.equal(safeAttr("src", "data:image/png;base64,AA"), "data:image/png;base64,AA");
+assert.equal(safeAttr("href", "/a?b=javascript:c"), "/a?b=javascript:c");
+assert.equal(safeAttr("title", "javascript:x"), "javascript:x");
+
+const tpls = { a: { s: ["<a", "", ">x</a>"], sk: ["attr", "attr"], sn: ["href", "onclick"] } };
+assert.equal(renderScope(tpls, "a", { 0: "javascript:alert(1)", 1: "alert(1)" }), '<a href="' + UNSAFE_URL + '">x</a>');
+
+// A remount hands out a new sid; the next join must use it.
+const sockets = [];
+globalThis.location = { protocol: "http:", host: "h", pathname: "/p", search: "" };
+globalThis.setInterval = () => 0;
+globalThis.setTimeout = (fn) => fn();
+globalThis.WebSocket = class {
+  constructor() { this.readyState = 1; this.sent = []; sockets.push(this); }
+  send(m) { this.sent.push(JSON.parse(m)); }
+};
+const root = {
+  dataset: { fSid: "old", fFp: "fp", fSig: "{}" },
+  firstChild: null,
+  querySelectorAll: () => [],
+  addEventListener() {},
+  dispatchEvent() {},
+  contains: () => false,
+};
+boot(root);
+sockets[0].onopen();
+assert.equal(sockets[0].sent[0].sid, "old");
+sockets[0].onmessage({ data: JSON.stringify({ t: "mount", seq: 1, rec: "remount", sid: "new", d: { fp: "fp" } }) });
+sockets[0].onclose();
+sockets[1].onopen();
+assert.equal(sockets[1].sent[0].sid, "new");
+assert.equal(sockets[1].sent[0].last, 1);
+console.log("ok");
+`
+
+func TestRuntimeSafetyAndRemount(t *testing.T) {
+	node := nodeForTests(t)
+	dir, _ := filepath.Abs(".")
+	cmd := exec.Command(node, "--input-type=module", "-e", runtimeFixesTest)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

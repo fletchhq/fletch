@@ -81,7 +81,7 @@ func (e *encoder) flush(d map[string]any) {
 func (e *encoder) slots(t *slot.Template, dyn map[int]any) map[string]any {
 	out := make(map[string]any, len(t.Kinds))
 	for i, k := range t.Kinds {
-		out[strconv.Itoa(i)] = e.value(k, dyn[i])
+		out[strconv.Itoa(i)] = e.value(k, attrName(t, i), dyn[i])
 	}
 	return out
 }
@@ -92,12 +92,22 @@ func (e *encoder) scope(r *slot.Rendered) map[string]any {
 	return out
 }
 
-func (e *encoder) value(k slot.SlotKind, v any) any {
+func attrName(t *slot.Template, i int) string {
+	if i < len(t.Names) {
+		return t.Names[i]
+	}
+	return ""
+}
+
+// value encodes slot value v. An Attr value goes through slot.SafeAttr, as
+// it does in the dead render.
+func (e *encoder) value(k slot.SlotKind, name string, v any) any {
 	switch k {
 	case slot.Text:
 		s, _ := v.(string)
 		return s
 	case slot.Attr:
+		v = slot.SafeAttr(name, v)
 		if b, ok := v.(bool); ok {
 			return b
 		}
@@ -153,20 +163,20 @@ func (e *encoder) diffSlots(t *slot.Template, prev, next map[int]any) map[string
 		if !ok {
 			continue
 		}
-		if v, changed := e.diffValue(k, prev[i], nv); changed {
+		if v, changed := e.diffValue(k, attrName(t, i), prev[i], nv); changed {
 			out[strconv.Itoa(i)] = v
 		}
 	}
 	return out
 }
 
-func (e *encoder) diffValue(k slot.SlotKind, pv, nv any) (any, bool) {
+func (e *encoder) diffValue(k slot.SlotKind, name string, pv, nv any) (any, bool) {
 	switch k {
 	case slot.Text, slot.Attr:
 		if pv == nv {
 			return nil, false
 		}
-		return e.value(k, nv), true
+		return e.value(k, name, nv), true
 	case slot.Block, slot.Component:
 		pr, _ := pv.(*slot.Rendered)
 		nr, _ := nv.(*slot.Rendered)

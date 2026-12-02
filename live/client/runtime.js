@@ -10,6 +10,29 @@ const KEYS = { escape: "Escape", enter: "Enter", tab: "Tab", space: " ", up: "Ar
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&#34;", "'": "&#39;" };
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ESC[c]);
 
+// Attribute safety, the same rules as slot.SafeAttr in Go.
+export const UNSAFE_URL = "about:invalid#fletch-unsafe-url";
+const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "poster", "cite", "data"]);
+
+export function safeURL(u) {
+  const s = String(u).replace(/^[\u0000-\u0020]+/, "").replace(/[\t\n\r]/g, "");
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(s);
+  if (!m) return true;
+  const scheme = m[1].toLowerCase();
+  if (scheme === "javascript" || scheme === "vbscript") return false;
+  if (scheme === "data") return /^data:image\//i.test(s) && !/^data:image\/svg/i.test(s);
+  return true;
+}
+
+// safeAttr returns false (leave the attribute out) for on* handlers and
+// UNSAFE_URL for a URL attribute with a script-capable URL.
+export function safeAttr(name, v) {
+  const n = String(name).toLowerCase();
+  if (n.length > 2 && n.startsWith("on")) return false;
+  if (typeof v === "string" && URL_ATTRS.has(n) && !safeURL(v)) return UNSAFE_URL;
+  return v;
+}
+
 // run interprets compiled signal opcodes against the signal store sig.
 // "s" pops a value and hands it to set(id, value).
 export function run(code, sig, set) {
@@ -93,7 +116,9 @@ export function renderScope(tpls, fp, d) {
 function renderValue(tpls, kind, name, v) {
   switch (kind) {
     case "text": return esc(v ?? "");
-    case "attr": return v === true ? " " + name : v === false || v == null ? "" : " " + name + '="' + esc(v) + '"';
+    case "attr":
+      v = safeAttr(name, v);
+      return v === true ? " " + name : v === false || v == null ? "" : " " + name + '="' + esc(v) + '"';
     case "block":
     case "component": return v ? renderScope(tpls, v.t, v) : "";
     case "list": {
@@ -210,6 +235,7 @@ export function patcher(tpls) {
   };
 
   const setAttr = (el, name, v) => {
+    v = safeAttr(name, v);
     const on = v !== false && v != null;
     if (on) el.setAttribute(name, v === true ? "" : v);
     else el.removeAttribute(name);
@@ -281,6 +307,7 @@ export function boot(root) {
   };
   const setAttr = (el, name, v) => {
     if (name.startsWith("class:")) return el.classList.toggle(name.slice(6), !!v);
+    v = safeAttr(name, v);
     if (v === false || v == null) el.removeAttribute(name);
     else el.setAttribute(name, v === true ? "" : v);
     if (name in el && typeof el[name] === "boolean") el[name] = !!v;
