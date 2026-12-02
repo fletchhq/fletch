@@ -1,10 +1,11 @@
-// Fletch Live runtime v0. Wire format: see live/wire.go.
+// Fletch Live runtime. Wire format: see live/wire.go.
 
 const COMMENT = 8;
 const ELEMENT = 1;
 const ROW_OPEN = "<!--fr-->";
 const ROW_CLOSE = "<!--/fr-->";
-const EVENTS = ["click", "submit", "change", "input"];
+const EVENTS = ["click", "dblclick", "submit", "change", "input", "keydown", "keyup", "focusin", "focusout"];
+const KEYS = { escape: "Escape", enter: "Enter", tab: "Tab", space: " ", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", delete: "Delete", backspace: "Backspace" };
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&#34;", "'": "&#39;" };
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ESC[c]);
@@ -24,6 +25,43 @@ export function run(code, sig, set) {
     }
   }
   return st.pop();
+}
+
+// runOptimistic runs ops like run and returns the value each signal it
+// set had before, for rolling back.
+export function runOptimistic(code, sig, set) {
+  const snap = new Map();
+  run(code, sig, (id, v) => {
+    if (!snap.has(id)) snap.set(id, sig[id]);
+    set(id, v);
+  });
+  return snap;
+}
+
+// rollback restores a snapshot, except signals the server set since.
+export function rollback(sig, snap, serverSet) {
+  for (const [id, v] of snap) if (!serverSet.has(String(id))) sig[id] = v;
+}
+
+// modsMatch applies on:event modifiers: key names must match ev.key, and
+// self needs the event to start on el.
+export function modsMatch(mods, ev, el) {
+  for (const m of mods) {
+    if (KEYS[m] && ev.key !== KEYS[m]) return false;
+    if (m === "self" && ev.target !== el) return false;
+  }
+  return true;
+}
+
+// formPayload turns FormData entries into the evt "form" object; repeated
+// names become arrays and files are left out.
+export function formPayload(entries) {
+  const out = {};
+  for (const [k, v] of entries) {
+    if (typeof v !== "string") continue;
+    out[k] = k in out ? [].concat(out[k], v) : v;
+  }
+  return out;
 }
 
 function binop(op, x, y) {
@@ -232,8 +270,35 @@ export function boot(root) {
   const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null };
 
   const setSig = (id, v) => { sig[id] = v; };
+  const setText = (el, v) => {
+    const s = v == null ? "" : String(v);
+    const a = el.firstChild;
+    if (a && a.nodeType === COMMENT && /^f\d+$/.test(a.data)) {
+      const c = closeOf(a, a.data, "/" + a.data);
+      clear(a, c);
+      if (s) c.parentNode.insertBefore(document.createTextNode(s), c);
+    } else el.textContent = s;
+  };
+  const setAttr = (el, name, v) => {
+    if (name.startsWith("class:")) return el.classList.toggle(name.slice(6), !!v);
+    if (v === false || v == null) el.removeAttribute(name);
+    else el.setAttribute(name, v === true ? "" : v);
+    if (name in el && typeof el[name] === "boolean") el[name] = !!v;
+  };
   const bindings = () => {
-    for (const el of root.querySelectorAll("[data-f-show]")) el.hidden = !run(code(el.getAttribute("data-f-show")), sig, setSig);
+    for (const el of root.querySelectorAll("[data-f-show],[data-f-text],[data-f-attr],[data-f-bind]")) {
+      const show = el.getAttribute("data-f-show");
+      if (show) el.hidden = !run(code(show), sig, setSig);
+      const text = el.getAttribute("data-f-text");
+      if (text) setText(el, run(code(text), sig, setSig));
+      const attr = el.getAttribute("data-f-attr");
+      if (attr) for (const [name, ops] of Object.entries(code(attr))) setAttr(el, name, run(ops, sig, setSig));
+      const bind = el.getAttribute("data-f-bind");
+      if (bind) for (const [prop, id] of Object.entries(code(bind))) {
+        if (prop === "checked") { if (el.checked !== !!sig[id]) el.checked = !!sig[id]; }
+        else if (el.value !== String(sig[id] ?? "")) el.value = sig[id] ?? "";
+      }
+    }
   };
   const signals = (patch) => {
     for (const id in patch || {}) {
@@ -246,22 +311,56 @@ export function boot(root) {
 
   const send = (m) => { if (st.ws && st.ws.readyState === 1) st.ws.send(JSON.stringify(m)); };
 
+  // Optimistic ops by event ref. The server answers an event with a diff
+  // and, when the action failed, an err for the same ref right after it.
+  const pending = new Map();
+  const settle = (ref) => {
+    for (const [r, p] of pending) if (p.acked && r !== ref) pending.delete(r);
+  };
+
   const frame = (f) => {
     switch (f.t) {
       case "mount":
-      case "diff":
+      case "diff": {
+        if (f.t === "mount") pending.clear();
+        settle(f.ref);
         st.fp = apply(root, f.d, st.fp);
         st.last = f.seq;
         signals(f.d.sig);
+        const p = pending.get(f.ref);
+        if (p) {
+          p.acked = true;
+          for (const id in f.d.sig || {}) p.server.add(id);
+        }
         bindings();
         break;
+      }
       case "resume":
         for (const x of f.frames) frame(x);
         st.last = f.seq;
         break;
-      case "err":
+      case "err": {
+        const p = pending.get(f.ref);
+        if (p) {
+          rollback(sig, p.snap, p.server);
+          pending.delete(f.ref);
+          bindings();
+        }
         root.dispatchEvent(new CustomEvent("fletch:error", { detail: f }));
         break;
+      }
+    }
+  };
+
+  // recovery is what a reconnect sends so a remounted session can restore
+  // client state: every signal and the named form controls.
+  const recovery = (join) => {
+    join.sig = {};
+    for (const id in sig) join.sig[id] = sig[id];
+    join.form = {};
+    for (const el of root.querySelectorAll("input[name],select[name],textarea[name]")) {
+      if (el.type === "password" || el.type === "file" || (el.type === "checkbox" || el.type === "radio") && !el.checked) continue;
+      join.form[el.name] = el.value;
     }
   };
 
@@ -272,6 +371,7 @@ export function boot(root) {
       st.retry = 0;
       const join = { t: "join", sid: st.sid, fp: st.fp, url: location.pathname + location.search };
       if (st.last) join.last = st.last;
+      recovery(join);
       ws.send(JSON.stringify(join));
     };
     ws.onmessage = (m) => frame(JSON.parse(m.data));
@@ -284,18 +384,29 @@ export function boot(root) {
 
   for (const type of EVENTS) {
     root.addEventListener(type, (ev) => {
-      const el = ev.target.closest("[data-f-" + type + "],[data-f-" + type + "-op]");
-      if (!el || !root.contains(el)) return;
-      if (type === "submit") ev.preventDefault();
-      const op = el.getAttribute("data-f-" + type + "-op");
-      if (op) {
-        run(code(op), sig, setSig);
+      const bound = (type === "input" || type === "change") && ev.target.getAttribute && ev.target.getAttribute("data-f-bind");
+      if (bound) {
+        for (const [prop, id] of Object.entries(code(bound))) sig[id] = prop === "checked" ? ev.target.checked : ev.target.value;
         bindings();
       }
+      const el = ev.target.closest && ev.target.closest("[data-f-" + type + "],[data-f-" + type + "-op]");
+      if (!el || !root.contains(el)) return;
+      const mods = (el.getAttribute("data-f-" + type + "-mod") || "").split(" ").filter(Boolean);
+      if (!modsMatch(mods, ev, el)) return;
+      if (type === "submit" || mods.includes("prevent")) ev.preventDefault();
+      if (mods.includes("stop")) ev.stopPropagation();
+      const op = el.getAttribute("data-f-" + type + "-op");
       const h = el.getAttribute("data-f-" + type);
-      if (h) send({ t: "evt", ref: ++st.ref, h });
+      const snap = op ? runOptimistic(code(op), sig, setSig) : new Map();
+      if (op) bindings();
+      if (!h) return;
+      const m = { t: "evt", ref: ++st.ref, h };
+      if (type === "submit") m.form = formPayload(new FormData(el));
+      if (snap.size) pending.set(m.ref, { snap, server: new Set(), acked: false });
+      send(m);
     });
   }
+  if (!st.sid) return st;
   setInterval(() => send({ t: "ping" }), 25000);
   connect();
   return st;

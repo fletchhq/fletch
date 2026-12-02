@@ -12,12 +12,24 @@ import (
 //
 // Client to server:
 //
-//	{"t":"join","sid":"...","fp":"...","last":7}
+//	{"t":"join","sid":"...","fp":"...","last":7,"url":"/boards/42",
+//	 "sig":{"2":"Fix login"},"form":{"title":"Fix login"}}
 //	{"t":"evt","ref":4,"h":"3.k2.h0"}
+//	{"t":"evt","ref":5,"h":"h3","form":{"title":"Fix login","tag":["a","b"]}}
 //	{"t":"ping"}
 //
+// A join carries the client's signals and named form values; a remounted
+// session hands them to the view's Recover. A submit event carries its
+// form.
+//
 // Server to client: mount, diff, resume, err, pong. Envelope keys: t type,
-// seq server sequence, ref the client event ref, d payload.
+// seq server sequence, ref the client event ref, d payload. A mount's
+// "rec" is "remount" (Mount ran again), "rerender" (same session, full
+// render), or absent after a dead render that is still current; a resume
+// with "rec":"replay" carries the missed frames. An event whose action
+// fails gets its diff, then an err with the same ref, which tells the
+// client to roll back the optimistic ops it ran for that ref. Diffs pushed
+// by subscriptions have no ref.
 //
 // A scope payload holds its dynamic slots by position ("0", "1", ...).
 // In a diff, unchanged slots are omitted. Slot values:
