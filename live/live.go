@@ -279,13 +279,14 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		}
 		s.recoverErr = rv.Recover(s.vctx, *rec)
 	}
-	s.cur = s.render()
+	first := s.render()
+	s.cur = first
 	if !registered {
-		return nil, s.cur, errFull
+		return nil, first, errFull
 	}
 	started = true
 	go s.run()
-	return s, s.cur, nil
+	return s, first, nil
 }
 
 // register adds s, first evicting the least recently detached session when
