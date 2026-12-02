@@ -30,6 +30,8 @@ import (
 const usage = `usage:
   fletch new <name> [--dir <path>] [--module <path>] [--fletch-path <checkout>]
                                            write a runnable app
+  fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
+                                           3-way merge the app's scaffold files with this Fletch's templates
   fletch dev [--addr 127.0.0.1:3000]       run the app with rebuilds, CSS swap, and an error overlay
   fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
   fletch check [--json] [--cold-plugins] [--go=false]
@@ -69,6 +71,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "new":
 		return newCmd(args[1:], stdout, stderr)
+	case "upgrade":
+		return upgradeCmd(ctx, args[1:], stdout, stderr)
 	case "gen":
 		return gen(ctx, args[1:], stdout, stderr)
 	case "check":

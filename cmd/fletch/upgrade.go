@@ -1,0 +1,682 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/ax"
+)
+
+const upgradeUsage = `usage:
+  fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>]
+                 [--no-tidy] [--skip-gen] [--skip-ax] [--skip-check]
+                 [--write-conflicts] [--adopt]`
+
+const upgradeConflictsDir = ".fletch/upgrade-conflicts"
+
+type upgradeOptions struct {
+	dryRun, asJSON, noTidy, skipGen, skipAX, skipCheck, writeConflicts, adopt bool
+	to, fletchPath                                                            string
+}
+
+type upgradeFile struct {
+	Path string `json:"path"`
+	Diff string `json:"diff,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
+type upgradeConflict struct {
+	Path         string         `json:"path"`
+	Hunks        []ConflictHunk `json:"hunks"`
+	NewFile      string         `json:"new_file"`
+	PatchFile    string         `json:"patch_file"`
+	WroteMarkers bool           `json:"wrote_markers"`
+	Action       string         `json:"action"`
+	Diff         string         `json:"diff"`
+}
+
+type upgradeCheck struct {
+	Ran         bool            `json:"ran"`
+	OK          bool            `json:"ok"`
+	Errors      int             `json:"errors"`
+	Warnings    int             `json:"warnings"`
+	Diagnostics []ax.Diagnostic `json:"diagnostics,omitempty"`
+}
+
+type goModChange struct {
+	Changed bool   `json:"changed"`
+	Diff    string `json:"diff,omitempty"`
+}
+
+type upgradeReport struct {
+	DryRun      bool              `json:"dry_run"`
+	Adopt       bool              `json:"adopt"`
+	FromVersion string            `json:"from_version"`
+	ToVersion   string            `json:"to_version"`
+	GoMod       *goModChange      `json:"go_mod,omitempty"`
+	Unchanged   []string          `json:"unchanged"`
+	Updated     []upgradeFile     `json:"updated"`
+	Merged      []upgradeFile     `json:"merged"`
+	Added       []upgradeFile     `json:"added"`
+	Regenerated []string          `json:"regenerated"`
+	Kept        []upgradeFile     `json:"kept"`
+	NeedsReview []upgradeFile     `json:"needs_review"`
+	Conflicts   []upgradeConflict `json:"conflicts"`
+	Steps       map[string]string `json:"steps"`
+	Warnings    []string          `json:"warnings"`
+	Check       *upgradeCheck     `json:"check"`
+}
+
+func newUpgradeReport() *upgradeReport {
+	return &upgradeReport{
+		Unchanged: []string{}, Updated: []upgradeFile{}, Merged: []upgradeFile{}, Added: []upgradeFile{},
+		Regenerated: []string{}, Kept: []upgradeFile{}, NeedsReview: []upgradeFile{}, Conflicts: []upgradeConflict{},
+		Steps: map[string]string{}, Warnings: []string{},
+	}
+}
+
+// upgradeCmd brings an app's scaffold-owned files up to this Fletch's
+// templates: untouched files are replaced, edited files are merged 3-way
+// against the base recorded in .fletch/scaffold.json, and anything that
+// cannot merge is reported and left alone.
+func upgradeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("upgrade", stderr)
+	var o upgradeOptions
+	fl.BoolVar(&o.dryRun, "dry-run", false, "show the plan and diffs without writing files")
+	fl.BoolVar(&o.asJSON, "json", false, "print the report as JSON")
+	fl.StringVar(&o.to, "to", "", "set github.com/fletchhq/fletch* requirements in go.mod to this version")
+	fl.StringVar(&o.fletchPath, "fletch-path", "", "point go.mod's local replaces at this Fletch checkout")
+	fl.BoolVar(&o.noTidy, "no-tidy", false, "skip go mod tidy")
+	fl.BoolVar(&o.skipGen, "skip-gen", false, "skip fletch gen")
+	fl.BoolVar(&o.skipAX, "skip-ax", false, "skip fletch ax sync")
+	fl.BoolVar(&o.skipCheck, "skip-check", false, "skip the final fletch check")
+	fl.BoolVar(&o.writeConflicts, "write-conflicts", false, "write conflict markers into files that cannot merge")
+	fl.BoolVar(&o.adopt, "adopt", false, "start tracking an app created before .fletch/scaffold.json existed")
+	bools := []string{"dry-run", "json", "no-tidy", "skip-gen", "skip-ax", "skip-check", "write-conflicts", "adopt"}
+	if err := fl.Parse(interspersed(args, bools...)); err != nil || fl.NArg() > 0 {
+		fmt.Fprintln(stderr, upgradeUsage)
+		return 2
+	}
+	rep := newUpgradeReport()
+	rep.DryRun, rep.Adopt, rep.ToVersion = o.dryRun, o.adopt, fletch.Version
+	code, err := runUpgrade(ctx, o, rep)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch upgrade:", err)
+		return 1
+	}
+	if o.asJSON {
+		writeValue(stdout, stderr, rep)
+	} else {
+		printUpgrade(stdout, rep)
+	}
+	return code
+}
+
+func runUpgrade(ctx context.Context, o upgradeOptions, rep *upgradeReport) (int, error) {
+	m, err := readScaffoldManifest(".")
+	haveManifest := err == nil
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return 0, fmt.Errorf("read %s: %w", scaffoldManifestPath, err)
+	case !haveManifest && !o.adopt:
+		return 0, fmt.Errorf("%s not found: this app predates it; run fletch upgrade --adopt first", scaffoldManifestPath)
+	case haveManifest && o.adopt:
+		return 0, fmt.Errorf("%s already exists: run fletch upgrade without --adopt", scaffoldManifestPath)
+	}
+	if o.adopt {
+		return 0, adoptApp(o, rep)
+	}
+	rep.FromVersion = m.FletchVersion
+	rep.Steps = map[string]string{}
+
+	goModChanged := false
+	if o.to != "" || o.fletchPath != "" {
+		changed, diff, err := upgradeGoMod(&m, o)
+		if err != nil {
+			return 0, err
+		}
+		goModChanged = changed
+		rep.GoMod = &goModChange{Changed: changed, Diff: diff}
+	}
+
+	editable, generated := scaffoldTargets(m.Name, m.Module)
+	next := m
+	next.Files = map[string]scaffoldBase{}
+	next.FletchVersion = fletch.Version
+	next.Generated = generated
+
+	paths := map[string]bool{}
+	for p := range m.Files {
+		paths[p] = true
+	}
+	for p := range editable {
+		paths[p] = true
+	}
+	for _, p := range slices.Sorted(mapKeys(paths)) {
+		if err := upgradeFileStep(o, rep, &m, &next, p, editable); err != nil {
+			return 0, err
+		}
+	}
+
+	if o.dryRun {
+		for _, s := range []string{"tidy", "gen", "ax_sync", "check"} {
+			rep.Steps[s] = "skipped (dry run)"
+		}
+		return upgradeExit(rep), nil
+	}
+
+	if goModChanged && !o.noTidy {
+		var out, errOut bytes.Buffer
+		cmd := exec.CommandContext(ctx, "go", "mod", "tidy")
+		cmd.Stdout, cmd.Stderr = &out, &errOut
+		if err := cmd.Run(); err != nil {
+			rep.Steps["tidy"] = "failed"
+			rep.Warnings = append(rep.Warnings, "go mod tidy failed: "+strings.TrimSpace(errOut.String()))
+		} else {
+			rep.Steps["tidy"] = "ok"
+		}
+	} else {
+		rep.Steps["tidy"] = "skipped"
+	}
+
+	before := hashGenerated()
+	var genOut, genErr bytes.Buffer
+	if o.skipGen {
+		rep.Steps["gen"] = "skipped"
+	} else if code := gen(ctx, nil, &genOut, &genErr); code != 0 {
+		rep.Steps["gen"] = "failed"
+		rep.Warnings = append(rep.Warnings, "fletch gen failed: "+strings.TrimSpace(genErr.String()))
+	} else {
+		rep.Steps["gen"] = "ok"
+	}
+	if o.skipAX {
+		rep.Steps["ax_sync"] = "skipped"
+	} else if code := axSync(ctx, nil, &genOut, &genErr); code != 0 {
+		rep.Steps["ax_sync"] = "failed"
+		rep.Warnings = append(rep.Warnings, "fletch ax sync failed: "+strings.TrimSpace(genErr.String()))
+	} else {
+		rep.Steps["ax_sync"] = "ok"
+	}
+	after := hashGenerated()
+	for p, h := range after {
+		if before[p] != h {
+			rep.Regenerated = append(rep.Regenerated, p)
+		}
+	}
+	slices.Sort(rep.Regenerated)
+
+	if o.skipCheck {
+		rep.Steps["check"] = "skipped"
+	} else {
+		rep.Check = runUpgradeCheck(ctx)
+		rep.Steps["check"] = "ok"
+		if !rep.Check.OK {
+			rep.Steps["check"] = "failed"
+		}
+	}
+
+	if err := writeScaffoldManifest(".", next); err != nil {
+		return 0, err
+	}
+	return upgradeExit(rep), nil
+}
+
+func upgradeExit(rep *upgradeReport) int {
+	if len(rep.Conflicts) > 0 || (rep.Check != nil && !rep.Check.OK) {
+		return 1
+	}
+	return 0
+}
+
+func mapKeys[V any](m map[string]V) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for k := range m {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
+
+// upgradeFileStep applies the decision matrix to one scaffold-owned file.
+func upgradeFileStep(o upgradeOptions, rep *upgradeReport, m, next *scaffoldManifest, p string, editable map[string]string) error {
+	target, inTarget := editable[p]
+	baseEntry, inBase := m.Files[p]
+	base := baseEntry.Content
+	disk := filepath.FromSlash(p)
+	raw, readErr := os.ReadFile(disk)
+	exists := readErr == nil
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		return readErr
+	}
+	local := string(raw)
+	keepBase := func() {
+		if inBase {
+			next.Files[p] = baseEntry
+		}
+	}
+	write := func(content string) error {
+		if o.dryRun {
+			return nil
+		}
+		perm := os.FileMode(0o644)
+		if st, err := os.Stat(disk); err == nil {
+			perm = st.Mode().Perm()
+		}
+		if err := os.MkdirAll(filepath.Dir(disk), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(disk, []byte(content), perm)
+	}
+	clearConflict := func() {
+		if !o.dryRun {
+			os.Remove(filepath.Join(upgradeConflictsDir, disk+".new"))
+			os.Remove(filepath.Join(upgradeConflictsDir, disk+".patch"))
+		}
+	}
+	defer func() {
+		if !slices.ContainsFunc(rep.Conflicts, func(c upgradeConflict) bool { return c.Path == p }) {
+			clearConflict()
+		}
+	}()
+
+	switch {
+	case !inTarget:
+		rep.Kept = append(rep.Kept, upgradeFile{Path: p, Note: "no longer part of the scaffold; no longer tracked"})
+	case !inBase && !exists:
+		if err := write(target); err != nil {
+			return err
+		}
+		rep.Added = append(rep.Added, upgradeFile{Path: p, Diff: UnifiedDiff("/dev/null", "b/"+p, "", target, 3)})
+		next.Files[p] = newScaffoldBase(target)
+	case !inBase && local == target:
+		rep.Unchanged = append(rep.Unchanged, p)
+		next.Files[p] = newScaffoldBase(target)
+	case !inBase:
+		rep.NeedsReview = append(rep.NeedsReview, upgradeFile{Path: p, Note: "exists locally but the scaffold never recorded it; compare with the template by hand"})
+	case !exists && base == target:
+		rep.Kept = append(rep.Kept, upgradeFile{Path: p, Note: "deleted locally; template unchanged, left deleted"})
+		keepBase()
+	case !exists:
+		rep.NeedsReview = append(rep.NeedsReview, upgradeFile{Path: p, Note: "deleted locally but the template changed; not restored"})
+		keepBase()
+	case local == target:
+		rep.Unchanged = append(rep.Unchanged, p)
+		next.Files[p] = newScaffoldBase(target)
+	case local == base:
+		if err := write(target); err != nil {
+			return err
+		}
+		rep.Updated = append(rep.Updated, upgradeFile{Path: p, Diff: UnifiedDiff("a/"+p, "b/"+p, local, target, 3)})
+		next.Files[p] = newScaffoldBase(target)
+	case base == target:
+		rep.Kept = append(rep.Kept, upgradeFile{Path: p, Note: "edited locally; template unchanged"})
+		keepBase()
+	default:
+		res := Merge3(base, local, target)
+		if res.Clean() {
+			if err := write(res.Text); err != nil {
+				return err
+			}
+			rep.Merged = append(rep.Merged, upgradeFile{Path: p, Diff: UnifiedDiff("a/"+p, "b/"+p, local, res.Text, 3)})
+			next.Files[p] = newScaffoldBase(target)
+			return nil
+		}
+		c := upgradeConflict{
+			Path:      p,
+			Hunks:     res.Conflicts,
+			NewFile:   filepath.ToSlash(filepath.Join(upgradeConflictsDir, disk+".new")),
+			PatchFile: filepath.ToSlash(filepath.Join(upgradeConflictsDir, disk+".patch")),
+			Diff:      UnifiedDiff("a/"+p+" (scaffold base)", "b/"+p+" (new scaffold)", base, target, 3),
+		}
+		if !o.dryRun {
+			for f, content := range map[string]string{c.NewFile: target, c.PatchFile: c.Diff} {
+				if err := os.MkdirAll(filepath.Dir(filepath.FromSlash(f)), 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(filepath.FromSlash(f), []byte(content), 0o644); err != nil {
+					return err
+				}
+			}
+		}
+		if o.writeConflicts {
+			if err := write(res.Text); err != nil {
+				return err
+			}
+			c.WroteMarkers = !o.dryRun
+			c.Action = fmt.Sprintf("resolve the %d conflict block(s) marked in %s, then run fletch upgrade again", len(res.Conflicts), p)
+		} else {
+			c.Action = fmt.Sprintf("%s is untouched: port the changes in %s by hand (or rerun with --write-conflicts to get markers), then run fletch upgrade again", p, c.PatchFile)
+		}
+		rep.Conflicts = append(rep.Conflicts, c)
+		keepBase()
+	}
+	return nil
+}
+
+// upgradeGoMod edits go.mod for --to and --fletch-path.
+func upgradeGoMod(m *scaffoldManifest, o upgradeOptions) (bool, string, error) {
+	src, err := os.ReadFile("go.mod")
+	if err != nil {
+		return false, "", err
+	}
+	root := ""
+	if o.fletchPath != "" {
+		if root, err = filepath.Abs(o.fletchPath); err != nil {
+			return false, "", err
+		}
+		if got := moduleAt(root); got != fletchModule {
+			return false, "", fmt.Errorf("--fletch-path %s holds module %q, not %s", o.fletchPath, got, fletchModule)
+		}
+		root = filepath.ToSlash(root)
+	}
+	out := rewriteFletchGoMod(string(src), o.to, root)
+	if out == string(src) {
+		return false, "", nil
+	}
+	if !o.dryRun {
+		if err := os.WriteFile("go.mod", []byte(out), 0o644); err != nil {
+			return false, "", err
+		}
+		if root != "" {
+			m.FletchPath = root
+		}
+	}
+	return true, UnifiedDiff("a/go.mod", "b/go.mod", string(src), out, 3), nil
+}
+
+func isFletchModule(mod string) bool {
+	return mod == fletchModule || strings.HasPrefix(mod, fletchModule+"/")
+}
+
+var goModLineRE = regexp.MustCompile(`^(\s*)((?:require|replace)\s+)?(\S+)(\s+\S+)?(.*)$`)
+
+// rewriteFletchGoMod sets the version of every fletchhq requirement to
+// version, and points every fletchhq replace at root, when they are given.
+func rewriteFletchGoMod(src, version, root string) string {
+	var out strings.Builder
+	section := ""
+	replaced := map[string]bool{}
+	var required []string
+	for line := range strings.Lines(src) {
+		body := strings.TrimRight(line, "\r\n")
+		trim := strings.TrimSpace(body)
+		switch {
+		case trim == "require (":
+			section = "require"
+		case trim == "replace (":
+			section = "replace"
+		case trim == ")":
+			section = ""
+		}
+		kind := section
+		switch {
+		case strings.HasPrefix(trim, "require ") && !strings.HasPrefix(trim, "require ("):
+			kind = "require"
+		case strings.HasPrefix(trim, "replace ") && !strings.HasPrefix(trim, "replace ("):
+			kind = "replace"
+		}
+		if kind == "" || trim == "require (" || trim == "replace (" || trim == ")" || strings.HasPrefix(trim, "//") {
+			out.WriteString(line)
+			continue
+		}
+		mt := goModLineRE.FindStringSubmatch(body)
+		if mt == nil || !isFletchModule(mt[3]) {
+			out.WriteString(line)
+			continue
+		}
+		indent, kw, mod := mt[1], mt[2], mt[3]
+		eol := line[len(body):]
+		switch {
+		case kind == "require" && !strings.Contains(body, "=>"):
+			required = append(required, mod)
+			if version != "" && strings.TrimSpace(mt[4]) != "" {
+				fmt.Fprintf(&out, "%s%s%s %s%s%s", indent, kw, mod, version, mt[5], eol)
+				continue
+			}
+		case kind == "replace" && root != "":
+			if _, rhs, ok := strings.Cut(body, "=>"); !ok || !isLocalPath(strings.TrimSpace(rhs)) {
+				break
+			}
+			replaced[mod] = true
+			fmt.Fprintf(&out, "%s%s%s => %s%s", indent, kw, mod, root+strings.TrimPrefix(mod, fletchModule), eol)
+			continue
+		}
+		out.WriteString(line)
+	}
+	res := out.String()
+	if root != "" {
+		var missing []string
+		for _, mod := range append([]string{fletchModule}, required...) {
+			if replaced[mod] || slices.Contains(missing, mod) {
+				continue
+			}
+			dir := root + strings.TrimPrefix(mod, fletchModule)
+			if _, err := os.Stat(filepath.Join(filepath.FromSlash(dir), "go.mod")); err != nil {
+				continue
+			}
+			missing = append(missing, mod)
+		}
+		if len(missing) > 0 {
+			if !strings.HasSuffix(res, "\n") {
+				res += "\n"
+			}
+			res += "\nreplace (\n"
+			for _, mod := range missing {
+				res += fmt.Sprintf("\t%s => %s\n", mod, root+strings.TrimPrefix(mod, fletchModule))
+			}
+			res += ")\n"
+		}
+	}
+	return res
+}
+
+// adoptApp starts tracking an app made before the manifest existed. It
+// writes only .fletch/scaffold.json: files that match the current scaffold
+// are recorded as clean, edited ones are recorded with the current scaffold
+// as their base, so a later upgrade merges instead of overwriting.
+func adoptApp(o upgradeOptions, rep *upgradeReport) error {
+	modSrc, err := os.ReadFile("go.mod")
+	if err != nil {
+		return fmt.Errorf("--adopt needs the app's go.mod: %w", err)
+	}
+	module := ""
+	for line := range strings.Lines(string(modSrc)) {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "module" {
+			module = strings.Trim(f[1], `"`)
+			break
+		}
+	}
+	if module == "" {
+		return errors.New("go.mod has no module line")
+	}
+	name := inferAppName(module)
+	m := newScaffoldManifest(name, module, o.fletchPath)
+	rep.FromVersion = "(untracked)"
+	editable, _ := scaffoldTargets(name, module)
+	for _, p := range slices.Sorted(mapKeys(editable)) {
+		raw, err := os.ReadFile(filepath.FromSlash(p))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			rep.NeedsReview = append(rep.NeedsReview, upgradeFile{Path: p, Note: "missing locally; not restored"})
+		case err != nil:
+			return err
+		case string(raw) == editable[p]:
+			rep.Unchanged = append(rep.Unchanged, p)
+		default:
+			rep.Kept = append(rep.Kept, upgradeFile{Path: p, Note: "customized; left untouched, current scaffold recorded as its base"})
+		}
+	}
+	rep.Steps["adopt"] = "initialized " + scaffoldManifestPath
+	if o.dryRun {
+		rep.Steps["adopt"] = "would initialize " + scaffoldManifestPath
+		return nil
+	}
+	return writeScaffoldManifest(".", m)
+}
+
+var appNameCandidate = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// inferAppName finds the name `fletch new` used: the one command under cmd/,
+// else the module's last element, else the directory's.
+func inferAppName(module string) string {
+	if entries, err := os.ReadDir("cmd"); err == nil {
+		var names []string
+		for _, e := range entries {
+			if e.IsDir() {
+				if _, err := os.Stat(filepath.Join("cmd", e.Name(), "main.go")); err == nil {
+					names = append(names, e.Name())
+				}
+			}
+		}
+		if len(names) == 1 {
+			return names[0]
+		}
+	}
+	last := module[strings.LastIndex(module, "/")+1:]
+	if appNameCandidate.MatchString(last) {
+		return last
+	}
+	wd, _ := os.Getwd()
+	return filepath.Base(wd)
+}
+
+func hashGenerated() map[string]string {
+	out := map[string]string{}
+	filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".fletch", "node_modules", "vendor":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel := filepath.ToSlash(p)
+		if !isGeneratedOnly(rel, "") {
+			return nil
+		}
+		if b, err := os.ReadFile(p); err == nil {
+			out[rel] = newScaffoldBase(string(b)).SHA256
+		}
+		return nil
+	})
+	return out
+}
+
+func runUpgradeCheck(ctx context.Context) *upgradeCheck {
+	var out, errOut bytes.Buffer
+	checkCmd(ctx, []string{"--json"}, &out, &errOut)
+	c := &upgradeCheck{Ran: true, OK: true}
+	var diags []ax.Diagnostic
+	if err := json.Unmarshal(out.Bytes(), &diags); err != nil {
+		c.OK = false
+		c.Errors = 1
+		return c
+	}
+	for _, d := range diags {
+		switch d.Severity {
+		case ax.SeverityError:
+			c.Errors++
+		default:
+			c.Warnings++
+		}
+	}
+	c.OK = c.Errors == 0
+	c.Diagnostics = diags
+	return c
+}
+
+func printUpgrade(w io.Writer, r *upgradeReport) {
+	title := "fletch upgrade"
+	if r.Adopt {
+		title += " --adopt"
+	}
+	if r.DryRun {
+		title += " (dry run: nothing written)"
+	}
+	fmt.Fprintf(w, "%s: %s -> %s\n", title, r.FromVersion, r.ToVersion)
+	if r.GoMod != nil {
+		if r.GoMod.Changed {
+			fmt.Fprintf(w, "\ngo.mod:\n%s", indentLines(r.GoMod.Diff))
+		} else {
+			fmt.Fprint(w, "\ngo.mod: already up to date\n")
+		}
+	}
+	section := func(label string, files []upgradeFile) {
+		if len(files) == 0 {
+			return
+		}
+		fmt.Fprintf(w, "\n%s (%d):\n", label, len(files))
+		for _, f := range files {
+			fmt.Fprintf(w, "  %s", f.Path)
+			if f.Note != "" {
+				fmt.Fprintf(w, "  (%s)", f.Note)
+			}
+			fmt.Fprintln(w)
+			if f.Diff != "" {
+				fmt.Fprint(w, indentLines(f.Diff))
+			}
+		}
+	}
+	section("Updated", r.Updated)
+	section("Merged (patched)", r.Merged)
+	section("Added", r.Added)
+	if len(r.Regenerated) > 0 {
+		fmt.Fprintf(w, "\nRegenerated (%d):\n", len(r.Regenerated))
+		for _, p := range r.Regenerated {
+			fmt.Fprintf(w, "  %s\n", p)
+		}
+	}
+	section("Kept", r.Kept)
+	section("Needs review", r.NeedsReview)
+	if len(r.Conflicts) > 0 {
+		fmt.Fprintf(w, "\nCould not auto-apply (%d):\n", len(r.Conflicts))
+		for _, c := range r.Conflicts {
+			fmt.Fprintf(w, "  %s: %d conflict(s)\n", c.Path, len(c.Hunks))
+			for _, h := range c.Hunks {
+				fmt.Fprintf(w, "    line %d (yours) / %d (new scaffold):\n", h.LocalStart, h.TargetStart)
+				for _, l := range h.Local {
+					fmt.Fprintf(w, "      - yours:  %s\n", l)
+				}
+				for _, l := range h.Target {
+					fmt.Fprintf(w, "      + scaffold: %s\n", l)
+				}
+			}
+			fmt.Fprintf(w, "    new version: %s\n    patch:       %s\n    action:      %s\n", c.NewFile, c.PatchFile, c.Action)
+		}
+	}
+	for _, wn := range r.Warnings {
+		fmt.Fprintf(w, "\nwarning: %s\n", wn)
+	}
+	if r.Check != nil {
+		fmt.Fprintf(w, "\ncheck: %d error(s), %d warning(s)\n", r.Check.Errors, r.Check.Warnings)
+	}
+	fmt.Fprintf(w, "\nunchanged: %d file(s)\n", len(r.Unchanged))
+}
+
+func indentLines(s string) string {
+	var b strings.Builder
+	for l := range strings.Lines(s) {
+		b.WriteString("    " + l)
+	}
+	return b.String()
+}
+
+func isLocalPath(s string) bool {
+	return strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "/") || filepath.IsAbs(s) || (len(s) > 1 && s[1] == ':')
+}

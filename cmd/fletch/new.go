@@ -61,6 +61,10 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	if err := writeScaffoldManifest(*dir, newScaffoldManifest(name, *module, *fletchPath)); err != nil {
+		fmt.Fprintln(stderr, "fletch new:", err)
+		return 1
+	}
 	fmt.Fprintf(stdout, "created %s (%d files)\n", filepath.ToSlash(*dir), len(files))
 	if *fletchPath == "" {
 		fmt.Fprintf(stdout, "next: cd %s && go get github.com/fletchhq/fletch@latest && go mod tidy\n", filepath.ToSlash(*dir))
