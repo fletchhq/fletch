@@ -14,10 +14,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/auth"
@@ -27,6 +29,7 @@ import (
 	"github.com/fletchhq/fletch/crest/plugin"
 	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/data"
+	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
 	imgrt "github.com/fletchhq/fletch/elements/img/rt"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
@@ -66,6 +69,7 @@ type App struct {
 	db       *sql.DB
 	elements []plugin.ElementPlugin
 	obs      Observability
+	now      func() time.Time
 }
 
 // devAX mounts the runtime AX tools; it is set only in fletchdev builds.
@@ -132,6 +136,21 @@ type Observability interface {
 	Describe() (provider string, settings map[string]string)
 }
 
+// WithClock sets the clock of the app. The default session store and
+// App.SessionCookie read it, so a session's expiry in the store and in its
+// cookie never disagree, and App.Clock hands it to anything else that needs
+// the same time (live.WithClock, a quiver queue). A store or cookie you
+// build yourself reads its own clock: give it the same one
+// (auth.WithClock, auth.WithCookieClock) or sessions can look expired right
+// after login.
+func WithClock(now func() time.Time) Option {
+	return func(a *App) {
+		if now != nil {
+			a.now = now
+		}
+	}
+}
+
 // WithObservability traces and measures the app with o: every request the
 // router serves, every Live page made with Live or MountLive, and the
 // default queue. A queue given to WithQuiver needs
@@ -172,8 +191,11 @@ func New(opts ...Option) *App {
 		}
 		a.queue = defaultQueue(a.db, qopts...)
 	}
+	if a.now == nil {
+		a.now = time.Now
+	}
 	if a.sessions == nil {
-		a.sessions = defaultSessions(a.db)
+		a.sessions = defaultSessions(a.db, a.now)
 	}
 	if a.auth == nil {
 		a.auth = defaultAuth()
@@ -231,6 +253,16 @@ func (a *App) Cache() cache.Cache { return a.cache }
 // Quiver returns the job queue.
 func (a *App) Quiver() quiver.Queue { return a.queue }
 
+// Clock returns the app's clock: time.Now, or the one given to WithClock.
+func (a *App) Clock() func() time.Time { return a.now }
+
+// SessionCookie returns a SessionCookie over the app's session store that
+// shares the app's clock. Options given to it override that default.
+func (a *App) SessionCookie(secret []byte, opts ...auth.CookieOption) (*auth.SessionCookie, error) {
+	opts = append([]auth.CookieOption{auth.WithCookieClock(a.now)}, opts...)
+	return auth.NewSessionCookie(a.sessions, secret, opts...)
+}
+
 // Sessions returns the session store.
 func (a *App) Sessions() auth.SessionStore { return a.sessions }
 
@@ -261,7 +293,11 @@ func (a *App) DB() *sql.DB { return a.db }
 // router serves it. A live.WithObserver in opts replaces that.
 func Live(fn func() live.Component, opts ...live.Option) http.Handler {
 	fwd := &liveForward{}
-	opts = append([]live.Option{live.WithObserver(fwd)}, opts...)
+	opts = append([]live.Option{
+		live.WithObserver(fwd),
+		live.WithRequestID(func(r *http.Request) string { return RequestIDFrom(r.Context()) }),
+		live.WithDevErrors(os.Getenv("FLETCH_DEV") == "1"),
+	}, opts...)
 	return live.New(func() live.Component {
 		c := fn()
 		fwd.setView(c)
@@ -382,6 +418,9 @@ func (v *envView) Mount(c *live.Ctx) error {
 		if env, _ := r.Context().Value(renderEnvKey{}).(*renderEnv); env != nil {
 			c.Context = withRenderEnv(c.Context, env)
 		}
+		if tok := csrfrt.Token(r.Context()); tok != "" {
+			c.Context = csrfrt.WithToken(c.Context, tok)
+		}
 	}
 	if err := v.Component.Mount(c); err != nil {
 		return err
@@ -411,6 +450,15 @@ func MountLive(r *router.Router, name, path string, fn func() live.Component, op
 	h := Live(fn, opts...)
 	r.Handle(http.MethodGet, path, h, router.WithName(name), router.WithKind("live"))
 	r.Handle(http.MethodPost, path, h, router.WithKind("live"))
+}
+
+// CSRF returns the auth.CSRF middleware with the token also installed where
+// <f:csrf /> reads it, in the request context and in the context of a Live
+// view mounted by that request. Install it with Router.Use after
+// auth.OriginProtection; opts are those of auth.CSRF.
+func CSRF(secret []byte, opts ...auth.CSRFOption) (func(http.Handler) http.Handler, error) {
+	opts = append(opts, auth.WithCSRFContext(csrfrt.WithToken))
+	return auth.CSRF(secret, opts...)
 }
 
 // DB returns the database of the request that reached ctx: the one given to

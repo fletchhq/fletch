@@ -26,6 +26,10 @@ func main() {
 	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "stub %s asset %s", ver, r.URL.Path)
 	})
+	mux.HandleFunc("GET /live-fail", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Fletch-Live-Error", "mount")
+		http.Error(w, "PathValue(id) is empty", http.StatusInternalServerError)
+	})
 	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(150 * time.Millisecond)
 		fmt.Fprintf(w, "v=%s", ver)

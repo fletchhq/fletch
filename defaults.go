@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/cache"
@@ -39,14 +40,15 @@ func defaultQueue(db *sql.DB, opts ...quiver.Option) quiver.Queue {
 	return quiver.Memory(opts...)
 }
 
-func defaultSessions(db *sql.DB) auth.SessionStore {
+func defaultSessions(db *sql.DB, now func() time.Time) auth.SessionStore {
+	clock := auth.WithClock(now)
 	switch {
 	case db == nil:
-		return auth.MemorySessions()
+		return auth.MemorySessions(clock)
 	case isPostgres(db):
-		return auth.DBSessions(db, auth.WithPostgres())
+		return auth.DBSessions(db, auth.WithPostgres(), clock)
 	}
-	return auth.DBSessions(db)
+	return auth.DBSessions(db, clock)
 }
 
 // isPostgres tells the Postgres drivers (pgx, lib/pq) from SQLite by the

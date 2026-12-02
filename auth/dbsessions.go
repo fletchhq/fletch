@@ -86,6 +86,9 @@ func (s *dbSessions) init(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, s.q(`CREATE INDEX IF NOT EXISTS {t}_subject_idx ON {t} (subject)`)); err != nil {
+		return err
+	}
 	s.ready = true
 	return nil
 }
@@ -153,6 +156,52 @@ func (s *dbSessions) Delete(ctx context.Context, id string) error {
 	}
 	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM {t} WHERE id = ?`), id)
 	return err
+}
+
+func (s *dbSessions) DeleteByUser(ctx context.Context, userID string) error {
+	if err := s.init(ctx); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM {t} WHERE subject = ?`), userID)
+	return err
+}
+
+func (s *dbSessions) ListByUser(ctx context.Context, userID string) ([]Session, error) {
+	if err := s.init(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		s.q(`SELECT id, subject, data, expires_at FROM {t} WHERE subject = ? AND (expires_at IS NULL OR expires_at > ?)`),
+		userID, s.cfg.now().UnixNano())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		var (
+			sess Session
+			data sql.NullString
+			exp  sql.NullInt64
+		)
+		if err := rows.Scan(&sess.ID, &sess.Subject, &data, &exp); err != nil {
+			return nil, err
+		}
+		if data.Valid && data.String != "" {
+			if err := json.Unmarshal([]byte(data.String), &sess.Data); err != nil {
+				return nil, fmt.Errorf("auth: decode session data: %w", err)
+			}
+		}
+		if exp.Valid {
+			sess.ExpiresAt = time.Unix(0, exp.Int64).UTC()
+		}
+		out = append(out, sess)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	SortSessions(out)
+	return out, nil
 }
 
 func (s *dbSessions) Describe() Description {

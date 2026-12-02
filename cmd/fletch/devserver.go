@@ -425,8 +425,13 @@ func (s *devServer) start(ctx context.Context, l launch) (*appProc, error) {
 			r.SetXForwarded()
 			r.Out.Header.Del("Accept-Encoding")
 		},
-		FlushInterval:  -1,
-		ModifyResponse: func(resp *http.Response) error { return injectDevScript(resp, p.currentRewrites()) },
+		FlushInterval: -1,
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusInternalServerError && resp.Header.Get(liveErrorHeader) != "" {
+				return s.liveErrorOverlay(resp)
+			}
+			return injectDevScript(resp, p.currentRewrites())
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			s.overlay(w, r, http.StatusBadGateway, []ax.Diagnostic{devDiag("W5000", "the app did not answer: "+err.Error(), "see the app log above")})
 		},
@@ -697,9 +702,44 @@ func (s *devServer) overlay(w http.ResponseWriter, r *http.Request, status int, 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
+	writeOverlayJSON(w, "build_failed", diags)
+}
+
+func writeOverlayJSON(w io.Writer, kind string, diags []ax.Diagnostic) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	enc.Encode(map[string]any{"error": "build_failed", "diagnostics": diags})
+	enc.Encode(map[string]any{"error": kind, "diagnostics": diags})
+}
+
+// liveErrorHeader is set by a Live page (live.DevErrorHeader) when its Mount
+// failed in a fletch dev app; the body is the error text.
+const liveErrorHeader = "X-Fletch-Live-Error"
+
+// liveErrorOverlay replaces a Live page's bare 500 with the overlay, so the
+// Mount error shows in the browser as well as in the app log.
+func (s *devServer) liveErrorOverlay(resp *http.Response) error {
+	msg, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+	if err != nil {
+		return err
+	}
+	diags := []ax.Diagnostic{devDiag("W5001", "Live Mount failed: "+strings.TrimSpace(string(msg)),
+		"Mount returned this error; fix it and save, the page reloads. Return &live.StatusError{Code: 404} to answer a status instead.")}
+	var out bytes.Buffer
+	ct := "application/json"
+	if strings.Contains(resp.Request.Header.Get("Accept"), "text/html") {
+		ct = "text/html; charset=utf-8"
+		overlayTmpl.Execute(&out, diags)
+	} else {
+		writeOverlayJSON(&out, "live_mount_failed", diags)
+	}
+	resp.Header.Del(liveErrorHeader)
+	resp.Header.Set("Content-Type", ct)
+	resp.Header.Set("Cache-Control", "no-store")
+	resp.Header.Set("Content-Length", strconv.Itoa(out.Len()))
+	resp.ContentLength = int64(out.Len())
+	resp.Body = io.NopCloser(&out)
+	return nil
 }
 
 // prefixWriter writes each line of output to w with a prefix.

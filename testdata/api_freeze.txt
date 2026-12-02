@@ -568,6 +568,8 @@ quiver: type Periodic interface
 quiver: type Queue interface
 quiver: type Schedule interface
 quiver: var ErrNoPeriodic error
+auth: const DefaultCSRFField untyped string = "_csrf"
+auth: const DefaultCSRFHeader untyped string = "X-CSRF-Token"
 auth: const MinSecretLen untyped int = 32
 auth: const Redacted untyped string = "[redacted]"
 auth: field Description.Provider string `json:"provider"`
@@ -576,6 +578,10 @@ auth: field Session.Data map[string]string `json:"data,omitempty"`
 auth: field Session.ExpiresAt time.Time `json:"expires_at"`
 auth: field Session.ID string `json:"id"`
 auth: field Session.Subject string `json:"subject"`
+auth: func CSRF([]byte, ...CSRFOption) (func(net/http.Handler) net/http.Handler, error)
+auth: func CSRFError(*net/http.Request) error
+auth: func CSRFToken(context.Context) string
+auth: func CSRFTokenFromRequest(*net/http.Request) string
 auth: func DBSessions(*database/sql.DB, ...SessionOption) SessionStore
 auth: func MemorySessions(...SessionOption) SessionStore
 auth: func NewPasswordHasher(...HasherOption) *PasswordHasher
@@ -584,40 +590,68 @@ auth: func NewSessionID() (string, error)
 auth: func NoAuth() Authenticator
 auth: func OriginProtection(...string) (func(net/http.Handler) net/http.Handler, error)
 auth: func RequireUser(net/http.Handler) net/http.Handler
+auth: func SessionFromContext(context.Context) (Session, bool)
 auth: func SessionMiddleware(Authenticator) func(net/http.Handler) net/http.Handler
+auth: func SortSessions([]Session)
 auth: func User(context.Context) (string, bool)
 auth: func WithArgon2(uint32, uint32, uint8) HasherOption
+auth: func WithCSRFContext(func(context.Context, string) context.Context) CSRFOption
+auth: func WithCSRFCookie(string) CSRFOption
+auth: func WithCSRFErrorHandler(net/http.Handler) CSRFOption
+auth: func WithCSRFField(string) CSRFOption
+auth: func WithCSRFHeader(string) CSRFOption
+auth: func WithCSRFPath(string) CSRFOption
+auth: func WithCSRFSecure(bool) CSRFOption
+auth: func WithCSRFToken(context.Context, string) context.Context
 auth: func WithClock(func() time.Time) SessionOption
 auth: func WithCookieClock(func() time.Time) CookieOption
 auth: func WithCookieName(string) CookieOption
 auth: func WithPath(string) CookieOption
 auth: func WithPostgres() SessionOption
 auth: func WithSecure(bool) CookieOption
+auth: func WithSession(context.Context, Session) context.Context
 auth: func WithTTL(time.Duration) CookieOption
 auth: func WithTable(string) SessionOption
 auth: func WithUser(context.Context, string) context.Context
 auth: imethod Authenticator.Authenticate(*net/http.Request) (string, error)
 auth: imethod Authenticator.Describe() Description
+auth: imethod SessionAuthenticator embeds Authenticator
+auth: imethod SessionAuthenticator.Authenticate(*net/http.Request) (string, error)
+auth: imethod SessionAuthenticator.AuthenticateSession(*net/http.Request) (Session, error)
+auth: imethod SessionAuthenticator.Describe() Description
 auth: imethod SessionStore.Delete(context.Context, string) error
 auth: imethod SessionStore.Describe() Description
 auth: imethod SessionStore.Load(context.Context, string) (Session, error)
 auth: imethod SessionStore.Save(context.Context, Session) error
+auth: imethod UserSessionStore embeds SessionStore
+auth: imethod UserSessionStore.Delete(context.Context, string) error
+auth: imethod UserSessionStore.DeleteByUser(context.Context, string) error
+auth: imethod UserSessionStore.Describe() Description
+auth: imethod UserSessionStore.ListByUser(context.Context, string) ([]Session, error)
+auth: imethod UserSessionStore.Load(context.Context, string) (Session, error)
+auth: imethod UserSessionStore.Save(context.Context, Session) error
 auth: method (*PasswordHasher) Describe() Description
 auth: method (*PasswordHasher) Hash(string) (string, error)
 auth: method (*PasswordHasher) Verify(string, string) (bool, error)
 auth: method (*SessionCookie) Authenticate(*net/http.Request) (string, error)
+auth: method (*SessionCookie) AuthenticateSession(*net/http.Request) (Session, error)
 auth: method (*SessionCookie) Describe() Description
 auth: method (*SessionCookie) Login(net/http.ResponseWriter, *net/http.Request, string, map[string]string) error
 auth: method (*SessionCookie) Logout(net/http.ResponseWriter, *net/http.Request) error
+auth: method (*SessionCookie) Session(*net/http.Request) (Session, bool)
 auth: type Authenticator interface
+auth: type CSRFOption func(*csrfConfig)
 auth: type CookieOption func(*SessionCookie)
 auth: type Description struct
 auth: type HasherOption func(*PasswordHasher)
 auth: type PasswordHasher struct
 auth: type Session struct
+auth: type SessionAuthenticator interface
 auth: type SessionCookie struct
 auth: type SessionOption func(*sessionConfig)
 auth: type SessionStore interface
+auth: type UserSessionStore interface
+auth: var ErrCSRF error
 auth: var ErrForbidden error
 auth: var ErrInvalidHash error
 auth: var ErrNotFound error

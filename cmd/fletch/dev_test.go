@@ -264,6 +264,27 @@ func TestDevSwapsUpstreamWithoutDroppingRequests(t *testing.T) {
 	}
 }
 
+func TestDevLiveMountErrorShowsOverlay(t *testing.T) {
+	fb := &fakeBuild{}
+	s, ts := newTestDev(t, fb, &fakeAssets{})
+	s.rebuild(t.Context())
+
+	code, page := get(t, ts.URL+"/live-fail", "text/html")
+	if code != http.StatusInternalServerError || !strings.Contains(page, "W5001") ||
+		!strings.Contains(page, "Live Mount failed: PathValue(id) is empty") || !strings.Contains(page, devScriptTag) {
+		t.Fatalf("HTML overlay %d:\n%s", code, page)
+	}
+	code, body := get(t, ts.URL+"/live-fail", "application/json")
+	var res struct {
+		Error       string          `json:"error"`
+		Diagnostics []ax.Diagnostic `json:"diagnostics"`
+	}
+	if code != http.StatusInternalServerError || json.Unmarshal([]byte(body), &res) != nil || res.Error != "live_mount_failed" ||
+		len(res.Diagnostics) != 1 || res.Diagnostics[0].Code != "W5001" {
+		t.Fatalf("JSON overlay %d: %s", code, body)
+	}
+}
+
 func TestDevErrorOverlayAndRecovery(t *testing.T) {
 	fb := &fakeBuild{}
 	fa := &fakeAssets{}

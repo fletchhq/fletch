@@ -83,6 +83,7 @@ type route struct {
 	kind      string
 	handler   string
 	authorize *AuthorizeInfo
+	params    []paramSpec
 }
 
 type mount struct {
@@ -253,9 +254,11 @@ func (rt *Router) add(r *route, pattern string, opts []RouteOption) {
 		o(&cfg)
 	}
 	full := rt.prefix + pattern
-	if _, err := parsePattern(full); err != nil {
+	specs, err := parsePattern(full)
+	if err != nil {
 		panic("router: " + err.Error())
 	}
+	r.params = specs
 	if r.info.Method == "" {
 		panic("router: empty method for " + full)
 	}

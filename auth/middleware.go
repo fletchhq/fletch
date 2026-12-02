@@ -13,10 +13,25 @@ import (
 func SessionMiddleware(a Authenticator) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			subject, err := a.Authenticate(r)
+			var (
+				subject string
+				sess    Session
+				err     error
+			)
+			sa, withSession := a.(SessionAuthenticator)
+			if withSession {
+				sess, err = sa.AuthenticateSession(r)
+				subject = sess.Subject
+			} else {
+				subject, err = a.Authenticate(r)
+			}
 			switch {
 			case err == nil:
-				r = r.WithContext(WithUser(r.Context(), subject))
+				ctx := WithUser(r.Context(), subject)
+				if withSession {
+					ctx = WithSession(ctx, sess)
+				}
+				r = r.WithContext(ctx)
 			case errors.Is(err, ErrUnauthenticated):
 			default:
 				http.Error(w, "internal error", http.StatusInternalServerError)

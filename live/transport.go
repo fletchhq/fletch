@@ -139,6 +139,8 @@ func (c *sseConn) drop() { c.once.Do(func() { close(c.done) }) }
 type joinError struct {
 	code, msg, reason string
 	status            websocket.StatusCode
+	// http is the HTTP status of a status error, else 0.
+	http int
 }
 
 // joinSession finds the session a join names, or remounts one with the
@@ -146,7 +148,7 @@ type joinError struct {
 func (h *Handler) joinSession(r *http.Request, j clientMsg) (s *session, remount bool, jerr *joinError) {
 	s, rejected := h.lookup(j.Sid, r)
 	if rejected {
-		return nil, false, &joinError{"W6007", "session belongs to another auth session", "session binding mismatch", websocket.StatusPolicyViolation}
+		return nil, false, &joinError{code: "W6007", msg: "session belongs to another auth session", reason: "session binding mismatch", status: websocket.StatusPolicyViolation}
 	}
 	if s != nil {
 		return s, false, nil
@@ -155,9 +157,16 @@ func (h *Handler) joinSession(r *http.Request, j clientMsg) (s *session, remount
 	s, _, err := h.mount(r, rec)
 	switch {
 	case errors.Is(err, errFull):
-		return nil, false, &joinError{"W6001", "session limit reached", "session limit reached", websocket.StatusTryAgainLater}
+		return nil, false, &joinError{code: "W6001", msg: "session limit reached", reason: "session limit reached", status: websocket.StatusTryAgainLater}
 	case err != nil:
-		return nil, false, &joinError{"W6003", "mount failed", "mount failed", websocket.StatusInternalError}
+		if code, text, ok := statusOf(err); ok {
+			ws := websocket.StatusPolicyViolation
+			if code >= 500 {
+				ws = websocket.StatusInternalError
+			}
+			return nil, false, &joinError{code: "W0" + strconv.Itoa(code), msg: text, reason: text, status: ws, http: code}
+		}
+		return nil, false, &joinError{code: "W6003", msg: "mount failed", reason: "mount failed", status: websocket.StatusInternalError}
 	}
 	return s, true, nil
 }
@@ -234,14 +243,19 @@ func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
 
 	s, remount, jerr := h.joinSession(r, j)
 	if jerr != nil {
+		if jerr.http != 0 {
+			w.WriteHeader(jerr.http)
+		} else {
+			w.WriteHeader(http.StatusOK)
+		}
 		writeSSE(w, 0, errFrame(0, map[string]string{"code": jerr.code, "msg": jerr.msg}))
 		rc.Flush()
 		return
 	}
+	w.WriteHeader(http.StatusOK)
 	ctx := r.Context()
 	c := newSSEConn(h.bindingKey(r))
 	c.s = s

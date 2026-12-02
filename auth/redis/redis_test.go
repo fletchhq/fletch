@@ -22,6 +22,15 @@ func TestConformance(t *testing.T) {
 	})
 }
 
+func TestUserSessions(t *testing.T) {
+	authtest.RunUserSessions(t, func(t *testing.T, now func() time.Time) auth.UserSessionStore {
+		mr := miniredis.RunT(t)
+		s := redis.New(redis.Addr(mr.Addr()), redis.Clock(now))
+		t.Cleanup(func() { s.Close() })
+		return s
+	})
+}
+
 func TestServerSideTTL(t *testing.T) {
 	mr := miniredis.RunT(t)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

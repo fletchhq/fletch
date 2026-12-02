@@ -30,7 +30,10 @@ func WithPath(p string) CookieOption { return func(c *SessionCookie) { c.path = 
 // WithTTL sets the session lifetime used by Login. The default is 30 days.
 func WithTTL(d time.Duration) CookieOption { return func(c *SessionCookie) { c.ttl = d } }
 
-// WithCookieClock sets the clock used for session expiry.
+// WithCookieClock sets the clock used for session expiry. Give it the clock
+// of the session store (auth.WithClock); two clocks that differ make every
+// request after login look signed out. SessionCookies made by
+// fletch.App.SessionCookie share the app's clock.
 func WithCookieClock(now func() time.Time) CookieOption {
 	return func(c *SessionCookie) {
 		if now != nil {
@@ -135,22 +138,41 @@ func (c *SessionCookie) Logout(w http.ResponseWriter, r *http.Request) error {
 // Authenticate returns the subject of the request's session, or
 // ErrUnauthenticated when the cookie is missing, forged, or expired.
 func (c *SessionCookie) Authenticate(r *http.Request) (string, error) {
-	ck, err := r.Cookie(c.name)
-	if err != nil {
-		return "", ErrUnauthenticated
-	}
-	id, ok := c.unsign(ck.Value)
-	if !ok {
-		return "", ErrUnauthenticated
-	}
-	sess, err := c.store.Load(r.Context(), id)
-	if errors.Is(err, ErrNotFound) {
-		return "", ErrUnauthenticated
-	}
+	sess, err := c.AuthenticateSession(r)
 	if err != nil {
 		return "", err
 	}
 	return sess.Subject, nil
+}
+
+// AuthenticateSession is Authenticate returning the whole session.
+func (c *SessionCookie) AuthenticateSession(r *http.Request) (Session, error) {
+	ck, err := r.Cookie(c.name)
+	if err != nil {
+		return Session{}, ErrUnauthenticated
+	}
+	id, ok := c.unsign(ck.Value)
+	if !ok {
+		return Session{}, ErrUnauthenticated
+	}
+	sess, err := c.store.Load(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		return Session{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	return sess, nil
+}
+
+// Session returns the request's loaded session, so an app can read its id
+// and Data. ok is false when the request has no valid session.
+func (c *SessionCookie) Session(r *http.Request) (Session, bool) {
+	if s, ok := SessionFromContext(r.Context()); ok {
+		return s, true
+	}
+	sess, err := c.AuthenticateSession(r)
+	return sess, err == nil
 }
 
 // Describe reports the provider for AX inspection. The signing secret is

@@ -37,13 +37,30 @@ type Renderer interface {
 
 // StatusError carries the HTTP status a typed route should answer with. A
 // handler or Authorize returns it to pick the status; any other error becomes
-// 500 (403 from Authorize).
+// 500 (403 from Authorize). Message is shown to the client; Err is the cause,
+// kept for errors.Is and logs.
 type StatusError struct {
 	Status  int
 	Message string
+	Err     error
 }
 
-func (e *StatusError) Error() string { return e.Message }
+func (e *StatusError) Error() string {
+	switch {
+	case e.Message != "":
+		return e.Message
+	case e.Err != nil:
+		return e.Err.Error()
+	}
+	return http.StatusText(e.Status)
+}
+
+// Unwrap returns Err.
+func (e *StatusError) Unwrap() error { return e.Err }
+
+// HTTPStatus returns Status, so packages that cannot import router can
+// match the error by interface{ HTTPStatus() int }.
+func (e *StatusError) HTTPStatus() int { return e.Status }
 
 // BindError is a request that does not fit its input type: a malformed
 // value or a failed validate rule. Typed routes answer it with 400.
@@ -123,7 +140,7 @@ func GetHTML[In any, P interface {
 	*In
 	Input
 }](r *Router, name, pattern string, h func(*Ctx, P) (Renderer, error)) {
-	add(r, http.MethodGet, name, pattern, "html", reflect.TypeFor[Renderer](), h, func(c *Ctx, in P) {
+	add(r, http.MethodGet, name, pattern, "html", reflect.TypeFor[Renderer](), h, false, func(c *Ctx, in P) {
 		page, err := h(c, in)
 		if err != nil {
 			writeErr(c, err, http.StatusInternalServerError, "internal server error")
@@ -144,7 +161,7 @@ func addJSON[In any, Out any, P interface {
 	*In
 	Input
 }](r *Router, method, name, pattern string, h func(*Ctx, P) (Out, error)) {
-	add(r, method, name, pattern, "json", reflect.TypeFor[Out](), h, func(c *Ctx, in P) {
+	add(r, method, name, pattern, "json", reflect.TypeFor[Out](), h, false, func(c *Ctx, in P) {
 		out, err := h(c, in)
 		if err != nil {
 			writeErr(c, err, http.StatusInternalServerError, "internal server error")
@@ -160,7 +177,7 @@ func addText[In any, P interface {
 	*In
 	Input
 }](r *Router, method, name, pattern string, h func(*Ctx, P) (string, error)) {
-	add(r, method, name, pattern, "text", reflect.TypeFor[string](), h, func(c *Ctx, in P) {
+	add(r, method, name, pattern, "text", reflect.TypeFor[string](), h, false, func(c *Ctx, in P) {
 		out, err := h(c, in)
 		if err != nil {
 			writeErr(c, err, http.StatusInternalServerError, "internal server error")
@@ -171,28 +188,49 @@ func addText[In any, P interface {
 }
 
 // add registers a typed route: Bind, then Authorize, then serve. The input
-// type is checked against the pattern once, here.
+// type is checked against the pattern once, here. A page route answers
+// errors as text and hands bind errors to an input that embeds FormErrors.
 func add[In any, P interface {
 	*In
 	Input
-}](r *Router, method, name, pattern, kind string, out reflect.Type, handler any, serve func(*Ctx, P)) {
+}](r *Router, method, name, pattern, kind string, out reflect.Type, handler any, page bool, serve func(*Ctx, P)) {
 	full := r.prefix + pattern
-	names, err := parsePattern(full)
+	specs, err := parsePattern(full)
 	if err != nil {
 		panic("router: " + err.Error())
 	}
 	inType := reflect.TypeFor[In]()
-	if _, err := newBinder(inType, append([]string{}, names...)); err != nil {
+	if _, err := newBinder(inType, paramNames(specs)); err != nil {
 		panic(fmt.Sprintf("router: %s %s: %v", method, full, err))
 	}
 	typed := func(c *Ctx) {
 		in := P(new(In))
+		sink, collect := any(in).(bindErrorSink)
+		c.collectBind = page && collect
 		if err := in.Bind(c); err != nil {
-			writeBindErr(c, err)
-			return
+			var be *BindError
+			switch {
+			case c.collectBind && errors.As(err, &be):
+				errs := c.bindErrs
+				if len(errs) == 0 {
+					errs = []*BindError{be}
+				}
+				sink.setBindErrors(errs)
+			case page:
+				writePageErr(c, err, http.StatusBadRequest)
+				return
+			default:
+				writeBindErr(c, err)
+				return
+			}
 		}
+		c.collectBind = false
 		if err := in.Authorize(c.Context()); err != nil {
-			writeErr(c, err, http.StatusForbidden, "forbidden")
+			if page {
+				writePageErr(c, err, http.StatusForbidden)
+			} else {
+				writeErr(c, err, http.StatusForbidden, "forbidden")
+			}
 			return
 		}
 		serve(c, in)

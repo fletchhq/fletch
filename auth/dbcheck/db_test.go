@@ -28,6 +28,12 @@ func TestDBSessions(t *testing.T) {
 	})
 }
 
+func TestDBUserSessions(t *testing.T) {
+	authtest.RunUserSessions(t, func(t *testing.T, now func() time.Time) auth.UserSessionStore {
+		return auth.DBSessions(openDB(t), auth.WithClock(now)).(auth.UserSessionStore)
+	})
+}
+
 func TestDBSessionsCreatesTableLazily(t *testing.T) {
 	db := openDB(t)
 	s := auth.DBSessions(db)
