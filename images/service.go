@@ -43,6 +43,7 @@ type config struct {
 	store      VariantStore
 	sources    map[RefKind]Source
 	authorizer Authorizer
+	hosted     hostedConfig
 }
 
 // Option configures New.
@@ -163,22 +164,22 @@ func (s *local) URL(_ context.Context, ref Ref, op Op) (string, error) {
 	if ref.IsZero() {
 		return "", errors.New("images: empty ref")
 	}
-	if err := s.checkOp(op); err != nil {
+	if err := checkOp(op, s.cfg.maxPixels); err != nil {
 		return "", err
 	}
 	query := op.canonical()
 	return urlPrefix + string(ref.kind) + "/" + url.PathEscape(ref.key) + "?" + query + "&sig=" + s.sign(ref, query), nil
 }
 
-func (s *local) checkOp(op Op) error {
+func checkOp(op Op, maxPixels int) error {
 	if op.Width < 0 || op.Height < 0 || (op.Width == 0 && op.Height == 0) {
 		return fmt.Errorf("images: op needs a positive width or height, got %dx%d", op.Width, op.Height)
 	}
 	if op.Quality < 0 || op.Quality > 100 {
 		return fmt.Errorf("images: quality %d out of range 0-100", op.Quality)
 	}
-	if op.Width > 0 && op.Height > 0 && int64(op.Width)*int64(op.Height) > int64(s.cfg.maxPixels) {
-		return fmt.Errorf("images: %dx%d exceeds the %d pixel limit", op.Width, op.Height, s.cfg.maxPixels)
+	if op.Width > 0 && op.Height > 0 && int64(op.Width)*int64(op.Height) > int64(maxPixels) {
+		return fmt.Errorf("images: %dx%d exceeds the %d pixel limit", op.Width, op.Height, maxPixels)
 	}
 	return nil
 }
@@ -263,8 +264,14 @@ func pictureOf(vs []Variant, urlOf func(Variant) string) Picture {
 	return pic
 }
 
-// MediaType returns the MIME type of f.
-func (f Format) MediaType() string { return "image/" + string(f) }
+// MediaType returns the MIME type of f, or "" for the zero Format, which a
+// hosted service uses for "negotiated by the provider".
+func (f Format) MediaType() string {
+	if f == "" {
+		return ""
+	}
+	return "image/" + string(f)
+}
 
 func (s *local) authorize(ctx context.Context, ref Ref) error {
 	if ref.kind != KindStored {
@@ -335,15 +342,20 @@ func (s *local) inspect(ctx context.Context, ref Ref) (original, error) {
 	return o, err
 }
 
-func (s *local) placeholder(ctx context.Context, ref Ref, orig original) (string, error) {
-	op := Op{Width: placeholderSize, Format: "placeholder"}
-	b, _, err := s.variant(ctx, ref, orig, op, func(data []byte, w io.Writer) (Info, error) {
-		uri, err := s.cfg.processor.Placeholder(ctx, bytes.NewReader(data), PlaceholderSpec{Kind: Blur, Width: placeholderSize})
-		if err != nil {
-			return Info{}, err
-		}
-		_, err = io.WriteString(w, uri)
+var placeholderOp = Op{Width: placeholderSize, Format: "placeholder"}
+
+func (s *local) genPlaceholder(ctx context.Context, data []byte, w io.Writer) (Info, error) {
+	uri, err := s.cfg.processor.Placeholder(ctx, bytes.NewReader(data), PlaceholderSpec{Kind: Blur, Width: placeholderSize})
+	if err != nil {
 		return Info{}, err
+	}
+	_, err = io.WriteString(w, uri)
+	return Info{}, err
+}
+
+func (s *local) placeholder(ctx context.Context, ref Ref, orig original) (string, error) {
+	b, _, err := s.variant(ctx, ref, orig, placeholderOp, func(data []byte, w io.Writer) (Info, error) {
+		return s.genPlaceholder(ctx, data, w)
 	})
 	if err != nil {
 		return "", err
@@ -385,6 +397,76 @@ func (s *local) variant(ctx context.Context, ref Ref, orig original, op Op, gen 
 		return nil, Info{}, err
 	}
 	return s.cfg.store.Get(ctx, key)
+}
+
+// Prewarmer makes variants ahead of the first request, such as right after
+// an upload. The local service from New implements it.
+type Prewarmer interface {
+	// Prewarm generates and stores every variant of ref for the named
+	// presets, or for all presets when none is named, and each preset's
+	// placeholder. Variants already stored are skipped. It works on behalf
+	// of the app, not a visitor, so it does not call the Authorizer.
+	Prewarm(ctx context.Context, ref Ref, presets ...string) error
+}
+
+func (s *local) Prewarm(ctx context.Context, ref Ref, names ...string) error {
+	if ref.IsZero() {
+		return errors.New("images: empty ref")
+	}
+	presets := s.cfg.presets
+	if len(names) > 0 {
+		presets = nil
+		for _, name := range names {
+			p, ok := s.preset(name)
+			if !ok {
+				return fmt.Errorf("%w: %q", ErrUnknownPreset, name)
+			}
+			presets = append(presets, p)
+		}
+	}
+	data, orig, err := s.load(ctx, ref)
+	if err != nil {
+		return err
+	}
+	name := s.cfg.processor.Name()
+	for _, p := range presets {
+		for _, v := range PresetVariants(p, orig.info, s.cfg.processor.Formats()) {
+			err := s.ensure(ctx, NewVariantKey(orig.hash, v.Op, name), func(w io.Writer) (Info, error) {
+				return s.cfg.processor.Process(ctx, bytes.NewReader(data), v.Op, w)
+			})
+			if err != nil {
+				return fmt.Errorf("images: prewarming %s %s %dw %s: %w", ref, p.Name, v.PresetWidth, v.Op.Format, err)
+			}
+		}
+		if p.Placeholder == Blur {
+			err := s.ensure(ctx, NewVariantKey(orig.hash, placeholderOp, name), func(w io.Writer) (Info, error) {
+				return s.genPlaceholder(ctx, data, w)
+			})
+			if err != nil {
+				return fmt.Errorf("images: prewarming %s %s placeholder: %w", ref, p.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// ensure stores the variant key from gen unless it is already stored.
+func (s *local) ensure(ctx context.Context, key VariantKey, gen func(io.Writer) (Info, error)) error {
+	return s.flights.do(ctx, key, func() error {
+		rc, _, err := s.cfg.store.Get(ctx, key)
+		if err == nil {
+			return rc.Close()
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		var out bytes.Buffer
+		info, err := gen(&out)
+		if err != nil {
+			return err
+		}
+		return s.cfg.store.Put(ctx, key, &out, info)
+	})
 }
 
 func (s *local) Handler() http.Handler { return http.HandlerFunc(s.serve) }
@@ -548,7 +630,7 @@ func (s *local) parseSigned(rest string, q url.Values) (Ref, Op, error) {
 	if err != nil || !hmac.Equal(want, s.mac(ref, op.canonical())) {
 		return Ref{}, Op{}, fmt.Errorf("%w: bad signature", errForbidden)
 	}
-	if err := s.checkOp(op); err != nil {
+	if err := checkOp(op, s.cfg.maxPixels); err != nil {
 		return Ref{}, Op{}, fmt.Errorf("%w: %v", errBadRequest, err)
 	}
 	return ref, op, nil

@@ -219,7 +219,8 @@ type Picture struct {
 	Type   string
 	// Width and Height are the intrinsic size of the largest variant.
 	Width, Height int
-	// Placeholder is a data: URI, or "" when the preset has none.
+	// Placeholder is a data: URI (a tiny blurred URL from a hosted
+	// service), or "" when the preset has none.
 	Placeholder string
 }
 
