@@ -25,14 +25,21 @@ jobs:
           - assets
           - assets/pipeline
           - images
+          - images/prewarm
           - ax
           - storage
+          - storage/s3
           - cache
+          - cache/redis
           - cache/sqlitecheck
           - mail
+          - mail/postmark
+          - mail/resend
           - pubsub
           - auth
           - auth/dbcheck
+          - auth/oidc
+          - auth/redis
           - quiver
           - quiver/goqite
           - data
@@ -41,6 +48,7 @@ jobs:
           - testkit
           - examples/standalone-crest
           - examples/standalone-live
+          - examples/crestshot
           - examples/taskflow
           - examples/taskflow/tools/buildassets
           - .
@@ -90,8 +98,52 @@ jobs:
             git diff -- . >&2
             exit 1
           fi
+      - name: CodeShot output is deterministic and current
+        if: matrix.module == 'examples/crestshot'
+        working-directory: examples/crestshot/example
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -tags crestbuild -o "$RUNNER_TEMP/crestshot-compiler" crest.plugins.go
+          "$RUNNER_TEMP/crestshot-compiler" check --cold-plugins --assets assets .
+          "$RUNNER_TEMP/crestshot-compiler" compile --assets assets --asset-prefix /assets .
+          if [ -n "$(git status --porcelain --untracked-files=all -- . ':(exclude).crest/**')" ]; then
+            echo "generated CodeShot output differs from the committed files; run the compiler and commit the result" >&2
+            git status --short -- . ':(exclude).crest/**' >&2
+            git diff -- . >&2
+            exit 1
+          fi
       - name: Test (race detector)
         working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+  images-vips:
+    name: images/vips (libvips)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: images/vips/go.mod
+          cache: false
+      - name: Install libvips
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvips-dev pkg-config
+      - name: Test without cgo (fallback)
+        working-directory: images/vips
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./...
+      - name: Vet (libvips)
+        working-directory: images/vips
+        env:
+          CGO_ENABLED: "1"
+        run: go vet ./...
+      - name: Test with libvips (race detector)
+        working-directory: images/vips
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
@@ -144,6 +196,12 @@ jobs:
             exit 1
           fi
           go test -count=1 ./...
+      - name: Swap Test (pure Go, no Node)
+        if: matrix.module == 'examples/taskflow'
+        working-directory: examples/taskflow
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -v -run 'TestSwapByteIdenticalAndInspect|TestUploadPrewarmsVariants|/swapped$' ./app
 
   standalone-guard:
     name: standalone modules do not depend on the root module
@@ -154,6 +212,7 @@ jobs:
         module:
           - examples/standalone-crest
           - examples/standalone-live
+          - examples/crestshot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

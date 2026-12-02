@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -161,7 +162,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 
 // Describe reports the configuration with the token redacted.
 func (m *Mailer) Describe() mail.Description {
-	set := map[string]string{"endpoint": m.endpoint, "token": ""}
+	set := map[string]string{"endpoint": redactEndpoint(m.endpoint), "token": ""}
 	if m.token != "" {
 		set["token"] = mail.Redacted
 	}
@@ -169,4 +170,13 @@ func (m *Mailer) Describe() mail.Description {
 		set["message_stream"] = m.stream
 	}
 	return mail.Description{Provider: "mail.postmark", Settings: set}
+}
+
+func redactEndpoint(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.Hostname() == "" {
+		return "[redacted]"
+	}
+	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+	return clean.String()
 }

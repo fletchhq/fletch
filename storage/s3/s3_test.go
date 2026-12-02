@@ -328,3 +328,14 @@ func TestDescribeRedactsCredentials(t *testing.T) {
 		t.Fatalf("settings = %v", d.Settings)
 	}
 }
+
+func TestDescribeRedactsEndpointURL(t *testing.T) {
+	d := New(Bucket("b"), Endpoint("https://user:qa-password@example.invalid/api?token=qa-token")).Describe()
+	got := d.Settings["endpoint"]
+	if strings.Contains(got, "qa-password") || strings.Contains(got, "qa-token") {
+		t.Fatalf("endpoint leaked: %q", got)
+	}
+	if got != "https://example.invalid/api" {
+		t.Fatalf("endpoint = %q", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -141,9 +142,18 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 
 // Describe reports the configuration with the API key redacted.
 func (m *Mailer) Describe() mail.Description {
-	set := map[string]string{"endpoint": m.endpoint, "api_key": ""}
+	set := map[string]string{"endpoint": redactEndpoint(m.endpoint), "api_key": ""}
 	if m.apiKey != "" {
 		set["api_key"] = mail.Redacted
 	}
 	return mail.Description{Provider: "mail.resend", Settings: set}
+}
+
+func redactEndpoint(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.Hostname() == "" {
+		return "[redacted]"
+	}
+	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+	return clean.String()
 }

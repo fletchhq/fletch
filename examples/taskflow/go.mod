@@ -3,25 +3,33 @@ module github.com/fletchhq/fletch/examples/taskflow
 go 1.27
 
 require (
+	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/fletchhq/fletch v0.0.0
 	github.com/fletchhq/fletch/assets v0.0.0
 	github.com/fletchhq/fletch/auth v0.0.0
+	github.com/fletchhq/fletch/auth/oidc v0.0.0
+	github.com/fletchhq/fletch/auth/redis v0.0.0
 	github.com/fletchhq/fletch/cache v0.0.0
+	github.com/fletchhq/fletch/cache/redis v0.0.0
 	github.com/fletchhq/fletch/crest v0.0.0
 	github.com/fletchhq/fletch/data v0.0.0
 	github.com/fletchhq/fletch/data/sqlite v0.0.0
 	github.com/fletchhq/fletch/images v0.0.0
+	github.com/fletchhq/fletch/images/prewarm v0.0.0
 	github.com/fletchhq/fletch/live v0.0.0
 	github.com/fletchhq/fletch/mail v0.0.0
+	github.com/fletchhq/fletch/mail/postmark v0.0.0
 	github.com/fletchhq/fletch/pubsub v0.0.0
 	github.com/fletchhq/fletch/quiver v0.0.0
 	github.com/fletchhq/fletch/quiver/goqite v0.0.0
 	github.com/fletchhq/fletch/router v0.0.0
 	github.com/fletchhq/fletch/storage v0.0.0
+	github.com/fletchhq/fletch/storage/s3 v0.0.0
 	github.com/fletchhq/fletch/testkit v0.0.0
 )
 
 require (
+	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
@@ -29,7 +37,10 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/redis/go-redis/v9 v9.24.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/yuin/gopher-lua v1.1.1 // indirect
+	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
@@ -42,19 +53,25 @@ replace (
 	github.com/fletchhq/fletch => ../..
 	github.com/fletchhq/fletch/assets => ../../assets
 	github.com/fletchhq/fletch/auth => ../../auth
+	github.com/fletchhq/fletch/auth/oidc => ../../auth/oidc
+	github.com/fletchhq/fletch/auth/redis => ../../auth/redis
 	github.com/fletchhq/fletch/ax => ../../ax
 	github.com/fletchhq/fletch/cache => ../../cache
+	github.com/fletchhq/fletch/cache/redis => ../../cache/redis
 	github.com/fletchhq/fletch/crest => ../../crest
 	github.com/fletchhq/fletch/crest/tools => ../../crest/tools
 	github.com/fletchhq/fletch/data => ../../data
 	github.com/fletchhq/fletch/data/sqlite => ../../data/sqlite
 	github.com/fletchhq/fletch/images => ../../images
+	github.com/fletchhq/fletch/images/prewarm => ../../images/prewarm
 	github.com/fletchhq/fletch/live => ../../live
 	github.com/fletchhq/fletch/mail => ../../mail
+	github.com/fletchhq/fletch/mail/postmark => ../../mail/postmark
 	github.com/fletchhq/fletch/pubsub => ../../pubsub
 	github.com/fletchhq/fletch/quiver => ../../quiver
 	github.com/fletchhq/fletch/quiver/goqite => ../../quiver/goqite
 	github.com/fletchhq/fletch/router => ../../router
 	github.com/fletchhq/fletch/storage => ../../storage
+	github.com/fletchhq/fletch/storage/s3 => ../../storage/s3
 	github.com/fletchhq/fletch/testkit => ../../testkit
 )

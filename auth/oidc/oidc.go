@@ -223,10 +223,10 @@ func (p *Provider) Authenticate(r *http.Request) (string, error) {
 // Describe reports the provider for AX inspection. Secrets are redacted.
 func (p *Provider) Describe() auth.Description {
 	s := map[string]string{
-		"issuer":        p.cfg.issuer,
+		"issuer":        redactURL(p.cfg.issuer),
 		"client_id":     p.cfg.clientID,
 		"client_secret": "none",
-		"redirect_url":  p.cfg.redirectURL,
+		"redirect_url":  redactURL(p.cfg.redirectURL),
 		"scopes":        strings.Join(p.cfg.scopes, " "),
 		"flow":          "authorization_code",
 		"pkce":          "S256",
@@ -241,4 +241,13 @@ func (p *Provider) Describe() auth.Description {
 		s["session_"+k] = v
 	}
 	return auth.Description{Provider: "auth.oidc", Settings: s}
+}
+
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.Hostname() == "" {
+		return auth.Redacted
+	}
+	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+	return clean.String()
 }

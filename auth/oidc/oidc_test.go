@@ -575,3 +575,30 @@ func TestForgedSessionCookieRejected(t *testing.T) {
 		t.Fatalf("forged cookie: %v", err)
 	}
 }
+
+func TestDescribeRedactsURLCredentials(t *testing.T) {
+	p, err := New(
+		Issuer("https://fixture-user:fixture-secret@idp.example.test/auth?key=iss-secret"),
+		ClientID("client-1"),
+		RedirectURL("https://app.example.test/callback?token=fixture-token"),
+		Sessions(auth.MemorySessions()),
+		Secret(testSecret),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	d := p.Describe()
+	if got := d.Settings["issuer"]; got != "https://idp.example.test/auth" {
+		t.Fatalf("issuer = %q, want https://idp.example.test/auth", got)
+	}
+	if got := d.Settings["redirect_url"]; got != "https://app.example.test/callback" {
+		t.Fatalf("redirect_url = %q, want https://app.example.test/callback", got)
+	}
+	for _, leak := range []string{"fixture-user", "fixture-secret", "iss-secret", "fixture-token", "frag"} {
+		for k, v := range d.Settings {
+			if strings.Contains(v, leak) {
+				t.Fatalf("Describe().Settings[%q] leaked %q: %q", k, leak, v)
+			}
+		}
+	}
+}

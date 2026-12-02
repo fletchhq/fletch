@@ -382,7 +382,7 @@ func (s *Store) Describe() storage.Description {
 		"secret_key": "",
 	}
 	if s.endpoint != "" {
-		set["endpoint"] = s.endpoint
+		set["endpoint"] = redactEndpoint(s.endpoint)
 	}
 	if s.prefix != "" {
 		set["prefix"] = s.prefix
@@ -394,4 +394,13 @@ func (s *Store) Describe() storage.Description {
 		set["secret_key"] = storage.Redacted
 	}
 	return storage.Description{Provider: "storage.s3", Settings: set}
+}
+
+func redactEndpoint(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.Hostname() == "" {
+		return "[redacted]"
+	}
+	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+	return clean.String()
 }

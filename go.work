@@ -5,20 +5,27 @@ use (
 	./assets
 	./assets/pipeline
 	./auth
+	./auth/oidc
+	./auth/redis
 	./ax
 	./cache
+	./cache/redis
 	./crest
 	./crest/tools
 	./data
 	./data/postgres
 	./data/sqlite
 	./images
+	./images/prewarm
 	./live
 	./mail
+	./mail/postmark
+	./mail/resend
 	./pubsub
 	./quiver
 	./quiver/goqite
 	./router
 	./storage
+	./storage/s3
 	./testkit
 )
