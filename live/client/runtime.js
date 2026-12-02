@@ -402,6 +402,15 @@ export function boot(root) {
       if (!h) return;
       const m = { t: "evt", ref: ++st.ref, h };
       if (type === "submit") m.form = formPayload(new FormData(el));
+      const ids = new Set(snap.keys());
+      for (const b of [el, ...el.querySelectorAll("[data-f-bind]")]) {
+        const j = b.getAttribute("data-f-bind");
+        if (j) for (const id of Object.values(code(j))) ids.add(id);
+      }
+      if (ids.size) {
+        m.sig = {};
+        for (const id of ids) m.sig[id] = sig[id] ?? null;
+      }
       if (snap.size) pending.set(m.ref, { snap, server: new Set(), acked: false });
       send(m);
     });

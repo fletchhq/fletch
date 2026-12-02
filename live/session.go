@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -75,11 +77,15 @@ type attachMsg struct {
 
 type detachMsg struct{ conn *websocket.Conn }
 
+// evtMsg is a client event. sig holds the client's values of the signals
+// the event touched or binds, so the diff after the action re-asserts the
+// server's values for them.
 type evtMsg struct {
 	conn *websocket.Conn
 	ref  int
 	h    string
 	form url.Values
+	sig  map[string]json.RawMessage
 }
 
 type subMsg struct{}
@@ -342,6 +348,9 @@ func (s *session) dispatch(m evtMsg) {
 		writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h)
 		return
 	}
+	if len(m.sig) > 0 {
+		s.cur.Signals = withClientSignals(s.cur.Signals, m.sig)
+	}
 	s.vctx.form = m.form
 	actErr := s.call(func() error { return h(s.vctx) })
 	s.vctx.form = nil
@@ -353,6 +362,26 @@ func (s *session) dispatch(m evtMsg) {
 	case actErr != nil:
 		writeErr(s.ctx, s.conn, m.ref, "W6005", "action failed")
 	}
+}
+
+// withClientSignals returns cur with the client's values for known signal
+// ids, the baseline the next signal patch is computed against.
+func withClientSignals(cur map[int]any, client map[string]json.RawMessage) map[int]any {
+	out := maps.Clone(cur)
+	for k, raw := range client {
+		id, err := strconv.Atoi(k)
+		if err != nil {
+			continue
+		}
+		if _, ok := cur[id]; !ok {
+			continue
+		}
+		var v any
+		if json.Unmarshal(raw, &v) == nil {
+			out[id] = v
+		}
+	}
+	return out
 }
 
 // push renders the view and sends the diff from the last render, keeping

@@ -179,6 +179,11 @@ func TestFormEventsAndFieldErrors(t *testing.T) {
 	h.send(c, map[string]any{"t": "evt", "ref": 2, "h": "h0", "form": map[string]any{"title": ""}})
 	h.expect(c, `{"d":{},"ref":2,"seq":3,"t":"diff"}`)
 	h.expect(c, `{"d":{"code":"W6010","field":"title","msg":"is required"},"ref":2,"t":"err"}`)
+
+	// The client set Open optimistically and typed a draft: the diff carries
+	// the server's values for both, though neither changed on the server.
+	h.send(c, map[string]any{"t": "evt", "ref": 3, "h": "h0", "form": map[string]any{"title": "Ops"}, "sig": map[string]any{"0": "typed", "1": true, "9": 1}})
+	h.expect(c, `{"d":{"0":"Ship,Ops","sig":{"0":"","1":false}},"ref":3,"seq":4,"t":"diff"}`)
 }
 
 func TestSubscribe(t *testing.T) {

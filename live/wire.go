@@ -15,12 +15,14 @@ import (
 //	{"t":"join","sid":"...","fp":"...","last":7,"url":"/boards/42",
 //	 "sig":{"2":"Fix login"},"form":{"title":"Fix login"}}
 //	{"t":"evt","ref":4,"h":"3.k2.h0"}
-//	{"t":"evt","ref":5,"h":"h3","form":{"title":"Fix login","tag":["a","b"]}}
+//	{"t":"evt","ref":5,"h":"h3","form":{"title":"Fix login"},"sig":{"1":true}}
 //	{"t":"ping"}
 //
 // A join carries the client's signals and named form values; a remounted
 // session hands them to the view's Recover. A submit event carries its
-// form.
+// form. An event's "sig" holds the client's values of the signals it set
+// optimistically or binds; the diff after the action is computed against
+// them, so it carries the server's values wherever they differ.
 //
 // Server to client: mount, diff, resume, err, pong. Envelope keys: t type,
 // seq server sequence, ref the client event ref, d payload. A mount's
