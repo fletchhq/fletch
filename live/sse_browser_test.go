@@ -377,8 +377,9 @@ func TestBrowserSSEFallback(t *testing.T) {
 // runtime to use SSE+POST, so it never tries a WebSocket.
 func TestBrowserExplicitSSE(t *testing.T) {
 	findChrome(t)
+	topic := &browserTopic{}
 	var mounts atomic.Int32
-	lh := New(func() Component { return &counterView{topic: &browserTopic{}, mounts: &mounts} }, WithTransport(TransportSSE))
+	lh := New(func() Component { return &counterView{topic: topic, mounts: &mounts} }, WithTransport(TransportSSE))
 	var wsAttempts atomic.Int32
 	mux := http.NewServeMux()
 	mux.Handle(client.Path(), client.Handler())
@@ -401,6 +402,8 @@ func TestBrowserExplicitSSE(t *testing.T) {
 		defer lh.mu.Unlock()
 		return len(lh.streams) == 1
 	})
+	topic.Publish("ready")
+	page.waitFor("SSE open and diff received by browser", `document.querySelector("#notes").textContent`, "ready")
 	page.eval(`document.querySelector("#inc").click()`)
 	page.waitFor("click over SSE+POST", `document.querySelector("#n").textContent`, "1")
 	if n := wsAttempts.Load(); n != 0 {
