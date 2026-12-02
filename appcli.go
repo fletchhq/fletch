@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
@@ -128,10 +127,13 @@ func listenAddr(getenv func(string) string) string {
 
 func (a *App) serveCommand() cli.Command {
 	return cli.Command{
-		Name: "serve", BuiltIn: true, Usage: "serve [--addr host:port]",
+		Name: "serve", BuiltIn: true, Usage: "serve [--addr host:port] [--dev] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]",
 		Summary: "Serve HTTP and run the job queue's workers until SIGINT or SIGTERM",
 		Flags: func(fs *flag.FlagSet) {
 			fs.String("addr", "", "listen address (default $FLETCH_ADDR, then :$PORT, then :8080)")
+			fs.Bool("dev", false, "dev mode: request log and the dev dashboard (also FLETCH_DEV=1)")
+			fs.String("dashboard-addr", "", "loopback address of the dev dashboard (default $FLETCH_DASHBOARD_ADDR, then 127.0.0.1 on the app's port + 1000; the next free port when busy)")
+			fs.Bool("no-dashboard", false, "do not serve the dev dashboard")
 		},
 		Run: func(ctx context.Context, c *cli.Context) error {
 			ctx, stop := withSignals(ctx)
@@ -140,12 +142,18 @@ func (a *App) serveCommand() cli.Command {
 			if addr == "" {
 				addr = listenAddr(os.Getenv)
 			}
+			cfg := devServeConfig(os.Getenv)
+			cfg.dev = cfg.dev || c.Bool("dev")
+			cfg.noDash = cfg.noDash || c.Bool("no-dashboard")
+			if v := c.String("dashboard-addr"); v != "" {
+				cfg.dashAddr = v
+			}
+			cfg.out = c.Stdout
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(c.Stdout, "%s listening on %s\n", programName(), ln.Addr())
-			return a.serve(ctx, ln)
+			return a.serveWith(ctx, ln, cfg)
 		},
 	}
 }
@@ -186,12 +194,13 @@ func (a *App) routesCommand() cli.Command {
 				enc.SetIndent("", "  ")
 				return enc.Encode(routes)
 			}
-			tw := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "METHOD\tPATTERN\tNAME")
-			for _, r := range routes {
-				fmt.Fprintf(tw, "%s\t%s\t%s\n", r.Method, r.Pattern, r.Name)
+			st := cli.StyleFor(c.Stdout)
+			rows := make([][]string, len(routes))
+			for i, r := range routes {
+				rows[i] = []string{st.Cyan(r.Method), r.Pattern, st.Dim(r.Name)}
 			}
-			return tw.Flush()
+			cli.Table(c.Stdout, st, "", []string{"METHOD", "PATTERN", "NAME"}, rows)
+			return nil
 		},
 	}
 }
@@ -225,13 +234,14 @@ func (a *App) migrateCommand() cli.Command {
 				return fmt.Errorf("migrate: no migrations directory %s", dir)
 			}
 			fsys := os.DirFS(dir)
+			st := cli.StyleFor(c.Stdout)
 			if !c.Bool("status") && !c.Bool("dry-run") {
 				applied, err := data.MigrateDir(ctx, db, fsys)
 				for _, v := range applied {
-					fmt.Fprintln(c.Stdout, "applied", v)
+					fmt.Fprintln(c.Stdout, st.Green("applied"), v)
 				}
 				if err == nil && len(applied) == 0 {
-					fmt.Fprintln(c.Stdout, "up to date")
+					fmt.Fprintln(c.Stdout, st.Dim("up to date"))
 				}
 				return err
 			}
@@ -242,16 +252,20 @@ func (a *App) migrateCommand() cli.Command {
 			pending := 0
 			for _, s := range states {
 				if c.Bool("status") {
-					fmt.Fprintf(c.Stdout, "%-8s %s\n", s.state, s.version)
+					state := st.Green(fmt.Sprintf("%-8s", s.state))
+					if s.state == "pending" {
+						state = st.Yellow(fmt.Sprintf("%-8s", s.state))
+					}
+					fmt.Fprintf(c.Stdout, "%s %s\n", state, s.version)
 				} else if s.state == "pending" {
-					fmt.Fprintln(c.Stdout, "would apply", s.version)
+					fmt.Fprintln(c.Stdout, st.Yellow("would apply"), s.version)
 				}
 				if s.state == "pending" {
 					pending++
 				}
 			}
 			if c.Bool("dry-run") && pending == 0 {
-				fmt.Fprintln(c.Stdout, "up to date")
+				fmt.Fprintln(c.Stdout, st.Dim("up to date"))
 			}
 			return nil
 		},

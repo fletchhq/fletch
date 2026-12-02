@@ -76,6 +76,7 @@ type App struct {
 	now      func() time.Time
 	noWorker bool
 	commands []cli.Command
+	dash     DevDashboard
 
 	started atomic.Bool
 	working atomic.Bool
@@ -304,18 +305,51 @@ func (a *App) ListenAndServe(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
-	return a.serve(ctx, ln)
+	cfg := devServeConfig(os.Getenv)
+	if cfg.dev {
+		cfg.out = os.Stdout
+	}
+	return a.serveWith(ctx, ln, cfg)
 }
 
 func (a *App) serve(ctx context.Context, ln net.Listener) error {
+	return a.serveWith(ctx, ln, serveConfig{})
+}
+
+// serveWith serves the app on ln. In dev mode it also logs requests to cfg.out,
+// keeps them for the dev dashboard, and serves the dashboard on its own
+// port. With cfg.out set it prints the startup banner there.
+func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	handler := http.Handler(a.router)
+	appURL, _ := cli.LocalURL(ln.Addr().String())
+	if pub := supervisedURL(); pub != "" {
+		appURL = pub
+	}
+	dashURL := ""
+	if cfg.dev {
+		ring := &requestRing{}
+		handler = devRequestLog(handler, ring, cfg.out)
+		if !cfg.noDash && !a.dash.Disabled {
+			url, stopDash, err := a.startDashboard(cfg, ln, ring, appURL)
+			if err != nil {
+				ln.Close()
+				return err
+			}
+			defer stopDash()
+			dashURL = url
+		}
+	}
 	done, err := a.Start(ctx)
 	if err != nil {
 		ln.Close()
 		return err
 	}
-	srv := &http.Server{Handler: a.router, ReadHeaderTimeout: 10 * time.Second}
+	if cfg.out != nil && supervisedURL() == "" {
+		a.writeBanner(cfg.out, banner{dev: cfg.dev, addr: ln.Addr().String(), dashURL: dashURL, ready: time.Since(processStart)}, net.InterfaceAddrs)
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	select {
