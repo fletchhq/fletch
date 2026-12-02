@@ -8,14 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/build"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -43,9 +45,8 @@ const (
 	opaqueApp
 )
 
-// runCLIRE matches a main that hands its command line to App.RunCLI or
-// App.Main.
-var runCLIRE = regexp.MustCompile(`\.RunCLI\(|\.Main\((ctx|context\.)`)
+// answersInspect reports whether the app's binary answers --fletch-inspect.
+func (s appSource) answersInspect() bool { return s == inspectableApp || s == cliApp }
 
 // detectApp finds the app's main package (see mainPackage) and reports
 // whether it runs the app's command line or at least answers
@@ -60,19 +61,50 @@ func detectApp() (src appSource, pkg string, err error) {
 		return noApp, "", err
 	}
 	src = opaqueApp
+	fset := token.NewFileSet()
 	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		if runCLIRE.Match(b) {
+		switch appCalls(fset, f) {
+		case cliApp:
 			return cliApp, pkg, nil
-		}
-		if bytes.Contains(b, []byte("HandleInspectFlag")) {
+		case inspectableApp:
 			src = inspectableApp
 		}
 	}
 	return src, pkg, nil
+}
+
+// appCalls classifies one file of the main package by its calls: a call
+// .Main(x) or .RunCLI(x, y) makes it a cliApp, .HandleInspectFlag(x, y) an
+// inspectableApp, whatever the receiver and argument expressions are. A
+// file with syntax errors is judged by what parsed.
+func appCalls(fset *token.FileSet, name string) appSource {
+	f, _ := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+	if f == nil {
+		return opaqueApp
+	}
+	src := opaqueApp
+	ast.Inspect(f, func(n ast.Node) bool {
+		if src == cliApp {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch {
+		case sel.Sel.Name == "Main" && len(call.Args) == 1,
+			sel.Sel.Name == "RunCLI" && len(call.Args) == 2:
+			src = cliApp
+		case sel.Sel.Name == "HandleInspectFlag" && len(call.Args) == 2:
+			src = inspectableApp
+		}
+		return true
+	})
+	return src
 }
 
 // mainPackage returns the app's main package and its Go files: the root

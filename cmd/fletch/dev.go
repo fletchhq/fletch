@@ -69,7 +69,8 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	go srv.Serve(ln)
 	defer srv.Close()
 
-	s.publicURL, _ = cli.LocalURL(ln.Addr().String())
+	var networkURL string
+	s.publicURL, networkURL = devURLs(ln.Addr().String(), net.InterfaceAddrs)
 	s.color = cli.ColorEnabled(stderr)
 	if !*noDash {
 		addr, err := devDashboardAddr(*dashAddr, ln.Addr())
@@ -106,7 +107,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	buildOK := s.cur != nil
 	s.mu.Unlock()
 	sum, _ := s.readAppSummary(ctx, 2*time.Second)
-	writeDevBanner(stdout, s.publicURL, s.dashURL, time.Since(started), sum, buildOK)
+	writeDevBanner(stdout, s.publicURL, networkURL, s.dashURL, time.Since(started), sum, buildOK)
 	s.watch(ctx, w, *poll)
 	s.shutdown()
 	return 0
@@ -117,7 +118,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // default pipeline.
 func appAssets(ctx context.Context, stderr io.Writer) ax.SubsystemInfo {
 	src, pkg, err := detectApp()
-	if err != nil || src != inspectableApp {
+	if err != nil || !src.answersInspect() {
 		return ax.SubsystemInfo{}
 	}
 	bin, err := ensureAppBinary(ctx, stderr, pkg)

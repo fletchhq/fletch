@@ -301,6 +301,10 @@ func (d *dashboard) panel(id string) *DevPanel {
 	return nil
 }
 
+// dashIcon is served at /favicon.ico; index.html links the same mark as a
+// data: URL.
+const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#a21caf"/><path d="M4 12 12 4M7 4h5v5" stroke="#fff" stroke-width="2" fill="none"/></svg>`
+
 const dashCSP = "default-src 'self'; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -326,6 +330,9 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.static(w, "devdash/app.js", "text/javascript; charset=utf-8")
 	case p == "/static/app.css":
 		d.static(w, "devdash/app.css", "text/css; charset=utf-8")
+	case p == "/favicon.ico":
+		w.Header().Set("Content-Type", "image/svg+xml")
+		io.WriteString(w, dashIcon)
 	case p == "/api/panels":
 		out := make([]map[string]string, len(d.panels))
 		for i, p := range d.panels {

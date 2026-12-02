@@ -82,6 +82,12 @@ func TestDevNoDashboardTellsTheApp(t *testing.T) {
 	if code, _ := dashOverview(t, dash.URL); code != http.StatusServiceUnavailable {
 		t.Errorf("dashboard with --no-dashboard: %d", code)
 	}
+	if code, _ := get(t, dash.URL+"/favicon.ico", ""); code/100 != 2 {
+		t.Errorf("favicon while the app is down: %d", code)
+	}
+	if _, page := get(t, dash.URL+"/", "text/html"); !strings.Contains(page, `rel="icon"`) {
+		t.Errorf("the waiting page links no icon, so browsers ask for /favicon.ico:\n%s", page)
+	}
 }
 
 func TestDevDashboardAddr(t *testing.T) {
@@ -114,7 +120,7 @@ func TestDevBanner(t *testing.T) {
 	sum.jobs.Listed, sum.jobs.Handlers = true, []string{"a", "b"}
 	sum.inbox = true
 	var out bytes.Buffer
-	writeDevBanner(&out, "http://localhost:3000", "http://localhost:4000", 1500*time.Millisecond, sum, true)
+	writeDevBanner(&out, "http://localhost:3000", "", "http://localhost:4000", 1500*time.Millisecond, sum, true)
 	text := out.String()
 	for _, want := range []string{"shop  dev  ready in 1500 ms", "App:        http://localhost:3000", "Dashboard:  http://localhost:4000", "routes    4", "database  sqlite", "quiver.goqite · 2 handlers · 0 schedules", "dev inbox", "1 page · pubsub.memory", "assets    assets.fs"} {
 		if !strings.Contains(text, want) {
@@ -125,9 +131,36 @@ func TestDevBanner(t *testing.T) {
 		t.Errorf("piped banner has ANSI escapes or a bare address:\n%q", text)
 	}
 	out.Reset()
-	writeDevBanner(&out, "http://localhost:3000", "", time.Second, nil, false)
+	writeDevBanner(&out, "http://localhost:3000", "", "", time.Second, nil, false)
 	if text := out.String(); strings.Contains(text, "Dashboard:") || !strings.Contains(text, "first build failed") {
 		t.Errorf("banner of a failed first build without a dashboard:\n%s", text)
+	}
+}
+
+// TestDevBannerWildcardAddr: fletch dev --addr 0.0.0.0:<port> or
+// [::]:<port> prints the localhost URL and the network URL, as serve --dev
+// does.
+func TestDevBannerWildcardAddr(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("CLICOLOR_FORCE", "")
+	ifaces := func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.IPv4(127, 0, 0, 1)}, &net.IPNet{IP: net.IPv4(192, 168, 1, 20)}}, nil
+	}
+	for _, addr := range []string{"0.0.0.0:3000", "[::]:3000", ":3000"} {
+		app, network := devURLs(addr, ifaces)
+		var out bytes.Buffer
+		writeDevBanner(&out, app, network, "http://localhost:4000", time.Second, nil, true)
+		for _, want := range []string{"App:        http://localhost:3000", "Network:    http://192.168.1.20:3000"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s: banner lacks %q:\n%s", addr, want, out.String())
+			}
+		}
+	}
+	app, network := devURLs("127.0.0.1:3000", ifaces)
+	var out bytes.Buffer
+	writeDevBanner(&out, app, network, "", time.Second, nil, true)
+	if app != "http://localhost:3000" || strings.Contains(out.String(), "Network:") {
+		t.Errorf("a loopback addr printed a network URL:\n%s", out.String())
 	}
 }
 
@@ -205,5 +238,8 @@ func TestDevServesTheRealDashboard(t *testing.T) {
 	code, page := get(t, dash.URL+"/", "text/html")
 	if code != 200 || !strings.Contains(page, "/static/app.js") {
 		t.Errorf("dashboard page %d: %.200s", code, page)
+	}
+	if code, body := get(t, dash.URL+"/favicon.ico", ""); code != 200 || !strings.Contains(body, "<svg") {
+		t.Errorf("favicon through the dashboard port: %d %q", code, body)
 	}
 }

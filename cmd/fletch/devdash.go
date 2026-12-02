@@ -42,6 +42,10 @@ func (s *devServer) dashboardHandler() http.Handler {
 		p := s.cur
 		s.mu.Unlock()
 		if p == nil || p.dash == nil {
+			if r.URL.Path == "/favicon.ico" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			dashboardUnavailable(w, r, http.StatusServiceUnavailable, "The app is not running yet. The dashboard appears once a build starts; this page retries on its own.")
 			return
 		}
@@ -58,9 +62,9 @@ func dashboardUnavailable(w http.ResponseWriter, r *http.Request, status int, ms
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Fletch dev dashboard</title>
+	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Fletch dev dashboard</title><link rel="icon" href="data:,">
 <style>body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#1b1d23;color:#e6e6e6}main{max-width:640px;margin:0 auto;padding:48px 24px}h1{font-size:18px;color:#ffd180}</style>
 <main><h1>fletch dev dashboard</h1><p>%s</p></main>`, htmlEscape(msg))
 }
@@ -186,9 +190,19 @@ func (m *memResponse) Write(b []byte) (int, error) {
 	return m.body.Write(b)
 }
 
+// devURLs are the banner URLs of the proxy listening on addr: the local one
+// and, when addr is every interface, the one other machines can open.
+func devURLs(addr string, ifaceAddrs func() ([]net.Addr, error)) (appURL, networkURL string) {
+	appURL, wildcard := cli.LocalURL(addr)
+	if wildcard {
+		networkURL = cli.NetworkURL(addr, ifaceAddrs)
+	}
+	return appURL, networkURL
+}
+
 // writeDevBanner prints the startup banner of fletch dev: the URLs to open
 // and, when the app is up, a summary of its subsystems.
-func writeDevBanner(w io.Writer, appURL, dashURL string, ready time.Duration, sum *appSummary, buildOK bool) {
+func writeDevBanner(w io.Writer, appURL, networkURL, dashURL string, ready time.Duration, sum *appSummary, buildOK bool) {
 	st := cli.StyleFor(w)
 	arrow := "-"
 	if st.On {
@@ -205,6 +219,9 @@ func writeDevBanner(w io.Writer, appURL, dashURL string, ready time.Duration, su
 		fmt.Fprintf(w, "  %s %s %s\n", st.Green(arrow), st.Bold(fmt.Sprintf("%-11s", label)), st.Cyan(u))
 	}
 	line("App:", appURL)
+	if networkURL != "" {
+		line("Network:", networkURL)
+	}
 	if dashURL != "" {
 		line("Dashboard:", dashURL)
 	}

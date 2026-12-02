@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -313,6 +314,22 @@ func TestDashboardRefusesOtherHosts(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST got %d", resp.StatusCode)
+	}
+}
+
+// TestDashboardServesAFavicon: a fresh browser profile asks for
+// /favicon.ico; a 404 there is a console error on every dashboard load.
+func TestDashboardServesAFavicon(t *testing.T) {
+	d := cliApp().newDashboard(&requestRing{}, "http://localhost:3000")
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/favicon.ico", nil))
+	if rec.Code/100 != 2 || !strings.Contains(rec.Body.String(), "<svg") || rec.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("GET /favicon.ico = %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/", nil))
+	if !strings.Contains(rec.Body.String(), `<link rel="icon" href="data:image/svg+xml,`) {
+		t.Fatalf("index.html links no data: icon:\n%s", rec.Body.String())
 	}
 }
 
