@@ -78,6 +78,9 @@ type Event struct {
 	Ref int
 	// Form is the form submitted with the event, or nil.
 	Form url.Values
+	// Push is the name a data-f-hook hook gave this.pushEvent; Handler is
+	// then empty.
+	Push string
 }
 
 // EventRejection is the error an EventAuthorizer returns to refuse an event
@@ -183,7 +186,7 @@ func (s *session) admit(m evtMsg) map[string]string {
 		return nil
 	}
 	err := s.call(func() error {
-		return h.authorizer(s.vctx, &Session{s}, Event{Handler: m.h, Ref: m.ref, Form: m.form})
+		return h.authorizer(s.vctx, &Session{s}, Event{Handler: m.h, Ref: m.ref, Form: m.form, Push: m.push})
 	})
 	if err == nil {
 		return nil

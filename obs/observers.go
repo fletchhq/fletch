@@ -35,10 +35,18 @@ func (p *Provider) QuiverObserver() quiver.Observer { return quiverObserver{p} }
 // data.OpenObserved or data.ObserveConnector.
 func (p *Provider) DataObserver() data.Observer { return dataObserver{p} }
 
-func endSpan(span trace.Span, err error) {
+// endSpan records err on span, through the WithErrorRedactor function when
+// there is one, and ends it.
+func (p *Provider) endSpan(span trace.Span, err error) {
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		if p.cfg.redactErr != nil {
+			msg := p.cfg.redactErr(err)
+			span.RecordError(errors.New(msg))
+			span.SetStatus(codes.Error, msg)
+		} else {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
 	}
 	span.End()
 }
@@ -69,7 +77,7 @@ func (o routerObserver) StartRequest(ctx context.Context, method, pattern string
 		if err == nil && code >= 500 {
 			span.SetStatus(codes.Error, strconv.Itoa(code))
 		}
-		endSpan(span, err)
+		o.p.endSpan(span, err)
 	}
 }
 
@@ -77,7 +85,7 @@ type liveObserver struct{ p *Provider }
 
 func (o liveObserver) StartMount(ctx context.Context, view string) (context.Context, func(error)) {
 	ctx, span := o.p.tracer.Start(ctx, "live.mount "+view, trace.WithAttributes(attribute.String("live.view", view)))
-	return ctx, func(err error) { endSpan(span, err) }
+	return ctx, func(err error) { o.p.endSpan(span, err) }
 }
 
 func (o liveObserver) StartEvent(ctx context.Context, view, event string) (context.Context, func(error)) {
@@ -88,7 +96,7 @@ func (o liveObserver) StartEvent(ctx context.Context, view, event string) (conte
 		m := o.p.metrics
 		m.liveEventDur.observe(time.Since(start).Seconds(), view)
 		m.liveEvents.add(1, view, status(err))
-		endSpan(span, err)
+		o.p.endSpan(span, err)
 	}
 }
 
@@ -120,7 +128,7 @@ func (o quiverObserver) StartEnqueue(ctx context.Context, kind string) (context.
 	traceContext.Inject(ctx, carrier)
 	return ctx, carrier.Get("traceparent"), func(err error) {
 		o.p.metrics.quiverEnqueued.add(1, kind, status(err))
-		endSpan(span, err)
+		o.p.endSpan(span, err)
 	}
 }
 
@@ -146,15 +154,18 @@ func (o quiverObserver) StartJob(ctx context.Context, j quiver.Job) (context.Con
 		m.quiverJobDur.observe(time.Since(start).Seconds(), j.Kind)
 		m.quiverJobs.add(1, j.Kind, outcome)
 		span.SetAttributes(attribute.String("quiver.job.outcome", outcome))
-		endSpan(span, err)
+		o.p.endSpan(span, err)
 	}
 }
 
 type dataObserver struct{ p *Provider }
 
 func (o dataObserver) StartQuery(ctx context.Context, op, query string) (context.Context, func(error)) {
-	ctx, span := o.p.tracer.Start(ctx, "sql."+op, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
-		attribute.String("db.operation.name", op), attribute.String("db.query.text", query)))
+	attrs := []attribute.KeyValue{attribute.String("db.operation.name", op)}
+	if !o.p.cfg.dropQueryText {
+		attrs = append(attrs, attribute.String("db.query.text", query))
+	}
+	ctx, span := o.p.tracer.Start(ctx, "sql."+op, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
 	start := time.Now()
 	return ctx, func(err error) {
 		if errors.Is(err, driver.ErrSkip) {
@@ -165,6 +176,6 @@ func (o dataObserver) StartQuery(ctx context.Context, op, query string) (context
 		m := o.p.metrics
 		m.sqlDuration.observe(time.Since(start).Seconds(), op)
 		m.sqlQueries.add(1, op, status(err))
-		endSpan(span, err)
+		o.p.endSpan(span, err)
 	}
 }

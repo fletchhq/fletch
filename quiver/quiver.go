@@ -46,6 +46,8 @@ type Job struct {
 	// enqueued. Backends that store it keep the job's run in the
 	// enqueuer's trace; the memory backend does.
 	Trace string
+	// UniqueKey is the key given to UniqueKey, or "".
+	UniqueKey string
 }
 
 // HandlerFunc processes a job. Returning an error, or panicking, fails the
@@ -60,6 +62,9 @@ type EnqueueOptions struct {
 	Delay time.Duration
 	// MaxAttempts overrides the queue default when positive.
 	MaxAttempts int
+	// UniqueKey, when set, skips the enqueue while a job with the same key
+	// is pending or running. See UniqueKey.
+	UniqueKey string
 }
 
 // EnqueueOption customizes one Enqueue call.

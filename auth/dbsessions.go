@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -110,10 +112,8 @@ func (s *dbSessions) Load(ctx context.Context, id string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	if data.Valid && data.String != "" {
-		if err := json.Unmarshal([]byte(data.String), &sess.Data); err != nil {
-			return Session{}, fmt.Errorf("auth: decode session data: %w", err)
-		}
+	if err := decodeSessionData(data, &sess); err != nil {
+		return Session{}, err
 	}
 	if exp.Valid {
 		sess.ExpiresAt = time.Unix(0, exp.Int64).UTC()
@@ -132,19 +132,15 @@ func (s *dbSessions) Save(ctx context.Context, sess Session) error {
 	if err := s.init(ctx); err != nil {
 		return err
 	}
-	var data sql.NullString
-	if len(sess.Data) > 0 {
-		b, err := json.Marshal(sess.Data)
-		if err != nil {
-			return err
-		}
-		data = sql.NullString{String: string(b), Valid: true}
+	data, err := encodeSessionData(sess)
+	if err != nil {
+		return err
 	}
 	var exp sql.NullInt64
 	if !sess.ExpiresAt.IsZero() {
 		exp = sql.NullInt64{Int64: sess.ExpiresAt.UnixNano(), Valid: true}
 	}
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO {t} (id, subject, data, expires_at) VALUES (?, ?, ?, ?)
+	_, err = s.db.ExecContext(ctx, s.q(`INSERT INTO {t} (id, subject, data, expires_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET subject = excluded.subject, data = excluded.data, expires_at = excluded.expires_at`),
 		sess.ID, sess.Subject, data, exp)
 	return err
@@ -187,10 +183,8 @@ func (s *dbSessions) ListByUser(ctx context.Context, userID string) ([]Session, 
 		if err := rows.Scan(&sess.ID, &sess.Subject, &data, &exp); err != nil {
 			return nil, err
 		}
-		if data.Valid && data.String != "" {
-			if err := json.Unmarshal([]byte(data.String), &sess.Data); err != nil {
-				return nil, fmt.Errorf("auth: decode session data: %w", err)
-			}
+		if err := decodeSessionData(data, &sess); err != nil {
+			return nil, err
 		}
 		if exp.Valid {
 			sess.ExpiresAt = time.Unix(0, exp.Int64).UTC()
@@ -206,4 +200,58 @@ func (s *dbSessions) ListByUser(ctx context.Context, userID string) ([]Session, 
 
 func (s *dbSessions) Describe() Description {
 	return Description{Provider: "auth.dbsessions", Settings: map[string]string{"table": s.cfg.table}}
+}
+
+// The data column holds Session.Data as a JSON object. AuthTime and AMR ride
+// in it under reserved keys, so tables made before they existed keep working.
+const (
+	authTimeDataKey = "fletch:auth_time"
+	amrDataKey      = "fletch:amr"
+)
+
+func encodeSessionData(sess Session) (sql.NullString, error) {
+	m := sess.Data
+	if !sess.AuthTime.IsZero() || len(sess.AMR) > 0 {
+		m = maps.Clone(sess.Data)
+		if m == nil {
+			m = map[string]string{}
+		}
+		if !sess.AuthTime.IsZero() {
+			m[authTimeDataKey] = strconv.FormatInt(sess.AuthTime.UnixNano(), 10)
+		}
+		if len(sess.AMR) > 0 {
+			m[amrDataKey] = strings.Join(sess.AMR, " ")
+		}
+	}
+	if len(m) == 0 {
+		return sql.NullString{}, nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	return sql.NullString{String: string(b), Valid: true}, nil
+}
+
+func decodeSessionData(data sql.NullString, sess *Session) error {
+	if !data.Valid || data.String == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(data.String), &sess.Data); err != nil {
+		return fmt.Errorf("auth: decode session data: %w", err)
+	}
+	if v, ok := sess.Data[authTimeDataKey]; ok {
+		if ns, err := strconv.ParseInt(v, 10, 64); err == nil {
+			sess.AuthTime = time.Unix(0, ns).UTC()
+		}
+		delete(sess.Data, authTimeDataKey)
+	}
+	if v, ok := sess.Data[amrDataKey]; ok {
+		sess.AMR = strings.Fields(v)
+		delete(sess.Data, amrDataKey)
+	}
+	if len(sess.Data) == 0 {
+		sess.Data = nil
+	}
+	return nil
 }

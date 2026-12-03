@@ -17,8 +17,11 @@ import (
 const ScopeName = "github.com/fletchhq/fletch/obs"
 
 type config struct {
-	tp          trace.TracerProvider
-	metricsPath string
+	tp            trace.TracerProvider
+	metricsPath   string
+	redactErr     func(error) string
+	dropQueryText bool
+	xray          bool
 }
 
 // Option configures New.
@@ -38,6 +41,20 @@ func WithTracerProvider(tp trace.TracerProvider) Option {
 // path, such as "/metrics". Default: not served; mount MetricsHandler
 // yourself, for example behind auth or on an internal port.
 func WithMetricsPath(path string) Option { return func(c *config) { c.metricsPath = path } }
+
+// WithErrorRedactor makes every span record fn(err) instead of the error's
+// own text, which can carry patient or card data (a constraint violation
+// echoing a value, say). The error's type is not recorded either.
+func WithErrorRedactor(fn func(error) string) Option { return func(c *config) { c.redactErr = fn } }
+
+// WithDropQueryText leaves db.query.text off SQL spans, for databases whose
+// statements can inline sensitive literals.
+func WithDropQueryText() Option { return func(c *config) { c.dropQueryText = true } }
+
+// WithXRay makes Middleware also read the AWS X-Amzn-Trace-Id header when a
+// request has no W3C traceparent, so traces continue from an ALB or API
+// Gateway that only speaks X-Ray.
+func WithXRay() Option { return func(c *config) { c.xray = true } }
 
 // Provider is the tracing and metrics provider. It is safe for concurrent
 // use.
@@ -72,6 +89,15 @@ func (p *Provider) Describe() (provider string, settings map[string]string) {
 	settings = map[string]string{"tracer_provider": fmt.Sprintf("%T", p.cfg.tp)}
 	if p.cfg.metricsPath != "" {
 		settings["metrics_path"] = p.cfg.metricsPath
+	}
+	if p.cfg.redactErr != nil {
+		settings["error_redactor"] = "true"
+	}
+	if p.cfg.dropQueryText {
+		settings["db_query_text"] = "dropped"
+	}
+	if p.cfg.xray {
+		settings["xray_propagation"] = "true"
 	}
 	return "obs.opentelemetry+prometheus", settings
 }

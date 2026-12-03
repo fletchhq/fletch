@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/fletchhq/fletch/assets v0.0.0
 	github.com/fletchhq/fletch/assets/pipeline v0.0.0
+	github.com/fletchhq/fletch/audit v0.0.0
 	github.com/fletchhq/fletch/auth v0.0.0
 	github.com/fletchhq/fletch/ax v0.0.0
 	github.com/fletchhq/fletch/cache v0.0.0
@@ -16,6 +17,7 @@ require (
 	github.com/fletchhq/fletch/images v0.0.0
 	github.com/fletchhq/fletch/live v0.0.0
 	github.com/fletchhq/fletch/mail v0.0.0
+	github.com/fletchhq/fletch/nock v0.0.0
 	github.com/fletchhq/fletch/pubsub v0.0.0
 	github.com/fletchhq/fletch/quiver v0.0.0
 	github.com/fletchhq/fletch/quiver/goqite v0.0.0
@@ -25,7 +27,7 @@ require (
 
 require (
 	github.com/andybalholm/brotli v1.3.0
-	github.com/coder/websocket v1.8.15 // indirect
+	github.com/coder/websocket v1.8.15
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanw/esbuild v0.28.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -44,6 +46,7 @@ require (
 replace (
 	github.com/fletchhq/fletch/assets => ./assets
 	github.com/fletchhq/fletch/assets/pipeline => ./assets/pipeline
+	github.com/fletchhq/fletch/audit => ./audit
 	github.com/fletchhq/fletch/auth => ./auth
 	github.com/fletchhq/fletch/ax => ./ax
 	github.com/fletchhq/fletch/cache => ./cache
@@ -55,6 +58,7 @@ replace (
 	github.com/fletchhq/fletch/images => ./images
 	github.com/fletchhq/fletch/live => ./live
 	github.com/fletchhq/fletch/mail => ./mail
+	github.com/fletchhq/fletch/nock => ./nock
 	github.com/fletchhq/fletch/pubsub => ./pubsub
 	github.com/fletchhq/fletch/quiver => ./quiver
 	github.com/fletchhq/fletch/quiver/goqite => ./quiver/goqite

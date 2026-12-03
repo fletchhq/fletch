@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -16,6 +17,11 @@ type Session struct {
 	Subject   string            `json:"subject"`
 	Data      map[string]string `json:"data,omitempty"`
 	ExpiresAt time.Time         `json:"expires_at"`
+	// AuthTime is when the user last proved who they are (OIDC auth_time).
+	// SessionCookie sets it at login and caps sliding expiry from it.
+	AuthTime time.Time `json:"auth_time,omitzero"`
+	// AMR lists the authentication methods used, such as "pwd" and "mfa".
+	AMR []string `json:"amr,omitempty"`
 }
 
 // SessionStore persists sessions. Implementations must not do I/O in their
@@ -75,6 +81,7 @@ func (s Session) expired(now time.Time) bool {
 
 func (s Session) clone() Session {
 	s.Data = maps.Clone(s.Data)
+	s.AMR = slices.Clone(s.AMR)
 	return s
 }
 
