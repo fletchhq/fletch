@@ -62,22 +62,23 @@ type goModChange struct {
 }
 
 type upgradeReport struct {
-	DryRun      bool              `json:"dry_run"`
-	Adopt       bool              `json:"adopt"`
-	FromVersion string            `json:"from_version"`
-	ToVersion   string            `json:"to_version"`
-	GoMod       *goModChange      `json:"go_mod,omitempty"`
-	Unchanged   []string          `json:"unchanged"`
-	Updated     []upgradeFile     `json:"updated"`
-	Merged      []upgradeFile     `json:"merged"`
-	Added       []upgradeFile     `json:"added"`
-	Regenerated []string          `json:"regenerated"`
-	Kept        []upgradeFile     `json:"kept"`
-	NeedsReview []upgradeFile     `json:"needs_review"`
-	Conflicts   []upgradeConflict `json:"conflicts"`
-	Steps       map[string]string `json:"steps"`
-	Warnings    []string          `json:"warnings"`
-	Check       *upgradeCheck     `json:"check"`
+	DryRun        bool              `json:"dry_run"`
+	Adopt         bool              `json:"adopt"`
+	FromVersion   string            `json:"from_version"`
+	ToVersion     string            `json:"to_version"`
+	GoMod         *goModChange      `json:"go_mod,omitempty"`
+	LocalReplaces *modSyncResult    `json:"local_replaces,omitempty"`
+	Unchanged     []string          `json:"unchanged"`
+	Updated       []upgradeFile     `json:"updated"`
+	Merged        []upgradeFile     `json:"merged"`
+	Added         []upgradeFile     `json:"added"`
+	Regenerated   []string          `json:"regenerated"`
+	Kept          []upgradeFile     `json:"kept"`
+	NeedsReview   []upgradeFile     `json:"needs_review"`
+	Conflicts     []upgradeConflict `json:"conflicts"`
+	Steps         map[string]string `json:"steps"`
+	Warnings      []string          `json:"warnings"`
+	Check         *upgradeCheck     `json:"check"`
 }
 
 func newUpgradeReport() *upgradeReport {
@@ -150,6 +151,14 @@ func runUpgrade(ctx context.Context, o upgradeOptions, rep *upgradeReport) (int,
 		}
 		goModChanged = changed
 		rep.GoMod = &goModChange{Changed: changed, Diff: diff}
+	}
+	local, err := upgradeLocalReplaces(ctx, o)
+	if err != nil {
+		return 0, err
+	}
+	if local != nil {
+		rep.LocalReplaces = local
+		goModChanged = goModChanged || len(local.Added)+len(local.Updated) > 0
 	}
 
 	editable, generated := scaffoldTargetsFor(m.Name, m.Module, m.SingleConfig)
@@ -367,24 +376,62 @@ func upgradeFileStep(o upgradeOptions, rep *upgradeReport, m, next *scaffoldMani
 	return nil
 }
 
-// upgradeGoMod edits go.mod for --to and --fletch-path.
-func upgradeGoMod(m *scaffoldManifest, o upgradeOptions) (bool, string, error) {
-	src, err := os.ReadFile("go.mod")
+// rewrittenGoMod is go.mod as --to and --fletch-path would leave it, with
+// the root path those flags name.
+func rewrittenGoMod(o upgradeOptions) (src, out, root string, err error) {
+	b, err := os.ReadFile("go.mod")
 	if err != nil {
-		return false, "", err
+		return "", "", "", err
 	}
-	root := ""
+	src = string(b)
 	if o.fletchPath != "" {
 		if root, err = filepath.Abs(o.fletchPath); err != nil {
-			return false, "", err
+			return "", "", "", err
 		}
 		if got := moduleAt(root); got != fletchModule {
-			return false, "", fmt.Errorf("--fletch-path %s holds module %q, not %s", o.fletchPath, got, fletchModule)
+			return "", "", "", fmt.Errorf("--fletch-path %s holds module %q, not %s", o.fletchPath, got, fletchModule)
 		}
 		root = filepath.ToSlash(root)
 	}
-	out := rewriteFletchGoMod(string(src), o.to, root)
-	if out == string(src) {
+	return src, rewriteFletchGoMod(src, o.to, root), root, nil
+}
+
+// upgradeLocalReplaces replaces the modules of the local Fletch checkout
+// that go.mod does not replace yet. A dry run only plans them, against
+// the go.mod that --to and --fletch-path would write.
+func upgradeLocalReplaces(ctx context.Context, o upgradeOptions) (*modSyncResult, error) {
+	_, out, _, err := rewrittenGoMod(upgradeOptions{dryRun: true, to: o.to, fletchPath: o.fletchPath})
+	if err != nil {
+		return nil, err
+	}
+	if !o.dryRun {
+		b, err := os.ReadFile("go.mod")
+		if err != nil {
+			return nil, err
+		}
+		out = string(b)
+	}
+	res, err := planModSync(".", out)
+	if err != nil || res.LocalRoot == "" {
+		return nil, err
+	}
+	res.DryRun = o.dryRun
+	res.Tidy = "skipped"
+	if !o.dryRun {
+		if err := applyModReplaces(ctx, ".", res); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// upgradeGoMod edits go.mod for --to and --fletch-path.
+func upgradeGoMod(m *scaffoldManifest, o upgradeOptions) (bool, string, error) {
+	src, out, root, err := rewrittenGoMod(o)
+	if err != nil {
+		return false, "", err
+	}
+	if out == src {
 		return false, "", nil
 	}
 	if !o.dryRun {
@@ -395,7 +442,7 @@ func upgradeGoMod(m *scaffoldManifest, o upgradeOptions) (bool, string, error) {
 			m.FletchPath = root
 		}
 	}
-	return true, UnifiedDiff("a/go.mod", "b/go.mod", string(src), out, 3), nil
+	return true, UnifiedDiff("a/go.mod", "b/go.mod", src, out, 3), nil
 }
 
 func isFletchModule(mod string) bool {
@@ -618,6 +665,15 @@ func printUpgrade(w io.Writer, r *upgradeReport) {
 			fmt.Fprintf(w, "\n%s\n%s", st.Bold("go.mod:"), indentLines(r.GoMod.Diff))
 		} else {
 			fmt.Fprintf(w, "\n%s %s\n", st.Bold("go.mod:"), st.Dim("already up to date"))
+		}
+	}
+	if lr := r.LocalReplaces; lr != nil && len(lr.Added)+len(lr.Updated) > 0 {
+		fmt.Fprintf(w, "\n%s\n", st.Bold(fmt.Sprintf("local Fletch replaces (%s):", lr.LocalRoot)))
+		for _, c := range lr.Added {
+			fmt.Fprintf(w, "  %s %s => %s\n", st.Green("+"), c.Module, c.Target)
+		}
+		for _, c := range lr.Updated {
+			fmt.Fprintf(w, "  %s %s => %s (was %s)\n", st.Yellow("~"), c.Module, c.Target, c.Was)
 		}
 	}
 	section := func(label string, files []upgradeFile) {

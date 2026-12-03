@@ -36,6 +36,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	dashAddr := fl.String("dashboard-addr", "", "loopback address of the dev dashboard (default 127.0.0.1 on the --addr port + 1000; the next free port when busy)")
 	noDash := fl.Bool("no-dashboard", false, "do not serve the dev dashboard")
 	useHTTPS := fl.Bool("https", false, "serve the dev proxy over HTTPS at https://<app>.localhost:<port> with a certificate from the local CA (trust it once with fletch tls trust)")
+	tidy := fl.Bool("tidy", false, "run fletch mod sync (local Fletch replaces, go mod tidy) before the first build")
 	storeFlag := fl.String("store-dir", "", "directory of the local CA with --https (default $FLETCH_TLS_DIR, else ~/.fletch)")
 	if err := fl.Parse(args); err != nil || fl.NArg() > 0 {
 		fmt.Fprintln(stderr, usage)
@@ -51,6 +52,12 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	started := time.Now()
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
+	if *tidy {
+		if err := devTidy(ctx, stderr); err != nil {
+			fmt.Fprintln(stderr, "fletch dev --tidy:", err)
+			return 1
+		}
+	}
 
 	assets := selectAssetPipelineAt(appAssets(ctx, stderr), assetSourceRoot(), pipeline.ViteDevLog(stderr))
 	stopAssets, err := startAssets(ctx, assets)
@@ -133,6 +140,20 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// devTidy is fletch mod sync for the app in the working directory, with its
+// summary on stderr.
+func devTidy(ctx context.Context, stderr io.Writer) error {
+	res, err := modSync(ctx, ".", false)
+	if err != nil {
+		return err
+	}
+	printModSync(stderr, res)
+	if res.Tidy == "failed" {
+		return errors.New("go mod tidy failed")
+	}
+	return nil
+}
+
 // devHTTPSListener wraps *ln in TLS with a leaf for <app>.localhost,
 // localhost, and the loopback addresses from the local CA store, and
 // returns the store and the app's HTTPS URL. The leaf is minted on first
@@ -174,6 +195,11 @@ func appAssets(ctx context.Context, stderr io.Writer) ax.SubsystemInfo {
 		if err = runInspect(ctx, bin, "subsystems", &subs); err == nil {
 			return subs["assets"]
 		}
+	}
+	var buildFailed *goBuildFailure
+	if errors.As(err, &buildFailed) {
+		fmt.Fprintln(stderr, "fletch dev: the app does not build yet; using the default asset pipeline until it does")
+		return ax.SubsystemInfo{}
 	}
 	fmt.Fprintf(stderr, "fletch dev: cannot read the app's asset provider, using the default pipeline: %v\n", err)
 	return ax.SubsystemInfo{}
@@ -430,8 +456,20 @@ func (b *devBuilder) goBuildDiags(ctx context.Context, out []byte) ([]ax.Diagnos
 		}
 		diags = append(diags, mapped...)
 	}
+	hint := diagnoseGoBuildError(".", string(out))
+	if hint != nil {
+		var kept []ax.Diagnostic
+		for _, x := range diags {
+			if x.Code != "GO" {
+				kept = append(kept, x)
+			}
+		}
+		raw := diag("GO001", ax.SeverityError, "", 0, 0, "go build failed:\n"+strings.TrimSpace(string(out)), "fix the build error above; fletch dev retries on the next save")
+		raw.Hint = hint.Text
+		return append([]ax.Diagnostic{raw}, kept...), nil
+	}
 	if len(diags) == 0 {
-		return nil, errors.New("go build failed:\n" + strings.TrimSpace(string(out)))
+		return []ax.Diagnostic{diag("GO001", ax.SeverityError, "", 0, 0, "go build failed:\n"+strings.TrimSpace(string(out)), "fix the build error above; fletch dev retries on the next save")}, nil
 	}
 	return diags, nil
 }

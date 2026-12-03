@@ -640,9 +640,18 @@ func goVet(ctx context.Context, t *sourceTree) ([]ax.Diagnostic, error) {
 	if len(diags) == 0 && !errors.As(err, &exit) {
 		return nil, fmt.Errorf("go vet: %v\n%s", err, out)
 	}
+	hint := diagnoseGoBuildError(".", string(out))
+	if hint != nil {
+		return []ax.Diagnostic{diag("GO001", ax.SeverityError, "", 0, 0, "go vet failed: "+strings.TrimSpace(string(out)), hint.Text)}, nil
+	}
 	if len(diags) == 0 && !inTemplates {
-		diags = append(diags, diag("GO001", ax.SeverityError, "", 0, 0, "go vet failed: "+strings.TrimSpace(string(out)),
-			"fix the package layout or build error above; go vet ./... must pass"))
+		fix := "fix the package layout or build error above; go vet ./... must pass"
+		if hint != nil {
+			fix = hint.Text
+		}
+		diags = append(diags, diag("GO001", ax.SeverityError, "", 0, 0, "go vet failed: "+strings.TrimSpace(string(out)), fix))
+	} else if hint != nil && len(diags) > 0 && diags[0].Hint == "" {
+		diags[0].Hint = hint.Text
 	}
 	return diags, nil
 }
