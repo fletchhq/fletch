@@ -561,7 +561,7 @@ func (s *Store) ListAll(ctx context.Context, prefix string) ([]storage.ObjectInf
 	var out []storage.ObjectInfo
 	token := ""
 	for {
-		q := url.Values{"list-type": {"2"}, "prefix": {full}}
+		q := url.Values{"list-type": {"2"}, "prefix": {full}, "encoding-type": {"url"}}
 		if token != "" {
 			q.Set("continuation-token", token)
 		}
@@ -579,7 +579,11 @@ func (s *Store) ListAll(ctx context.Context, prefix string) ([]storage.ObjectInf
 			return nil, fmt.Errorf("s3: decode list: %w", err)
 		}
 		for _, c := range res.Contents {
-			info := storage.ObjectInfo{Key: strings.TrimPrefix(strings.TrimPrefix(c.Key, s.prefix), "/"), Size: c.Size}
+			key, err := url.QueryUnescape(c.Key)
+			if err != nil {
+				return nil, fmt.Errorf("s3: list key %q: %w", c.Key, err)
+			}
+			info := storage.ObjectInfo{Key: strings.TrimPrefix(strings.TrimPrefix(key, s.prefix), "/"), Size: c.Size}
 			if t, err := time.Parse(time.RFC3339, c.LastModified); err == nil {
 				info.ModTime = t
 			}

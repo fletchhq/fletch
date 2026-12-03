@@ -166,6 +166,26 @@ func TestDashStorageObjectDetail(t *testing.T) {
 	s.json(http.MethodGet, "/api/storage/object?key=notes/a.txt&disk=scratch", nil, 404, nil)
 }
 
+func TestDashStorageLargeImageIsNotPreviewed(t *testing.T) {
+	s, m := newStorageDash(t)
+	big := "\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", maxInlineImagePreviewBytes)
+	putObj(t, m, "local", "huge.png", "image/png", big)
+	putObj(t, m, "local", "edge.png", "image/png", big[:maxInlineImagePreviewBytes])
+	var o objectOut
+	s.json(http.MethodGet, "/api/storage/object?key=huge.png", nil, 200, &o)
+	if o.PreviewKind == "image" || o.PreviewKind != "image_too_large" || !o.Truncated || o.Meta.Size != int64(len(big)) {
+		t.Fatalf("huge image = %+v", o)
+	}
+	o = objectOut{}
+	s.json(http.MethodGet, "/api/storage/object?key=edge.png", nil, 200, &o)
+	if o.PreviewKind != "image" || o.Truncated {
+		t.Fatalf("2 MiB image = %+v", o)
+	}
+	if code, _, _ := s.do(http.MethodGet, "/api/storage/object?key=huge.png&raw=1", nil, nil); code != 200 {
+		t.Fatalf("download of a large image = %d", code)
+	}
+}
+
 func TestDashStorageRawIsInert(t *testing.T) {
 	s, m := newStorageDash(t)
 	putObj(t, m, "local", "evil.html", "text/html", "<script>alert(1)</script>")

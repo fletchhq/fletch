@@ -33,6 +33,9 @@ const (
 	StatusPending Status = "pending"
 	// StatusReady is a blob whose object is stored and verified.
 	StatusReady Status = "ready"
+	// StatusPurging is an unattached blob whose objects are being deleted;
+	// it cannot be attached or opened.
+	StatusPurging Status = "purging"
 )
 
 // Blob is one stored file.
@@ -47,6 +50,8 @@ type Blob struct {
 	Metadata    map[string]string `json:"metadata,omitempty"`
 	Status      Status            `json:"status"`
 	CreatedAt   time.Time         `json:"created_at"`
+	// ExpiresAt is when a pending direct upload's credential lapses.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // Attachment links a blob to a record under a name, such as
@@ -65,10 +70,14 @@ type Attachment struct {
 type Repository interface {
 	CreateBlob(ctx context.Context, b Blob) error
 	FindBlob(ctx context.Context, id string) (Blob, error)
-	// MarkReady moves a pending blob to ready with its verified size,
-	// checksum, and Content-Type. It reports false when the blob was not
-	// pending.
-	MarkReady(ctx context.Context, id string, byteSize int64, checksum, contentType string) (bool, error)
+	// MarkReady moves a pending blob to ready at key, its verified object,
+	// with its size, checksum, and Content-Type. It reports false when the
+	// blob was not pending.
+	MarkReady(ctx context.Context, id, key string, byteSize int64, checksum, contentType string) (bool, error)
+	// MarkPurging moves an unattached blob to purging, so it can no longer
+	// be attached, and reports whether the blob is now purging with nothing
+	// attached.
+	MarkPurging(ctx context.Context, id string) (bool, error)
 	// DeleteUnattached deletes the blob row only if nothing is attached to
 	// it, and reports whether it did.
 	DeleteUnattached(ctx context.Context, id string) (bool, error)
@@ -84,7 +93,8 @@ type Repository interface {
 	// FindAttachments lists a record's attachments, oldest first. An empty
 	// name lists all of them.
 	FindAttachments(ctx context.Context, recordType, recordID, name string) ([]Attachment, error)
-	// PurgeCandidates lists unattached blobs created before cutoff, oldest
-	// first.
-	PurgeCandidates(ctx context.Context, cutoff time.Time, limit int) ([]Blob, error)
+	// PurgeCandidates lists unattached blobs, oldest first: purging ones,
+	// and ones created before cutoff unless they are pending with an
+	// ExpiresAt not yet before now.
+	PurgeCandidates(ctx context.Context, cutoff, now time.Time, limit int) ([]Blob, error)
 }

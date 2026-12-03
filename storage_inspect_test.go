@@ -12,7 +12,7 @@ import (
 )
 
 func TestInspectReportsStorageDisks(t *testing.T) {
-	signed, err := storage.NewSignedDisk(storage.Disk(t.TempDir()), storage.SignedConfig{Secret: []byte("TOPSECRETKEY"), BaseURL: "/_fletch/storage"})
+	signed, err := storage.NewSignedDisk(storage.Disk(t.TempDir()), storage.SignedConfig{Secret: []byte("TOPSECRETKEY-0123456789"), BaseURL: "/_fletch/storage"})
 	if err != nil {
 		t.Fatal(err)
 	}

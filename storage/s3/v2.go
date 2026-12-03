@@ -111,8 +111,9 @@ type listV2Result struct {
 	} `xml:"CommonPrefixes"`
 }
 
-// List returns one page of ListObjectsV2. The cursor is S3's continuation
-// token. Listed objects carry size, time, and ETag; use StatMeta for the
+// List returns one page of ListObjectsV2, implementing storage.Lister;
+// ListAll follows every page. Keys are requested URL-encoded, so any key S3
+// stores survives the XML response. The cursor is S3's continuation token. Listed objects carry size, time, and ETag; use StatMeta for the
 // rest.
 func (s *Store) List(ctx context.Context, prefix string, opts storage.ListOptions) (storage.ListPage, error) {
 	if err := ctx.Err(); err != nil {
@@ -129,7 +130,7 @@ func (s *Store) List(ctx context.Context, prefix string, opts storage.ListOption
 	if limit <= 0 || limit > maxListKeys {
 		limit = maxListKeys
 	}
-	q := url.Values{"list-type": {"2"}, "prefix": {full}, "max-keys": {strconv.Itoa(limit)}}
+	q := url.Values{"list-type": {"2"}, "prefix": {full}, "max-keys": {strconv.Itoa(limit)}, "encoding-type": {"url"}}
 	if opts.Delimiter != "" {
 		q.Set("delimiter", opts.Delimiter)
 	}
@@ -151,14 +152,22 @@ func (s *Store) List(ctx context.Context, prefix string, opts storage.ListOption
 	}
 	page := storage.ListPage{Objects: make([]storage.ObjectMeta, 0, len(res.Contents))}
 	for _, c := range res.Contents {
-		m := storage.ObjectMeta{Key: s.stripPrefix(c.Key), Size: c.Size, ETag: c.ETag}
+		key, err := url.QueryUnescape(c.Key)
+		if err != nil {
+			return storage.ListPage{}, fmt.Errorf("s3: list key %q: %w", c.Key, err)
+		}
+		m := storage.ObjectMeta{Key: s.stripPrefix(key), Size: c.Size, ETag: c.ETag}
 		if t, err := time.Parse(time.RFC3339, c.LastModified); err == nil {
 			m.ModTime = t
 		}
 		page.Objects = append(page.Objects, m)
 	}
 	for _, p := range res.CommonPrefixes {
-		page.Prefixes = append(page.Prefixes, s.stripPrefix(p.Prefix))
+		prefix, err := url.QueryUnescape(p.Prefix)
+		if err != nil {
+			return storage.ListPage{}, fmt.Errorf("s3: list prefix %q: %w", p.Prefix, err)
+		}
+		page.Prefixes = append(page.Prefixes, s.stripPrefix(prefix))
 	}
 	if res.IsTruncated {
 		if res.NextContinuationToken == "" {
@@ -409,22 +418,41 @@ func (s *Store) Copy(ctx context.Context, srcKey, dstKey string) error {
 	if resp.StatusCode/100 != 2 {
 		return readError(resp)
 	}
-	return bodyError(resp)
+	return copyResult(resp)
 }
 
-// bodyError reads a 200 response that may still carry an S3 <Error>.
-func bodyError(resp *http.Response) error {
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	resp.Body.Close()
-	if !strings.Contains(string(b), "<Error>") {
-		return nil
+// copyResult reads a 2xx CopyObject response. S3 may send 200 and then an
+// <Error> body, or fail mid-body, so only a complete <CopyObjectResult>
+// with an ETag or LastModified counts as copied; storage.Move deletes the
+// source on success.
+func copyResult(resp *http.Response) error {
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+	if err != nil {
+		return fmt.Errorf("s3: read copy result: %w", err)
+	}
+	if len(b) > 1<<20 {
+		return errors.New("s3: copy result too large")
 	}
 	var x struct {
-		Code    string `xml:"Code"`
-		Message string `xml:"Message"`
+		XMLName      xml.Name
+		Code         string `xml:"Code"`
+		Message      string `xml:"Message"`
+		ETag         string `xml:"ETag"`
+		LastModified string `xml:"LastModified"`
 	}
-	_ = xml.Unmarshal(b, &x)
-	return &apiError{Status: resp.StatusCode, Code: x.Code, Message: x.Message}
+	if err := xml.Unmarshal(b, &x); err != nil {
+		return fmt.Errorf("s3: decode copy result: %w", err)
+	}
+	switch {
+	case x.XMLName.Local == "Error":
+		return &apiError{Status: resp.StatusCode, Code: x.Code, Message: x.Message}
+	case x.XMLName.Local != "CopyObjectResult":
+		return fmt.Errorf("s3: unexpected copy result <%s>", x.XMLName.Local)
+	case strings.TrimSpace(x.ETag) == "" && strings.TrimSpace(x.LastModified) == "":
+		return errors.New("s3: copy result has no ETag")
+	}
+	return nil
 }
 
 func xmlSafe(k string) bool {

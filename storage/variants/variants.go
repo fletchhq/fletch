@@ -301,8 +301,11 @@ func (s *Service) Process(ctx context.Context, disk, sourceKey string, t Transfo
 		return Result{}, err
 	}
 	out := outputFormat(t, srcFormat)
+	dst, err := resize(img, t, s.cfg.MaxOutputDimension)
+	if err != nil {
+		return Result{}, err
+	}
 	var buf bytes.Buffer
-	dst := resize(img, t)
 	switch out {
 	case FormatJPEG:
 		err = jpeg.Encode(&buf, dst, &jpeg.Options{Quality: t.Quality})
@@ -354,8 +357,7 @@ func (s *Service) decode(data []byte) (image.Image, string, error) {
 	return img, format, nil
 }
 
-// targetSize returns the scaled size of a w x h image for t, before any
-// crop.
+// targetSize returns the output size of a w x h image for limit and fit.
 func targetSize(w, h int, t Transform) (int, int) {
 	bw, bh := float64(t.Width), float64(t.Height)
 	sx, sy := bw/float64(w), bh/float64(h)
@@ -365,8 +367,6 @@ func targetSize(w, h int, t Transform) (int, int) {
 		scale = sy
 	case t.Height == 0:
 		scale = sx
-	case t.Mode == ResizeToFill:
-		scale = max(sx, sy)
 	default:
 		scale = min(sx, sy)
 	}
@@ -376,22 +376,40 @@ func targetSize(w, h int, t Transform) (int, int) {
 	return max(1, int(float64(w)*scale+0.5)), max(1, int(float64(h)*scale+0.5))
 }
 
-func resize(src image.Image, t Transform) image.Image {
+// fillCrop returns the centered rectangle of b with the aspect ratio of
+// tw x th, the part of the source a fill keeps.
+func fillCrop(b image.Rectangle, tw, th int) image.Rectangle {
+	w, h := b.Dx(), b.Dy()
+	cw, ch := w, h
+	if int64(w)*int64(th) > int64(h)*int64(tw) {
+		cw = max(1, int(float64(h)*float64(tw)/float64(th)+0.5))
+	} else {
+		ch = max(1, int(float64(w)*float64(th)/float64(tw)+0.5))
+	}
+	x0, y0 := b.Min.X+(w-cw)/2, b.Min.Y+(h-ch)/2
+	return image.Rect(x0, y0, x0+cw, y0+ch)
+}
+
+// resize scales src for t into a new image no larger than maxDim on either
+// side. The output size is checked before anything is allocated; a fill
+// crops the source first and scales only the kept part.
+func resize(src image.Image, t Transform, maxDim int) (image.Image, error) {
 	b := src.Bounds()
+	if t.Mode == ResizeToFill {
+		dst := image.NewRGBA(image.Rect(0, 0, t.Width, t.Height))
+		draw.CatmullRom.Scale(dst, dst.Bounds(), src, fillCrop(b, t.Width, t.Height), draw.Src, nil)
+		return dst, nil
+	}
 	tw, th := targetSize(b.Dx(), b.Dy(), t)
-	scaled := src
-	if tw != b.Dx() || th != b.Dy() {
-		dst := image.NewRGBA(image.Rect(0, 0, tw, th))
-		draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
-		scaled = dst
+	if tw > maxDim || th > maxDim {
+		return nil, fmt.Errorf("%w: output %dx%d exceeds %d", ErrInvalidTransform, tw, th, maxDim)
 	}
-	if t.Mode != ResizeToFill || (tw == t.Width && th == t.Height) {
-		return scaled
+	if tw == b.Dx() && th == b.Dy() {
+		return src, nil
 	}
-	x0, y0 := (tw-t.Width)/2, (th-t.Height)/2
-	out := image.NewRGBA(image.Rect(0, 0, t.Width, t.Height))
-	draw.Copy(out, image.Point{}, scaled, image.Rect(x0, y0, x0+t.Width, y0+t.Height).Add(scaled.Bounds().Min), draw.Src, nil)
-	return out
+	dst := image.NewRGBA(image.Rect(0, 0, tw, th))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
+	return dst, nil
 }
 
 func (s *Service) sign(disk, key, transform, exp string) string {

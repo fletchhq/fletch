@@ -520,6 +520,7 @@ storage: field UploadSignOptions.MaxSize int64
 storage: field UploadSignOptions.MinSize int64
 storage: field UploadSignOptions.SSEKMSKeyID string
 storage: func Capabilities(Store) []string
+storage: func ContentTypeMatches(string, []byte) bool
 storage: func Copy(context.Context, Store, string, string) error
 storage: func DeleteMany(context.Context, Store, []string) error
 storage: func DeletePrefix(context.Context, Store, string) (int, error)

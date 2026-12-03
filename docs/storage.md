@@ -61,7 +61,7 @@ n, _ := storage.DeletePrefix(ctx, disk, "tmp/") // the prefix must not be empty
 
 ## Disk and Memory
 
-`storage.Disk(root)` keeps objects as files under `root` and their metadata in JSON sidecars under `root/.fletch-meta`. The sidecars are unreachable through keys, hidden from `List`, checked against the file's size and mtime, and written for older files on first read. `storage.Memory()` keeps everything in process. Both implement every optional interface except `UploadSigner`. Neither does I/O in its constructor: the root is created on the first `Put`.
+`storage.Disk(root)` keeps objects as files under `root` and their metadata in JSON sidecars under `root/.fletch-meta`, one per key, named by the key's SHA-256 (`.fletch-meta/<h[:2]>/<h>.json`), so no two keys share a sidecar. The sidecars are unreachable through keys: any key whose first segment is `.fletch-meta` in any letter case, or with a segment starting `.fletch-tmp-` (the store's temp files), is `ErrInvalidKey`, and so is a key that passes through a symlink inside the root. They are hidden from `List`, checked against the file's size and mtime, and written for older files on first read. `Put` writes the sidecar before it renames the object into place, so a `Put` that returns an error has not replaced the object. `Delete` of a path under an existing file (`file/child`) is a no-op, like any missing key. `storage.Memory()` keeps everything in process. Both implement every optional interface except `UploadSigner`. Neither does I/O in its constructor: the root is created on the first `Put`.
 
 ## Signed local disks
 
@@ -69,7 +69,7 @@ n, _ := storage.DeletePrefix(ctx, disk, "tmp/") // the prefix must not be empty
 
 ```go
 signed, _ := storage.NewSignedDisk(storage.Disk("storage/uploads"), storage.SignedConfig{
-	Secret:  []byte(os.Getenv("STORAGE_SIGNING_KEY")), // 32 random bytes
+	Secret:  []byte(os.Getenv("STORAGE_SIGNING_KEY")), // at least 16 bytes; use 32 random bytes
 	BaseURL: "/_fletch/storage",
 })
 app.Router().Mount("/_fletch/storage/", signed.Handler())
@@ -78,7 +78,7 @@ url, _ := signed.SignedURL(ctx, "reports/q1.pdf", 10*time.Minute) // GET, HEAD
 up, _ := signed.PresignPut(ctx, "inbox/a.png", storage.UploadSignOptions{ContentType: "image/png", MaxSize: 5 << 20})
 ```
 
-The handler answers signed `GET` and `HEAD` (through `ServeObject`), signed `PUT`, and signed browser form `POST` to the base URL. It checks the key, the expiry, the Content-Type, and the size while streaming, so an upload that passes its limit stores nothing. Fields are length-prefixed before they are signed, so no field can shift into its neighbour. `Describe` redacts the secret. A `SignedDisk` cannot encrypt with KMS and returns `ErrUnsupported` for `SSEKMSKeyID`.
+The handler answers signed `GET` and `HEAD` (through `ServeObject`), signed `PUT`, and signed browser form `POST` to the base URL. It checks the key, the expiry, the Content-Type, and the size while streaming, so an upload that passes its limit stores nothing. When the signature names a Content-Type, the first bytes of the upload are sniffed too: HTML labeled `image/png` is refused with 415, while `text/plain; charset=utf-8` matches `text/plain` (`storage.ContentTypeMatches` is the check). Fields are length-prefixed before they are signed, so no field can shift into its neighbour, and the base URL's path is one of them, so two signed disks that share a secret but are mounted at different paths cannot replay each other's URLs. `NewSignedDisk` refuses a secret shorter than 16 bytes and a `BaseURL` that is not a clean absolute path (`/...`, not `//...`) or an `http`/`https` URL without credentials, query, or fragment. `Describe` redacts the secret. A `SignedDisk` cannot encrypt with KMS and returns `ErrUnsupported` for `SSEKMSKeyID`.
 
 ## S3, R2, MinIO, and Spaces
 
@@ -91,7 +91,9 @@ s, _ = s3.Spaces("nyc3", "uploads")
 s  = s3.New(s3.Bucket("uploads"), s3.Region("eu-west-1"), s3.WithSSEKMS("alias/app"))
 ```
 
-`s3.ListAll` replaced the old `List(ctx, prefix)`; `List` now takes `ListOptions` like every other store.
+`s3.Store.List(ctx, prefix, opts)` returns one page and implements `storage.Lister`; `s3.Store.ListAll(ctx, prefix)` is the convenience that follows every page. Both ask S3 for URL-encoded keys (`encoding-type=url`) and decode them, so keys with `&`, `<`, spaces, or `%` list correctly. `s3.ListAll` replaced the old `List(ctx, prefix)`; `List` now takes `ListOptions` like every other store.
+
+`Copy` (and so `storage.Move`) succeeds only on a complete `<CopyObjectResult>` with an ETag: a 200 response that carries an S3 `<Error>`, is truncated, or is not valid XML is an error, and `Move` keeps the source.
 
 ## Attachments: storage/blob
 
@@ -109,11 +111,11 @@ svc.AttachMany(ctx, "post", "7", "photos", ids...)
 url, _ := svc.SignedBlobURL(ctx, b.ID, time.Hour)
 ```
 
-Two tables: `fletch_storage_blobs` (`id`, `key`, `disk`, `filename`, `content_type`, `byte_size`, `checksum`, `metadata`, `status` of `pending` or `ready`, `created_at`) and `fletch_storage_attachments` (`id`, `name`, `record_type`, `record_id`, `blob_id` referencing blobs with `ON DELETE RESTRICT`, `created_at`). Times are `INTEGER` microseconds on SQLite and `TIMESTAMPTZ` on Postgres. `blob.Schema()` describes both dialects.
+Two tables: `fletch_storage_blobs` (`id`, `key`, `disk`, `filename`, `content_type`, `byte_size`, `checksum`, `metadata`, `status` of `pending`, `ready`, or `purging`, `created_at`, `expires_at`) and `fletch_storage_attachments` (`id`, `name`, `record_type`, `record_id`, `blob_id` referencing blobs with `ON DELETE RESTRICT`, `created_at`). Times are `INTEGER` microseconds on SQLite and `TIMESTAMPTZ` on Postgres. `blob.Schema()` describes both dialects.
 
-**Direct uploads.** `svc.CreateDirectUpload` records a pending blob under a generated key and signs a `PUT` (or browser `POST`) for exactly the declared size and content type. The disk must be an `UploadSigner` (a `SignedDisk` or `storage/s3`). The client uploads straight to storage, then `svc.ConfirmDirectUpload(ctx, id)` checks the object exists and matches the declared size and checksum before the blob turns `ready`. `svc.DirectUploadHandler(opts)` serves both steps as JSON (`POST <mount>` and `POST <mount>/<id>/confirm`) with `MaxSize`, `AllowedContentTypes`, and an `Authorize` hook; mount it behind authentication.
+**Direct uploads.** `svc.CreateDirectUpload` records a pending blob and signs a `PUT` (or browser `POST`) for exactly the declared size and content type to a staging key (`staging/...`); the blob's `expires_at` is when that signature lapses. The disk must be an `UploadSigner` (a `SignedDisk` or `storage/s3`). The client uploads straight to storage, then `svc.ConfirmDirectUpload(ctx, id)` reads the staged bytes once, checking the size, the declared media type against the sniffed bytes, and the checksum, while writing them to the blob's own key under `blobs/`, and only then turns the blob `ready` and deletes the staged copy. The upload URL can only ever write the staging key, so reusing it after confirmation cannot change a ready blob. The handler rejects trailing input after the JSON body and answers unexpected failures with a bare `internal error`. `svc.DirectUploadHandler(opts)` serves both steps as JSON (`POST <mount>` and `POST <mount>/<id>/confirm`) with `MaxSize`, `AllowedContentTypes`, and an `Authorize` hook; mount it behind authentication.
 
-**Orphans.** `svc.PurgeUnattached(ctx, olderThan)` deletes blobs, and their objects, that nothing is attached to. `blob.RegisterPurgeWorker(queue, svc)` registers the Quiver job `storage.purge_unattached` so a schedule can run it.
+**Orphans.** `svc.PurgeUnattached(ctx, olderThan)` deletes blobs, and their objects, that nothing is attached to and that were created more than `olderThan` ago; a pending direct upload waits until its `expires_at` has also passed. Each blob turns `purging` first (it can no longer be attached), then its objects are deleted, then its row. If storage refuses a delete the row stays `purging` and the error is returned, so the next run (a Quiver retry) finishes the job without leaking objects. `blob.RegisterPurgeWorker(queue, svc)` registers the Quiver job `storage.purge_unattached` so a schedule can run it.
 
 ## Image variants: storage/variants
 

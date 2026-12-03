@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -24,19 +25,22 @@ const (
 )
 
 var (
-	errSignature   = errors.New("storage: bad or expired signature")
-	errTooLarge    = errors.New("storage: upload exceeds the signed maximum size")
-	errTooSmall    = errors.New("storage: upload is below the signed minimum size")
-	errContentType = errors.New("storage: upload Content-Type does not match the signature")
+	errSignature    = errors.New("storage: bad or expired signature")
+	errTooLarge     = errors.New("storage: upload exceeds the signed maximum size")
+	errTooSmall     = errors.New("storage: upload is below the signed minimum size")
+	errContentType  = errors.New("storage: upload Content-Type does not match the signature")
+	errContentSniff = errors.New("storage: upload bytes do not match the signed Content-Type")
 )
 
 // SignedConfig configures a SignedDisk.
 type SignedConfig struct {
-	// Secret is the HMAC-SHA256 key. It must not be empty; use 32 random
+	// Secret is the HMAC-SHA256 key, at least 16 bytes; use 32 random
 	// bytes.
 	Secret []byte
 	// BaseURL is where Handler is mounted, such as "/_fletch/storage" or
-	// "https://app.test/_fletch/storage".
+	// "https://app.test/_fletch/storage". Its path is part of every
+	// signature, so disks sharing a secret at different mounts cannot replay
+	// each other's URLs.
 	BaseURL string
 	// DefaultTTL is how long URLs and upload signatures last when the
 	// caller gives no duration. Zero means 15 minutes.
@@ -73,16 +77,16 @@ func NewSignedDisk(inner Store, cfg SignedConfig) (*SignedDisk, error) {
 	if inner == nil {
 		return nil, errors.New("storage: SignedDisk needs an inner store")
 	}
-	if len(cfg.Secret) == 0 {
-		return nil, errors.New("storage: SignedDisk needs a non-empty secret")
+	if len(cfg.Secret) < minSecretLen {
+		return nil, fmt.Errorf("storage: SignedDisk needs a secret of at least %d bytes", minSecretLen)
 	}
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		return nil, errors.New("storage: SignedDisk needs a BaseURL")
 	}
-	u, err := url.Parse(base)
-	if err != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "" && u.Host == "") || (u.Scheme == "" && !strings.HasPrefix(base, "/")) {
-		return nil, fmt.Errorf("storage: SignedDisk BaseURL %q must be an absolute path or http(s) URL without a query", cfg.BaseURL)
+	u, err := parseBaseURL(base)
+	if err != nil {
+		return nil, fmt.Errorf("storage: SignedDisk BaseURL %q must be an absolute path or an http(s) URL without credentials, query, or fragment", cfg.BaseURL)
 	}
 	ttl := cfg.DefaultTTL
 	if ttl <= 0 {
@@ -93,6 +97,24 @@ func NewSignedDisk(inner Store, cfg SignedConfig) (*SignedDisk, error) {
 		now = time.Now
 	}
 	return &SignedDisk{inner: inner, secret: append([]byte(nil), cfg.Secret...), base: base, basePath: u.Path, ttl: ttl, now: now}, nil
+}
+
+const minSecretLen = 16
+
+func parseBaseURL(base string) (*url.URL, error) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil, err
+	}
+	bad := u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || u.Opaque != "" || u.User != nil || strings.ContainsAny(base, "\\ \t\r\n")
+	switch {
+	case bad:
+	case u.Scheme == "" && u.Host == "" && strings.HasPrefix(base, "/") && !strings.HasPrefix(base, "//"):
+		return u, nil
+	case (u.Scheme == "http" || u.Scheme == "https") && u.Host != "":
+		return u, nil
+	}
+	return nil, errors.New("bad base URL")
 }
 
 // Inner returns the wrapped store.
@@ -163,10 +185,12 @@ func (s *SignedDisk) objectURL(key string, q url.Values) string {
 }
 
 // sign is an HMAC over length-prefixed fields, so no field can shift into
-// its neighbor.
+// its neighbor. The mount path comes first, binding the signature to this
+// disk; it is the path alone so that a URL signed with an absolute BaseURL
+// (the CLI) verifies on a disk configured with the relative one (the app).
 func (s *SignedDisk) sign(fields ...string) string {
 	m := hmac.New(sha256.New, s.secret)
-	for _, f := range fields {
+	for _, f := range append([]string{s.basePath}, fields...) {
 		m.Write([]byte(strconv.Itoa(len(f))))
 		m.Write([]byte{':'})
 		m.Write([]byte(f))
@@ -468,7 +492,25 @@ func (g *sizeGuard) Read(p []byte) (int, error) {
 
 func (s *SignedDisk) store(w http.ResponseWriter, r *http.Request, p uploadPolicy, body io.Reader, contentType string) {
 	g := &sizeGuard{r: body, min: p.min, max: p.max}
-	meta, err := PutWithOptions(r.Context(), s.inner, p.key, g, PutOptions{ContentType: contentType})
+	var src io.Reader = g
+	if p.contentType != "" {
+		head := make([]byte, 512)
+		n, err := io.ReadFull(g, head)
+		if g.err == nil && err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			serveError(w, err)
+			return
+		}
+		if g.err == nil && !ContentTypeMatches(p.contentType, head[:n]) {
+			http.Error(w, errContentSniff.Error(), http.StatusUnsupportedMediaType)
+			return
+		}
+		src = io.MultiReader(bytes.NewReader(head[:n]), g)
+	}
+	var meta ObjectMeta
+	var err error
+	if g.err == nil {
+		meta, err = PutWithOptions(r.Context(), s.inner, p.key, src, PutOptions{ContentType: contentType})
+	}
 	switch {
 	case errors.Is(g.err, errTooLarge):
 		http.Error(w, errTooLarge.Error(), http.StatusRequestEntityTooLarge)

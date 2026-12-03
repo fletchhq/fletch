@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -15,8 +16,19 @@ import (
 	"github.com/fletchhq/fletch/storage/s3"
 )
 
-// defaultSignedPath is where a scaffolded app mounts its signed local disk.
+// defaultSignedPath is where a scaffolded app mounts its default signed
+// local disk.
 const defaultSignedPath = "/_fletch/storage"
+
+// signedPathFor matches signedPath in the scaffold's bootstrap/storage.go:
+// the default disk at defaultSignedPath, other signed disks under it by
+// name.
+func signedPathFor(name, def string) string {
+	if name == def {
+		return defaultSignedPath
+	}
+	return defaultSignedPath + "/" + url.PathEscape(name)
+}
 
 // storageDiskConfig is one disk of the storage section of config/storage.yaml
 // (or the storage: block of config/app.yaml).
@@ -125,14 +137,6 @@ func loadStorage(env string, warn io.Writer) (*storageSet, error) {
 		set.Names = append(set.Names, name)
 	}
 	slices.Sort(set.Names)
-	for _, name := range set.Names {
-		st, err := buildDisk(disks[name], cfg.App.URL)
-		if err != nil {
-			set.Errors[name] = err.Error()
-			continue
-		}
-		set.Stores[name] = st
-	}
 	set.Default = cfg.Storage.Default
 	if set.Default == "" {
 		if slices.Contains(set.Names, "local") {
@@ -144,12 +148,20 @@ func loadStorage(env string, warn io.Writer) (*storageSet, error) {
 	if !slices.Contains(set.Names, set.Default) {
 		return nil, fmt.Errorf("storage.default %q is not one of the configured disks: %s", set.Default, strings.Join(set.Names, ", "))
 	}
+	for _, name := range set.Names {
+		st, err := buildDisk(disks[name], cfg.App.URL, signedPathFor(name, set.Default))
+		if err != nil {
+			set.Errors[name] = err.Error()
+			continue
+		}
+		set.Stores[name] = st
+	}
 	return set, nil
 }
 
 // buildDisk makes the store for one disk. The drivers are local (alias
 // disk), memory, s3, r2, minio, and spaces.
-func buildDisk(c storageDiskConfig, appURL string) (storage.Store, error) {
+func buildDisk(c storageDiskConfig, appURL, defaultPath string) (storage.Store, error) {
 	switch strings.ToLower(c.Driver) {
 	case "local", "disk":
 		if c.Root == "" {
@@ -161,7 +173,7 @@ func buildDisk(c storageDiskConfig, appURL string) (storage.Store, error) {
 		}
 		base := c.URL
 		if base == "" {
-			base = defaultSignedPath
+			base = defaultPath
 		}
 		if strings.HasPrefix(base, "/") && appURL != "" {
 			base = strings.TrimRight(appURL, "/") + base

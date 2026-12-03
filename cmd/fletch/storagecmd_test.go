@@ -21,7 +21,7 @@ storage:
       driver: local
       root: data/local
       url: /_fletch/storage
-      signing_secret: ${STORAGE_SIGNING_KEY:-SIGNSECRET123}
+      signing_secret: ${STORAGE_SIGNING_KEY:-SIGNSECRET123-0123456789}
     archive:
       driver: disk
       root: data/archive
@@ -232,7 +232,7 @@ func TestStorageSign(t *testing.T) {
 		t.Fatalf("sign put = %+v", put)
 	}
 	for _, out := range []string{get.URL, put.URL} {
-		if strings.Contains(out, "SIGNSECRET123") {
+		if strings.Contains(out, "SIGNSECRET123-0123456789") {
 			t.Fatal("URL leaks the secret")
 		}
 	}
@@ -292,9 +292,9 @@ func TestStorageDefaultsToLocalStorageDir(t *testing.T) {
 
 func TestStorageSplitConfigFile(t *testing.T) {
 	credentialsDir(t)
-	t.Setenv("STORAGE_SIGNING_KEY", "FROMENV")
+	t.Setenv("STORAGE_SIGNING_KEY", "FROMENV-0123456789")
 	writeProject(t, map[string]string{
-		"config/storage.yaml": "default: main\ndisks:\n  main:\n    driver: local\n    root: files\n    signing_secret: ${STORAGE_SIGNING_KEY:-dev}\n",
+		"config/storage.yaml": "default: main\ndisks:\n  main:\n    driver: local\n    root: files\n    signing_secret: ${STORAGE_SIGNING_KEY:-dev-signing-secret-16}\n",
 		"src/a.txt":           "a",
 	})
 	mustCLI(t, "storage", "put", "a.txt", "src/a.txt")
@@ -310,7 +310,7 @@ func TestAxInspectStorageStatic(t *testing.T) {
 	storageProject(t)
 	for _, args := range [][]string{{"ax", "inspect", "storage", "--json"}, {"ax", "inspect", "storage"}} {
 		out := mustCLI(t, args...)
-		for _, leak := range []string{"SIGNSECRET123", "AWSSECRET456", "AKIAEXAMPLE"} {
+		for _, leak := range []string{"SIGNSECRET123-0123456789", "AWSSECRET456", "AKIAEXAMPLE"} {
 			if strings.Contains(out, leak) {
 				t.Fatalf("%v leaks %s:\n%s", args, leak, out)
 			}
@@ -353,7 +353,7 @@ func TestAxInspectStorageStatic(t *testing.T) {
 		t.Fatal(err)
 	}
 	si := all.Subsystems["storage"]
-	if si.Default != "local" || len(si.Disks) != 5 || strings.Contains(full, "SIGNSECRET123") {
+	if si.Default != "local" || len(si.Disks) != 5 || strings.Contains(full, "SIGNSECRET123-0123456789") {
 		t.Fatalf("full inspect storage = %+v", si)
 	}
 	if text := mustCLI(t, "ax", "inspect"); !strings.Contains(text, "storage disks:") || !strings.Contains(text, "* local") {

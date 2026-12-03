@@ -1266,6 +1266,7 @@ VIEWS.storage = {
         const m = r.meta;
         let preview = null;
         if (r.preview_kind === "image") preview = el("img", { class: "objimg", src: objectURL(disk, key, true), alt: key });
+        else if (r.preview_kind === "image_too_large") preview = el("span", { class: "note" }, "Image over 2 MiB: not previewed. Use Download.");
         else if (r.preview_kind === "text") preview = el("div", { class: "section" }, el("pre", { class: "pre objpre" }, r.preview), r.preview_truncated ? el("span", { class: "note" }, "Preview cut at 64 KiB.") : null);
         else preview = el("span", { class: "note" }, "No preview for this content type.");
         const ttl = el("input", { class: "input input--mono", type: "number", min: "1", max: "604800", value: "900", "aria-label": "TTL in seconds", style: "width:90px" });

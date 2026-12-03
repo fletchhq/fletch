@@ -62,6 +62,16 @@ func newID() (string, error) {
 // directories are slow on many file systems.
 func keyFor(id string) string { return "blobs/" + id[:2] + "/" + id[2:4] + "/" + id }
 
+// stagingKeyFor is where a direct upload's credential writes. Confirmation
+// copies verified bytes out of it, so the credential never reaches a
+// ready blob's object.
+func stagingKeyFor(id string) string { return "staging/" + id[:2] + "/" + id[2:4] + "/" + id }
+
+// promotedKeyFor is a confirmed direct upload's object. The nonce gives
+// each confirmation its own key, so a losing concurrent confirmation
+// cannot overwrite the winner's verified bytes.
+func promotedKeyFor(id, nonce string) string { return keyFor(id) + "/" + nonce }
+
 // SanitizeFilename keeps the last path element of name, without control
 // characters, at most 255 bytes. It returns "blob" for an empty result.
 func SanitizeFilename(name string) string {
@@ -266,18 +276,21 @@ func (s *Service) FindAttachments(ctx context.Context, recordType, recordID, nam
 
 // PurgeUnattached deletes blobs that are not attached and were created
 // more than olderThan ago: forgotten uploads, detached or replaced files,
-// and direct uploads never confirmed. The row goes first, only while
-// still unattached, so a blob attached meanwhile is kept.
+// and direct uploads never confirmed whose upload URL has expired. Each
+// blob is first marked purging, which stops new attachments, then its
+// objects are deleted, then its row. When an object cannot be deleted the
+// row stays, purging, and the next run tries again.
 func (s *Service) PurgeUnattached(ctx context.Context, olderThan time.Duration) (int, error) {
 	if olderThan < 0 {
 		return 0, errors.New("blob: olderThan must not be negative")
 	}
-	cutoff := s.now().Add(-olderThan)
+	now := s.now()
+	cutoff := now.Add(-olderThan)
 	purged := 0
 	var errs []error
 	seen := map[string]bool{}
 	for {
-		blobs, err := s.repo.PurgeCandidates(ctx, cutoff, purgeBatch)
+		blobs, err := s.repo.PurgeCandidates(ctx, cutoff, now, purgeBatch)
 		if err != nil {
 			return purged, err
 		}
@@ -288,25 +301,45 @@ func (s *Service) PurgeUnattached(ctx context.Context, olderThan time.Duration) 
 			}
 			seen[b.ID] = true
 			progress = true
-			ok, err := s.repo.DeleteUnattached(ctx, b.ID)
+			ok, err := s.purge(ctx, b)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("blob %s: %w", b.ID, err))
 				continue
 			}
-			if !ok {
-				continue
-			}
-			purged++
-			if st, err := s.disks.Disk(b.Disk); err != nil {
-				errs = append(errs, fmt.Errorf("blob %s: %w", b.ID, err))
-			} else if err := st.Delete(ctx, b.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-				errs = append(errs, fmt.Errorf("blob %s: delete object: %w", b.ID, err))
+			if ok {
+				purged++
 			}
 		}
 		if len(blobs) < purgeBatch || !progress {
 			return purged, errors.Join(errs...)
 		}
 	}
+}
+
+func (s *Service) purge(ctx context.Context, b Blob) (bool, error) {
+	ok, err := s.repo.MarkPurging(ctx, b.ID)
+	if err != nil || !ok {
+		return false, err
+	}
+	st, err := s.disks.Disk(b.Disk)
+	if err != nil {
+		return false, err
+	}
+	keys := []string{b.Key}
+	if b.Key != stagingKeyFor(b.ID) {
+		keys = append(keys, stagingKeyFor(b.ID))
+	}
+	if err := storage.DeleteMany(ctx, st, keys); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return false, fmt.Errorf("delete object: %w", err)
+	}
+	if b.Status != StatusReady {
+		// A confirmation that stopped before MarkReady may have left a
+		// promoted object; stores that cannot list leave it.
+		if _, err := storage.DeletePrefix(ctx, st, keyFor(b.ID)+"/"); err != nil && !errors.Is(err, storage.ErrUnsupported) && !errors.Is(err, storage.ErrNotFound) {
+			return false, fmt.Errorf("delete object: %w", err)
+		}
+	}
+	return s.repo.DeleteUnattached(ctx, b.ID)
 }
 
 // PurgeUnattachedJob is a quiver job that runs PurgeUnattached. Schedule it

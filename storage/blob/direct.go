@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"mime"
 	"net/http"
@@ -47,27 +48,35 @@ type DirectUpload struct {
 	Expires time.Time         `json:"expires"`
 }
 
-// CreateDirectUpload records a pending blob under a generated key and
-// signs an upload for exactly ByteSize bytes of ContentType. The disk must
-// implement storage.UploadSigner (storage.SignedDisk, storage/s3).
-func (s *Service) CreateDirectUpload(ctx context.Context, req DirectUploadRequest) (DirectUpload, error) {
+func validateDirectUpload(req DirectUploadRequest) error {
 	if req.ByteSize <= 0 {
-		return DirectUpload{}, errors.New("blob: direct upload needs a positive byte_size")
+		return errors.New("blob: direct upload needs a positive byte_size")
 	}
 	if req.Checksum != "" && !sha256HexRE.MatchString(req.Checksum) {
-		return DirectUpload{}, errors.New("blob: checksum must be 64 lowercase hex characters (SHA-256)")
+		return errors.New("blob: checksum must be 64 lowercase hex characters (SHA-256)")
 	}
 	if req.ContentType != "" {
 		if _, _, err := mime.ParseMediaType(req.ContentType); err != nil || strings.ContainsAny(req.ContentType, "\r\n") {
-			return DirectUpload{}, fmt.Errorf("blob: invalid content_type %q", req.ContentType)
+			return fmt.Errorf("blob: invalid content_type %q", req.ContentType)
 		}
+	}
+	if m := strings.ToUpper(req.Method); m != "" && m != http.MethodPut && m != http.MethodPost {
+		return fmt.Errorf("blob: method must be PUT or POST, not %q", req.Method)
+	}
+	return nil
+}
+
+// CreateDirectUpload records a pending blob and signs an upload of
+// exactly ByteSize bytes of ContentType to the blob's staging key. The
+// disk must implement storage.UploadSigner (storage.SignedDisk,
+// storage/s3).
+func (s *Service) CreateDirectUpload(ctx context.Context, req DirectUploadRequest) (DirectUpload, error) {
+	if err := validateDirectUpload(req); err != nil {
+		return DirectUpload{}, err
 	}
 	method := strings.ToUpper(req.Method)
 	if method == "" {
 		method = http.MethodPut
-	}
-	if method != http.MethodPut && method != http.MethodPost {
-		return DirectUpload{}, fmt.Errorf("blob: method must be PUT or POST, not %q", req.Method)
 	}
 	disk, st, err := s.disk(req.Disk)
 	if err != nil {
@@ -82,11 +91,11 @@ func (s *Service) CreateDirectUpload(ctx context.Context, req DirectUploadReques
 		return DirectUpload{}, err
 	}
 	b := Blob{
-		ID: id, Key: keyFor(id), Disk: disk, Filename: SanitizeFilename(req.Filename), ContentType: req.ContentType,
+		ID: id, Key: stagingKeyFor(id), Disk: disk, Filename: SanitizeFilename(req.Filename), ContentType: req.ContentType,
 		ByteSize: req.ByteSize, Checksum: req.Checksum, Metadata: cloneMap(req.Metadata), Status: StatusPending, CreatedAt: s.now().UTC(),
 	}
 	opts := storage.UploadSignOptions{Expires: req.Expires, ContentType: req.ContentType, MinSize: req.ByteSize, MaxSize: req.ByteSize}
-	out := DirectUpload{Blob: b, Method: method}
+	out := DirectUpload{Method: method}
 	if method == http.MethodPut {
 		up, err := signer.PresignPut(ctx, b.Key, opts)
 		if err != nil {
@@ -100,89 +109,110 @@ func (s *Service) CreateDirectUpload(ctx context.Context, req DirectUploadReques
 		}
 		out.URL, out.Fields, out.Expires = post.URL, post.Fields, post.Expires
 	}
+	exp := out.Expires.UTC()
+	b.ExpiresAt = &exp
 	if err := s.repo.CreateBlob(ctx, b); err != nil {
 		return DirectUpload{}, err
 	}
+	out.Blob = b
 	return out, nil
 }
 
-// ConfirmDirectUpload checks the uploaded object against its pending blob
-// (it exists, has the declared size and media type, and the declared
-// SHA-256 when one was given) and marks the blob ready. A confirmed blob
-// is returned as is. On a mismatch the object is deleted and the blob
-// stays pending, so the client may upload again while the URL lasts.
+// verifyReader hashes, counts, and keeps the first 512 bytes of what it
+// reads.
+type verifyReader struct {
+	r    io.Reader
+	h    hash.Hash
+	n    int64
+	head []byte
+}
+
+func (v *verifyReader) Read(p []byte) (int, error) {
+	n, err := v.r.Read(p)
+	v.h.Write(p[:n])
+	v.n += int64(n)
+	if room := 512 - len(v.head); room > 0 {
+		v.head = append(v.head, p[:min(n, room)]...)
+	}
+	return n, err
+}
+
+// ConfirmDirectUpload verifies the staged upload against its pending blob
+// (it exists, has the declared size, bytes of the declared media type, and
+// the declared SHA-256 when one was given) and marks the blob ready. The
+// verified bytes are read once and written to a key of their own, so a
+// later upload with the same credential, which still writes the staging
+// key, cannot change a ready blob. A ready blob is returned as is. On a
+// mismatch the staged object is deleted and the blob stays pending, so the
+// client may upload again while the URL lasts.
 func (s *Service) ConfirmDirectUpload(ctx context.Context, blobID string) (Blob, error) {
 	b, err := s.repo.FindBlob(ctx, blobID)
 	if err != nil {
 		return Blob{}, err
 	}
-	if b.Status == StatusReady {
+	switch b.Status {
+	case StatusReady:
 		return b, nil
+	case StatusPending:
+	default:
+		return Blob{}, ErrNotFound
 	}
 	st, err := s.disks.Disk(b.Disk)
 	if err != nil {
 		return Blob{}, err
 	}
-	meta, err := storage.StatMeta(ctx, st, b.Key)
+	stage := stagingKeyFor(b.ID)
+	rc, err := st.Open(ctx, stage)
 	if errors.Is(err, storage.ErrNotFound) {
 		return Blob{}, ErrUploadMissing
 	}
 	if err != nil {
 		return Blob{}, err
 	}
-	reject := func(format string, args ...any) (Blob, error) {
-		st.Delete(context.WithoutCancel(ctx), b.Key)
-		return Blob{}, fmt.Errorf("%w: "+format, append([]any{ErrUploadMismatch}, args...)...)
-	}
-	if meta.Size != b.ByteSize {
-		return reject("size is %d bytes, declared %d", meta.Size, b.ByteSize)
-	}
-	contentType := b.ContentType
-	if contentType != "" && meta.ContentType != "" && !sameMediaType(meta.ContentType, contentType) {
-		return reject("content type is %q, declared %q", meta.ContentType, contentType)
-	}
-	if contentType == "" {
-		contentType = meta.ContentType
-	}
-	checksum := meta.SHA256
-	if b.Checksum != "" {
-		if checksum == "" {
-			if checksum, err = hashObject(ctx, st, b.Key); err != nil {
-				return Blob{}, err
-			}
-		}
-		if checksum != b.Checksum {
-			return reject("SHA-256 is %s, declared %s", checksum, b.Checksum)
-		}
-	}
-	ok, err := s.repo.MarkReady(ctx, b.ID, meta.Size, checksum, contentType)
+	nonce, err := newID()
 	if err != nil {
+		rc.Close()
 		return Blob{}, err
 	}
-	if !ok {
+	final := promotedKeyFor(b.ID, nonce)
+	v := &verifyReader{r: io.LimitReader(rc, b.ByteSize+1), h: sha256.New()}
+	meta, err := storage.PutWithOptions(ctx, st, final, v, storage.PutOptions{ContentType: b.ContentType})
+	rc.Close()
+	cleanup := context.WithoutCancel(ctx)
+	if err != nil {
+		st.Delete(cleanup, final)
+		return Blob{}, err
+	}
+	reject := func(format string, args ...any) (Blob, error) {
+		storage.DeleteMany(cleanup, st, []string{final, stage})
+		return Blob{}, fmt.Errorf("%w: "+format, append([]any{ErrUploadMismatch}, args...)...)
+	}
+	if v.n != b.ByteSize {
+		return reject("size is %d bytes or more, declared %d", v.n, b.ByteSize)
+	}
+	contentType := b.ContentType
+	if contentType != "" {
+		if !storage.ContentTypeMatches(contentType, v.head) {
+			return reject("content type of the bytes is %q, declared %q", http.DetectContentType(v.head), contentType)
+		}
+	} else if contentType = meta.ContentType; contentType == "" {
+		contentType = storage.DetectContentType(b.Filename, v.head)
+	}
+	checksum := hex.EncodeToString(v.h.Sum(nil))
+	if b.Checksum != "" && checksum != b.Checksum {
+		return reject("SHA-256 is %s, declared %s", checksum, b.Checksum)
+	}
+	ok, err := s.repo.MarkReady(ctx, b.ID, final, v.n, checksum, contentType)
+	if err != nil || !ok {
+		st.Delete(cleanup, final)
+		if err != nil {
+			return Blob{}, err
+		}
 		return s.repo.FindBlob(ctx, b.ID)
 	}
-	b.Status, b.ByteSize, b.Checksum, b.ContentType = StatusReady, meta.Size, checksum, contentType
+	st.Delete(cleanup, stage)
+	b.Status, b.Key, b.ByteSize, b.Checksum, b.ContentType = StatusReady, final, v.n, checksum, contentType
 	return b, nil
-}
-
-func sameMediaType(a, b string) bool {
-	x, _, err1 := mime.ParseMediaType(a)
-	y, _, err2 := mime.ParseMediaType(b)
-	return err1 == nil && err2 == nil && x == y
-}
-
-func hashObject(ctx context.Context, st storage.Store, key string) (string, error) {
-	rc, err := st.Open(ctx, key)
-	if err != nil {
-		return "", err
-	}
-	defer rc.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, rc); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // DirectUploadHandlerOptions configures DirectUploadHandler.
@@ -237,7 +267,7 @@ func (s *Service) DirectUploadHandler(opts DirectUploadHandlerOptions) http.Hand
 			case errors.Is(err, ErrUploadMissing), errors.Is(err, ErrUploadMismatch):
 				writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
 			case err != nil:
-				writeJSONError(w, http.StatusInternalServerError, "confirm failed")
+				writeJSONError(w, http.StatusInternalServerError, "internal error")
 			default:
 				writeJSON(w, http.StatusOK, b)
 			}
@@ -246,7 +276,7 @@ func (s *Service) DirectUploadHandler(opts DirectUploadHandlerOptions) http.Hand
 		var req DirectUploadRequest
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
+		if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF {
 			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
@@ -259,13 +289,17 @@ func (s *Service) DirectUploadHandler(opts DirectUploadHandlerOptions) http.Hand
 			return
 		}
 		req.Disk, req.Expires = opts.Disk, opts.Expires
-		up, err := s.CreateDirectUpload(r.Context(), req)
-		if err != nil {
-			if errors.Is(err, storage.ErrUnsupported) || errors.Is(err, storage.ErrUnknownDisk) {
-				writeJSONError(w, http.StatusInternalServerError, "uploads are not configured")
-				return
-			}
+		if err := validateDirectUpload(req); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		up, err := s.CreateDirectUpload(r.Context(), req)
+		switch {
+		case errors.Is(err, storage.ErrUnsupported), errors.Is(err, storage.ErrUnknownDisk):
+			writeJSONError(w, http.StatusInternalServerError, "uploads are not configured")
+			return
+		case err != nil:
+			writeJSONError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
 		writeJSON(w, http.StatusCreated, up)

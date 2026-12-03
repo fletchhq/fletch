@@ -19,15 +19,15 @@ func TestMigrationSQLDialects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"CREATE TABLE IF NOT EXISTS fletch_storage_blobs", "CREATE TABLE IF NOT EXISTS fletch_storage_attachments", `"key" TEXT NOT NULL UNIQUE`, "REFERENCES fletch_storage_blobs (id) ON DELETE RESTRICT", "CHECK (status IN ('pending', 'ready'))", "fletch_storage_attachments_record"} {
+	for _, want := range []string{"CREATE TABLE IF NOT EXISTS fletch_storage_blobs", "CREATE TABLE IF NOT EXISTS fletch_storage_attachments", `"key" TEXT NOT NULL UNIQUE`, "REFERENCES fletch_storage_blobs (id) ON DELETE RESTRICT", "CHECK (status IN ('pending', 'ready', 'purging'))", "fletch_storage_attachments_record"} {
 		if !strings.Contains(pg, want) || !strings.Contains(lite, want) {
 			t.Errorf("migration lacks %q", want)
 		}
 	}
-	if !strings.Contains(pg, "created_at TIMESTAMPTZ NOT NULL") || !strings.Contains(pg, "byte_size BIGINT NOT NULL") {
+	if !strings.Contains(pg, "created_at TIMESTAMPTZ NOT NULL") || !strings.Contains(pg, "byte_size BIGINT NOT NULL") || !strings.Contains(pg, "expires_at TIMESTAMPTZ,") {
 		t.Errorf("postgres types:\n%s", pg)
 	}
-	if !strings.Contains(lite, "created_at INTEGER NOT NULL") || strings.Contains(lite, "TIMESTAMPTZ") {
+	if !strings.Contains(lite, "created_at INTEGER NOT NULL") || !strings.Contains(lite, "expires_at INTEGER,") || strings.Contains(lite, "TIMESTAMPTZ") {
 		t.Errorf("sqlite types:\n%s", lite)
 	}
 	if _, err := MigrationSQL("mysql"); err == nil {
@@ -110,14 +110,14 @@ func TestPostgresStatements(t *testing.T) {
 	if err := r.Attach(ctx, Attachment{ID: "a1", Name: "n", RecordType: "users", RecordID: "1", BlobID: "b1", CreatedAt: now}, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.MarkReady(ctx, "b1", 1, "c", "t"); err != nil {
+	if _, err := r.MarkReady(ctx, "b1", "k2", 1, "c", "t"); err != nil {
 		t.Fatal(err)
 	}
 	all := strings.Join(log, "\n")
 	for _, want := range []string{
-		"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-		"CAST($6 AS TIMESTAMPTZ) WHERE EXISTS (SELECT 1 FROM fletch_storage_blobs WHERE id = $7 AND status = 'ready') AND NOT EXISTS (SELECT 1 FROM fletch_storage_attachments WHERE record_type = $8 AND record_id = $9 AND name = $10)",
-		"WHERE id = $4 AND status = 'pending'",
+		"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+		"CAST($6 AS TIMESTAMPTZ) WHERE EXISTS (SELECT 1 FROM fletch_storage_blobs WHERE id = $7 AND status = 'ready' FOR SHARE) AND NOT EXISTS (SELECT 1 FROM fletch_storage_attachments WHERE record_type = $8 AND record_id = $9 AND name = $10)",
+		`SET status = 'ready', "key" = $1, byte_size = $2, checksum = $3, content_type = $4 WHERE id = $5 AND status = 'pending'`,
 		"arg:time",
 	} {
 		if !strings.Contains(all, want) {

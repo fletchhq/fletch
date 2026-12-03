@@ -3,6 +3,8 @@ package storage_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -269,7 +271,9 @@ func TestDiskSidecars(t *testing.T) {
 	if _, err := storage.PutWithOptions(ctx, s, "docs/a.txt", strings.NewReader("hello"), storage.PutOptions{Metadata: map[string]string{"k": "v"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".fletch-meta", "docs", "a.txt.json")); err != nil {
+	sum := sha256.Sum256([]byte("docs/a.txt"))
+	h := hex.EncodeToString(sum[:])
+	if _, err := os.Stat(filepath.Join(root, ".fletch-meta", h[:2], h+".json")); err != nil {
 		t.Fatalf("sidecar missing: %v", err)
 	}
 	for _, key := range []string{".fletch-meta/docs/a.txt.json", ".fletch-meta/x"} {
@@ -308,14 +312,16 @@ func TestDiskSidecars(t *testing.T) {
 	if err != nil || m.ContentType != "image/png" || m.ETag == "" {
 		t.Fatalf("legacy meta = %+v %v", m, err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".fletch-meta", "legacy.png.json")); err != nil {
+	lsum := sha256.Sum256([]byte("legacy.png"))
+	lh := hex.EncodeToString(lsum[:])
+	if _, err := os.Stat(filepath.Join(root, ".fletch-meta", lh[:2], lh+".json")); err != nil {
 		t.Fatalf("legacy sidecar not backfilled: %v", err)
 	}
 
 	if err := s.Delete(ctx, "docs/a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".fletch-meta", "docs", "a.txt.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".fletch-meta", h[:2], h+".json")); !os.IsNotExist(err) {
 		t.Fatalf("sidecar survived Delete: %v", err)
 	}
 	if err := s.Put(ctx, "x/.put-0011223344556677", strings.NewReader("y")); err != nil {
@@ -494,6 +500,10 @@ func TestSignedDiskDownloads(t *testing.T) {
 	}
 }
 
+// pngSig is the 8-byte PNG signature, the shortest body that sniffs as
+// image/png.
+const pngSig = "\x89PNG\r\n\x1a\n"
+
 func TestSignedDiskPut(t *testing.T) {
 	ctx := context.Background()
 	inner := storage.Disk(t.TempDir())
@@ -521,14 +531,14 @@ func TestSignedDiskPut(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	if code := put(up.URL, "image/png", strings.NewReader("12345678")); code != 201 {
+	if code := put(up.URL, "image/png", strings.NewReader(pngSig)); code != 201 {
 		t.Fatalf("PUT = %d", code)
 	}
 	m, err := storage.StatMeta(ctx, inner, "uploads/a.png")
 	if err != nil || m.Size != 8 || m.ContentType != "image/png" {
 		t.Fatalf("stored = %+v %v", m, err)
 	}
-	if code := put(up.URL, "text/html", strings.NewReader("12345678")); code != 415 {
+	if code := put(up.URL, "text/html", strings.NewReader(pngSig)); code != 415 {
 		t.Errorf("wrong type = %d", code)
 	}
 	if code := put(up.URL, "image/png", strings.NewReader("12")); code != 400 {
@@ -544,13 +554,13 @@ func TestSignedDiskPut(t *testing.T) {
 	rc, _ := inner.Open(ctx, "uploads/a.png")
 	b, _ := io.ReadAll(rc)
 	rc.Close()
-	if string(b) != "12345678" {
+	if string(b) != pngSig {
 		t.Fatalf("rejected uploads changed the object: %q", b)
 	}
-	if code := put(strings.Replace(up.URL, "max=16", "max=1000000", 1), "image/png", strings.NewReader("12345678")); code != 403 {
+	if code := put(strings.Replace(up.URL, "max=16", "max=1000000", 1), "image/png", strings.NewReader(pngSig)); code != 403 {
 		t.Errorf("raised max = %d", code)
 	}
-	if code := put(strings.Replace(up.URL, "uploads/a.png", "uploads/b.png", 1), "image/png", strings.NewReader("12345678")); code != 403 {
+	if code := put(strings.Replace(up.URL, "uploads/a.png", "uploads/b.png", 1), "image/png", strings.NewReader(pngSig)); code != 403 {
 		t.Errorf("other key = %d", code)
 	}
 	if _, err := s.PresignPut(ctx, "k", storage.UploadSignOptions{SSEKMSKeyID: "kms"}); !errors.Is(err, storage.ErrUnsupported) {

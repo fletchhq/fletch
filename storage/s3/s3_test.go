@@ -337,6 +337,10 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 		LastModified string
 	}
 	type common struct{ Prefix string }
+	enc := func(k string) string { return k }
+	if r.URL.Query().Get("encoding-type") == "url" {
+		enc = url.QueryEscape
+	}
 	res := struct {
 		XMLName               xml.Name `xml:"ListBucketResult"`
 		IsTruncated           bool
@@ -361,10 +365,10 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if isPrefix {
-			res.CommonPrefixes = append(res.CommonPrefixes, common{entry})
+			res.CommonPrefixes = append(res.CommonPrefixes, common{enc(entry)})
 		} else {
 			o := f.objects[k]
-			res.Contents = append(res.Contents, content{k, len(o.data), o.mod.UTC().Format(time.RFC3339)})
+			res.Contents = append(res.Contents, content{enc(k), len(o.data), o.mod.UTC().Format(time.RFC3339)})
 		}
 		last = entry
 		n++

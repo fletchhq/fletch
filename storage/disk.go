@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,11 +14,13 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
-// metaDir holds the disk store's sidecar metadata, one JSON file per key.
-// Keys under it are rejected so callers cannot read or replace sidecars.
+// metaDir holds the disk store's sidecar metadata, one JSON file per key,
+// named by the key's SHA-256. Keys under it are rejected so callers cannot
+// read or replace sidecars.
 const metaDir = ".fletch-meta"
 
 type diskStore struct {
@@ -45,27 +49,75 @@ func (d *diskStore) key(key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if first, _, _ := strings.Cut(key, "/"); first == metaDir {
+	if reservedKey(key) {
 		return "", ErrInvalidKey
 	}
 	return key, nil
 }
 
-func sidecarPath(key string) string { return metaDir + "/" + key + ".json" }
+// reservedKey reports keys inside the sidecar directory (in any letter
+// case, as macOS and Windows file systems fold case) or naming a temp file.
+func reservedKey(key string) bool {
+	first, _, _ := strings.Cut(key, "/")
+	if strings.EqualFold(first, metaDir) {
+		return true
+	}
+	for _, seg := range strings.Split(key, "/") {
+		if strings.HasPrefix(seg, tempPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// sidecarPath is flat and hashed, so no two keys share a sidecar: "a" and
+// "a.json/b" would collide under a mirrored layout.
+func sidecarPath(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	h := hex.EncodeToString(sum[:])
+	return metaDir + "/" + h[:2] + "/" + h + ".json"
+}
+
+// checkNoSymlink rejects a key when it or any parent directory inside the
+// root is a symlink. os.Root keeps links from leaving the root, but an
+// in-root link could still reach the sidecar directory.
+func checkNoSymlink(root *os.Root, key string) error {
+	parts := strings.Split(key, "/")
+	for i := range parts {
+		st, err := root.Lstat(strings.Join(parts[:i+1], "/"))
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || isNotDir(err) {
+				return nil
+			}
+			return err
+		}
+		if st.Mode()&fs.ModeSymlink != 0 {
+			return ErrInvalidKey
+		}
+	}
+	return nil
+}
 
 func (d *diskStore) openRoot() (*os.Root, error) {
 	return os.OpenRoot(d.root)
 }
+
+const tempPrefix = ".fletch-tmp-"
 
 func tempName(dir string) (string, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	return path.Join(dir, ".put-"+hex.EncodeToString(b[:])), nil
+	return path.Join(dir, tempPrefix+hex.EncodeToString(b[:])), nil
 }
 
+// isTempName also matches the ".put-<16 hex>" names of earlier releases,
+// which a crash may have left behind.
 func isTempName(name string) bool {
+	if strings.HasPrefix(name, tempPrefix) {
+		return true
+	}
 	hexPart, ok := strings.CutPrefix(name, ".put-")
 	if !ok || len(hexPart) != 16 {
 		return false
@@ -74,19 +126,20 @@ func isTempName(name string) bool {
 	return err == nil
 }
 
-// writeAtomic writes r to name in root through a temp file and a rename.
-func writeAtomic(root *os.Root, name string, r io.Reader) (err error) {
+// stageTemp writes r to a synced temp file next to name and returns the
+// temp file's name. The caller renames or removes it.
+func stageTemp(root *os.Root, name string, r io.Reader) (tmpName string, err error) {
 	dir := path.Dir(name)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return "", err
 	}
-	tmpName, err := tempName(dir)
+	tmpName, err = tempName(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmp, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if err != nil {
@@ -95,18 +148,31 @@ func writeAtomic(root *os.Root, name string, r io.Reader) (err error) {
 		}
 	}()
 	if _, err = io.Copy(tmp, r); err != nil {
-		return err
+		return "", err
 	}
 	if err = tmp.Sync(); err != nil {
-		return err
+		return "", err
 	}
 	if err = tmp.Close(); err != nil {
-		return err
+		return "", err
 	}
 	if err = root.Chmod(tmpName, 0o644); err != nil {
+		return "", err
+	}
+	return tmpName, nil
+}
+
+// writeAtomic writes r to name in root through a temp file and a rename.
+func writeAtomic(root *os.Root, name string, r io.Reader) error {
+	tmpName, err := stageTemp(root, name, r)
+	if err != nil {
 		return err
 	}
-	return root.Rename(tmpName, name)
+	if err := root.Rename(tmpName, name); err != nil {
+		root.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 type sidecar struct {
@@ -159,13 +225,18 @@ func (d *diskStore) PutWithOptions(ctx context.Context, key string, r io.Reader,
 		return ObjectMeta{}, err
 	}
 	defer root.Close()
-	hr := newHashingReader(&ctxReader{ctx: ctx, r: r})
-	if err := writeAtomic(root, key, hr); err != nil {
+	if err := checkNoSymlink(root, key); err != nil {
 		return ObjectMeta{}, err
 	}
-	st, err := root.Stat(key)
+	hr := newHashingReader(&ctxReader{ctx: ctx, r: r})
+	tmpName, err := stageTemp(root, key, hr)
 	if err != nil {
-		return ObjectMeta{}, mapErr(err)
+		return ObjectMeta{}, err
+	}
+	st, err := root.Stat(tmpName)
+	if err != nil {
+		root.Remove(tmpName)
+		return ObjectMeta{}, err
 	}
 	ct := opts.ContentType
 	if ct == "" {
@@ -183,10 +254,20 @@ func (d *diskStore) PutWithOptions(ctx context.Context, key string, r io.Reader,
 	}
 	b, err := json.Marshal(sc)
 	if err != nil {
+		root.Remove(tmpName)
 		return ObjectMeta{}, err
 	}
-	if err := writeAtomic(root, sidecarPath(key), strings.NewReader(string(b))); err != nil {
+	// The sidecar goes first so that a committed object always has its
+	// metadata; it matches the object by size and modification time, which
+	// the rename keeps.
+	if err := writeAtomic(root, sidecarPath(key), bytes.NewReader(b)); err != nil {
+		root.Remove(tmpName)
 		return ObjectMeta{}, err
+	}
+	if err := root.Rename(tmpName, key); err != nil {
+		root.Remove(tmpName)
+		root.Remove(sidecarPath(key))
+		return ObjectMeta{}, mapErr(err)
 	}
 	return sc.meta(key, st), nil
 }
@@ -216,6 +297,9 @@ func (d *diskStore) Open(ctx context.Context, key string) (io.ReadCloser, error)
 		return nil, mapErr(err)
 	}
 	defer root.Close()
+	if err := checkNoSymlink(root, key); err != nil {
+		return nil, err
+	}
 	f, err := root.Open(key)
 	if err != nil {
 		return nil, mapErr(err)
@@ -240,6 +324,9 @@ func (d *diskStore) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 		return ObjectInfo{}, mapErr(err)
 	}
 	defer root.Close()
+	if err := checkNoSymlink(root, key); err != nil {
+		return ObjectInfo{}, err
+	}
 	st, err := root.Stat(key)
 	if err != nil {
 		return ObjectInfo{}, mapErr(err)
@@ -272,6 +359,9 @@ func readSidecar(root *os.Root, key string, st fs.FileInfo) (sidecar, bool) {
 // the file and records a new sidecar unless one appeared meanwhile; a
 // shallow read reports size, time, and an extension Content-Type only.
 func (d *diskStore) statMeta(root *os.Root, key string, deep bool) (ObjectMeta, error) {
+	if err := checkNoSymlink(root, key); err != nil {
+		return ObjectMeta{}, err
+	}
 	st, err := root.Stat(key)
 	if err != nil {
 		return ObjectMeta{}, mapErr(err)
@@ -399,7 +489,10 @@ func (d *diskStore) DeleteMany(ctx context.Context, keys []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := root.Remove(k); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := checkNoSymlink(root, k); err != nil {
+			return err
+		}
+		if err := root.Remove(k); err != nil && !errors.Is(err, fs.ErrNotExist) && !isNotDir(err) {
 			return err
 		}
 		if err := root.Remove(sidecarPath(k)); err != nil && !errors.Is(err, fs.ErrNotExist) && !isNotDir(err) {
@@ -410,6 +503,9 @@ func (d *diskStore) DeleteMany(ctx context.Context, keys []string) error {
 }
 
 func isNotDir(err error) bool {
+	if errors.Is(err, syscall.ENOTDIR) {
+		return true
+	}
 	var pe *fs.PathError
 	return errors.As(err, &pe) && pe.Err.Error() == "not a directory"
 }
@@ -439,7 +535,7 @@ func (d *diskStore) List(ctx context.Context, prefix string, opts ListOptions) (
 	if err != nil {
 		return ListPage{}, err
 	}
-	if first, _, _ := strings.Cut(prefix, "/"); first == metaDir {
+	if prefix != "" && reservedKey(prefix) {
 		return ListPage{}, ErrInvalidKey
 	}
 	root, err := d.openRoot()
@@ -466,7 +562,7 @@ func (d *diskStore) List(ctx context.Context, prefix string, opts ListOptions) (
 			return err
 		}
 		if e.IsDir() {
-			if p == metaDir {
+			if strings.EqualFold(p, metaDir) {
 				return fs.SkipDir
 			}
 			if p != "." && !strings.HasPrefix(p+"/", prefix) && !strings.HasPrefix(prefix, p+"/") {

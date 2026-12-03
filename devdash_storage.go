@@ -18,12 +18,15 @@ import (
 const (
 	storageUploadLimit  = 20 << 20
 	storagePreviewLimit = 64 << 10
-	storageListDefault  = 200
-	storageListMax      = 1000
-	storageSignDefault  = 15 * time.Minute
-	storageSignMax      = 7 * 24 * time.Hour
-	storageFormField    = 4 << 10
-	storageFormFields   = 16
+	// maxInlineImagePreviewBytes keeps the inspector from fetching a huge
+	// image just to show a thumbnail; Download still works.
+	maxInlineImagePreviewBytes = 2 << 20
+	storageListDefault         = 200
+	storageListMax             = 1000
+	storageSignDefault         = 15 * time.Minute
+	storageSignMax             = 7 * 24 * time.Hour
+	storageFormField           = 4 << 10
+	storageFormFields          = 16
 )
 
 // storageInlineTypes are the only content types the dashboard shows inline.
@@ -207,6 +210,9 @@ func (d *dashboard) storageObject(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"disk": name, "meta": meta, "preview_kind": "binary"}
 	switch {
+	case storageInline(meta.ContentType) && (meta.Size < 0 || meta.Size > maxInlineImagePreviewBytes):
+		out["preview_kind"] = "image_too_large"
+		out["preview_truncated"] = true
 	case storageInline(meta.ContentType):
 		out["preview_kind"] = "image"
 	case storageTextual(meta.ContentType):

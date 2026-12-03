@@ -43,7 +43,8 @@ type Table struct {
 
 // Schema returns the tables of fletch_storage_blobs and
 // fletch_storage_attachments. Times are INTEGER microseconds on SQLite and
-// TIMESTAMPTZ on Postgres.
+// TIMESTAMPTZ on Postgres. expires_at is when a pending direct upload's
+// credential lapses, NULL for other blobs.
 func Schema() []Table {
 	return []Table{
 		{
@@ -59,8 +60,9 @@ func Schema() []Table {
 				{"metadata", "TEXT NOT NULL DEFAULT '{}'", "TEXT NOT NULL DEFAULT '{}'"},
 				{"status", "TEXT NOT NULL", "TEXT NOT NULL"},
 				{"created_at", "INTEGER NOT NULL", "TIMESTAMPTZ NOT NULL"},
+				{"expires_at", "INTEGER", "TIMESTAMPTZ"},
 			},
-			Constraints: []string{"CHECK (status IN ('pending', 'ready'))"},
+			Constraints: []string{"CHECK (status IN ('pending', 'ready', 'purging'))"},
 			Indexes:     []string{"CREATE INDEX IF NOT EXISTS fletch_storage_blobs_created_at ON fletch_storage_blobs (created_at)"},
 		},
 		{
@@ -188,7 +190,31 @@ func (r *SQLRepository) timeCast() string {
 	return "CAST(? AS INTEGER)"
 }
 
+// shareLock makes Attach's ready check lock the blob row on Postgres, so
+// it waits for a concurrent MarkPurging and then sees its status.
+func (r *SQLRepository) shareLock() string {
+	if r.dialect == DialectPostgres {
+		return " FOR SHARE"
+	}
+	return ""
+}
+
 type timeScan struct{ t *time.Time }
+
+type nullTimeScan struct{ t **time.Time }
+
+func (s nullTimeScan) Scan(v any) error {
+	if v == nil {
+		*s.t = nil
+		return nil
+	}
+	var t time.Time
+	if err := (timeScan{&t}).Scan(v); err != nil {
+		return err
+	}
+	*s.t = &t
+	return nil
+}
 
 func (s timeScan) Scan(v any) error {
 	switch x := v.(type) {
@@ -208,7 +234,7 @@ type execer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-const blobCols = `id, "key", disk, filename, content_type, byte_size, checksum, metadata, status, created_at`
+const blobCols = `id, "key", disk, filename, content_type, byte_size, checksum, metadata, status, created_at, expires_at`
 const attCols = `id, name, record_type, record_id, blob_id, created_at`
 
 func (r *SQLRepository) CreateBlob(ctx context.Context, b Blob) error {
@@ -219,15 +245,19 @@ func (r *SQLRepository) CreateBlob(ctx context.Context, b Blob) error {
 			return err
 		}
 	}
-	_, err := r.db.ExecContext(ctx, r.Rebind(`INSERT INTO fletch_storage_blobs (`+blobCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		b.ID, b.Key, b.Disk, b.Filename, b.ContentType, b.ByteSize, b.Checksum, string(meta), string(b.Status), r.timeArg(b.CreatedAt))
+	var expires any
+	if b.ExpiresAt != nil {
+		expires = r.timeArg(*b.ExpiresAt)
+	}
+	_, err := r.db.ExecContext(ctx, r.Rebind(`INSERT INTO fletch_storage_blobs (`+blobCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		b.ID, b.Key, b.Disk, b.Filename, b.ContentType, b.ByteSize, b.Checksum, string(meta), string(b.Status), r.timeArg(b.CreatedAt), expires)
 	return err
 }
 
 func scanBlob(row interface{ Scan(...any) error }) (Blob, error) {
 	var b Blob
 	var meta, status string
-	if err := row.Scan(&b.ID, &b.Key, &b.Disk, &b.Filename, &b.ContentType, &b.ByteSize, &b.Checksum, &meta, &status, timeScan{&b.CreatedAt}); err != nil {
+	if err := row.Scan(&b.ID, &b.Key, &b.Disk, &b.Filename, &b.ContentType, &b.ByteSize, &b.Checksum, &meta, &status, timeScan{&b.CreatedAt}, nullTimeScan{&b.ExpiresAt}); err != nil {
 		return Blob{}, err
 	}
 	b.Status = Status(status)
@@ -247,14 +277,37 @@ func (r *SQLRepository) FindBlob(ctx context.Context, id string) (Blob, error) {
 	return b, err
 }
 
-func (r *SQLRepository) MarkReady(ctx context.Context, id string, byteSize int64, checksum, contentType string) (bool, error) {
-	res, err := r.db.ExecContext(ctx, r.Rebind(`UPDATE fletch_storage_blobs SET status = 'ready', byte_size = ?, checksum = ?, content_type = ? WHERE id = ? AND status = 'pending'`),
-		byteSize, checksum, contentType, id)
+func (r *SQLRepository) MarkReady(ctx context.Context, id, key string, byteSize int64, checksum, contentType string) (bool, error) {
+	res, err := r.db.ExecContext(ctx, r.Rebind(`UPDATE fletch_storage_blobs SET status = 'ready', "key" = ?, byte_size = ?, checksum = ?, content_type = ? WHERE id = ? AND status = 'pending'`),
+		key, byteSize, checksum, contentType, id)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// MarkPurging claims the blob for deletion. It runs the attachment check
+// again after the update, in a fresh statement, so an Attach racing the
+// claim on Postgres puts the blob back to ready instead of losing its
+// object.
+func (r *SQLRepository) MarkPurging(ctx context.Context, id string) (bool, error) {
+	res, err := r.db.ExecContext(ctx, r.Rebind(`UPDATE fletch_storage_blobs SET status = 'purging' WHERE id = ? AND NOT EXISTS (SELECT 1 FROM fletch_storage_attachments a WHERE a.blob_id = fletch_storage_blobs.id)`), id)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return false, err
+	}
+	var attached bool
+	if err := r.db.QueryRowContext(ctx, r.Rebind(`SELECT EXISTS (SELECT 1 FROM fletch_storage_attachments WHERE blob_id = ?)`), id).Scan(&attached); err != nil {
+		return false, err
+	}
+	if attached {
+		_, err := r.db.ExecContext(ctx, r.Rebind(`UPDATE fletch_storage_blobs SET status = 'ready' WHERE id = ? AND status = 'purging'`), id)
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *SQLRepository) DeleteUnattached(ctx context.Context, id string) (bool, error) {
@@ -267,7 +320,7 @@ func (r *SQLRepository) DeleteUnattached(ctx context.Context, id string) (bool, 
 }
 
 func (r *SQLRepository) insertAttachment(ctx context.Context, q execer, a Attachment, exclusive bool) error {
-	query := `INSERT INTO fletch_storage_attachments (` + attCols + `) SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), ` + r.timeCast() + ` WHERE EXISTS (SELECT 1 FROM fletch_storage_blobs WHERE id = ? AND status = 'ready')`
+	query := `INSERT INTO fletch_storage_attachments (` + attCols + `) SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), ` + r.timeCast() + ` WHERE EXISTS (SELECT 1 FROM fletch_storage_blobs WHERE id = ? AND status = 'ready'` + r.shareLock() + `)`
 	args := []any{a.ID, a.Name, a.RecordType, a.RecordID, a.BlobID, r.timeArg(a.CreatedAt), a.BlobID}
 	if exclusive {
 		query += ` AND NOT EXISTS (SELECT 1 FROM fletch_storage_attachments WHERE record_type = ? AND record_id = ? AND name = ?)`
@@ -376,9 +429,9 @@ func (r *SQLRepository) findAttachments(ctx context.Context, q execer, recordTyp
 	return out, rows.Err()
 }
 
-func (r *SQLRepository) PurgeCandidates(ctx context.Context, cutoff time.Time, limit int) ([]Blob, error) {
-	rows, err := r.db.QueryContext(ctx, r.Rebind(`SELECT `+blobCols+` FROM fletch_storage_blobs b WHERE b.created_at < ? AND NOT EXISTS (SELECT 1 FROM fletch_storage_attachments a WHERE a.blob_id = b.id) ORDER BY b.created_at, b.id LIMIT ?`),
-		r.timeArg(cutoff), limit)
+func (r *SQLRepository) PurgeCandidates(ctx context.Context, cutoff, now time.Time, limit int) ([]Blob, error) {
+	rows, err := r.db.QueryContext(ctx, r.Rebind(`SELECT `+blobCols+` FROM fletch_storage_blobs b WHERE NOT EXISTS (SELECT 1 FROM fletch_storage_attachments a WHERE a.blob_id = b.id) AND (b.status = 'purging' OR (b.created_at < ? AND (b.status = 'ready' OR b.expires_at IS NULL OR b.expires_at < ?))) ORDER BY b.created_at, b.id LIMIT ?`),
+		r.timeArg(cutoff), r.timeArg(now), limit)
 	if err != nil {
 		return nil, err
 	}
