@@ -210,5 +210,8 @@ func writePageErr(c *Ctx, err error, status int) {
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
+	if status >= 500 {
+		c.report(err)
+	}
 	http.Error(c.w, msg, status)
 }

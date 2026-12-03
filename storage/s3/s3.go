@@ -4,6 +4,7 @@
 package s3
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -19,7 +20,11 @@ import (
 	"github.com/fletchhq/fletch/storage"
 )
 
-const maxPresign = 7 * 24 * time.Hour
+const (
+	maxPresign      = 7 * 24 * time.Hour
+	defaultPartSize = 8 << 20
+	maxParts        = 10000
+)
 
 var errNoBucket = errors.New("s3: bucket is not configured")
 
@@ -43,6 +48,25 @@ func Credentials(accessKey, secretKey string) Option {
 	return func(s *Store) { s.accessKey, s.secretKey = accessKey, secretKey }
 }
 
+// SessionToken sets the session token that goes with temporary Credentials.
+func SessionToken(token string) Option { return func(s *Store) { s.sessionToken = token } }
+
+// WithCredentialsProvider sets where credentials come from, replacing
+// Credentials. Without either option the Store uses DefaultCredentials:
+// environment variables, ECS task role, then EC2 instance profile.
+func WithCredentialsProvider(p CredentialsProvider) Option {
+	return func(s *Store) { s.provider = p }
+}
+
+// WithSSEKMS encrypts uploaded objects with the KMS key (an ID, alias, or
+// ARN) by sending x-amz-server-side-encryption: aws:kms.
+func WithSSEKMS(keyID string) Option { return func(s *Store) { s.kmsKeyID = keyID } }
+
+// PartSize sets the size of each part of a multipart upload and the largest
+// object Put sends in a single request. Default 8 MiB. Amazon S3 rejects
+// parts smaller than 5 MiB except the last.
+func PartSize(n int64) Option { return func(s *Store) { s.partSize = n } }
+
 // PathStyle selects path-style (host/bucket/key) or virtual-host-style
 // (bucket.host/key) addressing. Custom endpoints default to path style.
 func PathStyle(on bool) Option { return func(s *Store) { s.pathStyle = &on } }
@@ -57,6 +81,9 @@ func HTTPClient(c *http.Client) Option { return func(s *Store) { s.client = c } 
 type Store struct {
 	bucket, endpoint, region string
 	accessKey, secretKey     string
+	sessionToken, kmsKeyID   string
+	provider                 CredentialsProvider
+	partSize                 int64
 	prefix                   string
 	pathStyle                *bool
 	client                   *http.Client
@@ -73,6 +100,16 @@ func New(opts ...Option) *Store {
 	}
 	if s.client == nil {
 		s.client = &http.Client{Timeout: 5 * time.Minute}
+	}
+	if s.provider == nil {
+		if s.accessKey != "" || s.secretKey != "" {
+			s.provider = StaticCredentials(s.accessKey, s.secretKey, s.sessionToken)
+		} else {
+			s.provider = CachedCredentials(DefaultCredentials())
+		}
+	}
+	if s.partSize <= 0 {
+		s.partSize = defaultPartSize
 	}
 	if s.region == "" {
 		s.region = "us-east-1"
@@ -138,7 +175,15 @@ func (s *Store) target(key string, q url.Values) (*url.URL, error) {
 }
 
 func (s *Store) do(ctx context.Context, method, key string, q url.Values, body []byte) (*http.Response, error) {
+	return s.doHeaders(ctx, method, key, q, body, nil)
+}
+
+func (s *Store) doHeaders(ctx context.Context, method, key string, q url.Values, body []byte, hdr http.Header) (*http.Response, error) {
 	u, err := s.target(key, q)
+	if err != nil {
+		return nil, err
+	}
+	cred, err := s.provider.Retrieve(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -150,6 +195,9 @@ func (s *Store) do(ctx context.Context, method, key string, q url.Values, body [
 	if err != nil {
 		return nil, err
 	}
+	for k, v := range hdr {
+		req.Header[k] = v
+	}
 	if body != nil {
 		req.ContentLength = int64(len(body))
 	}
@@ -157,8 +205,18 @@ func (s *Store) do(ctx context.Context, method, key string, q url.Values, body [
 	if len(body) > 0 {
 		hash = sha256Hex(body)
 	}
-	signRequest(req, s.accessKey, s.secretKey, s.region, hash, s.now())
+	signRequest(req, cred, s.region, hash, s.now())
 	return s.client.Do(req)
+}
+
+func (s *Store) sseHeaders() http.Header {
+	if s.kmsKeyID == "" {
+		return nil
+	}
+	return http.Header{
+		"X-Amz-Server-Side-Encryption":                {"aws:kms"},
+		"X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id": {s.kmsKeyID},
+	}
 }
 
 type apiError struct {
@@ -193,8 +251,9 @@ func drain(resp *http.Response) {
 	resp.Body.Close()
 }
 
-// Put uploads the object. The reader is buffered so a failing reader never
-// reaches the service and the signed payload hash is exact.
+// Put uploads the object. Objects up to the part size go in one request;
+// larger ones stream through an S3 multipart upload, holding at most one
+// part in memory. A failing reader aborts the upload and nothing is stored.
 func (s *Store) Put(ctx context.Context, key string, r io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -203,21 +262,125 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	data, err := io.ReadAll(&ctxReader{ctx: ctx, r: r})
+	br := bufio.NewReaderSize(&ctxReader{ctx: ctx, r: r}, 4096)
+	first, last, err := readPart(br, s.partSize)
 	if err != nil {
 		return err
 	}
-	if data == nil {
-		data = []byte{}
+	full := s.objectKey(key)
+	if last {
+		resp, err := s.doHeaders(ctx, http.MethodPut, full, nil, first, s.sseHeaders())
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode/100 != 2 {
+			return readError(resp)
+		}
+		drain(resp)
+		return nil
 	}
-	resp, err := s.do(ctx, http.MethodPut, s.objectKey(key), nil, data)
+	return s.multipart(ctx, full, br, first)
+}
+
+// readPart reads up to size bytes. last reports that the stream ended with
+// this part, which is never nil.
+func readPart(br *bufio.Reader, size int64) (part []byte, last bool, err error) {
+	buf := make([]byte, size)
+	n, err := io.ReadFull(br, buf)
+	switch err {
+	case nil:
+		if _, perr := br.Peek(1); perr == io.EOF {
+			return buf[:n], true, nil
+		} else if perr != nil {
+			return nil, false, perr
+		}
+		return buf[:n], false, nil
+	case io.EOF, io.ErrUnexpectedEOF:
+		return buf[:n], true, nil
+	default:
+		return nil, false, err
+	}
+}
+
+type completePart struct {
+	PartNumber int    `xml:"PartNumber"`
+	ETag       string `xml:"ETag"`
+}
+
+func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, first []byte) (err error) {
+	resp, err := s.doHeaders(ctx, http.MethodPost, key, url.Values{"uploads": {""}}, []byte{}, s.sseHeaders())
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
 		return readError(resp)
 	}
-	drain(resp)
+	var init struct {
+		UploadID string `xml:"UploadId"`
+	}
+	err = xml.NewDecoder(resp.Body).Decode(&init)
+	resp.Body.Close()
+	if err != nil || init.UploadID == "" {
+		return fmt.Errorf("s3: decode multipart upload id: %v", err)
+	}
+	defer func() {
+		if err != nil {
+			actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if r, aerr := s.do(actx, http.MethodDelete, key, url.Values{"uploadId": {init.UploadID}}, nil); aerr == nil {
+				drain(r)
+			}
+		}
+	}()
+	var parts []completePart
+	part, last := first, false
+	for n := 1; ; n++ {
+		if n > maxParts {
+			return fmt.Errorf("s3: object exceeds %d parts; raise PartSize", maxParts)
+		}
+		resp, err := s.do(ctx, http.MethodPut, key, url.Values{"partNumber": {itoa(n)}, "uploadId": {init.UploadID}}, part)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode/100 != 2 {
+			return readError(resp)
+		}
+		etag := resp.Header.Get("ETag")
+		drain(resp)
+		parts = append(parts, completePart{PartNumber: n, ETag: etag})
+		if last {
+			break
+		}
+		if part, last, err = readPart(br, s.partSize); err != nil {
+			return err
+		}
+	}
+	body, err := xml.Marshal(struct {
+		XMLName xml.Name       `xml:"CompleteMultipartUpload"`
+		Parts   []completePart `xml:"Part"`
+	}{Parts: parts})
+	if err != nil {
+		return err
+	}
+	resp, err = s.do(ctx, http.MethodPost, key, url.Values{"uploadId": {init.UploadID}}, body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		return readError(resp)
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+	if bytes.Contains(b, []byte("<Error>")) {
+		e := &apiError{Status: resp.StatusCode}
+		var x struct {
+			Code    string `xml:"Code"`
+			Message string `xml:"Message"`
+		}
+		_ = xml.Unmarshal(b, &x)
+		e.Code, e.Message = x.Code, x.Message
+		return e
+	}
 	return nil
 }
 
@@ -319,8 +482,12 @@ func (s *Store) SignedURL(ctx context.Context, key string, ttl time.Duration) (s
 	if err != nil {
 		return "", err
 	}
+	cred, err := s.provider.Retrieve(ctx)
+	if err != nil {
+		return "", err
+	}
 	secs := int((ttl + time.Second - 1) / time.Second)
-	return presign(http.MethodGet, u, s.accessKey, s.secretKey, s.region, secs, s.now()), nil
+	return presign(http.MethodGet, u, cred, s.region, secs, s.now(), nil), nil
 }
 
 type listResult struct {
@@ -396,6 +563,12 @@ func (s *Store) Describe() storage.Description {
 	}
 	if s.secretKey != "" {
 		set["secret_key"] = storage.Redacted
+	}
+	if s.sessionToken != "" {
+		set["session_token"] = storage.Redacted
+	}
+	if s.kmsKeyID != "" {
+		set["sse"] = "aws:kms"
 	}
 	return storage.Description{Provider: "storage.s3", Settings: set}
 }

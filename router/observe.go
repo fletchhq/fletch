@@ -25,6 +25,16 @@ type Observer interface {
 // Option configures New.
 type Option func(*state)
 
+// WithErrorReporter sets a function that receives every server-side error a
+// typed handler returns: those answered with a 5xx status, including a
+// StatusError with a 5xx Status, and render or encode failures. Client
+// errors (bind failures, a failed Authorize, 4xx StatusErrors) are not
+// reported. fn runs on the request goroutine and must not block; a panic in
+// it is recovered.
+func WithErrorReporter(fn func(ctx context.Context, err error)) Option {
+	return func(s *state) { s.errReporter = fn }
+}
+
 // WithObserver sets the Observer that sees every request.
 func WithObserver(o Observer) Option { return func(s *state) { s.observer = o } }
 

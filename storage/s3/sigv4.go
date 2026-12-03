@@ -93,27 +93,54 @@ func signature(secret, region string, now time.Time, canonical string) string {
 	return hex.EncodeToString(hmacSHA256(signingKey(secret, now.Format(dateFormat), region), stringToSign(now, region, canonical)))
 }
 
-func signRequest(req *http.Request, access, secret, region string, payloadHash string, now time.Time) {
+func signedHeaderNames(h http.Header) []string {
+	names := []string{"host"}
+	for k := range h {
+		l := strings.ToLower(k)
+		if l == "content-type" || l == "content-md5" || strings.HasPrefix(l, "x-amz-") {
+			names = append(names, l)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func signRequest(req *http.Request, cred AWSCredentials, region string, payloadHash string, now time.Time) {
 	now = now.UTC()
 	req.Header.Set("X-Amz-Date", now.Format(timeFormat))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
-	signed := []string{"host", "x-amz-content-sha256", "x-amz-date"}
+	if cred.SessionToken != "" {
+		req.Header.Set("X-Amz-Security-Token", cred.SessionToken)
+	}
+	signed := signedHeaderNames(req.Header)
 	canonical := canonicalRequest(req.Method, req.URL.EscapedPath(), req.URL.Query(), req.Header, req.URL.Host, signed, payloadHash)
-	sig := signature(secret, region, now, canonical)
-	req.Header.Set("Authorization", algorithm+" Credential="+access+"/"+now.Format(dateFormat)+"/"+region+"/s3/aws4_request, SignedHeaders="+strings.Join(signed, ";")+", Signature="+sig)
+	sig := signature(cred.SecretAccessKey, region, now, canonical)
+	req.Header.Set("Authorization", algorithm+" Credential="+cred.AccessKeyID+"/"+now.Format(dateFormat)+"/"+region+"/s3/aws4_request, SignedHeaders="+strings.Join(signed, ";")+", Signature="+sig)
 }
 
-func presign(method string, u *url.URL, access, secret, region string, ttlSeconds int, now time.Time) string {
+// presign returns u signed for method. Headers named in signedHeaders must
+// be sent by the client with exactly these values.
+func presign(method string, u *url.URL, cred AWSCredentials, region string, ttlSeconds int, now time.Time, signedHeaders http.Header) string {
 	now = now.UTC()
 	q := u.Query()
 	q.Set("X-Amz-Algorithm", algorithm)
-	q.Set("X-Amz-Credential", access+"/"+now.Format(dateFormat)+"/"+region+"/s3/aws4_request")
+	q.Set("X-Amz-Credential", cred.AccessKeyID+"/"+now.Format(dateFormat)+"/"+region+"/s3/aws4_request")
 	q.Set("X-Amz-Date", now.Format(timeFormat))
 	q.Set("X-Amz-Expires", itoa(ttlSeconds))
-	q.Set("X-Amz-SignedHeaders", "host")
-	canonical := canonicalRequest(method, u.EscapedPath(), q, nil, u.Host, []string{"host"}, "UNSIGNED-PAYLOAD")
-	q.Set("X-Amz-Signature", signature(secret, region, now, canonical))
+	if cred.SessionToken != "" {
+		q.Set("X-Amz-Security-Token", cred.SessionToken)
+	}
+	names := []string{"host"}
+	for k := range signedHeaders {
+		names = append(names, strings.ToLower(k))
+	}
+	sort.Strings(names)
+	q.Set("X-Amz-SignedHeaders", strings.Join(names, ";"))
+	canonical := canonicalRequest(method, u.EscapedPath(), q, signedHeaders, u.Host, names, "UNSIGNED-PAYLOAD")
+	q.Set("X-Amz-Signature", signature(cred.SecretAccessKey, region, now, canonical))
 	out := *u
 	out.RawQuery = canonicalQuery(q)
 	return out.String()
 }
+
+func hmacHex(key []byte, data string) string { return hex.EncodeToString(hmacSHA256(key, data)) }
