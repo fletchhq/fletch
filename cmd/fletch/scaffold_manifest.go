@@ -22,6 +22,7 @@ type scaffoldManifest struct {
 	Name          string                  `json:"name"`
 	Module        string                  `json:"module"`
 	FletchPath    string                  `json:"fletch_path,omitempty"`
+	SingleConfig  bool                    `json:"single_config,omitempty"`
 	Files         map[string]scaffoldBase `json:"files"`
 	Generated     []string                `json:"generated"`
 }
@@ -53,9 +54,15 @@ func isGeneratedOnly(rel, content string) bool {
 // scaffoldTargets splits the current scaffold templates for an app into the
 // editable files, which upgrade merges, and the generated-only paths.
 func scaffoldTargets(name, module string) (editable map[string]string, generated []string) {
+	return scaffoldTargetsFor(name, module, false)
+}
+
+// scaffoldTargetsFor is scaffoldTargets for an app made with or without
+// --single-config.
+func scaffoldTargetsFor(name, module string, single bool) (editable map[string]string, generated []string) {
 	editable = map[string]string{}
 	r := strings.NewReplacer("{{name}}", name, "{{module}}", module)
-	for _, t := range scaffoldTemplates {
+	for _, t := range scaffoldTemplatesFor(single) {
 		p := strings.ReplaceAll(t.path, "{{name}}", name)
 		content := r.Replace(t.content)
 		if isGeneratedOnly(p, content) {
@@ -68,7 +75,11 @@ func scaffoldTargets(name, module string) (editable map[string]string, generated
 }
 
 func newScaffoldManifest(name, module, fletchPath string) scaffoldManifest {
-	editable, generated := scaffoldTargets(name, module)
+	return newScaffoldManifestFor(name, module, fletchPath, false)
+}
+
+func newScaffoldManifestFor(name, module, fletchPath string, single bool) scaffoldManifest {
+	editable, generated := scaffoldTargetsFor(name, module, single)
 	m := scaffoldManifest{
 		Schema:        1,
 		FletchVersion: fletch.Version,
@@ -76,6 +87,7 @@ func newScaffoldManifest(name, module, fletchPath string) scaffoldManifest {
 		Module:        module,
 		Files:         map[string]scaffoldBase{},
 		Generated:     generated,
+		SingleConfig:  single,
 	}
 	if fletchPath != "" {
 		if abs, err := filepath.Abs(fletchPath); err == nil {

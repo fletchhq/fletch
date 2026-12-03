@@ -1,0 +1,557 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/config"
+)
+
+const configUsage = `usage:
+  fletch config show [--env <name>] [--json]
+  fletch config check [--env <name>]
+  fletch config env-example [--write]`
+
+func configCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, configUsage)
+		return 2
+	}
+	switch args[0] {
+	case "show":
+		return configShow(ctx, args[1:], stdout, stderr)
+	case "check":
+		return configCheck(ctx, args[1:], stdout, stderr)
+	case "env-example":
+		return configEnvExample(args[1:], stdout, stderr)
+	}
+	fmt.Fprintln(stderr, configUsage)
+	return 2
+}
+
+// configDir is where the project's config lives, relative to its root.
+const configDir = "config"
+
+func directConfigOptions(env string) []config.Option {
+	opts := []config.Option{config.WithDir(configDir)}
+	if env != "" {
+		opts = append(opts, config.WithEnv(env))
+	}
+	return opts
+}
+
+func configEnvVars(env string) []string {
+	if env == "" {
+		return nil
+	}
+	return []string{"FLETCH_ENV=" + env}
+}
+
+func reportFromAX(c ax.ConfigInspect) *config.Report {
+	r := &config.Report{Env: c.Env, LoadedFiles: c.LoadedFiles, Entries: make([]config.Entry, len(c.Entries))}
+	for i, e := range c.Entries {
+		r.Entries[i] = config.Entry(e)
+	}
+	return r.Redacted()
+}
+
+func axFromReport(r *config.Report) *ax.ConfigInspect {
+	r = r.Redacted()
+	out := &ax.ConfigInspect{Env: r.Env, LoadedFiles: r.LoadedFiles, Entries: make([]ax.ConfigEntry, len(r.Entries))}
+	for i, e := range r.Entries {
+		out.Entries[i] = ax.ConfigEntry(e)
+	}
+	if out.LoadedFiles == nil {
+		out.LoadedFiles = []string{}
+	}
+	return out
+}
+
+// fallbackConfigInspect is the config section built from the config files
+// alone, for an app that does not pass its report to WithConfigReport. It
+// is nil when there is no config directory.
+func fallbackConfigInspect() *ax.ConfigInspect {
+	if fi, err := os.Stat(configDir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	rep, _ := config.Inspect(directConfigOptions("")...)
+	if rep == nil {
+		return nil
+	}
+	return axFromReport(rep)
+}
+
+// appConfigReport asks the app for the report it gave WithConfigReport. ok
+// is false when the app has none or cannot be asked; err then says why when
+// there is an app at all.
+func appConfigReport(ctx context.Context, stderr io.Writer, env string) (rep *config.Report, ok bool, err error) {
+	src, pkg, err := detectApp()
+	if err != nil || !src.answersInspect() {
+		return nil, false, err
+	}
+	bin, err := ensureAppBinary(ctx, stderr, pkg)
+	if err != nil {
+		return nil, false, err
+	}
+	var sec ax.ConfigInspect
+	if err := runInspectEnv(ctx, bin, "config", configEnvVars(env), &sec); err != nil {
+		return nil, false, err
+	}
+	if sec.Env == "" && len(sec.Entries) == 0 {
+		return nil, false, nil
+	}
+	return reportFromAX(sec), true, nil
+}
+
+func firstLine(err error) string {
+	var ie *inspectError
+	if errors.As(err, &ie) && strings.TrimSpace(ie.Stderr) != "" {
+		return strings.TrimSpace(strings.SplitN(strings.TrimSpace(ie.Stderr), "\n", 2)[0])
+	}
+	return strings.TrimSpace(strings.SplitN(err.Error(), "\n", 2)[0])
+}
+
+type configShowView struct {
+	Env         string         `json:"env"`
+	Via         string         `json:"via"`
+	LoadedFiles []string       `json:"loaded_files"`
+	Entries     []config.Entry `json:"entries"`
+}
+
+func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("config show", stderr)
+	env := fl.String("env", "", "environment name (default FLETCH_ENV, APP_ENV, then development)")
+	asJSON := fl.Bool("json", false, "print JSON")
+	if err := fl.Parse(interspersed(args, "json")); err != nil || fl.NArg() != 0 {
+		fmt.Fprintln(stderr, configUsage)
+		return 2
+	}
+	rep, ok, appErr := appConfigReport(ctx, stderr, *env)
+	via := "app"
+	if !ok {
+		via = "files"
+		if appErr != nil {
+			fmt.Fprintf(stderr, "fletch config show: the app did not report its config (%s); showing the config files only\n", firstLine(appErr))
+		}
+		if fi, err := os.Stat(configDir); err != nil || !fi.IsDir() {
+			fmt.Fprintf(stderr, "fletch config show: no %s/ directory here: run it in the project root\n", configDir)
+			return 1
+		}
+		var err error
+		rep, err = config.Inspect(directConfigOptions(*env)...)
+		if err != nil {
+			fmt.Fprintln(stderr, "fletch config show:", err)
+		}
+		if rep == nil {
+			return 1
+		}
+		rep = rep.Redacted()
+	}
+	view := configShowView{Env: rep.Env, Via: via, LoadedFiles: rep.LoadedFiles, Entries: rep.Entries}
+	if view.LoadedFiles == nil {
+		view.LoadedFiles = []string{}
+	}
+	if view.Entries == nil {
+		view.Entries = []config.Entry{}
+	}
+	if *asJSON {
+		return writeValue(stdout, stderr, view)
+	}
+	printConfig(stdout, view)
+	return 0
+}
+
+func printConfig(w io.Writer, v configShowView) {
+	how := "the app's typed config report"
+	if v.Via == "files" {
+		how = "the config files, without struct defaults or env tags"
+	}
+	fmt.Fprintf(w, "env: %s\nfrom: %s\n", v.Env, how)
+	if len(v.LoadedFiles) == 0 {
+		fmt.Fprintln(w, "files: none")
+	} else {
+		fmt.Fprintln(w, "files:")
+		for _, f := range v.LoadedFiles {
+			fmt.Fprintf(w, "  %s\n", f)
+		}
+	}
+	fmt.Fprintln(w)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "PATH\tVALUE\tSOURCE\tENV VAR")
+	dash := func(s string) string {
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	for _, e := range v.Entries {
+		val := e.Value
+		if val == "" {
+			val = `""`
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Path, singleLine(val), dash(e.Source), dash(e.EnvVar))
+	}
+	tw.Flush()
+}
+
+func singleLine(s string) string {
+	return strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s)
+}
+
+func configCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("config check", stderr)
+	env := fl.String("env", "", "environment name (default FLETCH_ENV, APP_ENV, then development)")
+	if err := fl.Parse(interspersed(args)); err != nil || fl.NArg() != 0 {
+		fmt.Fprintln(stderr, configUsage)
+		return 2
+	}
+	var problems []string
+	add := func(p string) {
+		if p = strings.TrimSpace(p); p != "" && !slices.Contains(problems, p) {
+			problems = append(problems, p)
+		}
+	}
+
+	files := 0
+	entries := 0
+	envName := *env
+	if fi, err := os.Stat(configDir); err != nil || !fi.IsDir() {
+		add("no " + configDir + "/ directory here: run it in the project root")
+	} else {
+		rep, err := config.Inspect(directConfigOptions(*env)...)
+		var verr *config.ValidationError
+		switch {
+		case errors.As(err, &verr):
+			for _, fe := range verr.Errors {
+				add(fe.Error())
+			}
+		case err != nil:
+			add(err.Error())
+		}
+		if rep != nil {
+			files, entries, envName = len(rep.LoadedFiles), len(rep.Entries), rep.Env
+		}
+	}
+
+	typed := false
+	switch src, pkg, err := detectApp(); {
+	case err != nil:
+		add(err.Error())
+	case src.answersInspect():
+		bin, err := ensureAppBinary(ctx, stderr, pkg)
+		if err != nil {
+			add("app: " + firstLine(err))
+			break
+		}
+		var sec ax.ConfigInspect
+		switch err := runInspectEnv(ctx, bin, "config", configEnvVars(*env), &sec); {
+		case err == nil:
+			typed = sec.Env != "" || len(sec.Entries) > 0
+			if typed {
+				files, entries, envName = len(sec.LoadedFiles), len(sec.Entries), sec.Env
+			}
+		default:
+			for _, p := range appConfigProblems(err, problems) {
+				add(p)
+			}
+		}
+	}
+
+	if len(problems) > 0 {
+		fmt.Fprintf(stderr, "config check failed: %d problem%s\n", len(problems), pluralS(len(problems)))
+		for _, p := range problems {
+			fmt.Fprintf(stderr, "  - %s\n", p)
+		}
+		return 1
+	}
+	scope := "typed config validated by the app"
+	if !typed {
+		scope = "config files only; the app reports no typed config (see fletch.WithConfigReport)"
+	}
+	fmt.Fprintf(stdout, "config OK: env %s, %d entries, %d files; %s\n", envName, entries, files, scope)
+	return 0
+}
+
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+var problemLineRE = regexp.MustCompile(`^\s+- (.+)$`)
+
+// appConfigProblems turns a failed app start into problem lines: the
+// entries of a "config: N problems:" list, or the app's first stderr line,
+// leaving out what known already says.
+func appConfigProblems(err error, known []string) []string {
+	var ie *inspectError
+	text := err.Error()
+	if errors.As(err, &ie) {
+		text = ie.Stderr
+	}
+	var out []string
+	for line := range strings.Lines(text) {
+		if m := problemLineRE.FindStringSubmatch(strings.TrimRight(line, "\n")); m != nil {
+			out = append(out, m[1])
+		}
+	}
+	if len(out) == 0 {
+		line := strings.TrimSpace(firstLine(err))
+		if line == "" {
+			return nil
+		}
+		if i := strings.Index(line, "config: "); i >= 0 {
+			line = line[i+len("config: "):]
+		}
+		out = []string{line}
+	}
+	return slices.DeleteFunc(out, func(p string) bool {
+		return slices.ContainsFunc(known, func(k string) bool { return k == p || strings.HasSuffix(p, k) || strings.HasSuffix(k, p) })
+	})
+}
+
+// envVarSpec is one environment variable of .env.example.
+type envVarSpec struct {
+	name     string
+	def      string
+	hasDef   bool
+	secret   bool
+	required map[string]bool
+}
+
+var (
+	placeholderRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([-?])([^}]*))?\}`)
+	secretNameRE  = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|SECRET|TOKEN|APIKEY|API_KEY|PRIVATE|CREDENTIAL|DSN|MASTER_KEY|(^|_)KEY($|_))`)
+)
+
+func configEnvExample(args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("config env-example", stderr)
+	write := fl.Bool("write", false, "write .env.example in the project root")
+	if err := fl.Parse(interspersed(args, "write")); err != nil || fl.NArg() != 0 {
+		fmt.Fprintln(stderr, configUsage)
+		return 2
+	}
+	vars := map[string]*envVarSpec{}
+	get := func(name string) *envVarSpec {
+		v := vars[name]
+		if v == nil {
+			v = &envVarSpec{name: name, required: map[string]bool{}, secret: secretNameRE.MatchString(name)}
+			vars[name] = v
+		}
+		return v
+	}
+	if err := scanConfigGo(get); err != nil {
+		fmt.Fprintln(stderr, "fletch config env-example:", err)
+		return 1
+	}
+	enc, err := scanConfigYAML(get)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch config env-example:", err)
+		return 1
+	}
+	if enc {
+		get("FLETCH_MASTER_KEY").secret = true
+	}
+	out := renderEnvExample(vars)
+	if !*write {
+		io.WriteString(stdout, out)
+		return 0
+	}
+	if err := os.WriteFile(".env.example", []byte(out), 0o644); err != nil {
+		fmt.Fprintln(stderr, "fletch config env-example:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "wrote .env.example (%d variables)\n", len(vars))
+	return 0
+}
+
+// scanConfigGo reads the struct tags of config/*.go.
+func scanConfigGo(get func(string) *envVarSpec) error {
+	entries, err := os.ReadDir(configDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	fset := token.NewFileSet()
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(configDir, e.Name()), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			st, ok := n.(*ast.StructType)
+			if !ok {
+				return true
+			}
+			for _, fld := range st.Fields.List {
+				if fld.Tag == nil {
+					continue
+				}
+				raw, err := strconv.Unquote(fld.Tag.Value)
+				if err != nil {
+					continue
+				}
+				tag := reflect.StructTag(raw)
+				name := tag.Get("env")
+				if name == "" {
+					continue
+				}
+				v := get(name)
+				if def, ok := tag.Lookup("default"); ok && !v.hasDef {
+					v.def, v.hasDef = def, true
+				}
+				switch req := tag.Get("required"); req {
+				case "", "false":
+				case "true", "always":
+					v.required["required"] = true
+				case "prod":
+					v.required["required in production"] = true
+				case "nondev":
+					v.required["required outside development"] = true
+				default:
+					v.required["required ("+req+")"] = true
+				}
+				typ := types.ExprString(fld.Type)
+				if tag.Get("secret") == "true" || typ == "Secret" || strings.HasSuffix(typ, ".Secret") {
+					v.secret = true
+				}
+			}
+			return true
+		})
+	}
+	return nil
+}
+
+// scanConfigYAML reads the ${VAR:-default} and ${VAR:?message}
+// placeholders of config/**/*.yaml. It reports whether the config dir holds
+// encrypted credentials.
+func scanConfigYAML(get func(string) *envVarSpec) (encrypted bool, err error) {
+	if _, err := os.Stat(configDir); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	err = filepath.WalkDir(configDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if strings.HasSuffix(p, ".yaml.enc") {
+			encrypted = true
+			return nil
+		}
+		if !isYAMLFile(p) {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		scope := ""
+		if rel, _ := filepath.Rel(configDir, p); filepath.Dir(rel) == "environments" {
+			scope = strings.TrimSuffix(strings.TrimSuffix(filepath.Base(rel), ".yaml"), ".yml")
+		}
+		for line := range strings.Lines(string(b)) {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			// "$$" is a literal dollar, so "$${VAR}" is not a placeholder.
+			l := strings.ReplaceAll(line, "$$", "\x00\x00")
+			for _, m := range placeholderRE.FindAllStringSubmatchIndex(l, -1) {
+				name, op, arg := l[m[2]:m[3]], "", ""
+				if m[4] >= 0 {
+					op, arg = l[m[4]:m[5]], l[m[6]:m[7]]
+				}
+				v := get(name)
+				switch op {
+				case "-":
+					if !v.hasDef {
+						v.def, v.hasDef = arg, true
+					}
+				case "?":
+					if scope != "" {
+						v.required["required in "+scope] = true
+					} else {
+						v.required["required"] = true
+					}
+				}
+			}
+		}
+		return nil
+	})
+	return encrypted, err
+}
+
+func isYAMLFile(p string) bool { return strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml") }
+
+func renderEnvExample(vars map[string]*envVarSpec) string {
+	groups := map[string][]*envVarSpec{}
+	for name, v := range vars {
+		g, _, found := strings.Cut(name, "_")
+		if !found {
+			g = "GENERAL"
+		}
+		groups[g] = append(groups[g], v)
+	}
+	names := make([]string, 0, len(groups))
+	for g := range groups {
+		names = append(names, g)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString("# Generated by `fletch config env-example`. Copy to .env and fill in the values.\n")
+	b.WriteString("# Secrets are left empty here; never commit real values.\n")
+	for _, g := range names {
+		vs := groups[g]
+		sort.Slice(vs, func(i, j int) bool { return vs[i].name < vs[j].name })
+		fmt.Fprintf(&b, "\n# %s\n", g)
+		for _, v := range vs {
+			var notes []string
+			if v.secret {
+				notes = append(notes, "secret")
+			}
+			notes = append(notes, slices.Sorted(mapKeys(v.required))...)
+			if len(notes) > 0 {
+				fmt.Fprintf(&b, "# %s\n", strings.Join(notes, ", "))
+			}
+			val := ""
+			if v.hasDef && !v.secret {
+				val = quoteDotEnv(v.def)
+			}
+			fmt.Fprintf(&b, "%s=%s\n", v.name, val)
+		}
+	}
+	return b.String()
+}
+
+// quoteDotEnv quotes a default that a dotenv parser would otherwise cut or
+// expand.
+func quoteDotEnv(s string) string {
+	if !strings.ContainsAny(s, " \t#\"'$\\\n") {
+		return s
+	}
+	if !strings.ContainsAny(s, "'\n") {
+		return "'" + s + "'"
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s) + `"`
+}

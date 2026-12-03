@@ -39,6 +39,7 @@ type Registry struct {
 	commands   map[string]CommandInspect
 	assets     *AssetsInspect
 	images     *ImagesInspect
+	config     *ConfigInspect
 }
 
 // NewRegistry returns an empty Registry reporting the given Fletch version.
@@ -99,6 +100,27 @@ func (r *Registry) SetImages(i ImagesInspect) {
 	i.Sources = slices.Clone(i.Sources)
 	i.Presets = slices.Clone(i.Presets)
 	r.images = &i
+}
+
+// SetConfig records the config section. Secret entries are masked again
+// here, so a caller's mistake cannot put a value into AX output.
+func (r *Registry) SetConfig(c ConfigInspect) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c.LoadedFiles = slices.Clone(c.LoadedFiles)
+	c.Entries = slices.Clone(c.Entries)
+	if c.LoadedFiles == nil {
+		c.LoadedFiles = []string{}
+	}
+	if c.Entries == nil {
+		c.Entries = []ConfigEntry{}
+	}
+	for i := range c.Entries {
+		if c.Entries[i].Secret && c.Entries[i].Value != "" {
+			c.Entries[i].Value = "[REDACTED]"
+		}
+	}
+	r.config = &c
 }
 
 // Routes lists routes ordered by pattern, then method.
@@ -223,6 +245,7 @@ func (r *Registry) Report() InspectReport {
 		Subsystems: make(map[string]SubsystemInfo, len(r.subsystems)),
 		Assets:     r.assets,
 		Images:     r.images,
+		Config:     r.config,
 	}
 	for name, info := range r.subsystems {
 		rep.Subsystems[name] = cloneSubsystem(info)

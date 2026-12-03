@@ -31,6 +31,10 @@ http.ListenAndServe(":8080", app.Handler())
 
 Every subsystem has a default that needs no external service: disk storage under `data/uploads`, an in-process cache, queue, session store, and pub/sub, and a mail outbox that sends nothing. Swap one with its option: `WithStorage`, `WithCache`, `WithQuiver`, `WithSessions`, `WithAuth`, `WithPubSub`, `WithMailer`, `WithAssets`, `WithImages`.
 
+## Configuration
+
+`github.com/fletchhq/fletch/config` loads layered, typed settings into a struct: `default` tags, `config/*.yaml` (one file or one per section), `config/environments/<env>.yaml`, AES-256-GCM encrypted credentials (`fletch credentials`), `.env` files, providers such as AWS SSM, then the OS environment, with `${VAR:-default}` interpolation and every problem reported at once. A provenance report with secrets masked feeds `fletch config show`, `fletch config check`, `fletch config env-example`, `fletch ax inspect config`, and the dev dashboard's Config panel. See `docs/config.md`.
+
 ## Crest element plugins
 
 List plugins in `fletch.plugins.go` at the app root:

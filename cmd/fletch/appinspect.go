@@ -28,7 +28,7 @@ import (
 )
 
 // inspectSections are the sections of `fletch ax inspect`.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "commands"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "commands", "config"}
 
 // appSource describes the app in the working directory.
 type appSource int
@@ -305,6 +305,24 @@ func goSources(dir string) ([]string, error) {
 // JSON. The flag never starts the server; the timeout guards against a
 // main that ignores it anyway.
 func runInspect(ctx context.Context, bin, section string, v any) error {
+	return runInspectEnv(ctx, bin, section, nil, v)
+}
+
+// inspectError is a failed --fletch-inspect run: the exit error and what
+// the app wrote to stderr.
+type inspectError struct {
+	Bin    string
+	Err    error
+	Stderr string
+}
+
+func (e *inspectError) Error() string {
+	return fmt.Sprintf("%s --fletch-inspect: %v\n%s", e.Bin, e.Err, e.Stderr)
+}
+
+// runInspectEnv is runInspect with extra environment variables for the app,
+// such as FLETCH_ENV.
+func runInspectEnv(ctx context.Context, bin, section string, env []string, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	args := []string{"--fletch-inspect"}
@@ -314,8 +332,11 @@ func runInspect(ctx context.Context, bin, section string, v any) error {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s --fletch-inspect: %v\n%s", bin, err, stderr.Bytes())
+		return &inspectError{Bin: bin, Err: err, Stderr: stderr.String()}
 	}
 	if err := json.Unmarshal(stdout.Bytes(), v); err != nil {
 		return fmt.Errorf("%s --fletch-inspect printed no inspect JSON: %v", bin, err)
@@ -441,6 +462,11 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 			return []ax.CommandInspect{}, nil
 		}
 		return rep.Commands, nil
+	case "config":
+		if rep.Config == nil {
+			return ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}}, nil
+		}
+		return rep.Config, nil
 	}
 	return nil, &ax.ToolError{Code: "bad_arguments", Message: "unknown section " + section, Hint: "one of all, " + strings.Join(inspectSections, ", ")}
 }

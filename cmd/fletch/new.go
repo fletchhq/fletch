@@ -14,7 +14,7 @@ import (
 )
 
 const newUsage = `usage:
-  fletch new <name> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>]`
+  fletch new <name> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config]`
 
 var appNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
@@ -24,7 +24,8 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	dir := fl.String("dir", "", "directory to create (default ./<name>)")
 	module := fl.String("module", "", "Go module path (default <name>)")
 	fletchPath := fl.String("fletch-path", "", "a local Fletch checkout: replace every Fletch module with it")
-	if err := fl.Parse(interspersed(args)); err != nil || fl.NArg() != 1 {
+	single := fl.Bool("single-config", false, "write one config/app.yaml with every section instead of one file per section")
+	if err := fl.Parse(interspersed(args, "single-config")); err != nil || fl.NArg() != 1 {
 		fmt.Fprintln(stderr, newUsage)
 		return 2
 	}
@@ -47,7 +48,7 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fletch new: %s exists and is not empty\n", *dir)
 		return 1
 	}
-	files, err := scaffoldFiles(name, *module, *fletchPath)
+	files, err := scaffoldFilesFor(name, *module, *fletchPath, *single)
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch new:", err)
 		return 1
@@ -63,7 +64,7 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	if err := writeScaffoldManifest(*dir, newScaffoldManifest(name, *module, *fletchPath)); err != nil {
+	if err := writeScaffoldManifest(*dir, newScaffoldManifestFor(name, *module, *fletchPath, *single)); err != nil {
 		fmt.Fprintln(stderr, "fletch new:", err)
 		return 1
 	}
@@ -79,6 +80,12 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 type scaffoldFile struct{ path, content string }
 
 func scaffoldFiles(name, module, fletchPath string) ([]scaffoldFile, error) {
+	return scaffoldFilesFor(name, module, fletchPath, false)
+}
+
+// scaffoldFilesFor is scaffoldFiles with the one-file config layout when
+// single is set.
+func scaffoldFilesFor(name, module, fletchPath string, single bool) ([]scaffoldFile, error) {
 	gomod, gosum, err := scaffoldGoMod(module, fletchPath)
 	if err != nil {
 		return nil, err
@@ -88,7 +95,7 @@ func scaffoldFiles(name, module, fletchPath string) ([]scaffoldFile, error) {
 	if gosum != "" {
 		files = append(files, scaffoldFile{"go.sum", gosum})
 	}
-	for _, t := range scaffoldTemplates {
+	for _, t := range scaffoldTemplatesFor(single) {
 		files = append(files, scaffoldFile{strings.ReplaceAll(t.path, "{{name}}", name), r.Replace(t.content)})
 	}
 	return files, nil
@@ -220,6 +227,32 @@ var scaffoldFS embed.FS
 // scaffold/, minus its .tmpl suffix, with {{name}} and {{module}} filled in
 // when written.
 var scaffoldTemplates = loadScaffoldTemplates()
+
+//go:embed singleconfig/app.yaml.tmpl
+var singleConfigYAML string
+
+// splitConfigFiles are the per-section files that the single-config layout
+// folds into config/app.yaml.
+var splitConfigFiles = []string{"config/database.yaml", "config/mail.yaml"}
+
+// scaffoldTemplatesFor is scaffoldTemplates, or with single set the
+// one-file config layout.
+func scaffoldTemplatesFor(single bool) []scaffoldFile {
+	if !single {
+		return scaffoldTemplates
+	}
+	out := make([]scaffoldFile, 0, len(scaffoldTemplates))
+	for _, t := range scaffoldTemplates {
+		switch {
+		case slices.Contains(splitConfigFiles, t.path):
+		case t.path == "config/app.yaml":
+			out = append(out, scaffoldFile{t.path, singleConfigYAML})
+		default:
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 func loadScaffoldTemplates() []scaffoldFile {
 	var out []scaffoldFile

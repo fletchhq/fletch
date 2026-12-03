@@ -8,6 +8,27 @@ type InspectReport struct {
 	Images     *ImagesInspect           `json:"images,omitempty"`
 	Elements   []ElementInspect         `json:"elements"`
 	Commands   []CommandInspect         `json:"commands,omitempty"`
+	Config     *ConfigInspect           `json:"config,omitempty"`
+}
+
+// ConfigInspect is the app's redacted configuration report: the
+// environment, the files that were read, and where each value came from.
+// A secret entry never holds its value.
+type ConfigInspect struct {
+	Env         string        `json:"env"`
+	LoadedFiles []string      `json:"loaded_files"`
+	Entries     []ConfigEntry `json:"entries"`
+}
+
+// ConfigEntry is one leaf of the config struct.
+type ConfigEntry struct {
+	Path      string `json:"path"`
+	EnvVar    string `json:"env_var,omitempty"`
+	Value     string `json:"value"`
+	Source    string `json:"source"`
+	Secret    bool   `json:"secret"`
+	Required  string `json:"required,omitempty"`
+	IsDefault bool   `json:"is_default"`
 }
 
 // CommandInspect is one command of the app's command line: a built-in such

@@ -717,7 +717,7 @@ func dbMiddleware(db *sql.DB) func(http.Handler) http.Handler {
 }
 
 // inspectSections are the sections --fletch-inspect can print.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components", "commands"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components", "commands", "config"}
 
 // HandleInspectFlag answers --fletch-inspect [section] (or
 // --fletch-inspect=section) in args by writing the inspect document as JSON
@@ -760,6 +760,11 @@ func (a *App) HandleInspectFlag(args []string, w io.Writer) bool {
 			enc.Encode(reg.Components())
 		case "commands":
 			enc.Encode(reg.Commands())
+		case "config":
+			if rep.Config == nil {
+				rep.Config = &ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}}
+			}
+			enc.Encode(rep.Config)
 		default:
 			enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
 		}
@@ -800,6 +805,10 @@ func (a *App) Registry() *ax.Registry {
 		"mailer":   describeMailer(a.mailer),
 	} {
 		reg.SetSubsystem(name, s)
+	}
+
+	if a.configReport != nil {
+		reg.SetConfig(configInspect(a.configReport))
 	}
 
 	if a.obs != nil {
