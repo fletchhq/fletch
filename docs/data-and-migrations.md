@@ -30,6 +30,27 @@ var Tables = []*schema.TableDef{
 
 Column types are `UUID`, `Text`, `VarChar(n)`, `Int`, `BigInt`, `SmallInt`, `Bool`, `Float`, `Numeric(p, s)`, `Timestamp`, `Timestamptz`, `Date`, `JSONB`, and `Bytes`. Modifiers: `PrimaryKey`, `NotNull`, `Null`, `Default`, `Unique`, `Check`, `References("table.column")`, `OnDelete`. Table-level: `Index`, `Unique` (composite), `PartialIndex`. `Timestamps()` adds `created_at` and `updated_at`. A table belongs to the module whose `schema.go` declares it; foreign keys across modules are allowed and sorted topologically.
 
+`Index(cols...)` names its index `<table>_<cols>_idx` and `Unique(cols...)` names it `<table>_<cols>_key`. To adopt an index that already has another name, or to make a unique index over part of the table, name it yourself:
+
+```go
+schema.Table("users", ...).
+	IndexNamed("users_stripe_id_index", "stripe_id").
+	UniqueNamed("users_email_unique", "email").
+	UniquePartialIndex("users_live_email_key", "deleted_at IS NULL", "email")
+```
+
+`UniquePartialIndex` writes `CREATE UNIQUE INDEX ... WHERE ...` on both SQLite and Postgres. Index names are shared by every table in a database, so the parser rejects a name declared twice. Renaming an index, or changing its columns, uniqueness, or `WHERE`, generates a `DROP INDEX` and a `CREATE INDEX`.
+
+### Go names
+
+`fletch gen` names a table's generated code after the table: `nearby_homes` gets the variable `NearbyHomes` and the types `NearbyHomesRow`, `NearbyHomesNew`, `NearbyHomesPatch`, and `NearbyHomesTable`. When one of those names is already taken in the module's package (by any file except `schema_gen.go`), `fletch gen` fails, naming the generated identifier, the file that declares the other one, and the fix. Rename your declaration, or give the table another Go name:
+
+```go
+schema.Table("nearby_homes", ...).GoName("NearbyHomeRecords")
+```
+
+`GoName(name)` replaces the table-derived prefix of every package-level name `fletch gen` writes for the table: the variable is `name`, the types are `nameRow`, `nameNew`, `namePatch`, and `nameTable`, and its relations and loaders start with `name`. Row field names, SQL, and the migration snapshot are unchanged, so changing `GoName` never produces a migration. It must be an exported Go identifier.
+
 ## fletch db
 
 | Command | Does |
@@ -63,10 +84,24 @@ _, err = nock.Exec(ctx, db, nock.Update(Notes).
 ```
 
 - Builders: `Select`, `Insert` (with `OnConflict` upserts and `Returning`), `Update`, `Delete`, and `With` for CTEs; subqueries and `Exists`; `And`, `Or`, `Not`; `When(cond, expr)` adds a condition only when `cond` is true; `Raw` is the escape hatch; `ToSQL` shows the statement.
-- Runners: `nock.All`, `nock.One`, `nock.Scalar` for any struct with `db` tags, `nock.Exec`, and `nock.Tx` / `nock.ReadOnlyTx` for transactions.
+- Runners: `nock.All`, `nock.One`, `nock.Scalar` for any struct with `db` tags, `nock.Exec`, and `nock.Tx` / `nock.ReadOnlyTx` for transactions. `nock.WrapTx(tx, dialect, opts...)` adopts a `*sql.Tx` begun elsewhere; pass `nock.WithErrorMapper(sqlite.NormalizeError)` (or the Postgres one) to keep the sentinel errors.
+- Aggregates: `nock.CountAll()`, `CountCol(e)`, `CountDistinct(e)`, `Sum`, `Avg`, `Min`, `Max`, and `Coalesce(e, 0)`. `nock.Count(ctx, db, q)` counts the rows any select yields, dropping its `ORDER BY`, `LIMIT`, and `OFFSET`; a `DISTINCT` or `GROUP BY` query is counted as a subquery. `q.CountQuery()` returns that statement.
+- Times from aggregates: SQLite returns `MIN(created_at)` and other expressions as text. `nock.Scalar[time.Time]`, `*time.Time`, struct fields of those types, and `nock.Time` / `nock.NullTime` read that text (SQLite's layout, RFC 3339, or Go's `Time.String`). For plain `database/sql`, `data.Time` and `data.NullTime` do the same.
+- Text search: `Col.Contains(s)`, `HasPrefix(s)`, and `HasSuffix(s)` match `s` literally, with `%`, `_`, and `\` escaped by `nock.EscapeLike` and `ESCAPE '\'` on the statement. `ContainsFold`, `HasPrefixFold`, and `HasSuffixFold` ignore case: `ILIKE` on Postgres, `LOWER(col) LIKE LOWER(?)` on SQLite. SQLite's plain `LIKE` already ignores ASCII case unless `PRAGMA case_sensitive_like` is on. `Like` and `ILike` still take a raw pattern; never build one from user input.
+- Pagination: `q.Page(page, perPage)` sets `LIMIT` and `OFFSET` for a 1-based page, after `nock.ClampPage` (page at least 1, `perPage` 20 when below 1 and at most 100). `nock.Paginate[T](ctx, db, q, page, perPage)` returns a `PageResult[T]`: `Items` plus `Page`, `PerPage`, `Total`, `TotalPages`, `HasPrev`, and `HasNext` (JSON `items`, `page`, `per_page`, ...). It runs a count and a select; wrap it in `ReadOnlyTx` when they must agree exactly.
+- Sorting from a request: a `nock.SortMap` allow-lists the keys a client may send. `sorts.Orders(c.Query("sort"), Posts.ID.Desc())` reads `-created_at,title` (a leading `-` is descending), skips unknown and repeated keys, and falls back to the given order. Only expressions from the map reach SQL.
+
+```go
+var postSorts = nock.SortMap{"created_at": Posts.CreatedAt, "title": Posts.Title}
+
+q := nock.Select(Posts.AllColumns()...).From(Posts).
+	Where(nock.When(term != "", Posts.Title.ContainsFold(term))).
+	OrderBy(postSorts.Orders(sortParam, Posts.CreatedAt.Desc())...)
+page, err := nock.Paginate[PostsRow](ctx, db, q, pageNum, 25)
+```
 - `Update` and `Delete` without a `Where` return `ErrUnscopedMutation` unless you call `AllowUnscoped()`.
 - Relations load only when you ask: `nock.Preload` with `BelongsTo` or `HasMany`, never lazily.
-- Errors are normalized across drivers: `nock.ErrNotFound`, `nock.ErrUniqueViolation`, `nock.ErrForeignKey`; test with `errors.Is`.
+- Errors are normalized across drivers: `nock.ErrNotFound`, `nock.ErrUniqueViolation`, `nock.ErrForeignKey`; test with `errors.Is`. `nock.ErrNotFound` also has a `NotFound() bool` method, and typed routes answer any returned error whose `NotFound()` is true with 404 (see [Routing](routing-and-auth.md)), so a handler can return the error from `nock.One` as it is.
 
 ## Opening a database
 

@@ -275,6 +275,19 @@ type Transaction struct {
 	conn *sql.Conn
 }
 
+// WrapTx makes a Transaction of a *sql.Tx begun elsewhere, such as by a job
+// queue that enqueues in the caller's transaction. Pass the driver's error
+// mapper (WithErrorMapper(sqlite.NormalizeError)) for the sentinel errors.
+// Commit and Rollback act on tx; options that need a *sql.DB (WithReplica,
+// WithBeginHook) have no effect.
+func WrapTx(tx *sql.Tx, d Dialect, opts ...Option) *Transaction {
+	db := &Database{dialect: d}
+	for _, o := range opts {
+		o(db)
+	}
+	return &Transaction{tx: tx, db: db}
+}
+
 // Dialect returns the database's dialect.
 func (t *Transaction) Dialect() Dialect { return t.db.dialect }
 

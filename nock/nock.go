@@ -16,9 +16,18 @@ const (
 	SQLite   Dialect = "sqlite"
 )
 
+type notFoundError struct{}
+
+func (notFoundError) Error() string { return "nock: not found" }
+
+// NotFound lets packages that cannot import nock, such as router, recognize
+// the error by interface{ NotFound() bool } and answer 404.
+func (notFoundError) NotFound() bool { return true }
+
 var (
-	// ErrNotFound is returned by One when the query yields no row.
-	ErrNotFound = errors.New("nock: not found")
+	// ErrNotFound is returned by One and Scalar when the query yields no row.
+	// It has a NotFound() bool method.
+	ErrNotFound error = notFoundError{}
 	// ErrUniqueViolation wraps a driver's unique or primary key violation.
 	ErrUniqueViolation = errors.New("nock: unique violation")
 	// ErrForeignKey wraps a driver's foreign key violation.

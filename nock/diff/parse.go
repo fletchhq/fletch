@@ -30,9 +30,13 @@ type Module struct {
 	Dir string
 	// Package is the Go package name of schema.go.
 	Package string
-	// Declared lists the file's top-level names, so generated code can
-	// avoid them.
+	// Declared lists the top-level names of the package's files other than
+	// schema_gen.go, so generated code can avoid them.
 	Declared []string
+	// DeclaredIn maps each name in Declared to the file, relative to Dir,
+	// that declares it. ParseSource fills it for schema.go; ParseProject adds
+	// the package's other files.
+	DeclaredIn map[string]string
 }
 
 // Schema is every table of a project.
@@ -78,6 +82,11 @@ func ParseProject(root string) (*Schema, error) {
 		}
 		out.Tables = append(out.Tables, tables...)
 		if len(tables) > 0 {
+			if mod != "database" {
+				if err := addPackageDecls(&info, filepath.Dir(f)); err != nil {
+					return nil, err
+				}
+			}
 			out.Modules = append(out.Modules, info)
 		}
 	}
@@ -96,25 +105,7 @@ func ParseSource(filename string, src []byte, module string) ([]schema.TableSpec
 		return nil, Module{}, err
 	}
 	info := Module{Dir: module, Package: f.Name.Name}
-	for _, d := range f.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			if d.Recv == nil {
-				info.Declared = append(info.Declared, d.Name.Name)
-			}
-		case *ast.GenDecl:
-			for _, s := range d.Specs {
-				switch s := s.(type) {
-				case *ast.ValueSpec:
-					for _, n := range s.Names {
-						info.Declared = append(info.Declared, n.Name)
-					}
-				case *ast.TypeSpec:
-					info.Declared = append(info.Declared, s.Name.Name)
-				}
-			}
-		}
-	}
+	info.addDecls(f, filepath.Base(filename))
 	alias := ""
 	for _, im := range f.Imports {
 		if p, _ := strconv.Unquote(im.Path.Value); p == SchemaImport {
@@ -167,6 +158,64 @@ func ParseSource(filename string, src []byte, module string) ([]schema.TableSpec
 		return false
 	})
 	return tables, info, evalErr
+}
+
+func (m *Module) addDecls(f *ast.File, file string) {
+	add := func(name string) {
+		if name == "_" {
+			return
+		}
+		if m.DeclaredIn == nil {
+			m.DeclaredIn = map[string]string{}
+		}
+		if _, ok := m.DeclaredIn[name]; !ok {
+			m.Declared = append(m.Declared, name)
+			m.DeclaredIn[name] = file
+		}
+	}
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil {
+				add(d.Name.Name)
+			}
+		case *ast.GenDecl:
+			for _, s := range d.Specs {
+				switch s := s.(type) {
+				case *ast.ValueSpec:
+					for _, n := range s.Names {
+						add(n.Name)
+					}
+				case *ast.TypeSpec:
+					add(s.Name.Name)
+				}
+			}
+		}
+	}
+}
+
+// addPackageDecls records the top-level names of the other files of the
+// schema's package in dir. schema_gen.go is skipped since gen rewrites it,
+// and so are files of another package, such as external _test packages,
+// and files that do not parse, which the compiler reports.
+func addPackageDecls(m *Module, dir string) error {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return err
+	}
+	slices.Sort(files)
+	fset := token.NewFileSet()
+	for _, p := range files {
+		base := filepath.Base(p)
+		if base == "schema.go" || base == "schema_gen.go" {
+			continue
+		}
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if err == nil && f.Name.Name == m.Package {
+			m.addDecls(f, base)
+		}
+	}
+	return nil
 }
 
 type evaluator struct {
@@ -350,6 +399,21 @@ func (s *Schema) Validate() error {
 			errs = append(errs, fmt.Errorf("table %q is declared in both %s and %s", t.Name, prev, t.Module))
 		}
 		seen[t.Name] = t.Module
+	}
+	indexOwner := map[string]string{}
+	for _, t := range s.Tables {
+		if t.GoName != "" && (!token.IsIdentifier(t.GoName) || !token.IsExported(t.GoName)) {
+			errs = append(errs, fmt.Errorf("table %q: GoName %q is not an exported Go identifier", t.Name, t.GoName))
+		}
+		for _, ix := range t.Indexes {
+			if prev, dup := indexOwner[ix.Name]; dup {
+				errs = append(errs, fmt.Errorf("index %q is declared on both %q and %q; index names are shared by every table", ix.Name, prev, t.Name))
+			}
+			indexOwner[ix.Name] = t.Name
+			if ix.Name == "" || len(ix.Columns) == 0 {
+				errs = append(errs, fmt.Errorf("index %q on %q needs a name and at least one column", ix.Name, t.Name))
+			}
+		}
 	}
 	for _, t := range s.Tables {
 		cols := map[string]bool{}
