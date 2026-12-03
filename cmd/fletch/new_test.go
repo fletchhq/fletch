@@ -82,7 +82,7 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 		"modules/home/module.go", "modules/home/routes.go", "modules/home/handlers.go", "modules/home/service.go",
 		"modules/home/schema.go", "modules/home/schema_gen.go", "modules/home/module_test.go",
 		"modules/home/views/index.crest", "modules/home/views/index.go", "modules/home/views/index_crest.go",
-		"layouts/app.crest", "ui/badge.crest", "resources/css/app.css", "resources/js/app.js",
+		"ui/layouts/app.crest", "ui/layouts/app.go", "ui/components/badge.crest", "ui/components/badge.go", "ui/partials/nav.crest", "ui/partials/nav.go", "resources/css/app.css", "resources/js/app.js",
 		"database/seeders/seeders.go", "database/migrations/snapshot.json", "database/migrations/20260101000000_create_notes.sql",
 		"public/.gitkeep", "storage/.gitkeep", "tests/app_test.go",
 	} {
@@ -90,9 +90,9 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 			t.Errorf("missing %s", f)
 		}
 	}
-	for _, banned := range []string{"internal", "cmd", "tools", "app", "db", "assets"} {
-		if _, err := os.Stat(filepath.Join(dir, banned)); err == nil {
-			t.Errorf("the scaffold must not have %s/", banned)
+	for _, banned := range []string{"internal", "cmd", "tools", "app", "db", "assets", "layouts", "components", "partials", "ui/badge.crest", "ui/badge.go"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(banned))); err == nil {
+			t.Errorf("the scaffold must not have %s", banned)
 		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "fletch.plugins.go")); !strings.HasPrefix(string(b), "//go:build fletchbuild") {
@@ -118,7 +118,7 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "-mod=readonly")
 	genned := map[string]string{}
-	for _, f := range []string{"modules/home/views/index_crest.go", "layouts/app_crest.go", "ui/badge_crest.go", "modules/home/schema_gen.go", "commands/commands_gen.go"} {
+	for _, f := range []string{"modules/home/views/index_crest.go", "ui/layouts/app_crest.go", "ui/components/badge_crest.go", "ui/partials/nav_crest.go", "modules/home/schema_gen.go", "commands/commands_gen.go"} {
 		b, _ := os.ReadFile(f)
 		genned[f] = string(b)
 	}
@@ -140,7 +140,49 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"notes"`) {
 		t.Fatalf("schema of the scaffold: exit %d %s %s", code, out, errOut)
 	}
+	exerciseScaffoldUI(t)
 	exerciseScaffoldConfig(t, false)
+}
+
+// exerciseScaffoldUI checks that the shared UI packages under ui/ are found
+// by component inspection and that the home view imports them.
+func exerciseScaffoldUI(t *testing.T) {
+	t.Helper()
+	view, _ := os.ReadFile("modules/home/views/index_crest.go")
+	for _, want := range []string{`"example.com/demo/ui/layouts"`, `"example.com/demo/ui/components"`, "Head: crest.ComponentFunc"} {
+		if !strings.Contains(string(view), want) {
+			t.Errorf("the home view's generated code lacks %s", want)
+		}
+	}
+	if layout, _ := os.ReadFile("ui/layouts/app_crest.go"); !strings.Contains(string(layout), `"example.com/demo/ui/partials"`) {
+		t.Errorf("the layout does not use ui/partials:\n%s", layout)
+	}
+	out, errOut, code := runCLI(t, "inspect", "components", "--props", "--json")
+	var comps []ax.ComponentDetail
+	if code != 0 || json.Unmarshal([]byte(out), &comps) != nil {
+		t.Fatalf("inspect components: exit %d %s\n%s", code, errOut, out)
+	}
+	byKey := map[string]ax.ComponentDetail{}
+	for _, c := range comps {
+		byKey[c.Package+"."+c.Name] = c
+	}
+	for key, tmpl := range map[string]string{
+		"example.com/demo/ui/layouts.App":           "ui/layouts/app.crest",
+		"example.com/demo/ui/components.Badge":      "ui/components/badge.crest",
+		"example.com/demo/ui/partials.Nav":          "ui/partials/nav.crest",
+		"example.com/demo/modules/home/views.Index": "modules/home/views/index.crest",
+	} {
+		if c, ok := byKey[key]; !ok || c.Template != tmpl {
+			t.Errorf("component %s = %+v, want template %s", key, c, tmpl)
+		}
+	}
+	var slots []string
+	for _, p := range byKey["example.com/demo/ui/layouts.App"].Props {
+		slots = append(slots, p.Name)
+	}
+	if !slices.Contains(slots, "Head") || !slices.Contains(slots, "Scripts") || !slices.Contains(slots, "Children") {
+		t.Errorf("layouts.App props = %v, want the Head, Scripts, and Children slots", slots)
+	}
 }
 
 // exerciseScaffoldStorage drives the storage CLI and AX inspection against

@@ -1,11 +1,15 @@
-<section class="home">
-  <h1>Welcome to {i.Name}</h1>
-  <p>Edit modules/home/views/index.crest, then run fletch gen.</p>
-  {if len(i.Notes) > 0}
-  <ul>
-    {for _, n := range i.Notes key n.ID}
-    <li>{n.Body}</li>
-    {/for}
-  </ul>
-  {/if}
-</section>
+<layouts.App title={i.Name}>
+  <slot:head><meta name="description" content={"The home page of " + i.Name}></slot:head>
+  <section class="home">
+    <h1>Welcome to {i.Name}</h1>
+    <p>Edit modules/home/views/index.crest, then run fletch gen.</p>
+    {if len(i.Notes) > 0}
+    <h2>Notes <components.Badge label={i.NoteCount()} /></h2>
+    <ul>
+      {for _, n := range i.Notes key n.ID}
+      <li>{n.Body}</li>
+      {/for}
+    </ul>
+    {/if}
+  </section>
+</layouts.App>

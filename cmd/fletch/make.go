@@ -246,7 +246,7 @@ func (m *maker) module(ctx context.Context, name string, stderr io.Writer) error
 		return &makeError{Code: "file_exists", Message: fmt.Sprintf("modules/%s exists; pass --force to overwrite it", name), Hint: "pass --force to overwrite it"}
 	}
 	gen := nockgen.GoName(name)
-	vars := []string{"{{pkg}}", name, "{{Pkg}}", pascal(name), "{{Gen}}", gen}
+	vars := []string{"{{pkg}}", name, "{{Pkg}}", pascal(name), "{{Gen}}", gen, "{{layouts}}", layoutsDir()}
 	dir := filepath.Join("modules", name)
 	for _, f := range moduleTemplates {
 		if err := m.write(filepath.Join(dir, filepath.FromSlash(f.path)), m.fill(f.content, vars...)); err != nil {
@@ -271,6 +271,17 @@ func (m *maker) module(ctx context.Context, name string, stderr io.Writer) error
 	}
 	m.hint("fletch gen, then fletch db generate %s, then fletch db migrate", "create_"+name)
 	return nil
+}
+
+// layoutsDir is the app's page-layout package: ui/layouts, or layouts in an
+// app scaffolded before shared UI moved under ui/.
+func layoutsDir() string {
+	if _, err := os.Stat(filepath.Join("ui", "layouts")); err != nil {
+		if _, err := os.Stat("layouts"); err == nil {
+			return "layouts"
+		}
+	}
+	return "ui/layouts"
 }
 
 // genViews compiles the Crest templates in dir.

@@ -249,7 +249,8 @@ func RenderAgentsBlock(in SyncInput) string {
 		"`modules/<name>/`: one vertical slice with `module.go`, `routes.go`, `handlers.go`, `service.go`, `schema.go`, `schema_gen.go`, `store.go`, `views/`, `jobs.go`, `events.go`, `policy.go`, and tests",
 		"`config/`: the typed config struct and `*.yaml` (`environments/<env>.yaml`, `storage.yaml`), encrypted `credentials.yaml.enc`",
 		"`database/`: `migrations/` (SQL with `-- +fletch up|down`, `snapshot.json`), `seeders/`, optional shared `schema.go`",
-		"`ui/`: shared Crest components; `layouts/`: page shells; `commands/`: app commands (`commands_gen.go` is generated); `resources/`: CSS and JS; `public/`, `storage/`, `tests/`",
+		"`ui/`: shared UI: `ui/layouts/` page shells (`<slot:head>`, `<slot:scripts>`), `ui/components/` Crest primitives, `ui/partials/` app fragments such as the nav; domain views stay in `modules/<name>/views/`",
+		"`commands/`: app commands (`commands_gen.go` is generated); `resources/`: CSS and JS; `public/`, `storage/`, `tests/`",
 		"`fletch.plugins.go`: Crest plugins; `.fletch/`: local cache and `scaffold.json`, gitignored except `state-manifest.json`",
 	}
 	if !in.Modular {

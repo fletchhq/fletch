@@ -43,6 +43,10 @@ A tag that starts with an upper-case letter is a component of the same package. 
 </Card>
 ```
 
+A component of another package is a qualified tag, `<components.Badge>`. A `.go` file of the template's package must import that package; a blank import such as `_ "example.com/app/ui/components"` is enough (W0308 otherwise).
+
+A component declares a named slot with `<slot name="head" />` and a `Head crest.Component` field; `<slot:head>` fills it. An unfilled slot renders its fallback children, or nothing.
+
 ## Generating and checking
 
 - `fletch gen` (or `crest gen` without Fletch) writes `_crest.go` files.
