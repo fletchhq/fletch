@@ -1,6 +1,7 @@
 package devtls
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"net"
@@ -134,5 +135,30 @@ func TestTLSConfigServesPerName(t *testing.T) {
 	}
 	if _, err := net.Dial("tcp", ln.Addr().String()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCertExtensionsForBrowsers(t *testing.T) {
+	s := NewStore(t.TempDir())
+	ca, err := s.EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ca.SubjectKeyId) == 0 || !ca.MaxPathLenZero || ca.KeyUsage != x509.KeyUsageCertSign|x509.KeyUsageCRLSign {
+		t.Errorf("CA SKI %x, path len zero %v, key usage %v", ca.SubjectKeyId, ca.MaxPathLenZero, ca.KeyUsage)
+	}
+	c, err := s.MintCert(AppHosts("shop")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := c.Leaf
+	if !leaf.BasicConstraintsValid || leaf.IsCA {
+		t.Errorf("leaf basic constraints valid %v, CA %v", leaf.BasicConstraintsValid, leaf.IsCA)
+	}
+	if !bytes.Equal(leaf.AuthorityKeyId, ca.SubjectKeyId) {
+		t.Errorf("leaf AKI %x, CA SKI %x", leaf.AuthorityKeyId, ca.SubjectKeyId)
+	}
+	if d := leaf.NotAfter.Sub(leaf.NotBefore); d > 396*24*time.Hour {
+		t.Errorf("validity %v leaves under two days of margin to 398 days", d)
 	}
 }

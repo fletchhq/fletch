@@ -20,11 +20,12 @@ import (
 	"time"
 )
 
-// leafValidity keeps leaves inside the 398-day limit browsers and macOS
-// apply to server certificates; renewBefore re-mints a leaf that is close
-// to expiry.
+// leafValidity keeps leaves, with their hour of backdating, a few days
+// inside the 398-day limit browsers and macOS apply to server certificates,
+// so clock skew cannot push one over; renewBefore re-mints a leaf that is
+// close to expiry.
 const (
-	leafValidity = 397 * 24 * time.Hour
+	leafValidity = 395 * 24 * time.Hour
 	renewBefore  = 30 * 24 * time.Hour
 )
 
@@ -139,12 +140,13 @@ func (s *Store) mintLocked(hosts []string) (*tls.Certificate, []byte, error) {
 	}
 	now := s.now()
 	tmpl := &x509.Certificate{
-		SerialNumber: randomSerial(),
-		Subject:      pkix.Name{Organization: []string{"Fletch development certificate"}, CommonName: hosts[0]},
-		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(leafValidity),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SerialNumber:          randomSerial(),
+		Subject:               pkix.Name{Organization: []string{"Fletch development certificate"}, CommonName: hosts[0]},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(leafValidity),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
 	}
 	for _, h := range hosts {
 		if ip := net.ParseIP(h); ip != nil {

@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -25,13 +26,49 @@ type fakeRunner struct {
 	mu    sync.Mutex
 	calls []string
 	out   string
+	// export is the plist the admin trust export writes when byLine is nil.
+	export string
+	// byLine, when set, answers each command line with its entry and an
+	// unknown one the way security reports that it found nothing.
+	byLine map[string]string
 }
+
+// exportLine is how fakeRunner records the admin trust export, whose file
+// is a fresh temp path.
+const exportLine = "security trust-settings-export -d <file>"
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
-	return []byte(f.out), nil
+	line := name + " " + strings.Join(args, " ")
+	file := ""
+	if strings.HasPrefix(line, "security trust-settings-export -d ") {
+		file, line = args[len(args)-1], exportLine
+	}
+	f.calls = append(f.calls, line)
+	out := f.out
+	if file != "" {
+		out = f.export
+	}
+	if f.byLine != nil {
+		var ok bool
+		if out, ok = f.byLine[line]; !ok {
+			if file != "" {
+				return []byte("SecTrustSettingsCreateExternalRepresentation: No Trust Settings were found."), errors.New("exit status 1")
+			}
+			return []byte("security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."), errors.New("exit status 44")
+		}
+	}
+	if file != "" {
+		return nil, os.WriteFile(file, []byte(out), 0o600)
+	}
+	return []byte(out), nil
+}
+
+// adminTrustPlist is a trust-settings-export plist that trusts fp
+// unconditionally, as add-trusted-cert -d -r trustRoot leaves it.
+func adminTrustPlist(fp string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>trustList</key><dict><key>` + fp + `</key><dict><key>issuerName</key><data>qqqqqg==</data><key>serialNumber</key><data>AQ==</data><key>modDate</key><date>2026-01-01T00:00:00Z</date></dict></dict><key>trustVersion</key><integer>1</integer></dict></plist>`
 }
 
 type tlsSandbox struct {
@@ -88,7 +125,8 @@ func TestTLSStatusJSONBeforeAndAfterTheCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp := devtls.CAFingerprint(ca)
-	sb.runner.out = "SHA-256 hash: " + fp + "\n"
+	sb.runner.out = "SHA-1 hash: " + fp + "\n"
+	sb.runner.export = adminTrustPlist(fp)
 	out, _, code = runCLI(t, "tls", "status", "--json", "--store-dir", sb.dir)
 	if code != 0 {
 		t.Fatalf("exit %d", code)
@@ -99,17 +137,48 @@ func TestTLSStatusJSONBeforeAndAfterTheCA(t *testing.T) {
 		t.Errorf("status = %+v", st)
 	}
 
+	if st.TrustStore != devtls.SystemKeychain || strings.Join(sb.runner.calls[len(sb.runner.calls)-2:], "\n") != "security find-certificate -a -Z -c "+ca.Subject.CommonName+" /Library/Keychains/System.keychain\n"+exportLine {
+		t.Errorf("trust store %q, calls %v", st.TrustStore, sb.runner.calls)
+	}
+
 	text, _, _ := runCLI(t, "tls", "status")
-	for _, want := range []string{"present", fp, "yes ("} {
+	for _, want := range []string{"present", "sha1", fp, "yes (/Library/Keychains/System.keychain)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("status text lacks %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "sha256") {
+		t.Errorf("status labels the SHA-1 fingerprint sha256:\n%s", text)
+	}
+}
+
+func TestTLSStatusFlagsALegacyLoginKeychainCA(t *testing.T) {
+	sb := sandbox(t, "darwin")
+	ca, err := devtls.NewStore(sb.dir).EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := filepath.Join(sb.home, "Library", "Keychains", "login.keychain-db")
+	sb.runner.byLine = map[string]string{
+		"security find-certificate -a -Z -c " + ca.Subject.CommonName + " " + login: "SHA-1 hash: " + devtls.CAFingerprint(ca) + "\n",
+	}
+	out, _, code := runCLI(t, "tls", "status", "--json")
+	var st tlsStatus
+	if err := json.Unmarshal([]byte(out), &st); code != 0 || err != nil {
+		t.Fatalf("exit %d, %v: %s", code, err, out)
+	}
+	if st.Trusted || !strings.Contains(st.Detail, login) || !strings.Contains(st.Detail, "fletch tls trust") {
+		t.Errorf("status = %+v", st)
+	}
+	text, _, _ := runCLI(t, "tls", "status")
+	if !strings.Contains(text, "no: run fletch tls trust") || !strings.Contains(text, "login.keychain-db") {
+		t.Errorf("status text:\n%s", text)
 	}
 }
 
 func TestTLSTrustDryRunChangesNothing(t *testing.T) {
 	for goos, want := range map[string]string{
-		"darwin":  "security add-trusted-cert -d -r trustRoot -k " + "login.keychain-db",
+		"darwin":  "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain",
 		"linux":   "update-ca-certificates",
 		"windows": "certutil -user -addstore Root",
 	} {
@@ -147,16 +216,91 @@ func TestTLSTrustDryRunChangesNothing(t *testing.T) {
 	}
 }
 
+func TestTLSUntrustDryRunOnlyReads(t *testing.T) {
+	sb := sandbox(t, "darwin")
+	ca, err := devtls.NewStore(sb.dir).EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, cn := devtls.CAFingerprint(ca), ca.Subject.CommonName
+	login := filepath.Join(sb.home, "Library", "Keychains", "login.keychain-db")
+	sb.runner.byLine = map[string]string{
+		"security find-certificate -a -Z -c " + cn + " " + devtls.SystemKeychain: "",
+		"security find-certificate -a -Z -c " + cn + " " + login:                 "SHA-1 hash: " + fp + "\n",
+		exportLine: adminTrustPlist(fp),
+	}
+	out, errOut, code := runCLI(t, "tls", "untrust", "--dry-run")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "dry run") || !strings.Contains(out, "remove-trusted-cert -d") || !strings.Contains(out, login) || strings.Contains(out, "delete-certificate -Z "+fp+" "+devtls.SystemKeychain) {
+		t.Errorf("legacy-only untrust plan = %q", out)
+	}
+	for _, c := range sb.runner.calls {
+		if !strings.HasPrefix(c, "security find-certificate ") && c != exportLine {
+			t.Errorf("dry run ran %q", c)
+		}
+	}
+}
+
+// deniedRunner fails every command the way an unreadable keychain does.
+type deniedRunner struct{ calls []string }
+
+func (d *deniedRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	d.calls = append(d.calls, name+" "+strings.Join(args, " "))
+	return []byte("security: SecKeychainSearchCreateFromAttributes: permission denied"), errors.New("exit status 1")
+}
+
+func TestTLSUntrustAndStatusFailWhenTheKeychainCannotBeRead(t *testing.T) {
+	sb := sandbox(t, "darwin")
+	if _, err := devtls.NewStore(sb.dir).EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	denied := &deniedRunner{}
+	old := newTruster
+	newTruster = func(store *devtls.Store, dry bool) *devtls.Truster {
+		tr := old(store, dry)
+		tr.Runner = denied
+		return tr
+	}
+	t.Cleanup(func() { newTruster = old })
+	for _, args := range [][]string{{"tls", "untrust"}, {"tls", "untrust", "--dry-run"}, {"tls", "status"}, {"tls", "status", "--json"}} {
+		out, errOut, code := runCLI(t, args...)
+		if code == 0 || !strings.Contains(errOut, "permission denied") || strings.Contains(out, "nothing to remove") || strings.Contains(out, "would run nothing") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want a permission denied failure", args, code, out, errOut)
+		}
+	}
+	for _, c := range denied.calls {
+		if !strings.HasPrefix(c, "security find-certificate ") && !strings.HasPrefix(c, "security trust-settings-export ") {
+			t.Errorf("ran %q after a failed read", c)
+		}
+	}
+}
+
 func TestTLSTrustRunsTheCommands(t *testing.T) {
 	sb := sandbox(t, "darwin")
 	if _, errOut, code := runCLI(t, "tls", "trust"); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if len(sb.runner.calls) != 1 || !strings.Contains(sb.runner.calls[0], filepath.Join(sb.home, "Library", "Keychains", "login.keychain-db")) {
+	if len(sb.runner.calls) != 1 || !strings.HasPrefix(sb.runner.calls[0], "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ") {
 		t.Errorf("calls = %v", sb.runner.calls)
 	}
-	if _, _, code := runCLI(t, "tls", "untrust"); code != 0 || len(sb.runner.calls) != 3 {
-		t.Errorf("untrust code %d calls %v", code, sb.runner.calls)
+	ca, err := devtls.NewStore(sb.dir).EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, cn := devtls.CAFingerprint(ca), ca.Subject.CommonName
+	remove := "sudo security remove-trusted-cert -d " + filepath.Join(sb.dir, "ca", "rootCA.pem")
+	del := "sudo security delete-certificate -Z " + fp + " " + devtls.SystemKeychain
+	sb.runner.calls = nil
+	sb.runner.byLine = map[string]string{
+		"security find-certificate -a -Z -c " + cn + " " + devtls.SystemKeychain: "SHA-1 hash: " + fp + "\n",
+		exportLine: adminTrustPlist(fp),
+		remove:     "",
+		del:        "",
+	}
+	if _, errOut, code := runCLI(t, "tls", "untrust"); code != 0 || len(sb.runner.calls) != 5 || sb.runner.calls[3] != remove || sb.runner.calls[4] != del {
+		t.Errorf("untrust code %d calls %v: %s", code, sb.runner.calls, errOut)
 	}
 }
 
