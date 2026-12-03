@@ -70,10 +70,12 @@ type FormErrors struct {
 
 type bindErrorSink interface {
 	setBindErrors([]*BindError)
-	Valid() bool
+	hasFormErrors() bool
 }
 
 func (f *FormErrors) setBindErrors(errs []*BindError) { f.errs = errs }
+
+func (f *FormErrors) hasFormErrors() bool { return len(f.errs) > 0 }
 
 // Valid reports whether there are no errors.
 func (f *FormErrors) Valid() bool { return len(f.errs) == 0 }
@@ -153,7 +155,7 @@ func addPage[In any, P interface {
 			writePageErr(c, err, http.StatusInternalServerError)
 			return
 		}
-		if fe, ok := any(in).(bindErrorSink); ok && p != nil && p.Status == 0 && p.Location == "" && !fe.Valid() {
+		if fe, ok := any(in).(bindErrorSink); ok && p != nil && p.Body != nil && p.Status == 0 && p.Location == "" && fe.hasFormErrors() {
 			q := *p
 			q.Status = http.StatusUnprocessableEntity
 			p = &q
@@ -197,7 +199,7 @@ func writePage(c *Ctx, p *PageResult) {
 	if p.Body != nil && h.Get("Content-Type") == "" {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 	}
-	if status == http.StatusUnprocessableEntity && h.Get("Cache-Control") == "" {
+	if status == http.StatusUnprocessableEntity && p.Header.Get("Cache-Control") == "" {
 		h.Set("Cache-Control", "no-store")
 	}
 	c.w.WriteHeader(status)

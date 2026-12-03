@@ -125,7 +125,7 @@ props := Shell.Get(ctx)
 `router/ratelimit.New(limit, window, opts...)` is fixed-window middleware. Stores:
 
 - `ratelimit.NewMemoryStore()`: one process (the default).
-- `ratelimit.NewCacheStore(c)`: any `cache.Cache` (`cache.Memory()`, `cache/redis`, `cache/postgres`). Exact within one process; across nodes two requests in the same instant can both pass, so the limit is approximate.
+- `ratelimit.NewCacheStore(c)`: any `cache.Cache` (`cache.Memory()`, `cache/redis`, `cache/postgres`). Exact within one process; across nodes two requests in the same instant can both pass, so the limit is approximate. It is also best-effort on a cache that evicts: if the cache drops a counter before its window ends, the counter resets. Use the Postgres or Redis stores when the limit must hold strictly under eviction or across replicas.
 - `ratelimit/redis` and `ratelimit/postgres`: exact across nodes.
 
 ```go
