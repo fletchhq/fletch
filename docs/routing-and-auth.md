@@ -49,3 +49,17 @@ func (in *ListTasks) Authorize(ctx context.Context) error {
 - `auth.RequireUser` answers 401 without one.
 - Sessions default to an in-memory store, or `auth.DBSessions(db)` when the app has a database.
 - `auth.NewPasswordHasher()` hashes passwords with Argon2id.
+- `auth.UserSessionStore` is an optional extension of `auth.SessionStore` (`ListByUser`, `DeleteByUser`). `MemorySessions`, `DBSessions`, and `auth/redis` implement it; check with a type assertion. `SessionCookie.RevokeUser` uses it to sign a user out of every device.
+- `fletch.WithClock(now)` gives the same clock to the default session store, the session cookie (`SessionCookie`), and the default Quiver queue. A store or queue you build yourself needs the same clock (`auth.WithClock`, `auth.WithCookieClock`, `quiver.WithClock`).
+
+## Sealed tokens
+
+`auth/seal` makes AES-256-GCM tokens for invite, unsubscribe, and reset links. Unlike `auth/signedurl`, the payload is encrypted, not just signed.
+
+```go
+s, _ := seal.New(key) // 32 bytes; seal.WithPreviousKeys(old) for rotation
+tok, _ := s.Seal("invite", Invite{Org: 7}, 72*time.Hour)
+err := s.Open("invite", tok, &inv) // seal.ErrInvalidToken, seal.ErrExpired
+```
+
+The purpose is authenticated, so a token sealed for `"invite"` fails to open as `"unsubscribe"` with `ErrInvalidToken`. `SealBytes` and `OpenBytes` skip the JSON step. `seal.WithClock` sets a test clock.

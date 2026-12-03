@@ -252,7 +252,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	}
 	_ = json.Unmarshal(b, &res)
 	typ, _, _ := strings.Cut(resp.Header.Get("X-Amzn-ErrorType"), ":")
-	return mail.NotSent(&APIError{Status: resp.StatusCode, Type: typ, Message: res.Message})
+	return apiFailure(resp.StatusCode, &APIError{Status: resp.StatusCode, Type: typ, Message: res.Message})
 }
 
 // Describe reports the configuration with credentials redacted.
@@ -388,4 +388,14 @@ func buildBody(msg mail.Message) (ctype, cte string, out []byte, err error) {
 	}
 	qp(&b, text)
 	return typ + "; charset=utf-8", "quoted-printable", b.Bytes(), nil
+}
+
+// apiFailure classifies an HTTP error response: a 5xx or 408 may follow
+// acceptance by the provider or a gateway, so it is uncertain; other
+// rejections are not sent.
+func apiFailure(status int, err error) error {
+	if status == http.StatusRequestTimeout || status >= 500 {
+		return mail.Uncertain(err)
+	}
+	return mail.NotSent(err)
 }
