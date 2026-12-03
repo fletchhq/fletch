@@ -59,14 +59,18 @@ func (f RenderFunc) Render(ctx context.Context, w io.Writer) error { return f(ct
 
 // FormErrors receives the bind errors of a page or form route. Embed it in
 // the input type: a request that does not bind then still runs Authorize and
-// the handler, which checks Valid and re-renders the form, usually with 422.
-// BindStruct collects every field error; a generated Bind reports its first.
+// the handler, which checks Valid and re-renders the form. A result with a
+// body, no Location and no Status is answered with 422 while the input is
+// not Valid, and every 422 page gets Cache-Control: no-store unless the
+// result sets one. BindStruct collects every field error; a generated Bind
+// reports its first.
 type FormErrors struct {
 	errs []*BindError
 }
 
 type bindErrorSink interface {
 	setBindErrors([]*BindError)
+	Valid() bool
 }
 
 func (f *FormErrors) setBindErrors(errs []*BindError) { f.errs = errs }
@@ -94,9 +98,9 @@ func (f *FormErrors) AddError(field, msg string) {
 }
 
 // GetPage registers a typed GET route that answers a PageResult, so a page
-// can set its status and headers or redirect. Unlike the JSON routes, errors
-// are answered as text/plain: a StatusError (or any error with HTTPStatus)
-// picks the status, anything else is 500.
+// can set its status and headers or redirect. Errors are answered with the
+// WithErrorPage page, or as text/plain; the status comes from a StatusError,
+// WithErrorMapper and the built-in rules (see WithErrorMapper), else 500.
 func GetPage[In any, P interface {
 	*In
 	Input
@@ -149,6 +153,11 @@ func addPage[In any, P interface {
 			writePageErr(c, err, http.StatusInternalServerError)
 			return
 		}
+		if fe, ok := any(in).(bindErrorSink); ok && p != nil && p.Status == 0 && p.Location == "" && !fe.Valid() {
+			q := *p
+			q.Status = http.StatusUnprocessableEntity
+			p = &q
+		}
 		writePage(c, p)
 	})
 }
@@ -188,22 +197,23 @@ func writePage(c *Ctx, p *PageResult) {
 	if p.Body != nil && h.Get("Content-Type") == "" {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 	}
+	if status == http.StatusUnprocessableEntity && h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "no-store")
+	}
 	c.w.WriteHeader(status)
 	io.WriteString(c.w, b.String())
 }
 
-// writePageErr answers err as text/plain. Only a StatusError message or a
-// bind error is shown; other errors show the status text.
-func writePageErr(c *Ctx, err error, status int) {
+// writePageErr answers err with the error page, or as text/plain. Only a
+// StatusError message or a bind error is shown; other errors show the
+// status text.
+func writePageErr(c *Ctx, err error, fallback int) {
+	status, se := c.errorStatus(err, fallback)
 	msg := ""
-	var hs interface{ HTTPStatus() int }
-	var se *StatusError
 	var be *BindError
 	switch {
-	case errors.As(err, &se):
-		status, msg = se.Status, se.Message
-	case errors.As(err, &hs):
-		status = hs.HTTPStatus()
+	case se != nil:
+		msg = se.Message
 	case errors.As(err, &be):
 		msg = be.Error()
 	}
@@ -212,6 +222,9 @@ func writePageErr(c *Ctx, err error, status int) {
 	}
 	if status >= 500 {
 		c.report(err)
+	}
+	if writeErrorPage(c, status, err) {
+		return
 	}
 	http.Error(c.w, msg, status)
 }
