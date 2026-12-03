@@ -1,0 +1,19 @@
+// Package layouts holds the page shells that module views render inside.
+package layouts
+
+import (
+	"github.com/fletchhq/fletch/crest"
+
+	_ "{{module}}/ui/partials"
+)
+
+// App is the page shell: the document head, the navigation bar, and the
+// page in its <slot />. A page adds tags to the head with <slot:head> and
+// scripts after the app's own with <slot:scripts>. Its template is
+// app.crest.
+type App struct {
+	Title    string
+	Head     crest.Component
+	Scripts  crest.Component
+	Children crest.Component
+}

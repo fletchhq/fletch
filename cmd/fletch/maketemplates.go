@@ -53,7 +53,7 @@ import (
 	"net/http"
 	"strings"
 
-	"{{module}}/layouts"
+	"{{module}}/{{layouts}}"
 	"{{module}}/modules/{{pkg}}/views"
 )
 

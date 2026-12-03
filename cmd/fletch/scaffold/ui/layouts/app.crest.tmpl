@@ -5,9 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{a.Title}</title>
   <link rel="stylesheet" href={asset("css/app.css")}>
+  <slot name="head" />
 </head>
 <body>
+  <partials.Nav title={a.Title} />
   <main class="shell"><slot /></main>
   <script type="module" src={asset("js/app.js")}></script>
+  <slot name="scripts" />
 </body>
 </html>

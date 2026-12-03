@@ -11,8 +11,9 @@ config/                typed config structs; config/*.yaml
 modules/<domain>/      module.go  routes.go  handlers.go  service.go
                        schema.go  schema_gen.go  store.go
                        views/*.crest  jobs.go  events.go  policy.go  *_test.go
-ui/                    shared Crest components
-layouts/               shared page layouts
+ui/layouts/            shared page layouts
+ui/components/         shared Crest UI primitives
+ui/partials/           shared app fragments: nav, header, flash
 commands/              app commands; commands_gen.go is generated
 resources/             CSS and JS sources
 public/                static files and built assets
@@ -21,6 +22,25 @@ storage/               the local disk and the SQLite file
 tests/                 app-level tests
 .fletch/               caches and scaffold.json
 ```
+
+## Shared UI
+
+Everything shared between modules lives under `ui/`, one Go package per directory:
+
+- `ui/layouts/`: page shells. The scaffold's `layouts.App` renders the page in its `<slot />`; a page adds tags to `<head>` with `<slot:head>` and scripts after the app's own with `<slot:scripts>`.
+- `ui/components/`: small Crest primitives such as `components.Badge`.
+- `ui/partials/`: app fragments that layouts and pages share, such as `partials.Nav`.
+
+A view uses them as qualified tags. Its package imports them in a `.go` file (a blank import is enough), and the generated file imports them for real:
+
+```crest
+<layouts.App title={i.Name}>
+  <slot:head><meta name="description" content={i.Summary}></slot:head>
+  <h2>Notes <components.Badge label={i.NoteCount()} /></h2>
+</layouts.App>
+```
+
+A module's own views stay in `modules/<domain>/views/`, CSS and JS sources in `resources/`, and built or static files in `public/`.
 
 ## A module
 

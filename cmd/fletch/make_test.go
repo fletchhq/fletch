@@ -56,6 +56,10 @@ func TestMakeGeneratesCompilingParts(t *testing.T) {
 		t.Errorf("hints = %v", r.Hints)
 	}
 
+	if b, _ := os.ReadFile("modules/posts/handlers.go"); !strings.Contains(string(b), `"example.com/demo/ui/layouts"`) {
+		t.Errorf("make module's handler does not import ui/layouts:\n%s", b)
+	}
+
 	if r := mustMake(t, "handler", "posts", "ping_pong"); !contains(r.Files, "modules/posts/handler_ping_pong.go") || len(r.Hints) != 0 {
 		t.Errorf("make handler = %+v", r)
 	}
@@ -127,6 +131,25 @@ func TestMakeGeneratesCompilingParts(t *testing.T) {
 	}
 	if out, errOut, code := runCLI(t, "greet-user"); code != 0 || out != "greet-user\n" {
 		t.Fatalf("generated command: exit %d %q %s", code, out, errOut)
+	}
+}
+
+func TestLayoutsDirPrefersUILayouts(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if got := layoutsDir(); got != "ui/layouts" {
+		t.Errorf("new app: layoutsDir = %q", got)
+	}
+	if err := os.Mkdir("layouts", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := layoutsDir(); got != "layouts" {
+		t.Errorf("app with only a top-level layouts/: layoutsDir = %q", got)
+	}
+	if err := os.MkdirAll("ui/layouts", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := layoutsDir(); got != "ui/layouts" {
+		t.Errorf("app with both: layoutsDir = %q", got)
 	}
 }
 

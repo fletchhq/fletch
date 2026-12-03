@@ -23,7 +23,9 @@ bootstrap/app.go       config, database, and the modules passed to app.Mount(...
 config/                typed config structs and YAML
 modules/<domain>/      module.go, routes.go, handlers.go, service.go, schema.go, store.go,
                        views/*.crest, jobs.go, events.go, policy.go, *_test.go
-ui/  layouts/          shared Crest components and layouts
+ui/layouts/            shared page layouts (<slot:head>, <slot:scripts>)
+ui/components/         shared Crest UI primitives
+ui/partials/           shared app fragments: nav, header, flash
 commands/              app commands (fletch make command)
 resources/  public/    CSS and JS sources; static files
 database/              migrations/ (SQL and snapshot.json), seeders/

@@ -47,6 +47,7 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - Edited, template changed: a pure-Go 3-way merge. A clean merge is written (Merged); a conflict leaves the file untouched and writes the new version and a patch under `.fletch/upgrade-conflicts/` (Could not auto-apply). `--write-conflicts` writes conflict markers into the file instead.
 - New in the template: written (Added). Deleted locally, or present but never recorded: reported (Needs review), never restored or overwritten.
 - Generated files are rebuilt with `fletch gen` and `fletch ax sync` (Regenerated), then `fletch check` runs.
+- A file the template no longer has is left on disk and no longer tracked. An app made before shared UI moved under `ui/` keeps its top-level `layouts/` and `ui/badge.*`, gains `ui/layouts/`, `ui/components/`, and `ui/partials/`, and can move its own code over when it likes; `fletch make module` imports `layouts/` while `ui/layouts/` does not exist.
 
 `--to` sets the `github.com/fletchhq/fletch*` requirements in `go.mod`, `--fletch-path` points its local replaces at a checkout. `--dry-run` prints the plan and diffs and writes nothing. `--adopt` starts tracking an app made before `.fletch/scaffold.json` existed. The exit code is 1 when a file could not merge or the check failed. `--json` prints the whole report as JSON.
 
