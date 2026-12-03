@@ -102,7 +102,7 @@ fletch credentials init --env production   # config/credentials/production.{key,
 | `config.Secret` | A sensitive string. `String`, JSON, YAML, `%#v`, and `slog` all give `[REDACTED]` (empty when unset); `Expose()` returns the value. |
 | `config.Duration` | `time.Duration` plus `d` and `w` units: `7d`, `1d12h`. |
 | `config.Bytes` | A byte count: `10MB`, `512KiB`, or a plain number. |
-| `config.URL` | An absolute URL; `Redacted()` hides the password. |
+| `config.URL` | An absolute URL. `String`, `%#v`, JSON, YAML, and `slog` all mask the password as `Redacted()` does; `Expose()` returns the full URL, such as a DSN to connect with. |
 
 Fields are also treated as secret with `secret:"true"` or a name such as `password`, `token`, `api_key`, or `dsn`.
 

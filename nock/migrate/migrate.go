@@ -339,15 +339,15 @@ func (m *Migrator) apply(ctx context.Context, conn *sql.Conn, mg Migration, up b
 		}
 		ok, err := m.sqliteStep(ctx, conn, mg, up, body, record)
 		if err != nil {
-			_, rerr := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-			return false, errors.Join(err, rerr)
+			return false, errors.Join(err, sqliteRollback(ctx, conn))
 		}
 		if !ok {
-			_, err := conn.ExecContext(ctx, "ROLLBACK")
-			return false, err
+			return false, sqliteRollback(ctx, conn)
 		}
-		_, err = conn.ExecContext(ctx, "COMMIT")
-		return err == nil, err
+		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+			return false, errors.Join(err, sqliteRollback(ctx, conn))
+		}
+		return true, nil
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -364,6 +364,18 @@ func (m *Migrator) apply(ctx context.Context, conn *sql.Conn, mg Migration, up b
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+// sqliteRollback ends the BEGIN IMMEDIATE that apply opened. A failed COMMIT
+// leaves it open, and a connection returned to the pool inside it would run
+// every later statement in the abandoned transaction, so when ROLLBACK fails
+// too the connection is discarded.
+func sqliteRollback(ctx context.Context, conn *sql.Conn) error {
+	_, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	if err != nil {
+		conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	return err
 }
 
 func (m *Migrator) sqliteStep(ctx context.Context, conn *sql.Conn, mg Migration, up bool, body string, record func(context.Context, execer) error) (bool, error) {

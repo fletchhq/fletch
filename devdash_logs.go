@@ -2,6 +2,7 @@ package fletch
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
@@ -212,6 +213,76 @@ func (t *logTee) WithGroup(name string) slog.Handler {
 	return &c
 }
 
+// devLogRedacted replaces the value of a sensitive attribute in the
+// dashboard's log ring.
+const devLogRedacted = "[redacted]"
+
+var sensitiveLogKeyParts = []string{
+	"password", "passwd", "secret", "token", "authorization", "cookie", "credential",
+	"api_key", "apikey", "api-key", "private_key", "signature", "session",
+	"ssn", "mrn", "dob", "phi", "patient", "diagnosis", "medication",
+}
+
+// sensitiveLogKey reports whether an attribute key names a secret or PHI.
+func sensitiveLogKey(key string) bool {
+	k := strings.ToLower(key)
+	for _, part := range sensitiveLogKeyParts {
+		if strings.Contains(k, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// redactJSONValue masks the values of sensitive keys inside a decoded JSON
+// value, in place; v is always a private copy.
+func redactJSONValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			if sensitiveLogKey(k) {
+				t[k] = devLogRedacted
+			} else {
+				t[k] = redactJSONValue(e)
+			}
+		}
+	case []any:
+		for i, e := range t {
+			t[i] = redactJSONValue(e)
+		}
+	}
+	return v
+}
+
+// snapshotLogValue turns v into a JSON-safe private copy, so the ring never
+// holds a live map or slice the application may keep mutating. Encoding goes
+// through the value's own marshaler, so obs.Sensitive and config.Secret
+// stay redacted.
+func snapshotLogValue(v any) (out any) {
+	defer func() {
+		if recover() != nil {
+			out = "[unserializable " + reflect.TypeOf(v).String() + "]"
+		}
+	}()
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return t
+	case error:
+		return t.Error()
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "[unserializable " + reflect.TypeOf(v).String() + "]"
+	}
+	var cp any
+	if json.Unmarshal(b, &cp) != nil {
+		return string(b)
+	}
+	return redactJSONValue(cp)
+}
+
 func flattenAttr(out map[string]any, prefix string, a slog.Attr) {
 	v := a.Value.Resolve()
 	key := a.Key
@@ -227,13 +298,13 @@ func flattenAttr(out map[string]any, prefix string, a slog.Attr) {
 	if key == "" {
 		return
 	}
+	if sensitiveLogKey(key) {
+		out[key] = devLogRedacted
+		return
+	}
 	switch v.Kind() {
 	case slog.KindAny:
-		if err, ok := v.Any().(error); ok {
-			out[key] = err.Error()
-			return
-		}
-		out[key] = v.Any()
+		out[key] = snapshotLogValue(v.Any())
 	case slog.KindTime:
 		out[key] = v.Time().Format(time.RFC3339Nano)
 	case slog.KindDuration:

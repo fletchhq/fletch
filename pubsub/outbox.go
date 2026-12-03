@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,9 @@ import (
 const (
 	outboxTable = "fletch_pubsub_outbox"
 	outboxBatch = 100
+	// DefaultOutboxMaxAttempts is how many relays may fail to publish a row
+	// before it is dead-lettered.
+	DefaultOutboxMaxAttempts = 10
 )
 
 // StdTx returns the *sql.Tx in tx: tx itself, or the result of its
@@ -36,9 +40,19 @@ func StdTx(tx any) (*sql.Tx, bool) {
 // first use; migrations can create it ahead of time with this.
 func OutboxSchemaSQL(dialect string) string {
 	if strings.EqualFold(dialect, "sqlite") {
-		return `CREATE TABLE IF NOT EXISTS ` + outboxTable + ` (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL)`
+		return `CREATE TABLE IF NOT EXISTS ` + outboxTable + ` (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL, ` +
+			`attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, dead_lettered_at TIMESTAMP)`
 	}
-	return `CREATE TABLE IF NOT EXISTS ` + outboxTable + ` (id BIGSERIAL PRIMARY KEY, message TEXT NOT NULL)`
+	return `CREATE TABLE IF NOT EXISTS ` + outboxTable + ` (id BIGSERIAL PRIMARY KEY, message TEXT NOT NULL, ` +
+		`attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, dead_lettered_at TIMESTAMPTZ)`
+}
+
+// outboxColumns are the columns added after the first outbox release, with
+// their definitions per dialect, so older tables are upgraded in place.
+var outboxColumns = []struct{ name, sqlite, postgres string }{
+	{"attempts", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"},
+	{"last_error", "TEXT", "TEXT"},
+	{"dead_lettered_at", "TIMESTAMP", "TIMESTAMPTZ"},
 }
 
 // OutboxOption configures WithOutbox.
@@ -54,13 +68,26 @@ func WithOutboxInterval(d time.Duration) OutboxOption {
 	}
 }
 
+// WithOutboxMaxAttempts sets how many relays may fail to publish a row
+// before it is dead-lettered: kept in the table with dead_lettered_at and
+// last_error set, and skipped from then on. Default
+// DefaultOutboxMaxAttempts.
+func WithOutboxMaxAttempts(n int) OutboxOption {
+	return func(o *outbox) {
+		if n > 0 {
+			o.maxAttempts = n
+		}
+	}
+}
+
 // outbox stores messages in the caller's transaction and relays them to
 // the broker after commit.
 type outbox struct {
-	db       *sql.DB
-	sqlite   bool
-	interval time.Duration
-	ready    atomic.Bool
+	db          *sql.DB
+	sqlite      bool
+	interval    time.Duration
+	maxAttempts int
+	ready       atomic.Bool
 	// mu keeps relays of one Bus from publishing the same rows twice on
 	// SQLite, which has no row locks.
 	mu sync.Mutex
@@ -68,7 +95,7 @@ type outbox struct {
 
 func newOutbox(db *sql.DB, opts []OutboxOption) *outbox {
 	name := strings.ToLower(fmt.Sprintf("%T", db.Driver()))
-	o := &outbox{db: db, sqlite: strings.Contains(name, "sqlite"), interval: time.Second}
+	o := &outbox{db: db, sqlite: strings.Contains(name, "sqlite"), interval: time.Second, maxAttempts: DefaultOutboxMaxAttempts}
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -139,7 +166,9 @@ func (o *outbox) insert(ctx context.Context, tx *sql.Tx, msg *RawMessage) error 
 
 // relay publishes committed rows in insert order and deletes the ones
 // that were published. It stops at the first publish error, leaving that
-// row and the rest for the next relay, so delivery is at least once.
+// row and the rest for the next relay, so delivery is at least once. A row
+// that cannot be decoded, or that has failed maxAttempts relays, is
+// dead-lettered so it no longer holds up the rows behind it.
 func (o *outbox) relay(ctx context.Context, publish func(context.Context, *RawMessage) error) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -150,6 +179,9 @@ func (o *outbox) relay(ctx context.Context, publish func(context.Context, *RawMe
 		}
 		if !exists {
 			return 0, nil
+		}
+		if err := o.upgrade(ctx); err != nil {
+			return 0, fmt.Errorf("pubsub: outbox: %w", err)
 		}
 		o.ready.Store(true)
 	}
@@ -178,9 +210,56 @@ func (o *outbox) exists(ctx context.Context) (bool, error) {
 	return n > 0, err
 }
 
-// relayBatch claims a batch by deleting it, so on SQLite the first
-// statement takes the write lock and waits for it, publishes the rows in
-// order, and puts back the ones it could not publish with their IDs.
+// upgrade adds the columns a table made by an older release lacks.
+func (o *outbox) upgrade(ctx context.Context) error {
+	q := `SELECT name FROM pragma_table_info('` + outboxTable + `')`
+	if !o.sqlite {
+		q = `SELECT column_name FROM information_schema.columns WHERE table_name = '` + outboxTable + `' AND table_schema = ANY (current_schemas(false))`
+	}
+	rows, err := o.db.QueryContext(ctx, q)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		have[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range outboxColumns {
+		if have[c.name] {
+			continue
+		}
+		stmt := `ALTER TABLE ` + outboxTable + ` ADD COLUMN ` + c.name + ` ` + c.sqlite
+		if !o.sqlite {
+			stmt = `ALTER TABLE ` + outboxTable + ` ADD COLUMN IF NOT EXISTS ` + c.name + ` ` + c.postgres
+		}
+		if _, err := o.db.ExecContext(ctx, stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
+}
+
+type outboxRow struct {
+	id        int64
+	raw       string
+	attempts  int
+	lastError sql.NullString
+	deadAt    sql.NullTime
+}
+
+// relayBatch claims a batch of live rows by deleting it, so on SQLite the
+// first statement takes the write lock and waits for it, publishes the rows
+// in order, and puts back with their IDs the ones it could not publish and
+// the ones it dead-lettered.
 func (o *outbox) relayBatch(ctx context.Context, publish func(context.Context, *RawMessage) error) (n int, more bool, err error) {
 	tx, err := o.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -191,19 +270,15 @@ func (o *outbox) relayBatch(ctx context.Context, publish func(context.Context, *
 	if o.sqlite {
 		lock = ""
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`DELETE FROM %[1]s WHERE id IN (SELECT id FROM %[1]s ORDER BY id LIMIT %[2]d%[3]s) RETURNING id, message`,
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`DELETE FROM %[1]s WHERE id IN (SELECT id FROM %[1]s WHERE dead_lettered_at IS NULL ORDER BY id LIMIT %[2]d%[3]s) RETURNING id, message, attempts, last_error`,
 		outboxTable, outboxBatch, lock))
 	if err != nil {
 		return 0, false, err
 	}
-	type row struct {
-		id  int64
-		raw string
-	}
-	var got []row
+	var got []outboxRow
 	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.raw); err != nil {
+		var r outboxRow
+		if err := rows.Scan(&r.id, &r.raw, &r.attempts, &r.lastError); err != nil {
 			rows.Close()
 			return 0, false, err
 		}
@@ -214,28 +289,45 @@ func (o *outbox) relayBatch(ctx context.Context, publish func(context.Context, *
 		return 0, false, err
 	}
 	// RETURNING order is not guaranteed; keep commit order.
-	slices.SortFunc(got, func(a, b row) int { return cmp.Compare(a.id, b.id) })
+	slices.SortFunc(got, func(a, b outboxRow) int { return cmp.Compare(a.id, b.id) })
+	var putBack []outboxRow
 	var pubErr error
-	for _, r := range got {
+	for i, r := range got {
 		msg := new(RawMessage)
 		if err := json.Unmarshal([]byte(r.raw), msg); err != nil {
-			return 0, false, err
+			putBack = append(putBack, o.deadLetter(r, fmt.Errorf("decode: %w", err)))
+			continue
 		}
-		if pubErr = publish(ctx, msg); pubErr != nil {
+		if err := publish(ctx, msg); err != nil {
+			r.attempts++
+			if r.attempts >= o.maxAttempts {
+				putBack = append(putBack, o.deadLetter(r, err))
+				continue
+			}
+			r.lastError = sql.NullString{String: err.Error(), Valid: true}
+			pubErr = err
+			putBack = append(putBack, r)
+			putBack = append(putBack, got[i+1:]...)
 			break
 		}
 		n++
 	}
-	if pubErr != nil {
-		put := `INSERT INTO ` + outboxTable + ` (id, message) VALUES (` + o.arg(1) + `, ` + o.arg(2) + `)`
-		for _, r := range got[n:] {
-			if _, err := tx.ExecContext(ctx, put, r.id, r.raw); err != nil {
-				return 0, false, err
-			}
+	put := `INSERT INTO ` + outboxTable + ` (id, message, attempts, last_error, dead_lettered_at) VALUES (` +
+		o.arg(1) + `, ` + o.arg(2) + `, ` + o.arg(3) + `, ` + o.arg(4) + `, ` + o.arg(5) + `)`
+	for _, r := range putBack {
+		if _, err := tx.ExecContext(ctx, put, r.id, r.raw, r.attempts, r.lastError, r.deadAt); err != nil {
+			return 0, false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, false, err
 	}
 	return n, pubErr == nil && len(got) == outboxBatch, pubErr
+}
+
+func (o *outbox) deadLetter(r outboxRow, cause error) outboxRow {
+	slog.Default().Error("pubsub: outbox row dead-lettered", "table", outboxTable, "id", r.id, "attempts", r.attempts, "error", cause)
+	r.lastError = sql.NullString{String: cause.Error(), Valid: true}
+	r.deadAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+	return r
 }

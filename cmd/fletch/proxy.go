@@ -21,7 +21,7 @@ import (
 
 // fletchCommands are the top-level commands of the fletch CLI itself. An
 // app command of the same name runs only through fletch app <name>.
-var fletchCommands = []string{"new", "upgrade", "mod", "dev", "gen", "check", "db", "make", "assets", "config", "credentials", "storage", "inspect", "ax", "state", "mcp", "lsp", "island", "docs", "tls", "dns", "link", "unlink", "sites", "proxy", "app", "run", "help"}
+var fletchCommands = []string{"new", "upgrade", "mod", "build", "dev", "gen", "check", "db", "make", "assets", "config", "credentials", "storage", "inspect", "ax", "state", "mcp", "lsp", "island", "docs", "tls", "dns", "link", "unlink", "sites", "proxy", "app", "run", "help"}
 
 var errNoApp = &ax.ToolError{
 	Code:    "no_app",

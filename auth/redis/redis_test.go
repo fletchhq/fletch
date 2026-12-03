@@ -31,6 +31,35 @@ func TestUserSessions(t *testing.T) {
 	})
 }
 
+func TestSessionToucher(t *testing.T) {
+	authtest.RunSessionToucher(t, func(t *testing.T, now func() time.Time) auth.SessionStore {
+		mr := miniredis.RunT(t)
+		s := redis.New(redis.Addr(mr.Addr()), redis.Clock(now))
+		t.Cleanup(func() { s.Close() })
+		return s
+	})
+}
+
+func TestTouchKeepsTTLAndIndex(t *testing.T) {
+	mr := miniredis.RunT(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := redis.New(redis.Addr(mr.Addr()), redis.Prefix("p:"), redis.Clock(func() time.Time { return now }))
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.Save(ctx, auth.Session{ID: "a", Subject: "u", ExpiresAt: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Touch(ctx, "a", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := mr.TTL("p:session:a"); got != time.Hour {
+		t.Fatalf("ttl = %v", got)
+	}
+	if score, _ := mr.ZScore("p:user:u", "a"); int64(score) != now.Add(time.Hour).UnixMilli() {
+		t.Fatalf("index score = %v", score)
+	}
+}
+
 func TestServerSideTTL(t *testing.T) {
 	mr := miniredis.RunT(t)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

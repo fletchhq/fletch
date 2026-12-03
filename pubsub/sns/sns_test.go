@@ -298,9 +298,12 @@ func confirmation(subscribeURL string) notification {
 	return notification{
 		"Type": "SubscriptionConfirmation", "MessageId": "c-1", "Token": "tok", "TopicArn": arn,
 		"Message": "You have chosen to subscribe", "SubscribeURL": subscribeURL,
-		"Timestamp": "2026-12-02T12:00:00.000Z",
+		"Timestamp": stamp,
 	}
 }
+
+// stamp is a signed Timestamp fresh enough for the webhook's replay window.
+var stamp = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 
 const subscribeURL = "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=x&Token=tok"
 
@@ -344,7 +347,7 @@ func TestWebhookDeliversSignedNotifications(t *testing.T) {
 	arn, _ := arnOf("orders")
 	n := notification{
 		"Type": "Notification", "MessageId": "n-1", "TopicArn": arn, "Subject": "hello", "Message": `{"from":"elsewhere"}`,
-		"Timestamp": "2026-12-02T12:00:00.000Z",
+		"Timestamp": stamp,
 	}
 	sign(t, n, "2")
 	if res := postJSON(t, e.hook.URL, n); res.StatusCode != 200 {
@@ -352,7 +355,7 @@ func TestWebhookDeliversSignedNotifications(t *testing.T) {
 	}
 	select {
 	case m := <-got:
-		want := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+		want, _ := time.Parse(time.RFC3339Nano, stamp)
 		if m.ID != "n-1" || m.Topic != "orders" || string(m.Payload) != `{"from":"elsewhere"}` || !m.PublishedAt.Equal(want) {
 			t.Fatalf("got %+v", m)
 		}
@@ -375,7 +378,7 @@ func TestWebhookRejectsForgeries(t *testing.T) {
 	defer cancel()
 	arn, _ := arnOf("orders")
 	notice := func() notification {
-		return notification{"Type": "Notification", "MessageId": "f-1", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z"}
+		return notification{"Type": "Notification", "MessageId": "f-1", "TopicArn": arn, "Message": "{}", "Timestamp": stamp}
 	}
 	for _, c := range []struct {
 		name string
@@ -477,7 +480,7 @@ func TestWebhookRejectsForgeries(t *testing.T) {
 func TestCertDomainsOptIn(t *testing.T) {
 	e := newEnv(t, sns.WithCertDomains("amazonaws.com.cn"))
 	arn, _ := arnOf("orders")
-	n := notification{"Type": "Notification", "MessageId": "cn", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z",
+	n := notification{"Type": "Notification", "MessageId": "cn", "TopicArn": arn, "Message": "{}", "Timestamp": stamp,
 		"SigningCertURL": "https://sns.cn-north-1.amazonaws.com.cn/cert.pem"}
 	sign(t, n, "2")
 	postJSON(t, e.hook.URL, n)
@@ -508,7 +511,7 @@ func TestWebhookIgnoresUnsignedAttributes(t *testing.T) {
 		{"plain subject", "hello"},
 		{"digest of other attributes", "fletch-attrs:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 	} {
-		n := notification{"Type": "Notification", "MessageId": "n-" + c.name, "TopicArn": arn, "Message": "body", "Timestamp": "2026-12-02T12:00:00.000Z", "MessageAttributes": attrs}
+		n := notification{"Type": "Notification", "MessageId": "n-" + c.name, "TopicArn": arn, "Message": "body", "Timestamp": stamp, "MessageAttributes": attrs}
 		if c.subject != nil {
 			n["Subject"] = c.subject
 		}
@@ -517,7 +520,7 @@ func TestWebhookIgnoresUnsignedAttributes(t *testing.T) {
 			t.Fatalf("%s: %s", c.name, res.Status)
 		}
 		m := recv(t, got)
-		if len(m.Meta) != 0 || m.Trace != "" || m.ID != "n-"+c.name || string(m.Payload) != "body" || m.PublishedAt.Year() != 2026 {
+		if len(m.Meta) != 0 || m.Trace != "" || m.ID != "n-"+c.name || string(m.Payload) != "body" || m.PublishedAt.Format("2006-01-02T15:04:05.000Z") != stamp {
 			t.Fatalf("%s: unsigned attributes were trusted: %+v", c.name, m)
 		}
 	}
@@ -531,7 +534,7 @@ func TestWebhookIgnoresUnsignedAttributes(t *testing.T) {
 		t.Fatalf("bound attributes lost: %+v", m)
 	}
 	p := e.sns.publishes()[0]
-	n := notification{"Type": "Notification", "MessageId": "replay", "TopicArn": arn, "Message": "ok", "Timestamp": "2026-12-02T12:00:00.000Z", "Subject": p.Get("Subject"),
+	n := notification{"Type": "Notification", "MessageId": "replay", "TopicArn": arn, "Message": "ok", "Timestamp": stamp, "Subject": p.Get("Subject"),
 		"MessageAttributes": map[string]any{"tenant": map[string]string{"Type": "String", "Value": "evil"}}}
 	sign(t, n, "2")
 	postJSON(t, e.hook.URL, n)
@@ -569,7 +572,7 @@ func TestWebhookRefusesRedirects(t *testing.T) {
 	}, &seen, &mu)
 	e := newEnv(t, sns.WithHTTPClient(client))
 	arn, _ := arnOf("orders")
-	n := notification{"Type": "Notification", "MessageId": "r", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z"}
+	n := notification{"Type": "Notification", "MessageId": "r", "TopicArn": arn, "Message": "{}", "Timestamp": stamp}
 	sign(t, n, "2")
 	if res := postJSON(t, e.hook.URL, n); res.StatusCode != 403 {
 		t.Fatalf("cert redirect: %s", res.Status)
@@ -640,7 +643,7 @@ func TestWebhookRejectsUntrustedCertificates(t *testing.T) {
 				t.Cleanup(func() { e.b.Close() })
 				e.hook.Config.Handler = e.b.WebhookHandler()
 			}
-			n := notification{"Type": "Notification", "MessageId": "u", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z"}
+			n := notification{"Type": "Notification", "MessageId": "u", "TopicArn": arn, "Message": "{}", "Timestamp": stamp}
 			signWith(t, selfKey, n, "2")
 			if res := postJSON(t, e.hook.URL, n); res.StatusCode != 403 {
 				t.Fatalf("status %s, want 403", res.Status)
@@ -683,7 +686,7 @@ func TestWebhookChainsThroughIntermediates(t *testing.T) {
 			got := make(chan struct{}, 1)
 			cancel, _ := e.b.Subscribe(context.Background(), "orders", func(context.Context, *pubsub.RawMessage) error { got <- struct{}{}; return nil })
 			defer cancel()
-			n := notification{"Type": "Notification", "MessageId": "i", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z"}
+			n := notification{"Type": "Notification", "MessageId": "i", "TopicArn": arn, "Message": "{}", "Timestamp": stamp}
 			signWith(t, leafKey, n, "2")
 			if res := postJSON(t, e.hook.URL, n); res.StatusCode != c.want {
 				t.Fatalf("status %s, want %d", res.Status, c.want)
@@ -708,7 +711,7 @@ func TestWebhookRejectsBadURLs(t *testing.T) {
 		"https://sns.us-east-1.amazonaws.com/cert.txt",
 		"https://sns.us-east-1.amazonaws.com/.pem/x",
 	} {
-		n := notification{"Type": "Notification", "MessageId": "b", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z", "SigningCertURL": u}
+		n := notification{"Type": "Notification", "MessageId": "b", "TopicArn": arn, "Message": "{}", "Timestamp": stamp, "SigningCertURL": u}
 		sign(t, n, "2")
 		if res := postJSON(t, e.hook.URL, n); res.StatusCode != 403 {
 			t.Fatalf("cert %s: %s", u, res.Status)

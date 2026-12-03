@@ -437,3 +437,50 @@ func TestJobsCommand(t *testing.T) {
 		}
 	}
 }
+
+func writeNockMigrations(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join("database", "migrations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"20260101000000_create_notes.sql": "-- +fletch up\nCREATE TABLE notes (id INTEGER PRIMARY KEY);\n-- +fletch down\nDROP TABLE notes;\n",
+		"20260102000000_add_title.sql":    "-- +fletch up\nALTER TABLE notes ADD COLUMN title TEXT;\n-- +fletch down\nSELECT 1;\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMigrateCommandScaffoldedNockMigrations(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeNockMigrations(t)
+	db := openMemoryDB(t).DB
+	a := cliApp(WithDB(db))
+	out, _, err := runApp(t, a, "migrate", "--status")
+	if err != nil || out != "pending  20260101000000_create_notes\npending  20260102000000_add_title\n" {
+		t.Fatalf("status before: %v %q", err, out)
+	}
+	out, _, err = runApp(t, a, "migrate", "--dry-run")
+	if err != nil || !strings.Contains(out, "would apply 20260101000000_create_notes") {
+		t.Fatalf("dry run: %v %q", err, out)
+	}
+	if out, _, err = runApp(t, a, "migrate"); err != nil || !strings.Contains(out, "applied 20260102000000_add_title") {
+		t.Fatalf("migrate: %v %q", err, out)
+	}
+	if _, err := db.Exec(`INSERT INTO notes (title) VALUES ('x')`); err != nil {
+		t.Fatalf("migrations did not apply: %v", err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM fletch_migrations`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("fletch_migrations rows = %d, %v", n, err)
+	}
+	if out, _, err = runApp(t, a, "migrate", "--status"); err != nil || out != "applied  20260101000000_create_notes\napplied  20260102000000_add_title\n" {
+		t.Fatalf("status after: %v %q", err, out)
+	}
+	if out, _, err = runApp(t, a, "migrate"); err != nil || out != "nothing to do\n" {
+		t.Fatalf("migrate again: %v %q", err, out)
+	}
+}

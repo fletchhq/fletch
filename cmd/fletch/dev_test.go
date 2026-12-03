@@ -31,6 +31,9 @@ import (
 var stubApp string
 
 func TestMain(m *testing.M) {
+	if os.Getenv("FLETCH_DEV_SIGTERM_HELPER") == "1" {
+		os.Exit(devCmd(context.Background(), []string{"--addr", "127.0.0.1:0", "--no-dashboard"}, os.Stdout, os.Stderr))
+	}
 	dir, err := os.MkdirTemp("", "fletch-stubapp-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -913,5 +916,76 @@ func TestDevCanceledRequestsLeaveNothingBehind(t *testing.T) {
 	waitFor(t, "goroutines to settle", func() bool { return settle() <= base+2 })
 	if code, body := get(t, ts.URL+"/", ""); code != http.StatusOK || !strings.Contains(body, "v=1") {
 		t.Fatalf("after canceled requests: %d %q", code, body)
+	}
+}
+
+func TestDevSignalsIncludeSIGTERM(t *testing.T) {
+	if !slices.Contains(devSignals, os.Signal(syscall.SIGTERM)) || !slices.Contains(devSignals, os.Signal(os.Interrupt)) {
+		t.Fatalf("devSignals = %v, want SIGTERM and Interrupt", devSignals)
+	}
+}
+
+// TestDevSIGTERMReapsTheApp runs fletch dev in its own process, sends it
+// SIGTERM, and checks the app child it started is gone.
+func TestDevSIGTERMReapsTheApp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGTERM")
+	}
+	fletchApp(t, map[string]string{"main.go": appMain})
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDevSIGTERMReapsTheApp$")
+	cmd.Env = append(os.Environ(), "FLETCH_DEV_SIGTERM_HELPER=1")
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout = pw
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pw.Close()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() { cmd.Process.Kill() })
+
+	urlCh := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(pr)
+		for sc.Scan() {
+			if i := strings.Index(sc.Text(), "http://"); i >= 0 {
+				urlCh <- strings.Fields(sc.Text()[i:])[0]
+				break
+			}
+		}
+		io.Copy(io.Discard, pr)
+	}()
+	var base string
+	select {
+	case base = <-urlCh:
+	case <-time.After(90 * time.Second):
+		t.Fatalf("fletch dev printed no URL\n%s", stderr.String())
+	}
+	if code, body := get(t, base+"/hello", ""); code != 200 || body != "hello" {
+		t.Fatalf("GET /hello: %d %q", code, body)
+	}
+	out, _ := exec.Command("pgrep", "-P", strconv.Itoa(cmd.Process.Pid)).Output()
+	children := strings.Fields(string(out))
+	if len(children) == 0 {
+		t.Fatalf("fletch dev has no app child\n%s", stderr.String())
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("fletch dev ignored SIGTERM\n%s", stderr.String())
+	}
+	for _, c := range children {
+		pid, _ := strconv.Atoi(c)
+		if syscall.Kill(pid, 0) == nil {
+			t.Errorf("app child %d still running after SIGTERM", pid)
+		}
 	}
 }

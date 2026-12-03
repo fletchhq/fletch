@@ -146,6 +146,41 @@ func (s *dbSessions) Save(ctx context.Context, sess Session) error {
 	return err
 }
 
+func (s *dbSessions) Touch(ctx context.Context, id string, exp time.Time) error {
+	if err := s.init(ctx); err != nil {
+		return err
+	}
+	var e sql.NullInt64
+	if !exp.IsZero() {
+		e = sql.NullInt64{Int64: exp.UnixNano(), Valid: true}
+	}
+	res, err := s.db.ExecContext(ctx,
+		s.q(`UPDATE {t} SET expires_at = ? WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)`),
+		e, id, s.cfg.now().UnixNano())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *dbSessions) Prune(ctx context.Context, before time.Time) (int64, error) {
+	if err := s.init(ctx); err != nil {
+		return 0, err
+	}
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM {t} WHERE expires_at IS NOT NULL AND expires_at <= ?`), before.UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (s *dbSessions) Delete(ctx context.Context, id string) error {
 	if err := s.init(ctx); err != nil {
 		return err

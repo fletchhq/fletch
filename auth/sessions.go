@@ -51,6 +51,26 @@ type UserSessionStore interface {
 	ListByUser(ctx context.Context, userID string) ([]Session, error)
 }
 
+// SessionToucher is an optional extension of SessionStore for stores that
+// can move a session's expiry without rewriting it. SessionCookie uses it
+// for sliding expiry so a request that loaded a session just before a
+// concurrent Logout or RevokeUser cannot write the revoked session back.
+// MemorySessions, DBSessions, and auth/redis implement it.
+type SessionToucher interface {
+	// Touch sets the expiry of an existing, unexpired session to exp. It
+	// never creates a session: a missing or expired id is ErrNotFound.
+	Touch(ctx context.Context, id string, exp time.Time) error
+}
+
+// SessionPruner is an optional extension of SessionStore for stores that
+// keep expired sessions until they are read. MemorySessions and DBSessions
+// implement it; auth/redis expires keys on the server instead.
+type SessionPruner interface {
+	// Prune deletes every session that has expired at before and reports
+	// how many it deleted.
+	Prune(ctx context.Context, before time.Time) (int64, error)
+}
+
 // SortSessions orders sessions by expiry (no expiry last), then id. Store
 // implementations use it to give ListByUser a stable order.
 func SortSessions(ss []Session) {
@@ -114,10 +134,15 @@ func newSessionConfig(opts []SessionOption) sessionConfig {
 	return c
 }
 
+// memorySweepInterval is how often Save also drops every expired session,
+// so sessions that are never read again do not pile up.
+const memorySweepInterval = time.Minute
+
 type memorySessions struct {
-	cfg sessionConfig
-	mu  sync.Mutex
-	m   map[string]Session
+	cfg       sessionConfig
+	mu        sync.Mutex
+	m         map[string]Session
+	lastSweep time.Time
 }
 
 // MemorySessions returns an in-process session store.
@@ -147,9 +172,52 @@ func (s *memorySessions) Save(ctx context.Context, sess Session) error {
 		return err
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now := s.cfg.now(); now.Sub(s.lastSweep) >= memorySweepInterval {
+		s.pruneLocked(now)
+		s.lastSweep = now
+	}
 	s.m[sess.ID] = sess.clone()
-	s.mu.Unlock()
 	return nil
+}
+
+func (s *memorySessions) Touch(ctx context.Context, id string, exp time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if sess.expired(s.cfg.now()) {
+		delete(s.m, id)
+		return ErrNotFound
+	}
+	sess.ExpiresAt = exp
+	s.m[id] = sess
+	return nil
+}
+
+func (s *memorySessions) Prune(ctx context.Context, before time.Time) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pruneLocked(before), nil
+}
+
+func (s *memorySessions) pruneLocked(before time.Time) int64 {
+	var n int64
+	for id, sess := range s.m {
+		if sess.expired(before) {
+			delete(s.m, id)
+			n++
+		}
+	}
+	return n
 }
 
 func (s *memorySessions) Delete(ctx context.Context, id string) error {

@@ -200,8 +200,10 @@ func (b *Bytes) UnmarshalText(t []byte) error {
 func (b *Bytes) UnmarshalYAML(n *yaml.Node) error { return unmarshalScalar(n, b) }
 
 // URL is an absolute URL. Unmarshaling fails when the text does not parse
-// or has no scheme; empty text gives the zero URL. LogValue prints it with
-// the password masked.
+// or has no scheme; empty text gives the zero URL. Every printed form
+// (String, GoString, MarshalText, so JSON and YAML, and LogValue) masks
+// the password as Redacted does; Expose returns the full URL, such as a
+// DSN to connect with.
 type URL struct {
 	url.URL
 }
@@ -224,12 +226,18 @@ func ParseURL(s string) (URL, error) {
 // IsZero reports whether no URL is set.
 func (u URL) IsZero() bool { return u.URL == url.URL{} }
 
-func (u URL) String() string {
+// Expose returns the URL with its password.
+func (u URL) Expose() string {
 	if u.IsZero() {
 		return ""
 	}
 	return u.URL.String()
 }
+
+// String is Redacted, so fmt never prints the password.
+func (u URL) String() string { return u.Redacted() }
+
+func (u URL) GoString() string { return strconv.Quote(u.Redacted()) }
 
 // Redacted is the URL with any password replaced by "xxxxx".
 func (u URL) Redacted() string {
@@ -241,7 +249,7 @@ func (u URL) Redacted() string {
 
 func (u URL) LogValue() slog.Value { return slog.StringValue(u.Redacted()) }
 
-func (u URL) MarshalText() ([]byte, error) { return []byte(u.String()), nil }
+func (u URL) MarshalText() ([]byte, error) { return []byte(u.Redacted()), nil }
 
 func (u *URL) UnmarshalText(b []byte) error {
 	v, err := ParseURL(string(b))
