@@ -369,13 +369,14 @@ type dashboard struct {
 	// X-Fletch-CSRF header. Only a same-origin page can read it.
 	csrf    string
 	queries *ring[queryHistoryEntry]
+	pubsub  *pubsubLog
 }
 
 // reservedPanelIDs are dashboard API paths a custom panel cannot take.
-var reservedPanelIDs = []string{"panels", "events", "database", "logs", "dumps"}
+var reservedPanelIDs = []string{"panels", "events", "pubsub", "database", "logs", "dumps"}
 
 func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
-	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text(), queries: newQueryHistory()}
+	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text(), queries: newQueryHistory(), pubsub: newPubSubLog()}
 	d.devURL = advertisedDevURL(os.Getenv("FLETCH_DEV_DASHBOARD"))
 	d.panels = []DevPanel{
 		{ID: "overview", Title: "Overview", Data: d.overview},
@@ -455,6 +456,11 @@ func (d *dashboard) routesMux() *http.ServeMux {
 	m.HandleFunc("GET /api/mail/{id}/html", d.mailHTML)
 	m.Handle("DELETE /api/mail/{id}", d.mutating(d.mailDelete))
 	m.Handle("POST /api/mail/clear", d.mutating(d.mailClear))
+
+	m.HandleFunc("GET /api/pubsub", d.pubsubEvents)
+	m.HandleFunc("GET /api/pubsub/stream", d.pubsubStream)
+	m.Handle("POST /api/pubsub/publish", d.mutating(d.pubsubPublish))
+	m.Handle("POST /api/pubsub/clear", d.mutating(d.pubsubClear))
 
 	m.HandleFunc("GET /api/logs", d.logs)
 	m.Handle("POST /api/logs/clear", d.mutating(func(w http.ResponseWriter, _ *http.Request) {
@@ -860,6 +866,9 @@ func (a *App) startDashboard(cfg serveConfig, appLn net.Listener, ring *requestR
 	d.dashURL, _ = cli.LocalURL(ln.Addr().String())
 	d.tls = cfg.tls
 	release := devHub.activate()
+	unobservePubSub := d.observePubSub()
+	prevRelease := release
+	release = func() { unobservePubSub(); prevRelease() }
 	if a.nock != nil {
 		unobserve := a.nock.AddObserver(devQueryObserver{})
 		prev := release

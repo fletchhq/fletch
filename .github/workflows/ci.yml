@@ -40,6 +40,8 @@ jobs:
           - mail/resend
           - pubsub
           - pubsub/nats
+          - pubsub/redis
+          - pubsub/sns
           - auth
           - auth/dbcheck
           - auth/oidc
@@ -367,6 +369,7 @@ jobs:
       matrix:
         module:
           - quiver/postgres
+          - pubsub/postgres
           - pubsub/pgnotify
           - audit/postgres
           - cache/postgres

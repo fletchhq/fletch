@@ -451,7 +451,7 @@ function seg(options, value, onChange) {
 
 const NAV = [
   ["App", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"]]],
-  ["Data", [["database", "Database", "database"], ["jobs", "Jobs", "jobs"], ["mail", "Mail", "mail"]]],
+  ["Data", [["database", "Database", "database"], ["jobs", "Jobs", "jobs"], ["events", "Events", "events"], ["mail", "Mail", "mail"]]],
   ["Runtime", [["requests", "Requests", "requests"], ["logs", "Logs", "logs"], ["dumps", "Dumps", "dumps"], ["commands", "Commands", "terminal"]]],
 ];
 const FIXED = new Set(["overview", "routes", "requests", "jobs", "mail", "commands"]);
@@ -906,6 +906,217 @@ VIEWS.logs = {
           onConfirm: async () => { await send("logs/clear"); store.logs = []; draw(); updateBadges(); },
         })),
       el("div", { class: "feedwrap" }, list, chip));
+    draw();
+  },
+};
+
+// ------------------------------------------------------------------- events
+
+const EVENT_KINDS = [["all", "All"], ["publish", "Publish"], ["deliver", "Deliver"], ["decode_error", "Decode errors"], ["error", "Errors"]];
+const EVENT_TONE = { publish: "info", deliver: "ok", decode_error: "warn", subscribe: "acc", unsubscribe: "" };
+const EVENT_LABEL = { publish: "publish", deliver: "deliver", decode_error: "decode", subscribe: "subscribe", unsubscribe: "unsub" };
+const EVENT_CAPS = ["groups", "patterns", "tx", "outbox"];
+VIEWS.events = {
+  title: "Events",
+  cls: "view--flush",
+  async mount(c) {
+    let info = await get("pubsub");
+    if (c.dead) return;
+    let events = info.events || [];
+    let kind = "all", q = "", paused = false, pending = 0, selectedId = null, live = false;
+    const body = el("tbody");
+    const wrap = el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
+      el("thead", {}, el("tr", {},
+        el("th", { class: "c-fit" }, "Time"), el("th", { class: "c-fit" }, "Kind"), el("th", { class: "c-flex" }, "Topic"),
+        el("th", { class: "c-fit hide-md" }, "Delivery"), el("th", { class: "c-fit hide-lg" }, "ID"),
+        el("th", { class: "c-fit c-r hide-md" }, "Subs"), el("th", { class: "c-fit c-r" }, "Latency"), el("th", { class: "c-fit" }, "Error"))), body));
+    const matches = (e) => (kind === "all" || (kind === "error" ? !!e.error : e.kind === kind))
+      && (!q || `${e.kind} ${e.topic || ""} ${e.pattern || ""} ${e.mode || ""} ${e.message_id || ""} ${e.error || ""}`.toLowerCase().includes(q));
+    const topicOf = (e) => e.topic || e.pattern || "";
+    const prettyPayload = (e) => {
+      if (e.payload === undefined) return "";
+      if (e.payload_json) return JSON.stringify(e.payload, null, 2);
+      return typeof e.payload === "string" ? e.payload : JSON.stringify(e.payload);
+    };
+
+    const topicList = el("datalist", { id: "events-topics" });
+    const refreshTopics = () => {
+      const names = new Set();
+      for (const t of info.topics || []) if (!/[*>]/.test(t)) names.add(t);
+      for (const e of events) if (e.topic) names.add(e.topic);
+      topicList.replaceChildren(...[...names].sort().map((t) => el("option", { value: t })));
+    };
+
+    const topicIn = el("input", { class: "input input--mono", id: "ev-topic", list: "events-topics", placeholder: "orders.created", spellcheck: "false", autocomplete: "off", style: "width:min(100%,320px)" });
+    const payloadIn = el("textarea", { class: "textarea", id: "ev-payload", spellcheck: "false", rows: "4", "aria-label": "JSON payload", placeholder: '{"id": 1}' });
+    payloadIn.value = "{}";
+    const metaRows = el("div", { class: "stack", style: "padding:0;gap:4px" });
+    const addMeta = (k = "", v = "") => {
+      const row = el("div", { class: "metarow" },
+        el("input", { class: "input input--mono", placeholder: "meta key", "aria-label": "Meta key", spellcheck: "false", value: k }),
+        el("input", { class: "input input--mono", placeholder: "value", "aria-label": "Meta value", spellcheck: "false", value: v }),
+        iconBtn("x", "Remove meta row", () => row.remove()));
+      metaRows.append(row);
+    };
+    const formMsg = el("span", { class: "note", role: "status", "aria-live": "polite" });
+    const publishBtn = btn("Publish", { icon: "play", cls: "btn--primary", onclick: async () => {
+      const topic = topicIn.value.trim();
+      if (!topic) { formMsg.textContent = "Enter a topic."; topicIn.focus(); return; }
+      let payload;
+      try { payload = JSON.parse(payloadIn.value); } catch (e) { formMsg.textContent = "Payload is not valid JSON: " + e.message; payloadIn.focus(); return; }
+      const meta = {};
+      for (const row of metaRows.children) {
+        const [k, v] = row.querySelectorAll("input");
+        if (k.value.trim()) meta[k.value.trim()] = v.value;
+      }
+      publishBtn.disabled = true;
+      try {
+        const r = await send("pubsub/publish", { topic, payload, meta });
+        formMsg.textContent = "Published " + r.id;
+      } catch (e) { formMsg.textContent = e.message; }
+      publishBtn.disabled = false;
+    } });
+    const form = el("div", { class: "card eventform", hidden: true },
+      el("div", { class: "eventform__grid" },
+        el("label", { for: "ev-topic" }, "Topic"), topicIn,
+        el("label", { for: "ev-payload" }, "Payload"), payloadIn,
+        el("span", { class: "eventform__l" }, "Meta"), el("div", { class: "stack", style: "padding:0;gap:4px" }, metaRows, el("div", {}, btn("Add meta", { icon: "panels", onclick: () => addMeta() })))),
+      el("div", { class: "eventform__foot" }, publishBtn, formMsg), topicList);
+    const formBtn = btn("Publish test event", { icon: "play", onclick: () => {
+      form.hidden = !form.hidden;
+      formBtn.setAttribute("aria-expanded", String(!form.hidden));
+      if (!form.hidden) topicIn.focus();
+    } });
+    formBtn.setAttribute("aria-expanded", "false");
+
+    const show = (e, tr) => {
+      selectedId = e.id;
+      body.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
+      if (tr) tr.setAttribute("aria-selected", "true");
+      const payload = prettyPayload(e);
+      const sections = [
+        section("Summary", kv([
+          ["Time", abs(e.time)], ["Kind", e.kind], ["Topic", e.topic], ["Pattern", e.pattern], ["Delivery", e.mode],
+          ["Message ID", e.message_id], ["Subscribers", e.kind === "publish" || e.kind === "subscribe" || e.kind === "unsubscribe" ? String(e.subscribers) : ""],
+          ["Latency", e.kind === "publish" || e.kind === "deliver" ? dur(e.duration_ms) : ""], ["Transaction", e.tx ? "yes (outbox or tx publish)" : ""],
+          ["Trace ID", e.trace]])),
+      ];
+      if (e.error) sections.push(section("Error", el("pre", { class: "pre errstack" }, e.error)));
+      if (payload) {
+        sections.push(section("Payload",
+          el("div", { class: "note" }, `${bytes(e.payload_size)}${e.truncated ? " · cut at " + bytes(65536) : ""}${e.payload_json ? "" : " · not JSON"}`),
+          el("pre", { class: "pre" }, payload), el("div", {}, copyBtn(() => payload, "Copy payload"))));
+      }
+      const meta = Object.entries(e.meta || {}).sort(([a], [b]) => a.localeCompare(b));
+      if (meta.length) sections.push(section("Metadata", kv(meta)));
+      if (e.topic && e.kind !== "subscribe" && e.kind !== "unsubscribe") {
+        sections.push(section("Replay", btn("Load into publish form", { icon: "refresh", onclick: () => {
+          topicIn.value = e.topic;
+          payloadIn.value = e.payload_json ? JSON.stringify(e.payload, null, 2) : "{}";
+          metaRows.replaceChildren();
+          for (const [k, v] of Object.entries(e.meta || {})) addMeta(k, v);
+          form.hidden = false;
+          formBtn.setAttribute("aria-expanded", "true");
+          closeDrawer();
+          topicIn.focus();
+        } })));
+      }
+      openDrawer([pill(EVENT_LABEL[e.kind] || e.kind, e.error ? "err" : EVENT_TONE[e.kind], "pill--m"), el("span", { class: "mono truncate", title: topicOf(e) }, topicOf(e))],
+        sections, () => { selectedId = null; if (tr) { tr.removeAttribute("aria-selected"); if (tr.isConnected) tr.focus(); } });
+    };
+    const rowFor = (e, flash) => {
+      const tr = el("tr", { class: "clickable" + (flash ? " flash" : ""), tabindex: "0", dataset: { id: String(e.id) }, "aria-selected": e.id === selectedId ? "true" : null },
+        el("td", { class: "c-fit c-dim", title: abs(e.time) }, clock(e.time)),
+        el("td", {}, pill(EVENT_LABEL[e.kind] || e.kind, EVENT_TONE[e.kind], "pill--m")),
+        el("td", { class: "c-flex c-mono", title: topicOf(e) }, topicOf(e)),
+        el("td", { class: "c-fit c-dim hide-md" }, e.mode || "—"),
+        el("td", { class: "c-fit c-dim hide-lg", title: e.message_id || "" }, (e.message_id || "").slice(0, 8)),
+        el("td", { class: "c-fit c-r c-mono hide-md" }, e.kind === "deliver" || e.kind === "decode_error" ? "" : String(e.subscribers)),
+        el("td", { class: "c-fit c-r c-mono" }, e.kind === "publish" || e.kind === "deliver" ? dur(e.duration_ms) : ""),
+        el("td", { class: "c-fit" }, e.error ? el("span", { class: "pill pill--err pill--s", title: e.error }, "error") : null));
+      tr.addEventListener("click", () => show(e, tr));
+      tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter") show(e, tr); });
+      return tr;
+    };
+    const countNote = el("span", { class: "note" });
+    const draw = () => {
+      refreshTopics();
+      const rows = events.filter(matches).map((e) => rowFor(e, false));
+      body.replaceChildren(...rows);
+      if (!rows.length) {
+        body.append(el("tr", {}, el("td", { colspan: 8 }, events.length
+          ? empty("No events match the filter.")
+          : empty("No events yet", "Publish with ", code("pubsub.Publish(ctx, a.PubSub(), topic, data)"), " or use Publish test event above."))));
+      }
+      countNote.textContent = `${events.length} kept of ${info.capacity} · newest first`;
+      c.meta(`${info.provider} · ${events.length} events`);
+    };
+
+    const liveDot = el("span", { class: "pill", role: "status" });
+    const drawLive = () => {
+      liveDot.className = "pill pill--" + (paused ? "warn" : live ? "ok" : "err");
+      liveDot.replaceChildren(el("span", { class: "statusdot" }), paused ? "Paused" : live ? "Live" : "Offline");
+    };
+    const pauseBtn = btn("Pause", { icon: "pause", onclick: async () => {
+      paused = !paused;
+      if (!paused) { pending = 0; try { info = await get("pubsub"); events = info.events || []; } catch { /* the stream keeps the list current */ } draw(); }
+      drawPause(); drawLive();
+    } });
+    const drawPause = () => {
+      pauseBtn.replaceChildren(icon(paused ? "play" : "pause"), paused ? "Resume" : "Pause", paused && pending ? pill(`${pending} new`, "acc") : null);
+    };
+
+    const stream = new EventSource("/api/pubsub/stream");
+    c.cleanups.push(() => stream.close());
+    stream.onopen = () => { live = true; drawLive(); };
+    stream.onerror = () => { live = false; drawLive(); };
+    stream.addEventListener("pubsub", (m) => {
+      const e = parse(m);
+      if (!e || events.some((x) => x.id === e.id)) return;
+      if (paused) { pending++; drawPause(); return; }
+      events.unshift(e);
+      if (events.length > info.capacity) events.length = info.capacity;
+      if (e.kind === "subscribe" || e.kind === "unsubscribe") refreshInfo();
+      if (!matches(e)) { countNote.textContent = `${events.length} kept of ${info.capacity} · newest first`; return; }
+      const first = body.firstElementChild;
+      if (first && !first.dataset.id) body.replaceChildren();
+      body.prepend(rowFor(e, true));
+      while (body.children.length > info.capacity) body.lastElementChild.remove();
+      countNote.textContent = `${events.length} kept of ${info.capacity} · newest first`;
+      c.meta(`${info.provider} · ${events.length} events`);
+    });
+    stream.addEventListener("clear", () => { events = []; closeDrawer(); draw(); });
+
+    const infoBar = el("div", { class: "pane__bar eventinfo" });
+    const drawInfo = () => {
+      const caps = info.capabilities || [];
+      const subs = info.subscriptions || [];
+      const total = subs.reduce((n, s) => n + s.count, 0);
+      infoBar.replaceChildren(
+        pill(info.provider || "pubsub", "acc", "pill--lg"),
+        ...EVENT_CAPS.map((k) => el("span", { class: "pill" + (caps.includes(k) ? " pill--ok" : ""), title: caps.includes(k) ? k + " supported" : k + " not supported" }, k)),
+        el("span", { class: "note" }, `${total} subscription${total === 1 ? "" : "s"}`),
+        ...subs.slice(0, 8).map((s) => el("span", { class: "pill", title: `${s.count} subscriber${s.count === 1 ? "" : "s"}` },
+          (s.pattern || s.topic) + (s.group ? " · group:" + s.group : "") + (s.count > 1 ? " ×" + s.count : ""))),
+        subs.length > 8 ? el("span", { class: "note" }, `+${subs.length - 8} more`) : null);
+    };
+    const refreshInfo = debounce(async () => {
+      try { const i = await get("pubsub"); if (c.dead) return; info = { ...info, ...i, events: undefined }; drawInfo(); refreshTopics(); } catch { /* the list stays as it was */ }
+    }, 150);
+
+    c.root.append(
+      infoBar,
+      el("div", { class: "pane__bar" },
+        seg(EVENT_KINDS, kind, (v) => { kind = v; draw(); }),
+        searchBox("Filter topic, ID, error", (v) => { q = v.toLowerCase(); draw(); }),
+        liveDot, spacer(), countNote, formBtn, pauseBtn,
+        confirmAction({
+          label: "Clear", icon: "trash", prompt: () => `Clear ${events.length} events?`, confirmLabel: "Clear",
+          onConfirm: async () => { await send("pubsub/clear"); events = []; closeDrawer(); draw(); },
+        })),
+      form, wrap);
+    drawInfo();
+    drawLive();
     draw();
   },
 };

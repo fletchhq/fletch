@@ -2,6 +2,7 @@ package nats
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"strings"
 	"sync"
@@ -31,7 +32,7 @@ func startServer(t *testing.T) string {
 func TestConformance(t *testing.T) {
 	url := startServer(t)
 	var n atomic.Int32
-	pubsubtest.Run(t, func(t *testing.T) pubsub.Broker {
+	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
 		id := n.Add(1)
 		b := New(url, WithStream("S"+string(rune('A'+id))), WithSubjectPrefix("t"+string(rune('a'+id))))
 		if err := b.Start(context.Background()); err != nil {
@@ -45,12 +46,12 @@ func TestConformance(t *testing.T) {
 func TestLazyStartAndClose(t *testing.T) {
 	b := New(startServer(t))
 	ch := make(chan string, 1)
-	cancel, err := b.Subscribe(context.Background(), "a b.c", func(p []byte) { ch <- string(p) })
+	cancel, err := b.Subscribe(context.Background(), "a b.c", func(_ context.Context, m *pubsub.RawMessage) error { ch <- string(m.Payload); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cancel()
-	if err := b.Publish(context.Background(), "a b.c", []byte("hi")); err != nil {
+	if err := pubsub.PublishRaw(context.Background(), b, "a b.c", []byte("hi")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -62,7 +63,7 @@ func TestLazyStartAndClose(t *testing.T) {
 		t.Fatal("timeout")
 	}
 	b.Close()
-	if err := b.Publish(context.Background(), "x", nil); err == nil {
+	if err := pubsub.PublishRaw(context.Background(), b, "x", nil); err == nil {
 		t.Fatal("publish after close succeeded")
 	}
 }
@@ -96,16 +97,28 @@ func TestDescribeRedacts(t *testing.T) {
 func TestSubjectMapping(t *testing.T) {
 	b := New("x")
 	seen := map[string]string{}
-	for _, topic := range []string{"", "a", "a.b", "a b", "a*", "a>", "%", "%25", "é", "orders/1"} {
+	for _, topic := range []string{"", "a", "a.b", "a b", "a*", "a>", "%", "%25", "é", "orders/1", "a..b", "a.", ".a", "*", ">", "a.*"} {
 		s := b.subject(topic)
 		rest := strings.TrimPrefix(s, "fletch.pubsub.")
-		if strings.ContainsAny(rest, ".*> ") {
-			t.Fatalf("%q -> %q has separators", topic, s)
+		if strings.ContainsAny(rest, "*> ") {
+			t.Fatalf("%q -> %q has wildcards", topic, s)
+		}
+		if len(strings.Split(rest, ".")) != len(strings.Split(topic, ".")) || strings.Contains(rest, "..") || strings.HasSuffix(rest, ".") {
+			t.Fatalf("%q -> %q: tokens do not follow segments", topic, s)
 		}
 		if prev, dup := seen[s]; dup {
 			t.Fatalf("%q and %q collide on %q", topic, prev, s)
 		}
 		seen[s] = topic
+		if got := b.topicOf(s); got != topic {
+			t.Fatalf("topicOf(%q) = %q, want %q", s, got, topic)
+		}
+	}
+	if got := b.patternSubject("orders.*.é.>"); got != "fletch.pubsub.orders.*.%C3%A9.>" {
+		t.Fatal(got)
+	}
+	if a, b2 := durableName("billing team", "t"), durableName("billing_team", "t"); a == b2 || !strings.HasPrefix(a, "billing_team_") {
+		t.Fatalf("durable names %q %q", a, b2)
 	}
 }
 
@@ -136,7 +149,7 @@ func (c *firingCtx) AfterFunc(f func()) func() bool {
 	for {
 		fr, more := frames.Next()
 		if !strings.HasPrefix(fr.Function, "context.") {
-			if strings.Contains(fr.Function, ").Subscribe") {
+			if strings.Contains(fr.Function, ").consume") {
 				c.fired.Store(true)
 				go f()
 				return func() bool { return false }
@@ -151,10 +164,11 @@ func (c *firingCtx) AfterFunc(f func()) func() bool {
 }
 
 func TestSubscribeConcurrentCancelNoRace(t *testing.T) {
+	noop := func(context.Context, *pubsub.RawMessage) error { return nil }
 	b := New(startServer(t))
 	defer b.Close()
 	for i := 0; i < 500; i++ {
-		cancel, err := b.Subscribe(newFiringCtx(), "race", func([]byte) {})
+		cancel, err := b.Subscribe(newFiringCtx(), "race", noop)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,7 +183,7 @@ func TestSubscribeConcurrentCancelNoRace(t *testing.T) {
 			for i := 0; i < 300; i++ {
 				ctx, cancelCtx := context.WithCancel(context.Background())
 				go cancelCtx()
-				cancel, err := b.Subscribe(ctx, "race", func([]byte) {})
+				cancel, err := b.Subscribe(ctx, "race", noop)
 				if err == nil {
 					cancel()
 					cancel()
@@ -179,4 +193,78 @@ func TestSubscribeConcurrentCancelNoRace(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestGroupsAcrossReplicasHandleEachMessageOnce(t *testing.T) {
+	url := startServer(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	seen := map[string]int{}
+	for range 2 {
+		b := New(url, WithStream("GRP"), WithSubjectPrefix("grp"), WithMemoryStorage())
+		t.Cleanup(func() { b.Close() })
+		cancel, err := pubsub.SubscribeRaw(ctx, b, "orders.paid", func(_ context.Context, m *pubsub.RawMessage) error {
+			mu.Lock()
+			seen[string(m.Payload)]++
+			mu.Unlock()
+			return nil
+		}, pubsub.WithGroup("billing"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(cancel)
+	}
+	pub := New(url, WithStream("GRP"), WithSubjectPrefix("grp"), WithMemoryStorage())
+	t.Cleanup(func() { pub.Close() })
+	const n = 40
+	for i := range n {
+		if err := pubsub.PublishRaw(ctx, pub, "orders.paid", []byte(fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		mu.Lock()
+		got := len(seen)
+		mu.Unlock()
+		if got == n || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != n {
+		t.Fatalf("handled %d of %d", len(seen), n)
+	}
+	for p, c := range seen {
+		if c != 1 {
+			t.Fatalf("message %s handled %d times", p, c)
+		}
+	}
+}
+
+func TestDedupID(t *testing.T) {
+	b := New(startServer(t))
+	defer b.Close()
+	ctx := context.Background()
+	ch := make(chan string, 4)
+	cancel, err := pubsub.SubscribeRaw(ctx, b, "d", func(_ context.Context, m *pubsub.RawMessage) error { ch <- string(m.Payload); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	for _, p := range []string{"first", "dup"} {
+		if err := pubsub.PublishRaw(ctx, b, "d", []byte(p), pubsub.WithDedupID("same")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pubsub.PublishRaw(ctx, b, "d", []byte("next"))
+	if got := <-ch; got != "first" {
+		t.Fatal(got)
+	}
+	if got := <-ch; got != "next" {
+		t.Fatalf("got %q; the duplicate was delivered", got)
+	}
 }

@@ -66,7 +66,10 @@ func describeAuth(a auth.Authenticator) ax.SubsystemInfo {
 
 func describeBroker(b pubsub.Broker) ax.SubsystemInfo {
 	d := b.Describe()
-	return info(d.Provider, d.Settings)
+	si := info(d.Provider, d.Settings)
+	si.Capabilities = pubsub.Capabilities(b)
+	si.Topics, si.Groups = d.Topics, d.Groups
+	return si
 }
 
 func describeMailer(m mail.Mailer) ax.SubsystemInfo {

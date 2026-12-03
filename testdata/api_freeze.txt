@@ -899,24 +899,146 @@ auth: var ErrForbidden error
 auth: var ErrInvalidHash error
 auth: var ErrNotFound error
 auth: var ErrUnauthenticated error
+pubsub: const CapGroups untyped string = "groups"
+pubsub: const CapOutbox untyped string = "outbox"
+pubsub: const CapPatterns untyped string = "patterns"
+pubsub: const CapTx untyped string = "tx"
+pubsub: const EventDecodeError EventKind = "decode_error"
+pubsub: const EventDeliver EventKind = "deliver"
+pubsub: const EventPublish EventKind = "publish"
+pubsub: const EventSubscribe EventKind = "subscribe"
+pubsub: const EventUnsubscribe EventKind = "unsubscribe"
 pubsub: const Redacted untyped string = "[redacted]"
+pubsub: field DecodeError.Err error
+pubsub: field DecodeError.Topic string
+pubsub: field Description.Capabilities []string `json:"capabilities,omitempty"`
+pubsub: field Description.Groups []string `json:"groups,omitempty"`
 pubsub: field Description.Provider string `json:"provider"`
 pubsub: field Description.Settings map[string]string `json:"settings,omitempty"`
+pubsub: field Description.Topics []string `json:"topics,omitempty"`
+pubsub: field EventRecord.Duration time.Duration
+pubsub: field EventRecord.Err error
+pubsub: field EventRecord.Group string
+pubsub: field EventRecord.ID string
+pubsub: field EventRecord.Kind EventKind
+pubsub: field EventRecord.Meta map[string]string
+pubsub: field EventRecord.Pattern string
+pubsub: field EventRecord.Payload []byte
+pubsub: field EventRecord.Subscribers int
+pubsub: field EventRecord.Time time.Time
+pubsub: field EventRecord.Topic string
+pubsub: field EventRecord.Trace string
+pubsub: field EventRecord.Tx bool
+pubsub: field Message.Data T
+pubsub: field Message.Group string
+pubsub: field Message.ID string
+pubsub: field Message.Meta map[string]string
+pubsub: field Message.PublishedAt time.Time
+pubsub: field Message.Topic string
+pubsub: field Message.Trace string
+pubsub: field RawMessage.DedupID string `json:"dedup_id,omitempty"`
+pubsub: field RawMessage.Group string `json:"group,omitempty"`
+pubsub: field RawMessage.ID string `json:"id"`
+pubsub: field RawMessage.MessageGroupID string `json:"message_group_id,omitempty"`
+pubsub: field RawMessage.Meta map[string]string `json:"meta,omitempty"`
+pubsub: field RawMessage.Payload []byte `json:"payload"`
+pubsub: field RawMessage.PublishedAt time.Time `json:"published_at"`
+pubsub: field RawMessage.Topic string `json:"topic"`
+pubsub: field RawMessage.Trace string `json:"trace,omitempty"`
+pubsub: field SubscriptionInfo.Count int `json:"count"`
+pubsub: field SubscriptionInfo.Group string `json:"group,omitempty"`
+pubsub: field SubscriptionInfo.Pattern string `json:"pattern,omitempty"`
+pubsub: field SubscriptionInfo.Topic string `json:"topic,omitempty"`
 pubsub: func Bind[T any](Broker, Topic[T]) TypedTopic[T]
-pubsub: func Memory() Broker
+pubsub: func Capabilities(Broker) []string
+pubsub: func Chain(Handler, ...Middleware) Handler
+pubsub: func ContextWithTrace(context.Context, string) context.Context
+pubsub: func Logger(*log/slog.Logger) Middleware
+pubsub: func MatchPattern(string, string) bool
+pubsub: func Memory(...MemoryOption) Broker
+pubsub: func NewBus(Broker, ...BusOption) *Bus
+pubsub: func NewID() string
+pubsub: func NewRawMessage(context.Context, string, []byte, ...PublishOption) *RawMessage
 pubsub: func NewTopic[T any](string) Topic[T]
-pubsub: func Publish[T any](context.Context, Broker, Topic[T], T) error
-pubsub: func Subscribe[T any](context.Context, Broker, Topic[T], func(T)) (func(), error)
+pubsub: func OutboxSchemaSQL(string) string
+pubsub: func PublishRaw(context.Context, Broker, string, []byte, ...PublishOption) error
+pubsub: func PublishRawTx(context.Context, Broker, any, string, []byte, ...PublishOption) error
+pubsub: func PublishTx[T any](context.Context, Broker, any, Topic[T], T, ...PublishOption) error
+pubsub: func Publish[T any](context.Context, Broker, Topic[T], T, ...PublishOption) error
+pubsub: func Recover() Middleware
+pubsub: func StdTx(any) (*database/sql.Tx, bool)
+pubsub: func SubscribePatternRaw(context.Context, Broker, string, Handler, ...SubscribeOption) (func(), error)
+pubsub: func SubscribePattern[T any](context.Context, Broker, string, MessageHandler[T], ...SubscribeOption) (func(), error)
+pubsub: func SubscribeRaw(context.Context, Broker, string, Handler, ...SubscribeOption) (func(), error)
+pubsub: func Subscribe[T any](context.Context, Broker, Topic[T], MessageHandler[T], ...SubscribeOption) (func(), error)
+pubsub: func TraceFromContext(context.Context) string
+pubsub: func Use(...Middleware) BusOption
+pubsub: func ValidatePattern(string) error
+pubsub: func WithDedupID(string) PublishOption
+pubsub: func WithGroup(string) SubscribeOption
+pubsub: func WithGroupID(string) PublishOption
+pubsub: func WithGroupRetry(int, time.Duration) MemoryOption
+pubsub: func WithID(string) PublishOption
+pubsub: func WithMeta(string, string) PublishOption
+pubsub: func WithMiddleware(...Middleware) SubscribeOption
+pubsub: func WithObserver(func(EventRecord)) BusOption
+pubsub: func WithOnDecodeError(func(context.Context, *RawMessage, error)) SubscribeOption
+pubsub: func WithOutbox(*database/sql.DB, ...OutboxOption) BusOption
+pubsub: func WithOutboxInterval(time.Duration) OutboxOption
+pubsub: func WithTrace(string) PublishOption
+pubsub: func WithTraceExtractor(func(context.Context, string) context.Context) BusOption
+pubsub: func WithTraceInjector(func(context.Context) string) BusOption
 pubsub: imethod Broker.Describe() Description
-pubsub: imethod Broker.Publish(context.Context, string, []byte) error
-pubsub: imethod Broker.Subscribe(context.Context, string, func([]byte)) (func(), error)
+pubsub: imethod Broker.Publish(context.Context, *RawMessage) error
+pubsub: imethod Broker.Subscribe(context.Context, string, Handler) (func(), error)
+pubsub: imethod GroupDriver.SubscribeGroup(context.Context, string, string, Handler) (func(), error)
+pubsub: imethod PatternDriver.SubscribePattern(context.Context, string, Handler) (func(), error)
+pubsub: imethod TxDriver.PublishTx(context.Context, any, *RawMessage) error
+pubsub: method (*Bus) Close() error
+pubsub: method (*Bus) Describe() Description
+pubsub: method (*Bus) Observe(func(EventRecord)) func()
+pubsub: method (*Bus) Publish(context.Context, *RawMessage) error
+pubsub: method (*Bus) PublishTx(context.Context, any, *RawMessage) error
+pubsub: method (*Bus) RelayOutbox(context.Context) (int, error)
+pubsub: method (*Bus) Start()
+pubsub: method (*Bus) Subscribe(context.Context, string, Handler) (func(), error)
+pubsub: method (*Bus) SubscribeGroup(context.Context, string, string, Handler) (func(), error)
+pubsub: method (*Bus) SubscribePattern(context.Context, string, Handler) (func(), error)
+pubsub: method (*Bus) Subscriptions() []SubscriptionInfo
+pubsub: method (*Bus) Unwrap() Broker
+pubsub: method (*DecodeError) Error() string
+pubsub: method (*DecodeError) Unwrap() error
+pubsub: method (*RawMessage) Clone() *RawMessage
 pubsub: method (Topic) Name() string
 pubsub: method (TypedTopic) Publish(context.Context, T) error
 pubsub: method (TypedTopic) Subscribe(context.Context, func(T)) (func(), error)
+pubsub: method (TypedTopic) Topic() Topic[T]
+pubsub: method (TypedTopic) Watch(context.Context, MessageHandler[T], ...SubscribeOption) (func(), error)
 pubsub: type Broker interface
+pubsub: type Bus struct
+pubsub: type BusOption func(*Bus)
+pubsub: type DecodeError struct
 pubsub: type Description struct
+pubsub: type Driver = Broker
+pubsub: type EventKind string
+pubsub: type EventRecord struct
+pubsub: type GroupDriver interface
+pubsub: type Handler func(context.Context, *RawMessage) error
+pubsub: type MemoryOption func(*memoryBroker)
+pubsub: type MessageHandler[T any] func(context.Context, *Message[T]) error
+pubsub: type Message[T any] struct
+pubsub: type Middleware func(Handler) Handler
+pubsub: type OutboxOption func(*outbox)
+pubsub: type PatternDriver interface
+pubsub: type PublishOption func(*RawMessage)
+pubsub: type RawMessage struct
+pubsub: type SubscribeOption func(*subscribeConfig)
+pubsub: type SubscriptionInfo struct
 pubsub: type Topic[T any] struct
+pubsub: type TxDriver interface
 pubsub: type TypedTopic[T any] struct
+pubsub: var ErrNoTx error
+pubsub: var ErrUnsupported error
 mail: const DeliveryNotSent DeliveryState = 1
 mail: const DeliverySent DeliveryState = 3
 mail: const DeliveryUncertain DeliveryState = 2

@@ -77,7 +77,7 @@ var Topics = []Topic{
 		Tools:   []string{"state_plan", "live_state", "jobs"},
 		Rules: []string{
 			"Route each Live session to one node (cookie or IP affinity); a session that lands elsewhere calls `Recover`.",
-			"Fan out events across nodes with `pubsub/pgnotify` (Postgres, no extra infra) or `pubsub/nats` (JetStream, high fan-out).",
+			"Fan out events across nodes with `pubsub/postgres` (Postgres, no extra infra, consumer groups) or `pubsub/nats` (JetStream, high fan-out).",
 			"Share sessions and cache through `auth/redis` and `cache/redis`; run jobs on `quiver/postgres` or `quiver/sqs` so any node can work the queue.",
 			"A restart or failover drops in-memory sessions; tabs rejoin through `Mount` + `Recover` whatever the plan says. `fletch state plan --fail-on-remount` flags state-shape changes that `Recover` may not handle.",
 			"After a release record the baseline with `fletch state plan --write-manifest` and commit `.fletch/state-manifest.json`.",

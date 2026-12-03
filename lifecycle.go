@@ -309,7 +309,7 @@ func (a *App) pingers() []namedPinger {
 		add("replica", a.replica)
 	}
 	add("queue", a.queue)
-	add("pubsub", a.pubsub)
+	add("pubsub", a.PubSubBus().Unwrap())
 	add("cache", a.cache)
 	add("sessions", a.sessions)
 	return append(out, a.health.extra...)

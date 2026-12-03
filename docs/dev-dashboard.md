@@ -13,12 +13,13 @@ Where it listens: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr`
 | Requests | The last 200 requests, live. Each has query, redacted headers, remote address, request ID, and the panic and stack of a recovered panic. Clearable. |
 | Database | SQLite and Postgres. Tables with row counts; a table view with columns, indexes, sorting, paging (50 rows by default, 200 at most), and a text filter; a SQL runner with history; and the migrations directory with a button that applies the pending migrations. |
 | Jobs | The queue provider, handlers, and schedules. For queues that can list jobs: a chip per queue with its counts and a Pause/Resume toggle, tabs for all, pending, running, dead, completed, and cancelled jobs, and a drawer with queue, priority, tags, meta, payload, and error. Retry a dead or cancelled job, cancel a pending or running one, delete a job, purge by state and kind or queue, or run a schedule now. See [quiver.md](quiver.md). |
+| Events | The pub/sub Bus live: provider, capabilities, subscriptions, the last 500 events (publish, deliver, decode errors, subscribe) with payload, metadata, trace, latency, and errors, and a Publish test event form. See [pubsub.md](pubsub.md). |
 | Mail | Every message the dev outbox received: HTML in a sandboxed frame (desktop and mobile widths), text, headers, the raw RFC 5322 source, and attachments (filename, type, size). Search, delete, clear. |
 | Commands | The app's commands with usage and flags. Run one and watch stdout and stderr stream live, with its exit code. `serve` and `work` cannot run here. |
 | Logs | The last 500 `slog` records of any level, plus `log.Printf` output, filtered by level and text. The app's own log output is unchanged. |
 | Dumps | Values sent with `fletch.Dump`, with file, line, function, and request. |
 
-`GET /api/panels` lists the panels; `/api/events` is a server-sent stream (`request`, `log`, `dump`, `mail`). Jobs, database, and commands have no push events and are refetched.
+`GET /api/panels` lists the panels; `/api/events` is a server-sent stream (`request`, `log`, `dump`, `mail`); the Events panel has its own, `/api/pubsub/stream`. Jobs, database, and commands have no push events and are refetched.
 
 ## fletch.Dump
 

@@ -35,6 +35,13 @@ type SubsystemInfo struct {
 	Processor string            `json:"processor,omitempty"`
 	Store     string            `json:"store,omitempty"`
 	Settings  map[string]string `json:"settings,omitempty"`
+	// Capabilities lists optional features the provider supports, such as
+	// pub/sub consumer groups.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Topics and Groups list the pub/sub topics, patterns, and consumer
+	// groups the app has subscribed to.
+	Topics []string `json:"topics,omitempty"`
+	Groups []string `json:"groups,omitempty"`
 }
 
 // AssetsInspect describes the active asset Resolver and Pipeline.
