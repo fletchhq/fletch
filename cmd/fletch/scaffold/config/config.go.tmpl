@@ -1,5 +1,9 @@
-// Package config reads the app's settings from the environment and opens its
-// database.
+// Package config loads the app's typed settings and opens its database.
+//
+// Settings come from config/*.yaml, the config/environments/<env>.yaml
+// overlay, encrypted credentials, .env files, and the process environment,
+// lowest to highest. Run fletch config show to see every value and where it
+// came from; secrets are always masked.
 package config
 
 import (
@@ -8,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	fconfig "github.com/fletchhq/fletch/config"
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/nock/migrate"
 	"github.com/fletchhq/fletch/nock/postgres"
@@ -16,40 +21,52 @@ import (
 
 // Config is the app's settings.
 type Config struct {
-	// Env is APP_ENV: development, test, or production.
-	Env string
-	// DatabaseURL is DATABASE_URL: a postgres:// URL, or a SQLite file.
-	DatabaseURL string
-	// AutoMigrate applies pending migrations at startup. It is on outside
-	// production; set DATABASE_AUTO_MIGRATE to override.
-	AutoMigrate bool
-	// MigrationsDir holds the *.sql migrations.
-	MigrationsDir string
+	// Env is the environment name: development, test, or production. It
+	// comes from FLETCH_ENV or APP_ENV and selects the environment overlay.
+	Env      string         `yaml:"-"`
+	App      AppConfig      `yaml:"app"`
+	Database DatabaseConfig `yaml:"database"`
+	Mail     MailConfig     `yaml:"mail"`
 }
 
-// Load reads the configuration from the environment.
-func Load() Config {
-	c := Config{
-		Env:           env("APP_ENV", "development"),
-		DatabaseURL:   env("DATABASE_URL", "storage/app.db"),
-		MigrationsDir: env("MIGRATIONS_DIR", "database/migrations"),
+// AppConfig is the app section.
+type AppConfig struct {
+	Name string `yaml:"name" env:"APP_NAME" default:"{{name}}"`
+	URL  string `yaml:"url" env:"APP_URL" default:"http://localhost:3000"`
+}
+
+// DatabaseConfig is the database section.
+type DatabaseConfig struct {
+	// URL is a postgres:// URL, or a SQLite file. It may hold a password,
+	// so it is masked in reports.
+	URL string `yaml:"url" env:"DATABASE_URL" default:"storage/app.db" secret:"true"`
+	// AutoMigrate applies pending migrations at startup; production.yaml
+	// turns it off.
+	AutoMigrate bool `yaml:"auto_migrate" env:"DATABASE_AUTO_MIGRATE" default:"true"`
+	// MigrationsDir holds the *.sql migrations.
+	MigrationsDir string `yaml:"migrations_dir" env:"MIGRATIONS_DIR" default:"database/migrations"`
+}
+
+// MailConfig is the mail section.
+type MailConfig struct {
+	From     string         `yaml:"from" default:"hello@localhost"`
+	Host     string         `yaml:"host" env:"MAIL_HOST"`
+	Password fconfig.Secret `yaml:"password" env:"MAIL_PASSWORD"`
+}
+
+// Load reads the configuration. The report says where every value came
+// from, with secrets masked; pass it to fletch.WithConfigReport. On an
+// error the report still lists what was loaded.
+func Load() (Config, *fconfig.Report, error) {
+	cfg, report, err := fconfig.LoadWithReport[Config]()
+	if report != nil {
+		cfg.Env = report.Env
 	}
-	c.AutoMigrate = c.Env != "production"
-	if v := os.Getenv("DATABASE_AUTO_MIGRATE"); v != "" {
-		c.AutoMigrate = v == "1" || strings.EqualFold(v, "true")
-	}
-	return c
+	return cfg, report, err
 }
 
 // Production reports whether the app runs in production.
 func (c Config) Production() bool { return c.Env == "production" }
-
-func env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
 
 // DB is the app's nock database.
 type DB struct {
@@ -63,7 +80,10 @@ func (d *DB) Close() error { return d.closeFn() }
 // OpenDB opens Postgres for a postgres:// URL and SQLite for anything else,
 // creating the SQLite file's directory when it is missing.
 func OpenDB(ctx context.Context, c Config) (*DB, error) {
-	url := c.DatabaseURL
+	url := c.Database.URL
+	if url == "" {
+		url = "storage/app.db"
+	}
 	if strings.HasPrefix(url, "postgres://") || strings.HasPrefix(url, "postgresql://") {
 		db, err := postgres.Open(ctx, url)
 		if err != nil {

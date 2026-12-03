@@ -152,7 +152,7 @@ func runUpgrade(ctx context.Context, o upgradeOptions, rep *upgradeReport) (int,
 		rep.GoMod = &goModChange{Changed: changed, Diff: diff}
 	}
 
-	editable, generated := scaffoldTargets(m.Name, m.Module)
+	editable, generated := scaffoldTargetsFor(m.Name, m.Module, m.SingleConfig)
 	next := m
 	next.Files = map[string]scaffoldBase{}
 	next.FletchVersion = fletch.Version
@@ -504,9 +504,10 @@ func adoptApp(o upgradeOptions, rep *upgradeReport) error {
 		return errors.New("go.mod has no module line")
 	}
 	name := inferAppName(module)
-	m := newScaffoldManifest(name, module, o.fletchPath)
+	single := pathExists("config/app.yaml") && !pathExists("config/database.yaml")
+	m := newScaffoldManifestFor(name, module, o.fletchPath, single)
 	rep.FromVersion = "(untracked)"
-	editable, _ := scaffoldTargets(name, module)
+	editable, _ := scaffoldTargetsFor(name, module, single)
 	for _, p := range slices.Sorted(mapKeys(editable)) {
 		raw, err := os.ReadFile(filepath.FromSlash(p))
 		switch {
@@ -682,3 +683,5 @@ func indentLines(s string) string {
 func isLocalPath(s string) bool {
 	return strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "/") || filepath.IsAbs(s) || (len(s) > 1 && s[1] == ':')
 }
+
+func pathExists(p string) bool { _, err := os.Stat(p); return err == nil }

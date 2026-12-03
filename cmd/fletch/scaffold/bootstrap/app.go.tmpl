@@ -16,7 +16,12 @@ import (
 
 // App builds the app from the environment, or exits when it cannot.
 func App() *fletch.App {
-	app, err := New(config.Load())
+	cfg, report, err := config.Load()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "{{name}}:", err)
+		os.Exit(1)
+	}
+	app, err := New(cfg, fletch.WithConfigReport(report))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "{{name}}:", err)
 		os.Exit(1)
@@ -32,8 +37,8 @@ func New(cfg config.Config, opts ...fletch.Option) (*fletch.App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	if cfg.AutoMigrate {
-		if err := config.Migrate(ctx, db, cfg.MigrationsDir); err != nil {
+	if cfg.Database.AutoMigrate {
+		if err := config.Migrate(ctx, db, cfg.Database.MigrationsDir); err != nil {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}

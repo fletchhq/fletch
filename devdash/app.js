@@ -450,7 +450,7 @@ function seg(options, value, onChange) {
 // -------------------------------------------------------------------- shell
 
 const NAV = [
-  ["App", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"]]],
+  ["App", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"], ["config", "Config", "lock"]]],
   ["Data", [["database", "Database", "database"], ["jobs", "Jobs", "jobs"], ["events", "Events", "events"], ["mail", "Mail", "mail"]]],
   ["Runtime", [["requests", "Requests", "requests"], ["logs", "Logs", "logs"], ["dumps", "Dumps", "dumps"], ["commands", "Commands", "terminal"]]],
 ];
@@ -1118,6 +1118,60 @@ VIEWS.events = {
     drawInfo();
     drawLive();
     draw();
+  },
+};
+
+// ------------------------------------------------------------------- config
+
+const SOURCE_TONE = { default: "", yaml: "info", credentials: "acc", dotenv: "warn", env: "ok", provider: "info" };
+const sourceKind = (s) => (s ? s.split(":")[0] : "default");
+VIEWS.config = {
+  title: "Config",
+  cls: "view--flush",
+  async mount(c) {
+    c.root.append(loadbar());
+    const info = await get("config");
+    if (c.dead) return;
+    if (!info.configured) {
+      c.meta("not configured");
+      c.root.replaceChildren(el("div", { class: "stack" }, empty("No config report attached",
+        "Load your settings with ", code("config.LoadWithReport[Config]()"), " and pass the report to ", code("fletch.WithConfigReport(report)"),
+        " in ", code("fletch.New"), ". Secrets are masked before they leave the app.")));
+      return;
+    }
+    const entries = info.entries || [];
+    let q = "";
+    const body = el("tbody");
+    const sourceCell = (e) => {
+      const kind = sourceKind(e.source);
+      return el("td", { class: "c-fit" }, pill(kind, SOURCE_TONE[kind] || ""), e.source && e.source.includes(":") ? el("span", { class: "c-dim", style: "margin-left:6px" }, e.source.slice(kind.length + 1)) : null);
+    };
+    const valueCell = (e) => el("td", { class: "c-flex c-mono" },
+      e.secret ? el("span", { class: "pill pill--warn", title: "secret value, masked" }, icon("lock", 12), e.value || "") : (e.value === "" ? el("span", { class: "c-dim" }, "(empty)") : e.value));
+    const matches = (e) => !q || `${e.path} ${e.source || "default"} ${e.env_var || ""}`.toLowerCase().includes(q);
+    const draw = () => {
+      const rows = entries.filter(matches).map((e) => el("tr", {},
+        el("td", { class: "c-mono c-fit" }, e.path),
+        valueCell(e),
+        sourceCell(e),
+        el("td", { class: "c-mono c-fit c-dim hide-md" }, e.env_var || "")));
+      body.replaceChildren(...rows);
+      if (!rows.length) body.append(el("tr", {}, el("td", { colspan: 4 }, empty(entries.length ? "No entries match the filter." : "The config struct has no fields."))));
+    };
+    const files = info.loaded_files || [];
+    c.meta(`${info.env || "unknown"} · ${entries.length} entries`);
+    draw();
+    c.root.replaceChildren(
+      el("div", { class: "pane__bar" },
+        pill(info.env || "unknown", "acc", "pill--lg"),
+        searchBox("Filter path, source, env var", (v) => { q = v.toLowerCase(); draw(); }),
+        spacer(), el("span", { class: "note" }, `${entries.length} entries · read-only`)),
+      el("div", { class: "pane__bar" },
+        el("span", { class: "note" }, files.length ? "Loaded files" : "No config files loaded"),
+        ...files.map((f) => el("span", { class: "pill mono", title: f }, f))),
+      el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
+        el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Path"), el("th", { class: "c-flex" }, "Value"), el("th", { class: "c-fit" }, "Source"), el("th", { class: "c-fit hide-md" }, "Env var"))),
+        body)));
   },
 };
 

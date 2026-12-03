@@ -1,0 +1,6 @@
+# Application settings. Values here sit above the struct defaults in
+# config/config.go and below config/environments/<env>.yaml, encrypted
+# credentials, .env files, and the process environment.
+app:
+  name: {{name}}
+  url: ${APP_URL:-http://localhost:3000}

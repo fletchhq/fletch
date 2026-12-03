@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -74,7 +75,7 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 	}
 	for _, f := range []string{
 		"go.mod", "go.sum", "fletch.plugins.go", ".gitignore", "main.go", ".fletch/scaffold.json",
-		"bootstrap/app.go", "bootstrap/assets.go", "config/config.go", "commands/hello.go", "commands/commands_gen.go",
+		"bootstrap/app.go", "bootstrap/assets.go", "config/config.go", "config/app.yaml", "config/database.yaml", "config/mail.yaml", "config/environments/production.yaml", "commands/hello.go", "commands/commands_gen.go",
 		"modules/home/module.go", "modules/home/routes.go", "modules/home/handlers.go", "modules/home/service.go",
 		"modules/home/schema.go", "modules/home/schema_gen.go", "modules/home/module_test.go",
 		"modules/home/views/index.crest", "modules/home/views/index.go", "modules/home/views/index_crest.go",
@@ -95,7 +96,7 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 		t.Errorf("fletch.plugins.go is not build-tagged:\n%s", b)
 	}
 	mod, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
-	for _, want := range []string{"module example.com/demo", "github.com/fletchhq/fletch => " + filepath.ToSlash(root), "github.com/fletchhq/fletch/quiver/sqlite => " + filepath.ToSlash(root) + "/quiver/sqlite", "github.com/fletchhq/fletch/nock/sqlite => " + filepath.ToSlash(root) + "/nock/sqlite", "github.com/fletchhq/fletch/data/postgres => " + filepath.ToSlash(root) + "/data/postgres"} {
+	for _, want := range []string{"module example.com/demo", "github.com/fletchhq/fletch => " + filepath.ToSlash(root), "github.com/fletchhq/fletch/quiver/sqlite => " + filepath.ToSlash(root) + "/quiver/sqlite", "github.com/fletchhq/fletch/nock/sqlite => " + filepath.ToSlash(root) + "/nock/sqlite", "github.com/fletchhq/fletch/data/postgres => " + filepath.ToSlash(root) + "/data/postgres", "github.com/fletchhq/fletch/config v0.0.0", "github.com/fletchhq/fletch/config => " + filepath.ToSlash(root) + "/config"} {
 		if !strings.Contains(string(mod), want) {
 			t.Errorf("go.mod lacks %q:\n%s", want, mod)
 		}
@@ -136,6 +137,163 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"notes"`) {
 		t.Fatalf("schema of the scaffold: exit %d %s %s", code, out, errOut)
 	}
+	exerciseScaffoldConfig(t, false)
+}
+
+// unsetEnv removes k for the test: an empty value would still count as set.
+func unsetEnv(t *testing.T, k string) {
+	t.Helper()
+	old, had := os.LookupEnv(k)
+	os.Unsetenv(k)
+	t.Cleanup(func() {
+		if had {
+			os.Setenv(k, old)
+		} else {
+			os.Unsetenv(k)
+		}
+	})
+}
+
+// exerciseScaffoldConfig runs the config and credentials commands in the
+// scaffolded app that is the working directory.
+func exerciseScaffoldConfig(t *testing.T, single bool) {
+	t.Helper()
+	for _, k := range []string{"APP_ENV", "FLETCH_ENV", "APP_URL", "DATABASE_URL", "MAIL_PASSWORD", "FLETCH_MASTER_KEY"} {
+		unsetEnv(t, k)
+	}
+	for _, f := range []string{"config/database.yaml", "config/mail.yaml"} {
+		_, err := os.Stat(f)
+		if single == (err == nil) {
+			t.Errorf("%s present = %v, want %v", f, err == nil, !single)
+		}
+	}
+	gi, _ := os.ReadFile(".gitignore")
+	for _, want := range []string{"config/master.key", "config/credentials/*.key", ".env.local", ".env.*.local"} {
+		if !strings.Contains(string(gi), want+"\n") {
+			t.Errorf(".gitignore lacks %q:\n%s", want, gi)
+		}
+	}
+	out, errOut, code := runCLI(t, "config", "show", "--json")
+	if code != 0 {
+		t.Fatalf("config show: exit %d %s %s", code, out, errOut)
+	}
+	var shown struct {
+		Env     string
+		Via     string
+		Entries []struct {
+			Path, Value, Source string
+			Secret              bool
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &shown); err != nil || shown.Via != "app" || shown.Env != "development" {
+		t.Fatalf("config show --json: %v %+v\n%s", err, shown, out)
+	}
+	type shownEntry struct{ value, source string }
+	byPath := map[string]shownEntry{}
+	for _, e := range shown.Entries {
+		byPath[e.Path] = shownEntry{e.Value, e.Source}
+	}
+	for path, want := range map[string]shownEntry{
+		"app.name":              {"demo-or-solo", "yaml:config/app.yaml"},
+		"database.url":          {"[REDACTED]", "yaml:config/"},
+		"database.auto_migrate": {"true", "yaml:config/"},
+		"mail.from":             {"hello@localhost", "yaml:config/"},
+		"mail.password":         {"", ""},
+	} {
+		got := byPath[path]
+		if path == "app.name" {
+			want.value = got.value
+			if got.value != "demo" && got.value != "solo" {
+				t.Errorf("app.name = %q", got.value)
+			}
+		}
+		if got.value != want.value || !strings.HasPrefix(got.source, want.source) {
+			t.Errorf("%s = %+v, want value %q from %q", path, got, want.value, want.source)
+		}
+	}
+	if out, errOut, code := runCLI(t, "config", "check"); code != 0 || !strings.Contains(out, "typed config validated by the app") {
+		t.Fatalf("config check: exit %d %s %s", code, out, errOut)
+	}
+	if _, errOut, code := runCLI(t, "config", "check", "--env", "production"); code != 1 || !strings.Contains(errOut, "APP_URL") {
+		t.Fatalf("config check --env production without APP_URL: exit %d %s", code, errOut)
+	}
+	t.Setenv("APP_URL", "https://demo.example.com")
+	if out, errOut, code := runCLI(t, "config", "check", "--env", "production"); code != 0 {
+		t.Fatalf("config check --env production: exit %d %s %s", code, out, errOut)
+	}
+	unsetEnv(t, "APP_URL")
+
+	ex, errOut, code := runCLI(t, "config", "env-example")
+	if code != 0 {
+		t.Fatalf("env-example: exit %d %s", code, errOut)
+	}
+	for _, want := range []string{"APP_NAME=", "APP_URL=http://localhost:3000\n", "# secret\nDATABASE_URL=\n", "# secret\nMAIL_PASSWORD=\n", "MAIL_FROM=hello@localhost\n", "DATABASE_AUTO_MIGRATE=true\n"} {
+		if !strings.Contains(ex, want) {
+			t.Errorf("env-example lacks %q:\n%s", want, ex)
+		}
+	}
+
+	if out, errOut, code := runCLI(t, "credentials", "init"); code != 0 {
+		t.Fatalf("credentials init: exit %d %s %s", code, out, errOut)
+	}
+	if out, errOut, code := runCLI(t, "credentials", "edit", "--set", "mail.password=hunter2-"+rawSecrets); code != 0 {
+		t.Fatalf("credentials edit: exit %d %s %s", code, out, errOut)
+	}
+	if got, _, _ := runCLI(t, "credentials", "show", "--get", "mail.password"); got != "hunter2-"+rawSecrets+"\n" {
+		t.Errorf("credentials show --get = %q", got)
+	}
+	out, errOut, code = runCLI(t, "config", "show")
+	if code != 0 || strings.Contains(out, rawSecrets) || !strings.Contains(out, "credentials:config/credentials.yaml.enc") {
+		t.Fatalf("config show with credentials: exit %d %s\n%s", code, errOut, out)
+	}
+	if out, errOut, code := runCLI(t, "ax", "inspect", "config"); code != 0 || strings.Contains(out, rawSecrets) || !strings.Contains(out, `"mail.password"`) {
+		t.Fatalf("ax inspect config: exit %d %s\n%s", code, errOut, out)
+	}
+	if out, _, code := runCLI(t, "ax", "inspect", "--json"); code != 0 || strings.Contains(out, rawSecrets) {
+		t.Fatalf("ax inspect --json leaks or fails: exit %d", code)
+	}
+	if out, errOut, code := runCLI(t, "config", "env-example", "--write"); code != 0 || !strings.Contains(out, "wrote .env.example") {
+		t.Fatalf("env-example --write: exit %d %s %s", code, out, errOut)
+	}
+	if b, _ := os.ReadFile(".env.example"); strings.Contains(string(b), rawSecrets) {
+		t.Fatal(".env.example holds a secret")
+	}
+}
+
+func TestNewSingleConfigScaffoldBuildsAndBoots(t *testing.T) {
+	root := scaffoldRoot(t)
+	dir := filepath.Join(t.TempDir(), "solo")
+	if out, errOut, code := runCLI(t, "new", "solo", "--dir", dir, "--module", "example.com/solo", "--fletch-path", root, "--single-config"); code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	for _, f := range []string{"config/app.yaml", "config/config.go", "config/environments/production.yaml"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
+			t.Errorf("missing %s", f)
+		}
+	}
+	app, _ := os.ReadFile(filepath.Join(dir, "config/app.yaml"))
+	for _, want := range []string{"\napp:\n", "\ndatabase:\n", "\nmail:\n", "name: solo"} {
+		if !strings.Contains(string(app), want) {
+			t.Errorf("single config/app.yaml lacks %q:\n%s", want, app)
+		}
+	}
+	man, err := readScaffoldManifest(dir)
+	if err != nil || !man.SingleConfig {
+		t.Fatalf("manifest: %v %+v", err, man)
+	}
+	if _, ok := man.Files["config/database.yaml"]; ok {
+		t.Error("the manifest tracks config/database.yaml of a single-config app")
+	}
+	goIn(t, dir, "build", "./...")
+	goIn(t, dir, "vet", "./...")
+	out := goIn(t, dir, "test", "-count=1", "./...")
+	if !strings.Contains(out, "ok  \texample.com/solo/tests") {
+		t.Fatalf("scaffold tests did not run:\n%s", out)
+	}
+	t.Chdir(dir)
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "-mod=readonly")
+	exerciseScaffoldConfig(t, true)
 }
 
 func TestNewDefaultsAndRefusals(t *testing.T) {

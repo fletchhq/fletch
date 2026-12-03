@@ -13,11 +13,14 @@ Where it listens: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr`
 | Requests | The last 200 requests, live. Each has query, redacted headers, remote address, request ID, and the panic and stack of a recovered panic. Clearable. |
 | Database | SQLite and Postgres. Tables with row counts; a table view with columns, indexes, sorting, paging (50 rows by default, 200 at most), and a text filter; a SQL runner with history; and the migrations directory with a button that applies the pending migrations. |
 | Jobs | The queue provider, handlers, and schedules. For queues that can list jobs: a chip per queue with its counts and a Pause/Resume toggle, tabs for all, pending, running, dead, completed, and cancelled jobs, and a drawer with queue, priority, tags, meta, payload, and error. Retry a dead or cancelled job, cancel a pending or running one, delete a job, purge by state and kind or queue, or run a schedule now. See [quiver.md](quiver.md). |
+| Config | The app's layered configuration, read-only: the environment, the files that were read, and a table of every value with its source (`default`, `yaml`, `credentials`, `dotenv`, `env`, `provider`) and env var. Searchable by path, source, or env var. Secrets show as `[REDACTED]` with a lock. Empty until the app passes its report to `fletch.WithConfigReport`. See [config.md](config.md). |
 | Events | The pub/sub Bus live: provider, capabilities, subscriptions, the last 500 events (publish, deliver, decode errors, subscribe) with payload, metadata, trace, latency, and errors, and a Publish test event form. See [pubsub.md](pubsub.md). |
 | Mail | Every message the dev outbox received: HTML in a sandboxed frame (desktop and mobile widths), text, headers, the raw RFC 5322 source, and attachments (filename, type, size). Search, delete, clear. |
 | Commands | The app's commands with usage and flags. Run one and watch stdout and stderr stream live, with its exit code. `serve` and `work` cannot run here. |
 | Logs | The last 500 `slog` records of any level, plus `log.Printf` output, filtered by level and text. The app's own log output is unchanged. |
 | Dumps | Values sent with `fletch.Dump`, with file, line, function, and request. |
+
+`GET /api/config` returns `{configured, env, loaded_files, entries}` for the Config panel: each entry has `path`, `value`, `source`, `env_var`, `secret`, `required`, and `is_default`. The handler masks secrets itself before it encodes, so no raw secret is on the wire; with no report attached it returns `{"configured": false, "env": "", "loaded_files": [], "entries": []}`.
 
 `GET /api/panels` lists the panels; `/api/events` is a server-sent stream (`request`, `log`, `dump`, `mail`); the Events panel has its own, `/api/pubsub/stream`. Jobs, database, and commands have no push events and are refetched.
 
@@ -54,7 +57,7 @@ fletch.New(fletch.WithDevDashboard(fletch.DevDashboard{
 }))
 ```
 
-The data is served at `/api/flags` and shown as a table when it is a list of objects, as JSON otherwise. IDs are lower-case letters, digits, and `-`, and cannot be `panels`, `events`, `database`, `logs`, or `dumps`. A panel is read-only and runs only in dev mode.
+The data is served at `/api/flags` and shown as a table when it is a list of objects, as JSON otherwise. IDs are lower-case letters, digits, and `-`, and cannot be `panels`, `events`, `config`, `database`, `logs`, or `dumps`. A panel is read-only and runs only in dev mode.
 
 ## Local HTTPS and DNS
 

@@ -13,6 +13,7 @@ These docs ship with the `github.com/fletchhq/fletch` module, so the copy in you
 | `routing-and-auth.md` | Router, typed inputs, `Authorize`, sessions |
 | `crest-plugins.md` | Element plugins, `fletch.plugins.go`, `ElementSpec` |
 | `data-and-migrations.md` | SQLite and Postgres, migrations, Atlas, Bob |
+| `config.md` | `fletch/config`: layered typed configuration, YAML and env overlays, interpolation, encrypted credentials, `fletch config` and `fletch credentials`, Config panel |
 | `jobs-and-schedule.md` | Quiver jobs and schedules |
 | `assets-and-images.md` | Asset pipeline, Tailwind, images and presets |
 | `testing.md` | `testkit`: in-process apps, Live driver, virtual clock |

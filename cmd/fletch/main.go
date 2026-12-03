@@ -30,8 +30,8 @@ import (
 )
 
 const usage = `usage:
-  fletch new <name> [--dir <path>] [--module <path>] [--fletch-path <checkout>]
-                                           write a runnable app
+  fletch new <name> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]
+                                           write a runnable app (--single-config: one config/app.yaml)
   fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
                                            3-way merge the app's scaffold files with this Fletch's templates
   fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard] [--https] [--store-dir <dir>]
@@ -67,7 +67,16 @@ const usage = `usage:
                                            run one agent tool (fletch ax sync lists them)
   fletch inspect components --props [--json]
                                            every Crest component in source with its props
-  fletch ax inspect [section] [--json]     subsystems, assets, images, elements, modules, schema, or openapi
+  fletch config show [--env <name>] [--json]
+                                           every config value with its source; secrets are always masked
+  fletch config check [--env <name>]       validate config YAML, interpolation, credentials, and the app's typed config
+  fletch config env-example [--write]      a .env.example from config/*.go tags and config/**/*.yaml placeholders
+  fletch credentials init [--env <name>]   create the master key and an encrypted credentials file
+  fletch credentials edit [--env <name>] [--set key.path=value]... [--from-file <path>]
+                                           change the encrypted credentials ($EDITOR, or non-interactively)
+  fletch credentials show [--env <name>] [--redacted] [--get key.path]
+                                           print the decrypted credentials
+  fletch ax inspect [section] [--json]     subsystems, assets, images, elements, config, modules, schema, or openapi
   fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
   fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all] [--write-manifest[=<file>]]
                                            classify each Live component on deploy: resume, rerender, or remount
@@ -110,6 +119,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return devCmd(ctx, args[1:], stdout, stderr)
 	case "db":
 		return dbCmd(ctx, args[1:], stdout, stderr)
+	case "config":
+		return configCmd(ctx, args[1:], stdout, stderr)
+	case "credentials":
+		return credentialsCmd(args[1:], stdout, stderr)
 	case "make":
 		return makeCmd(ctx, args[1:], stdout, stderr)
 	case "assets":
@@ -244,6 +257,9 @@ func axInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "fletch ax inspect:", err)
 		return 1
 	}
+	if app.report.Config == nil && (section == "" || section == "all" || section == "config") {
+		app.report.Config = fallbackConfigInspect()
+	}
 	v, _ := inspectSection(app.report, section)
 	if *asJSON {
 		return writeValue(stdout, stderr, v)
@@ -281,6 +297,15 @@ func printInspect(w io.Writer, rep ax.InspectReport) {
 	slices.Sort(names)
 	for _, name := range names {
 		fmt.Fprintf(w, "  %-9s %s\n", name, rep.Subsystems[name].Provider)
+	}
+	if rep.Config != nil {
+		secrets := 0
+		for _, e := range rep.Config.Entries {
+			if e.Secret {
+				secrets++
+			}
+		}
+		fmt.Fprintf(w, "\nconfig: env %s, %d entries (%d secret), %d files\n", rep.Config.Env, len(rep.Config.Entries), secrets, len(rep.Config.LoadedFiles))
 	}
 	if rep.Assets != nil {
 		fmt.Fprintf(w, "\nassets: %d manifest entries\n", rep.Assets.Manifest.Entries)

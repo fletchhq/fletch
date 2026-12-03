@@ -68,6 +68,7 @@ The page is embedded in the binary: no CDN, no Node, light and dark themes from 
 | Jobs | `/api/jobs` | The queue provider and settings, its job handlers and schedules (queues that implement `quiver.Inspector`, which every built-in queue does), and pending, delayed, and dead counts for managed queues, each queue's counts and paused state, and the Pause, Resume, Retry, Cancel, Delete, Purge, and Run now actions |
 | Mail | `/api/mail` | With the default `mail.Outbox` mailer, every message sent, with headers, text, and HTML in a sandboxed frame |
 | Commands | `/api/commands` | The app's commands with usage, summaries, and flags |
+| Config | `/api/config` | The app's configuration report, read-only, with secrets masked: environment, files, and each value's source and env var |
 
 The v1.3 dashboard adds a database explorer, an interactive command runner, job management, a full mail inspector, logs, and `fletch.Dump` output; [dev-dashboard.md](dev-dashboard.md) covers them. `/api/panels` lists the panels. Add one with `fletch.WithDevDashboard(fletch.DevDashboard{Panels: []fletch.DevPanel{{ID: "flags", Title: "Feature flags", Data: func(r *http.Request) (any, error) { ... }}}})`: its data is served at `/api/<ID>` and shown as a table when it is a list of objects, as JSON otherwise.
 
@@ -154,9 +155,19 @@ Put commands in `app/commands/`: every exported `func X() cli.Command`, and ever
 
 The fletch CLI runs them too. In an app directory, any command that is not a fletch command runs as an app command: `fletch seed-demo --reset`, `fletch serve`, `fletch migrate --status`. It builds the app into `.fletch/bin/app` when its sources changed and runs it with the terminal's stdin, stdout, and stderr, relays SIGINT and SIGTERM, and exits with its exit code. `fletch app <command> [args...]` (or `fletch run`) always runs the app, for a command that shares a name with a fletch command such as `dev`. `fletch help` lists the app's commands under "App commands", from `.fletch/bin/app --fletch-commands --json`, cached in `.fletch/bin/app.commands.json` until the binary is rebuilt. `fletch db migrate` is unchanged: it migrates a SQLite file without building the app.
 
+## fletch config and fletch credentials
+
+- `fletch config show [--env <name>] [--json]`: every config value with its source, env var, and the files read; secrets are always masked.
+- `fletch config check [--env <name>]`: YAML, `${VAR:?msg}`, credentials, and the app's typed validation; every problem listed, exit 1 on any.
+- `fletch config env-example [--write]`: `.env.example` from the `config/*.go` tags and `config/**/*.yaml` placeholders; secrets stay empty.
+- `fletch credentials init|edit|show [--env <name>]`: the AES-256-GCM encrypted `config/credentials.yaml.enc`. `edit` takes `--set key.path=value` (repeatable) or `--from-file`, else opens `$VISUAL` or `$EDITOR`; `show` takes `--redacted` and `--get key.path`.
+- `fletch new <name> --single-config`: one `config/app.yaml` instead of one file per section.
+
+[config.md](config.md) has the details.
+
 ## fletch ax
 
-- `fletch ax inspect [subsystems|assets|images|elements|commands] --json`: the active providers, asset pipeline, image presets, Crest elements, and the app's commands. It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
+- `fletch ax inspect [subsystems|assets|images|elements|commands|config] --json`: the active providers, asset pipeline, image presets, Crest elements, the app's commands, and its redacted configuration (see [config.md](config.md)). It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
 - `fletch ax sync`: writes the `AGENTS.md` block, `CLAUDE.md` (once), `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`.
 
 The app's `main` must end with `app.Main(ctx)` or `app.RunCLI(ctx, args)`, or call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.

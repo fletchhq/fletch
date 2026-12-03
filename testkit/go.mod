@@ -26,6 +26,7 @@ require (
 	github.com/fletchhq/fletch/audit v0.0.0 // indirect
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
 	github.com/fletchhq/fletch/cli v0.0.0 // indirect
+	github.com/fletchhq/fletch/config v0.0.0 // indirect
 	github.com/fletchhq/fletch/nock v0.0.0 // indirect
 	github.com/fletchhq/fletch/quiver/sqlite v0.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -41,6 +42,7 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
@@ -56,6 +58,7 @@ replace (
 	github.com/fletchhq/fletch/ax => ../ax
 	github.com/fletchhq/fletch/cache => ../cache
 	github.com/fletchhq/fletch/cli => ../cli
+	github.com/fletchhq/fletch/config => ../config
 	github.com/fletchhq/fletch/crest => ../crest
 	github.com/fletchhq/fletch/crest/tools => ../crest/tools
 	github.com/fletchhq/fletch/data => ../data

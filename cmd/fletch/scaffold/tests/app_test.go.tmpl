@@ -13,12 +13,9 @@ import (
 
 func TestAppServesTheHomePage(t *testing.T) {
 	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
-		return bootstrap.New(config.Config{
-			Env:           "test",
-			DatabaseURL:   ":memory:",
-			AutoMigrate:   true,
-			MigrationsDir: "../database/migrations",
-		}, d.Options()...)
+		cfg := config.Config{Env: "test"}
+		cfg.Database = config.DatabaseConfig{URL: ":memory:", AutoMigrate: true, MigrationsDir: "../database/migrations"}
+		return bootstrap.New(cfg, d.Options()...)
 	})
 	body := tk.Get("/").RequireStatus(200).Text()
 	if !strings.Contains(body, "Welcome to {{name}}") {
