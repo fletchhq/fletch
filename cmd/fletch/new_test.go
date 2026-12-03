@@ -95,7 +95,7 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 		t.Errorf("fletch.plugins.go is not build-tagged:\n%s", b)
 	}
 	mod, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
-	for _, want := range []string{"module example.com/demo", "github.com/fletchhq/fletch => " + filepath.ToSlash(root), "github.com/fletchhq/fletch/quiver/goqite => " + filepath.ToSlash(root) + "/quiver/goqite", "github.com/fletchhq/fletch/nock/sqlite => " + filepath.ToSlash(root) + "/nock/sqlite", "github.com/fletchhq/fletch/data/postgres => " + filepath.ToSlash(root) + "/data/postgres"} {
+	for _, want := range []string{"module example.com/demo", "github.com/fletchhq/fletch => " + filepath.ToSlash(root), "github.com/fletchhq/fletch/quiver/sqlite => " + filepath.ToSlash(root) + "/quiver/sqlite", "github.com/fletchhq/fletch/nock/sqlite => " + filepath.ToSlash(root) + "/nock/sqlite", "github.com/fletchhq/fletch/data/postgres => " + filepath.ToSlash(root) + "/data/postgres"} {
 		if !strings.Contains(string(mod), want) {
 			t.Errorf("go.mod lacks %q:\n%s", want, mod)
 		}

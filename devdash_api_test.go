@@ -197,7 +197,7 @@ func TestDashboardJobs(t *testing.T) {
 	clearDevEnv(t)
 	a := dashApp(t, WithoutQueueWorker())
 	fail := true
-	quiver.Handle(a.Quiver(), func(context.Context, failingJob) error {
+	quiver.Handle(a.Quiver(), func(context.Context, *quiver.Job[failingJob]) error {
 		if fail {
 			return errors.New("card declined")
 		}
@@ -212,7 +212,7 @@ func TestDashboardJobs(t *testing.T) {
 	var jobs struct {
 		Managed   bool
 		Counts    map[string]int
-		Jobs      map[string][]quiver.JobInfo
+		Jobs      map[string][]*quiver.RawJob
 		Schedules []quiver.ScheduleState
 	}
 	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
@@ -237,16 +237,110 @@ func TestDashboardJobs(t *testing.T) {
 	s.json(http.MethodPost, "/api/jobs/schedule/run", map[string]string{"name": "nope"}, 404, nil)
 	s.json(http.MethodPost, "/api/jobs/schedule/run", map[string]string{"name": "nightly-digest"}, 200, nil)
 	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
-	if len(jobs.Jobs["pending"]) != 1 || jobs.Jobs["pending"][0].Schedule != "nightly-digest" {
+	if len(jobs.Jobs["pending"]) != 1 || jobs.Jobs["pending"][0].Schedule() != "nightly-digest" {
 		t.Fatalf("pending after schedule/run = %+v", jobs.Jobs["pending"])
 	}
 	s.json(http.MethodPost, "/api/jobs/delete", map[string]string{"id": jobs.Jobs["pending"][0].ID}, 200, nil)
 	var purged struct{ Deleted int }
-	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"queue": "failing"}, 200, &purged)
+	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"kind": "failing"}, 200, &purged)
 	if purged.Deleted != 1 {
 		t.Errorf("purge deleted %d, want the completed failing job", purged.Deleted)
 	}
 	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"state": "running"}, 400, nil)
+}
+
+func TestDashboardJobQueues(t *testing.T) {
+	clearDevEnv(t)
+	a := dashApp(t, WithoutQueueWorker())
+	quiver.Handle(a.Quiver(), func(context.Context, *quiver.Job[failingJob]) error { return nil })
+	ctx := context.Background()
+	idOf := func(id string, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	mailID := idOf(quiver.Enqueue(ctx, a.Quiver(), failingJob{N: 1}, quiver.OnQueue("mail"), quiver.Tags("welcome"), quiver.Meta("tenant", "acme")))
+	critID := idOf(quiver.Enqueue(ctx, a.Quiver(), failingJob{N: 2}, quiver.OnQueue("critical"), quiver.Priority(1)))
+	s := newDashServer(t, a)
+
+	var jobs struct {
+		Queues []quiver.QueueStats
+		Counts map[string]int
+		Jobs   map[string][]*quiver.RawJob
+	}
+	queueNamed := func(name string) quiver.QueueStats {
+		t.Helper()
+		for _, q := range jobs.Queues {
+			if q.Name == name {
+				return q
+			}
+		}
+		t.Fatalf("no queue %q in %+v", name, jobs.Queues)
+		return quiver.QueueStats{}
+	}
+	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
+	if q := queueNamed("mail"); q.Paused || q.Counts[quiver.JobPending] != 1 {
+		t.Fatalf("mail queue = %+v", q)
+	}
+	if q := queueNamed("critical"); q.Counts[quiver.JobPending] != 1 {
+		t.Fatalf("critical queue = %+v", q)
+	}
+	var mailJob *quiver.RawJob
+	for _, j := range jobs.Jobs["pending"] {
+		if j.ID == mailID {
+			mailJob = j
+		}
+	}
+	if mailJob == nil || mailJob.Queue != "mail" || mailJob.Priority != 2 || len(mailJob.Tags) != 1 || mailJob.Meta["tenant"] != "acme" {
+		t.Fatalf("mail job = %+v", mailJob)
+	}
+	s.json(http.MethodGet, "/api/jobs?queue=critical", nil, 200, &jobs)
+	if len(jobs.Jobs["pending"]) != 1 || jobs.Jobs["pending"][0].ID != critID || jobs.Jobs["pending"][0].Priority != 1 {
+		t.Fatalf("queue filter = %+v", jobs.Jobs["pending"])
+	}
+
+	if code, _, _ := s.do(http.MethodPost, "/api/jobs/queues/mail/pause", nil, http.Header{}); code != 403 {
+		t.Errorf("pause without the CSRF token = %d, want 403", code)
+	}
+	s.json(http.MethodPost, "/api/jobs/queues/mail/pause", nil, 200, nil)
+	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
+	if !queueNamed("mail").Paused || queueNamed("critical").Paused {
+		t.Fatalf("after pause: %+v", jobs.Queues)
+	}
+	if n, err := a.Quiver().RunDue(ctx); err != nil || n != 1 {
+		t.Errorf("RunDue with mail paused = %d, %v; want only the critical job", n, err)
+	}
+	s.json(http.MethodPost, "/api/jobs/queues/mail/resume", nil, 200, nil)
+	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
+	if queueNamed("mail").Paused {
+		t.Fatalf("after resume: %+v", jobs.Queues)
+	}
+
+	s.json(http.MethodPost, "/api/jobs/cancel", map[string]string{}, 400, nil)
+	s.json(http.MethodPost, "/api/jobs/cancel", map[string]string{"id": "nope"}, 404, nil)
+	s.json(http.MethodPost, "/api/jobs/cancel", map[string]string{"id": mailID}, 200, nil)
+	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
+	if jobs.Counts["cancelled"] != 1 || len(jobs.Jobs["cancelled"]) != 1 || jobs.Jobs["cancelled"][0].ID != mailID {
+		t.Fatalf("after cancel: %+v %+v", jobs.Counts, jobs.Jobs["cancelled"])
+	}
+	s.json(http.MethodPost, "/api/jobs/retry", map[string]string{"id": mailID}, 200, nil)
+	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
+	if jobs.Counts["cancelled"] != 0 || jobs.Counts["pending"] != 1 || jobs.Counts["completed"] != 1 {
+		t.Fatalf("after retry of a cancelled job: %+v", jobs.Counts)
+	}
+	s.json(http.MethodPost, "/api/jobs/cancel", map[string]string{"id": mailID}, 200, nil)
+	var purged struct{ Deleted int }
+	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"state": "cancelled", "queue": "critical"}, 200, &purged)
+	if purged.Deleted != 0 {
+		t.Errorf("purge of another queue deleted %d", purged.Deleted)
+	}
+	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"state": "cancelled", "queue": "mail"}, 200, &purged)
+	if purged.Deleted != 1 {
+		t.Errorf("purge cancelled in mail deleted %d, want 1", purged.Deleted)
+	}
+	s.json(http.MethodPost, "/api/jobs/delete", map[string]string{"id": mailID}, 404, nil)
 }
 
 func TestDashboardMailAttachments(t *testing.T) {

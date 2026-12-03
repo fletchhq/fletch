@@ -444,7 +444,10 @@ func (d *dashboard) routesMux() *http.ServeMux {
 	m.Handle("POST /api/commands/run", d.mutating(d.runCommand))
 
 	m.Handle("POST /api/jobs/retry", d.mutating(d.jobsRetry))
+	m.Handle("POST /api/jobs/cancel", d.mutating(d.jobsCancel))
 	m.Handle("POST /api/jobs/delete", d.mutating(d.jobsDelete))
+	m.Handle("POST /api/jobs/queues/{name}/pause", d.mutating(d.jobsPauseQueue))
+	m.Handle("POST /api/jobs/queues/{name}/resume", d.mutating(d.jobsResumeQueue))
 	m.Handle("POST /api/jobs/purge", d.mutating(d.jobsPurge))
 	m.Handle("POST /api/jobs/schedule/run", d.mutating(d.jobsRunSchedule))
 

@@ -32,7 +32,7 @@ func (o *jobObserver) StartEnqueue(ctx context.Context, kind string) (context.Co
 	}
 }
 
-func (o *jobObserver) StartJob(ctx context.Context, j quiver.Job) (context.Context, func(error)) {
+func (o *jobObserver) StartJob(ctx context.Context, j *quiver.RawJob) (context.Context, func(error)) {
 	return context.WithValue(ctx, traceKey{}, "job "+j.Trace), func(err error) {
 		o.add(fmt.Sprintf("job %s trace=%s attempt=%d/%d err=%v", j.Kind, j.Trace, j.Attempt, j.MaxAttempts, err))
 	}
@@ -50,7 +50,8 @@ func TestObserverSeesEnqueueAndRuns(t *testing.T) {
 
 	var handlerSaw []string
 	fail := true
-	quiver.Handle(q, func(ctx context.Context, a emailArgs) error {
+	quiver.Handle(q, func(ctx context.Context, j *quiver.Job[emailArgs]) error {
+		a := j.Args
 		v, _ := ctx.Value(traceKey{}).(string)
 		handlerSaw = append(handlerSaw, v)
 		if a.To == "panic" {
@@ -64,10 +65,10 @@ func TestObserverSeesEnqueueAndRuns(t *testing.T) {
 	})
 
 	ctx := context.WithValue(context.Background(), traceKey{}, "req")
-	if err := quiver.Enqueue(ctx, q, emailArgs{To: "a"}); err != nil {
+	if _, err := quiver.Enqueue(ctx, q, emailArgs{To: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := quiver.Enqueue(ctx, q, emailArgs{To: "panic"}, quiver.MaxAttempts(1)); err != nil {
+	if _, err := quiver.Enqueue(ctx, q, emailArgs{To: "panic"}, quiver.MaxAttempts(1)); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {

@@ -1397,31 +1397,40 @@ let jobsTab = "";
 // purgePrompt describes exactly what POST /api/jobs/purge deletes: every job
 // in state (of kind, when set), whatever the search box hides. listed is the
 // dashboard's capped list for state, total that state's full count.
-function purgePrompt(state, kind, listed, total, searching) {
-  const n = kind ? listed.filter((j) => j.kind === kind).length : total;
-  const more = kind && listed.length < total ? "+" : "";
-  const what = kind ? `${num(n)}${more} ${state} ${kind} job${n === 1 && !more ? "" : "s"}` : n === 1 ? `the 1 ${state} job` : `all ${num(n)} ${state} jobs`;
+function purgePrompt(state, kind, listed, total, searching, queue) {
+  const scoped = kind || queue;
+  const n = scoped ? listed.filter((j) => !kind || j.kind === kind).length : total;
+  const more = scoped && listed.length < total ? "+" : "";
+  const where = (queue ? ` in queue ${queue}` : "");
+  const what = scoped ? `${num(n)}${more} ${state} ${kind ? kind + " " : ""}job${n === 1 && !more ? "" : "s"}${where}` : n === 1 ? `the 1 ${state} job` : `all ${num(n)} ${state} jobs`;
   return { count: n, text: `Purge ${what}?${searching ? " The search filter does not limit it." : ""}` };
 }
-const JOB_STATES = ["pending", "running", "failed", "completed"];
-const JOB_TONE = { pending: "info", running: "acc", failed: "err", completed: "ok" };
+const JOB_STATES = ["pending", "running", "failed", "completed", "cancelled"];
+const JOB_TONE = { pending: "info", running: "acc", failed: "err", completed: "ok", cancelled: "warn" };
+const JOB_LABEL = { pending: "Pending", running: "Running", failed: "Dead", completed: "Completed", cancelled: "Cancelled", all: "All", scheduled: "Scheduled" };
 VIEWS.jobs = {
   title: "Jobs",
   cls: "view--flush",
   async mount(c) {
-    let data = null, kind = "", q = "", confirmId = null, drawn = false, detailId = null;
+    let data = null, kind = "", queue = "", q = "", confirmId = null, drawn = false, detailId = null;
     const statusSlot = el("div", { class: "pane__bar" });
+    const queuesSlot = el("div", { class: "pane__bar queues" });
     const tabsSlot = el("div", { class: "tabs", role: "tablist" });
-    const kindSel = el("select", { class: "select", "aria-label": "Queue", onchange: (e) => { kind = e.target.value; draw(); } });
+    const kindSel = el("select", { class: "select", "aria-label": "Kind", onchange: (e) => { kind = e.target.value; draw(); } });
     const tableSlot = el("div", { class: "fill" });
-    const stateOf = () => (jobsTab === "scheduled" ? null : jobsTab);
-    const visible = () => ((data && data.jobs && data.jobs[jobsTab]) || []).filter((j) => (!kind || j.kind === kind) && (!q || `${j.id} ${j.kind} ${j.error || ""}`.toLowerCase().includes(q)));
-    const purgeInfo = () => purgePrompt(jobsTab, kind, (data && data.jobs && data.jobs[jobsTab]) || [], ((data && data.counts) || {})[jobsTab] || 0, !!q);
+    const stateOf = () => (jobsTab === "scheduled" || jobsTab === "all" ? null : jobsTab);
+    const listed = (tab) => {
+      const lists = (data && data.jobs) || {};
+      if (tab !== "all") return lists[tab] || [];
+      return JOB_STATES.flatMap((s) => lists[s] || []).sort((a, b) => String(b.enqueued_at || "").localeCompare(String(a.enqueued_at || "")));
+    };
+    const visible = () => listed(jobsTab).filter((j) => (!kind || j.kind === kind) && (!q || `${j.id} ${j.kind} ${j.queue} ${(j.tags || []).join(" ")} ${j.error || ""}`.toLowerCase().includes(q)));
+    const purgeInfo = () => purgePrompt(jobsTab, kind, listed(jobsTab), ((data && data.counts) || {})[jobsTab] || 0, !!q, queue);
     const purge = confirmAction({
       label: "Purge queue", icon: "trash",
       prompt: () => purgeInfo().text,
       confirmLabel: "Purge",
-      onConfirm: async () => { const b = { state: jobsTab }; if (kind) b.kind = kind; await send("jobs/purge", b); await load(); },
+      onConfirm: async () => { const b = { state: jobsTab }; if (kind) b.kind = kind; if (queue) b.queue = queue; await send("jobs/purge", b); await load(); },
     });
     const act = async (fn, okMsg) => {
       try { await fn(); if (okMsg) toast(okMsg, "ok"); } catch (e) { toast(e.message); }
@@ -1433,21 +1442,25 @@ VIEWS.jobs = {
       tableSlot.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
       tr.setAttribute("aria-selected", "true");
       openDrawer([pill(j.state, JOB_TONE[j.state]), el("span", { class: "mono truncate" }, j.id)], [
-        section("Job", kv([["Kind", j.kind], ["State", j.state], ["Attempts", `${j.attempt}/${j.max_attempts}`], ["Schedule", j.schedule],
-          ["Enqueued", j.enqueued_at && abs(j.enqueued_at)], ["Run at", j.run_at && abs(j.run_at)], ["Finished", j.finished_at && abs(j.finished_at)]])),
+        section("Job", kv([["Kind", j.kind], ["State", j.state], ["Attempts", `${j.attempt}/${j.max_attempts}`], ["Queue", j.queue], ["Priority", j.priority], ["Schedule", j.meta && j.meta["quiver.schedule"]],
+          ["Unique key", j.unique_key], ["Enqueued", j.enqueued_at && abs(j.enqueued_at)], ["Run at", j.scheduled_at && abs(j.scheduled_at)], ["Started", j.started_at && abs(j.started_at)], ["Finished", j.completed_at && abs(j.completed_at)]])),
+        j.tags && j.tags.length ? section("Tags", el("div", { class: "rowacts" }, j.tags.map((t) => pill(t, "")))) : null,
+        j.meta && Object.keys(j.meta).length ? section("Meta", kv(Object.entries(j.meta))) : null,
         j.error ? section("Error", el("pre", { class: "pre errstack" }, j.error)) : null,
         section("Payload", j.payload === undefined || j.payload === null ? el("span", { class: "nl" }, "null") : tree(j.payload, 2)),
       ], () => { detailId = null; tr.removeAttribute("aria-selected"); });
     };
     const jobRow = (j) => {
       const mine = confirmId === j.id;
-      const when = j.state === "pending" || j.state === "running" ? j.run_at || j.enqueued_at : j.finished_at || j.enqueued_at;
+      const when = j.state === "pending" || j.state === "running" ? j.scheduled_at || j.enqueued_at : j.completed_at || j.enqueued_at;
       const acts = mine
         ? [iconBtn("check", `Confirm delete ${j.id}`, (e) => { e.stopPropagation(); act(() => send("jobs/delete", { id: j.id })); }, "btn--ghost"), iconBtn("x", "Cancel delete", (e) => { e.stopPropagation(); confirmId = null; draw(); }, "btn--ghost")]
-        : [j.state === "failed" ? iconBtn("refresh", "Retry job", (e) => { e.stopPropagation(); act(() => send("jobs/retry", { id: j.id }), "Job queued for retry"); }, "btn--ghost") : null,
+        : [j.state === "failed" || j.state === "cancelled" ? iconBtn("refresh", "Retry job", (e) => { e.stopPropagation(); act(() => send("jobs/retry", { id: j.id }), "Job queued for retry"); }, "btn--ghost") : null,
+          j.state === "pending" || j.state === "running" ? iconBtn("x", "Cancel job", (e) => { e.stopPropagation(); act(() => send("jobs/cancel", { id: j.id }), "Job cancelled"); }, "btn--ghost") : null,
           iconBtn("trash", "Delete job", (e) => { e.stopPropagation(); confirmId = j.id; draw(); }, "btn--ghost")];
       const tr = el("tr", { class: "clickable", tabindex: "0", "aria-selected": j.id === detailId ? "true" : null },
-        el("td", { class: "c-fit c-dim" }, j.id), el("td", { class: "c-fit c-mono" }, j.kind),
+        el("td", { class: "c-fit c-dim" }, j.id), el("td", { class: "c-fit" }, pill(JOB_LABEL[j.state] || j.state, JOB_TONE[j.state])),
+        el("td", { class: "c-fit c-mono" }, j.queue), el("td", { class: "c-fit c-mono" }, j.kind),
         el("td", { class: "c-fit c-num" }, `${j.attempt}/${j.max_attempts}`),
         el("td", { class: "c-flex c-err", title: j.error || "" }, j.error || ""),
         el("td", { class: "c-fit c-dim hide-md", title: when ? abs(when) : "" }, when ? rel(when) : ""),
@@ -1472,44 +1485,58 @@ VIEWS.jobs = {
       if (!rows.length) {
         const none = !(data.handlers || []).length && JOB_STATES.every((s) => !(data.counts || {})[s]);
         tableSlot.replaceChildren(none
-          ? empty("No job handlers registered", "Register one with ", code("quiver.Handle(q, func(ctx context.Context, j MyJob) error { … })"), ".")
-          : empty(`No ${jobsTab} jobs.`));
+          ? empty("No job handlers registered", "Register one with ", code("quiver.Handle(q, func(ctx context.Context, job *quiver.Job[MyJob]) error { … })"), ".")
+          : empty(jobsTab === "all" ? "No jobs." : `No ${JOB_LABEL[jobsTab].toLowerCase()} jobs.`));
         return;
       }
       tableSlot.replaceChildren(el("table", { class: "tbl" },
-        el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "ID"), el("th", { class: "c-fit" }, "Kind"), el("th", { class: "c-fit" }, "Attempts"),
-          el("th", { class: "c-flex" }, "Error"), el("th", { class: "c-fit hide-md" }, jobsTab === "completed" ? "Finished" : "When"), el("th", { class: "c-fit" }, ""))),
+        el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "ID"), el("th", { class: "c-fit" }, "State"), el("th", { class: "c-fit" }, "Queue"), el("th", { class: "c-fit" }, "Kind"), el("th", { class: "c-fit" }, "Attempts"),
+          el("th", { class: "c-flex" }, "Error"), el("th", { class: "c-fit hide-md" }, jobsTab === "completed" || jobsTab === "cancelled" ? "Finished" : "When"), el("th", { class: "c-fit" }, ""))),
         el("tbody", {}, rows.map(jobRow))));
     };
     const draw = () => {
       if (!data) return;
       const counts = data.counts || {};
       const states = data.managed ? JOB_STATES.filter((s) => s in counts) : [];
-      const tabs = [...states, "scheduled"];
-      if (!tabs.includes(jobsTab)) jobsTab = tabs[0] === "pending" && (counts.failed > 0 && !counts.pending) ? "failed" : tabs[0];
+      const tabs = [...(data.managed ? ["all"] : []), ...states, "scheduled"];
+      if (!tabs.includes(jobsTab)) jobsTab = states[0] === "pending" && (counts.failed > 0 && !counts.pending) ? "failed" : tabs[0];
+      const total = states.reduce((n, s) => n + (counts[s] || 0), 0);
       const workers = data.settings && data.settings.workers;
       statusSlot.replaceChildren(
         pill(data.provider + (workers ? ` · ${workers} workers` : ""), ""),
         data.managed ? null : el("span", { class: "note" }, "This queue provider cannot list its jobs."),
         spacer(),
         ...states.map((s) => el("button", { type: "button", class: `pill pill--${JOB_TONE[s]}`, "aria-pressed": String(jobsTab === s), onclick: () => { jobsTab = s; confirmId = null; purge._reset(); draw(); } }, `${num(counts[s])} ${s === "completed" ? "done" : s}`)));
+      const queues = data.queues || [];
+      queuesSlot.hidden = !queues.length;
+      queuesSlot.replaceChildren(
+        el("span", { class: "note" }, "Queues"),
+        ...queues.map((qs) => {
+          const c = qs.counts || {};
+          const sel = queue === qs.name;
+          return el("span", { class: "qchip" + (qs.paused ? " qchip--paused" : ""), "data-queue": qs.name },
+            el("button", { type: "button", class: "pill", "aria-pressed": String(sel), title: `Show only the ${qs.name} queue`, onclick: () => { queue = sel ? "" : qs.name; confirmId = null; purge._reset(); load(); } },
+              qs.name, ` · ${num(c.pending || 0)}p ${num(c.running || 0)}r ${num(c.failed || 0)}d`, qs.paused ? " · paused" : ""),
+            btn(qs.paused ? "Resume" : "Pause", { icon: qs.paused ? "play" : "pause", onclick: () => act(() => send(`jobs/queues/${encodeURIComponent(qs.name)}/${qs.paused ? "resume" : "pause"}`, {}), `${qs.paused ? "Resumed" : "Paused"} ${qs.name}`) }));
+        }),
+        queue && !queues.some((x) => x.name === queue) ? btn("Clear filter", { onclick: () => { queue = ""; load(); } }) : null);
       tabsSlot.replaceChildren(...tabs.map((s) => el("button", { type: "button", class: "tab", role: "tab", "aria-selected": String(jobsTab === s), onclick: () => { jobsTab = s; confirmId = null; purge._reset(); draw(); } },
-        s[0].toUpperCase() + s.slice(1), s === "scheduled" ? pill(num((data.schedules || []).length)) : pill(num(counts[s] || 0), JOB_TONE[s]))));
+        JOB_LABEL[s], s === "scheduled" ? pill(num((data.schedules || []).length)) : s === "all" ? pill(num(total)) : pill(num(counts[s] || 0), JOB_TONE[s]))));
       const all = new Set();
       for (const s of JOB_STATES) for (const j of (data.jobs && data.jobs[s]) || []) all.add(j.kind);
       const opts = ["", ...[...all].sort()];
       if (kind && !all.has(kind)) kind = "";
       if (kindSel.options.length !== opts.length || [...kindSel.options].some((o, i) => o.value !== opts[i])) {
-        kindSel.replaceChildren(...opts.map((k) => el("option", { value: k }, k || "All queues")));
+        kindSel.replaceChildren(...opts.map((k) => el("option", { value: k }, k || "All kinds")));
       }
       kindSel.value = kind;
       const st = stateOf();
-      purge.firstChild.disabled = !(st === "pending" || st === "failed" || st === "completed") || !purgeInfo().count;
+      purge.firstChild.disabled = !(st === "pending" || st === "failed" || st === "completed" || st === "cancelled") || !purgeInfo().count;
       drawTable();
       drawn = true;
     };
     const load = async () => {
-      try { data = await get("jobs?limit=100"); } catch (e) {
+      try { data = await get("jobs?limit=100" + (queue ? `&queue=${encodeURIComponent(queue)}` : "")); } catch (e) {
         if (c.dead) return;
         if (!drawn) { c.root.replaceChildren(errorBanner(e, () => mount("jobs", ""))); }
         return;
@@ -1521,7 +1548,7 @@ VIEWS.jobs = {
       draw();
     };
     c.root.append(
-      statusSlot, tabsSlot,
+      statusSlot, queuesSlot, tabsSlot,
       el("div", { class: "pane__bar" }, kindSel, searchBox("Filter jobs", (v) => { q = v.toLowerCase(); draw(); }), spacer(), purge),
       tableSlot);
     tableSlot.append(loadbar());

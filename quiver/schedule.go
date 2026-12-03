@@ -4,13 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Schedule computes when a periodic job runs next.
-type Schedule interface {
+// ErrNoPeriodic is returned by Every and Schedule when the queue has no
+// ScheduleDriver.
+var ErrNoPeriodic = errors.New("quiver: queue does not support periodic jobs")
+
+// ErrUnknownSchedule is returned by RunScheduleNow for a name that was not
+// registered in this process.
+var ErrUnknownSchedule = errors.New("quiver: unknown schedule")
+
+// Spec computes when a schedule fires next.
+type Spec interface {
 	// Next returns the first run time strictly after the given time, or the
 	// zero time when there is none.
 	Next(after time.Time) time.Time
@@ -18,29 +28,159 @@ type Schedule interface {
 	String() string
 }
 
-// Periodic is implemented by queues that can run jobs on a Schedule.
+// Periodic is implemented by queues that can enqueue jobs on a Spec.
 type Periodic interface {
-	// EveryRaw runs fn on the schedule. Across several workers sharing one
-	// store, each occurrence runs once. Missed occurrences are skipped, not
-	// replayed.
-	EveryRaw(name string, s Schedule, fn func(context.Context) error) error
+	// ScheduleRaw enqueues job() on spec. kind is the kind job returns.
+	// Across workers sharing one ScheduleDriver each occurrence is enqueued
+	// once. Missed occurrences are skipped, not replayed.
+	ScheduleRaw(name, kind string, spec Spec, job func() EnqueueItem) error
 }
 
-// Every runs fn on sched. name identifies the schedule across restarts and
-// workers.
-func Every(q Queue, name string, sched Schedule, fn func(context.Context) error) error {
+// Schedule enqueues fn() on spec as a real T job, so each occurrence gets
+// T's defaults, retries, history, and Run Now in tools. name identifies the
+// schedule across restarts and workers.
+func Schedule[T JobArgs](q Queue, name string, spec Spec, fn func() T, opts ...EnqueueOption) error {
 	p, ok := q.(Periodic)
 	if !ok {
 		return ErrNoPeriodic
 	}
-	return p.EveryRaw(name, sched, fn)
+	if fn == nil {
+		return errors.New("quiver: Schedule needs a function")
+	}
+	var zero T
+	return p.ScheduleRaw(name, zero.Kind(), spec, func() EnqueueItem { return NewEnqueueItem(fn(), opts...) })
+}
+
+// Every runs fn on spec, once per occurrence, without retries. For work
+// that needs retries or arguments, use Schedule.
+func Every(q Queue, name string, spec Spec, fn func(context.Context) error) error {
+	p, ok := q.(Periodic)
+	if !ok {
+		return ErrNoPeriodic
+	}
+	if fn == nil {
+		return errors.New("quiver: Every needs a function")
+	}
+	kind := everyPrefix + name
+	if err := p.ScheduleRaw(name, kind, spec, func() EnqueueItem {
+		return EnqueueItem{Kind: kind, Payload: []byte("null"), Options: EnqueueOptions{MaxAttempts: 1}}
+	}); err != nil {
+		return err
+	}
+	q.HandleRaw(kind, func(ctx context.Context, _ *RawJob) error { return fn(ctx) })
+	return nil
+}
+
+func (e *engine) ScheduleRaw(name, kind string, spec Spec, job func() EnqueueItem) error {
+	if name == "" || spec == nil || job == nil || kind == "" {
+		return errors.New("quiver: a schedule needs a name, a spec, and a job")
+	}
+	if e.sched == nil {
+		return ErrNoPeriodic
+	}
+	if v, ok := spec.(interface{ validate() error }); ok {
+		if err := v.validate(); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.periodic[name] = &periodic{spec: spec, kind: kind, job: job, anchor: e.cfg.Clock()}
+	return nil
+}
+
+func (e *engine) Schedules() []ScheduleInfo {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]ScheduleInfo, 0, len(e.periodic))
+	for _, name := range slices.Sorted(maps.Keys(e.periodic)) {
+		p := e.periodic[name]
+		out = append(out, ScheduleInfo{Name: name, Spec: p.spec.String(), Kind: p.kind})
+	}
+	return out
+}
+
+// occurrence is the job one firing of a schedule enqueues.
+func occurrence(name string, p *periodic) EnqueueItem {
+	item := p.job()
+	item.Options.Meta = maps.Clone(item.Options.Meta)
+	if item.Options.Meta == nil {
+		item.Options.Meta = map[string]string{}
+	}
+	item.Options.Meta[ScheduleMetaKey] = name
+	return item
+}
+
+func (e *engine) tickSchedules(ctx context.Context) error {
+	e.mu.RLock()
+	if len(e.periodic) == 0 {
+		e.mu.RUnlock()
+		return nil
+	}
+	type entry struct {
+		p      *periodic
+		synced bool
+		anchor time.Time
+	}
+	local := map[string]entry{}
+	for name, p := range e.periodic {
+		local[name] = entry{p, p.synced, p.anchor}
+	}
+	e.mu.RUnlock()
+
+	now := e.cfg.Clock()
+	for name, en := range local {
+		if en.synced {
+			continue
+		}
+		if err := e.sched.RegisterSchedule(ctx, name, en.p.spec.String(), nextOrFar(en.p.spec, en.anchor)); err != nil {
+			return err
+		}
+		e.mu.Lock()
+		if e.periodic[name] == en.p {
+			en.p.synced = true
+		}
+		e.mu.Unlock()
+	}
+	due, err := e.sched.DueSchedules(ctx, now)
+	if err != nil {
+		return err
+	}
+	for _, d := range due {
+		en, ok := local[d.Name]
+		if !ok {
+			continue
+		}
+		next := nextOrFar(en.p.spec, now)
+		won, err := e.sched.AdvanceSchedule(ctx, d.Name, d.Next, next)
+		if err != nil {
+			return err
+		}
+		if !won {
+			continue
+		}
+		if _, err := e.EnqueueRaw(ctx, occurrence(d.Name, en.p)); err != nil {
+			if _, rerr := e.sched.AdvanceSchedule(context.WithoutCancel(ctx), d.Name, next, d.Next); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func nextOrFar(s Spec, now time.Time) time.Time {
+	if n := s.Next(now); !n.IsZero() {
+		return n
+	}
+	return now.AddDate(100, 0, 0)
 }
 
 type intervalSchedule struct{ d time.Duration }
 
 // Interval returns a schedule that fires every d, counted from when the
 // previous occurrence was scheduled to the next tick.
-func Interval(d time.Duration) Schedule { return intervalSchedule{d} }
+func Interval(d time.Duration) Spec { return intervalSchedule{d} }
 
 func (s intervalSchedule) Next(after time.Time) time.Time { return after.Add(s.d) }
 func (s intervalSchedule) String() string                 { return "interval:" + s.d.String() }
@@ -64,7 +204,7 @@ type cronSchedule struct {
 // month and weekday names (jan, mon). A day matches when day-of-month or
 // day-of-week matches if both are restricted. Times are in UTC; CronIn
 // takes a time zone.
-func Cron(expr string) (Schedule, error) { return CronIn(expr, time.UTC) }
+func Cron(expr string) (Spec, error) { return CronIn(expr, time.UTC) }
 
 // CronIn is Cron with the fields read on the wall clock of loc (nil is UTC),
 // so "0 5 * * *" in America/Denver fires at 5:00 local time on both sides of
@@ -72,7 +212,7 @@ func Cron(expr string) (Schedule, error) { return CronIn(expr, time.UTC) }
 // spring-forward night) does not fire that day. A wall time that a change
 // repeats fires once, unless the hour field starts with *: then it fires in
 // both passes, so "*/15 * * * *" keeps firing every 15 minutes of real time.
-func CronIn(expr string, loc *time.Location) (Schedule, error) {
+func CronIn(expr string, loc *time.Location) (Spec, error) {
 	if loc == nil {
 		loc = time.UTC
 	}

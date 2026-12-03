@@ -3,324 +3,456 @@ package quiver
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
 )
 
 type memJob struct {
-	job        Job
-	visibleAt  time.Time
+	job        *RawJob
 	seq        uint64
-	dead       bool
-	running    bool
-	err        string
-	enqueuedAt time.Time
-	finishedAt time.Time
+	leaseUntil time.Time
 }
 
-type memSchedule struct {
-	spec string
-	next time.Time
+// MemoryDriver keeps jobs in process memory. It implements every optional
+// capability, so tests exercise the same paths as production drivers. Jobs
+// do not survive the process.
+type MemoryDriver struct {
+	mu     sync.Mutex
+	seq    uint64
+	jobs   map[string]*memJob
+	paused map[string]bool
+	scheds map[string]*DueSchedule
+	specs  map[string]string
 }
 
-// memCompletedKeep is how many completed jobs the memory queue remembers
-// for development tools.
-const memCompletedKeep = 100
+var (
+	_ Driver         = (*MemoryDriver)(nil)
+	_ TxDriver       = (*MemoryDriver)(nil)
+	_ UniqueDriver   = (*MemoryDriver)(nil)
+	_ ScheduleDriver = (*MemoryDriver)(nil)
+	_ AdminDriver    = (*MemoryDriver)(nil)
+)
 
-type memoryBackend struct {
-	now       func() time.Time
-	mu        sync.Mutex
-	seq       uint64
-	jobs      map[string]*memJob
-	completed []*memJob
-	scheds    map[string]*memSchedule
-}
-
-// Memory returns an in-process queue for fast unit tests and single-process
-// development. Jobs do not survive the process.
-func Memory(opts ...Option) Queue {
-	cfg := NewConfig(opts...)
-	b := &memoryBackend{now: cfg.Clock, jobs: map[string]*memJob{}, scheds: map[string]*memSchedule{}}
-	return NewQueue(b, cfg, Description{Provider: "quiver.memory"})
-}
-
-func (m *memoryBackend) clock() time.Time {
-	if m.now == nil {
-		return time.Now()
+// NewMemoryDriver returns an empty MemoryDriver.
+func NewMemoryDriver() *MemoryDriver {
+	return &MemoryDriver{
+		jobs: map[string]*memJob{}, paused: map[string]bool{},
+		scheds: map[string]*DueSchedule{}, specs: map[string]string{},
 	}
-	return m.now()
 }
 
-func (m *memoryBackend) Enqueue(_ context.Context, j Job, runAt time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.enqueueLocked(j, runAt)
-	return nil
-}
+// Memory returns an in-process queue for unit tests and single-process
+// development.
+func Memory(opts ...Option) Queue { return New(NewMemoryDriver(), opts...) }
 
-func (m *memoryBackend) enqueueLocked(j Job, runAt time.Time) {
+// Describe implements Describer.
+func (m *MemoryDriver) Describe() Description { return Description{Provider: "quiver.memory"} }
+
+func (m *MemoryDriver) put(j *RawJob) {
 	m.seq++
-	m.jobs[j.ID] = &memJob{job: j, visibleAt: runAt, seq: m.seq, enqueuedAt: m.clock()}
+	c := j.Clone()
+	c.State = JobPending
+	m.jobs[c.ID] = &memJob{job: c, seq: m.seq}
 }
 
-func (m *memoryBackend) EnqueueUnique(_ context.Context, j Job, runAt time.Time) error {
+// Enqueue implements Driver.
+func (m *MemoryDriver) Enqueue(_ context.Context, j *RawJob) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, mj := range m.jobs {
-		if !mj.dead && mj.job.UniqueKey == j.UniqueKey {
-			return nil
-		}
-	}
-	m.enqueueLocked(j, runAt)
+	m.put(j)
 	return nil
 }
 
-func (m *memoryBackend) ExtendLease(_ context.Context, j Job, now time.Time, lease time.Duration) error {
+// EnqueueBatch implements Driver.
+func (m *MemoryDriver) EnqueueBatch(_ context.Context, jobs []*RawJob) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if mj := m.current(j); mj != nil && mj.running {
-		mj.visibleAt = now.Add(lease)
+	for _, j := range jobs {
+		m.put(j)
 	}
 	return nil
 }
 
-func (m *memoryBackend) Claim(_ context.Context, kinds []string, now time.Time, lease time.Duration) (Job, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var best *memJob
+// holder returns the job that holds key at t, or nil.
+func (m *MemoryDriver) holder(key string, t time.Time) *RawJob {
 	for _, mj := range m.jobs {
-		if mj.dead || mj.visibleAt.After(now) || !contains(kinds, mj.job.Kind) {
-			continue
-		}
-		if best == nil || mj.visibleAt.Before(best.visibleAt) || mj.visibleAt.Equal(best.visibleAt) && mj.seq < best.seq {
-			best = mj
+		j := mj.job
+		if j.UniqueKey == key && (j.State == JobPending || j.State == JobRunning || j.UniqueUntil.After(t)) {
+			return j
 		}
 	}
-	if best == nil {
-		return Job{}, false, nil
-	}
-	best.job.Attempt++
-	best.visibleAt = now.Add(lease)
-	best.running = true
-	out := best.job
-	out.Payload = append([]byte(nil), out.Payload...)
-	return out, true, nil
+	return nil
 }
 
-func contains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
+func (m *MemoryDriver) putUnique(j *RawJob) bool {
+	if h := m.holder(j.UniqueKey, j.EnqueuedAt); h != nil {
+		j.ID = h.ID
+		return true
+	}
+	m.put(j)
+	return false
+}
+
+// EnqueueUnique implements UniqueDriver.
+func (m *MemoryDriver) EnqueueUnique(_ context.Context, j *RawJob) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.putUnique(j), nil
+}
+
+// MemoryTx is a transaction for MemoryDriver: its jobs are stored on
+// Commit and dropped on Rollback.
+type MemoryTx struct {
+	d    *MemoryDriver
+	mu   sync.Mutex
+	jobs []*RawJob
+	done bool
+}
+
+// Begin starts a MemoryTx to pass to EnqueueTx.
+func (m *MemoryDriver) Begin() *MemoryTx { return &MemoryTx{d: m} }
+
+// Commit stores the transaction's jobs.
+func (tx *MemoryTx) Commit() error {
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if tx.done {
+		return errors.New("quiver: transaction already finished")
+	}
+	tx.done = true
+	tx.d.mu.Lock()
+	defer tx.d.mu.Unlock()
+	for _, j := range tx.jobs {
+		if j.UniqueKey != "" {
+			tx.d.putUnique(j)
+		} else {
+			tx.d.put(j)
 		}
+	}
+	return nil
+}
+
+// Rollback drops the transaction's jobs.
+func (tx *MemoryTx) Rollback() error {
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	tx.done, tx.jobs = true, nil
+	return nil
+}
+
+// EnqueueTx implements TxDriver for a *MemoryTx.
+func (m *MemoryDriver) EnqueueTx(_ context.Context, tx any, j *RawJob) error {
+	mt, ok := tx.(*MemoryTx)
+	if !ok || mt.d != m {
+		return ErrNoTx
+	}
+	mt.mu.Lock()
+	defer mt.mu.Unlock()
+	if mt.done {
+		return errors.New("quiver: transaction already finished")
+	}
+	mt.jobs = append(mt.jobs, j.Clone())
+	return nil
+}
+
+func due(mj *memJob, now time.Time) bool {
+	switch mj.job.State {
+	case JobPending:
+		return !mj.job.ScheduledAt.After(now)
+	case JobRunning:
+		return !mj.leaseUntil.After(now)
 	}
 	return false
 }
 
-func (m *memoryBackend) current(j Job) *memJob {
-	mj := m.jobs[j.ID]
-	if mj == nil || mj.job.Attempt != j.Attempt {
-		return nil
+func before(a, b *memJob) bool {
+	if a.job.Priority != b.job.Priority {
+		return a.job.Priority < b.job.Priority
 	}
-	return mj
+	if !a.job.ScheduledAt.Equal(b.job.ScheduledAt) {
+		return a.job.ScheduledAt.Before(b.job.ScheduledAt)
+	}
+	return a.seq < b.seq
 }
 
-func (m *memoryBackend) Ack(_ context.Context, j Job) error {
+// Claim implements Driver.
+func (m *MemoryDriver) Claim(_ context.Context, req ClaimRequest) (*RawJob, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if mj := m.current(j); mj != nil {
-		delete(m.jobs, j.ID)
-		mj.running, mj.err, mj.finishedAt = false, "", m.clock()
-		if len(m.completed) == memCompletedKeep {
-			m.completed = slices.Delete(m.completed, 0, 1)
+	var best *memJob
+	for _, mj := range m.jobs {
+		j := mj.job
+		if !due(mj, req.Now) || m.paused[j.Queue] || !slices.Contains(req.Kinds, j.Kind) ||
+			len(req.Queues) > 0 && !slices.Contains(req.Queues, j.Queue) {
+			continue
 		}
-		m.completed = append(m.completed, mj)
+		if best == nil || before(mj, best) {
+			best = mj
+		}
 	}
-	return nil
+	if best == nil {
+		return nil, nil
+	}
+	j := best.job
+	j.State, j.StartedAt, j.Lease = JobRunning, req.Now, NewID()
+	j.Attempt++
+	best.leaseUntil = req.LeaseUntil
+	return j.Clone(), nil
 }
 
-func (m *memoryBackend) Retry(_ context.Context, j Job, at time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if mj := m.current(j); mj != nil {
-		mj.visibleAt = at
-		mj.running = false
-	}
-	return nil
-}
-
-func (m *memoryBackend) RecordFailure(_ context.Context, j Job, reason string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if mj := m.current(j); mj != nil {
-		mj.err = reason
-	}
-	return nil
-}
-
-func (m *memoryBackend) Bury(_ context.Context, j Job, reason string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if mj := m.current(j); mj != nil {
-		mj.dead, mj.running, mj.err, mj.finishedAt = true, false, reason, m.clock()
-	}
-	return nil
-}
-
-func (m *memoryBackend) RegisterSchedule(_ context.Context, name, spec string, next time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if s, ok := m.scheds[name]; ok && s.spec == spec {
+// current returns the stored job when j holds its live lease.
+func (m *MemoryDriver) current(j *RawJob) *RawJob {
+	mj := m.jobs[j.ID]
+	if mj == nil || mj.job.State != JobRunning || mj.job.Lease != j.Lease {
 		return nil
 	}
-	m.scheds[name] = &memSchedule{spec: spec, next: next}
+	return mj.job
+}
+
+// Ack implements Driver.
+func (m *MemoryDriver) Ack(_ context.Context, j *RawJob, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.current(j); s != nil {
+		s.State, s.CompletedAt, s.Lease = JobCompleted, now, ""
+		if s.UniqueFor > 0 {
+			s.UniqueUntil = now.Add(s.UniqueFor)
+		}
+	}
 	return nil
 }
 
-func (m *memoryBackend) DueSchedules(_ context.Context, now time.Time) ([]DueSchedule, error) {
+// Retry implements Driver.
+func (m *MemoryDriver) Retry(_ context.Context, j *RawJob, at time.Time, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.current(j); s != nil {
+		s.State, s.ScheduledAt, s.Error, s.Lease = JobPending, at, reason, ""
+	}
+	return nil
+}
+
+// Snooze implements Driver.
+func (m *MemoryDriver) Snooze(_ context.Context, j *RawJob, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.current(j); s != nil {
+		s.State, s.ScheduledAt, s.Lease = JobPending, at, ""
+		s.Attempt = max(s.Attempt-1, 0)
+	}
+	return nil
+}
+
+// Bury implements Driver.
+func (m *MemoryDriver) Bury(_ context.Context, j *RawJob, now time.Time, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.current(j); s != nil {
+		s.State, s.CompletedAt, s.Error, s.Lease = JobFailed, now, reason, ""
+	}
+	return nil
+}
+
+// ExtendLease implements Driver.
+func (m *MemoryDriver) ExtendLease(_ context.Context, j *RawJob, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.current(j); s != nil {
+		m.jobs[j.ID].leaseUntil = until
+	}
+	return nil
+}
+
+// RegisterSchedule implements ScheduleDriver.
+func (m *MemoryDriver) RegisterSchedule(_ context.Context, name, spec string, next time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.scheds[name]; ok && m.specs[name] == spec {
+		return nil
+	}
+	m.scheds[name], m.specs[name] = &DueSchedule{Name: name, Next: next}, spec
+	return nil
+}
+
+// DueSchedules implements ScheduleDriver.
+func (m *MemoryDriver) DueSchedules(_ context.Context, now time.Time) ([]DueSchedule, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []DueSchedule
-	for name, s := range m.scheds {
-		if !s.next.After(now) {
-			out = append(out, DueSchedule{Name: name, Next: s.next})
+	for _, s := range m.scheds {
+		if !s.Next.After(now) {
+			out = append(out, *s)
 		}
 	}
 	return out, nil
 }
 
-func (m *memoryBackend) AdvanceSchedule(_ context.Context, name string, from, to time.Time) (bool, error) {
+// AdvanceSchedule implements ScheduleDriver.
+func (m *MemoryDriver) AdvanceSchedule(_ context.Context, name string, from, to time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.scheds[name]
-	if !ok || !s.next.Equal(from) {
+	if !ok || !s.Next.Equal(from) {
 		return false, nil
 	}
-	s.next = to
+	s.Next = to
 	return true, nil
 }
 
-func (m *memoryBackend) ListSchedules(context.Context) ([]DueSchedule, error) {
+// ListSchedules implements ScheduleDriver.
+func (m *MemoryDriver) ListSchedules(context.Context) ([]DueSchedule, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]DueSchedule, 0, len(m.scheds))
-	for name, s := range m.scheds {
-		out = append(out, DueSchedule{Name: name, Next: s.next})
+	for _, s := range m.scheds {
+		out = append(out, *s)
 	}
 	return out, nil
 }
 
-// state is where mj is at now. A claimed job whose lease ran out is pending
-// again: the next Claim takes it.
-func (mj *memJob) state(now time.Time) JobState {
-	switch {
-	case mj.dead:
-		return JobFailed
-	case !mj.finishedAt.IsZero():
-		return JobCompleted
-	case mj.running && mj.visibleAt.After(now):
-		return JobRunning
-	}
-	return JobPending
+func matches(j *RawJob, f JobFilter) bool {
+	return (f.State == "" || j.State == f.State) && (f.Kind == "" || j.Kind == f.Kind) && (f.Queue == "" || j.Queue == f.Queue)
 }
 
-func (mj *memJob) info(now time.Time) JobInfo {
-	return JobInfo{
-		ID: mj.job.ID, Kind: mj.job.Kind, State: mj.state(now),
-		Payload: rawJSON(mj.job.Payload), Attempt: mj.job.Attempt, MaxAttempts: mj.job.MaxAttempts,
-		Error: mj.err, EnqueuedAt: mj.enqueuedAt, RunAt: mj.visibleAt, FinishedAt: mj.finishedAt,
-	}
-}
-
-func (m *memoryBackend) all() []*memJob {
-	out := make([]*memJob, 0, len(m.jobs)+len(m.completed))
+// ListJobs implements AdminDriver.
+func (m *MemoryDriver) ListJobs(_ context.Context, f JobFilter) ([]*RawJob, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := make([]*memJob, 0, len(m.jobs))
 	for _, mj := range m.jobs {
-		out = append(out, mj)
+		if matches(mj.job, f) {
+			all = append(all, mj)
+		}
 	}
-	out = append(out, m.completed...)
-	return out
-}
-
-func (m *memoryBackend) ListJobs(_ context.Context, q JobQuery, now time.Time) ([]JobInfo, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	all := m.all()
 	slices.SortFunc(all, func(a, b *memJob) int { return cmp.Compare(b.seq, a.seq) })
-	var out []JobInfo
-	for _, mj := range all {
-		if q.Limit > 0 && len(out) == q.Limit {
-			break
-		}
-		if q.Kind != "" && mj.job.Kind != q.Kind || q.State != "" && mj.state(now) != q.State {
-			continue
-		}
-		out = append(out, mj.info(now))
+	if f.Limit > 0 && len(all) > f.Limit {
+		all = all[:f.Limit]
+	}
+	out := make([]*RawJob, len(all))
+	for i, mj := range all {
+		out[i] = mj.job.Clone()
 	}
 	return out, nil
 }
 
-func (m *memoryBackend) CountJobs(_ context.Context, now time.Time) (map[JobState]int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := map[JobState]int{JobPending: 0, JobRunning: 0, JobFailed: 0, JobCompleted: 0}
-	for _, mj := range m.all() {
-		out[mj.state(now)]++
-	}
-	return out, nil
-}
-
-func (m *memoryBackend) RequeueJob(_ context.Context, id string, at time.Time) error {
+// GetJob implements AdminDriver.
+func (m *MemoryDriver) GetJob(_ context.Context, id string) (*RawJob, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mj := m.jobs[id]
-	if mj == nil || !mj.dead {
+	if mj == nil {
+		return nil, ErrJobNotFound
+	}
+	return mj.job.Clone(), nil
+}
+
+// RetryJob implements AdminDriver.
+func (m *MemoryDriver) RetryJob(_ context.Context, id string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mj := m.jobs[id]
+	if mj == nil || mj.job.State != JobFailed && mj.job.State != JobCancelled {
 		return ErrJobNotFound
 	}
 	m.seq++
-	mj.dead, mj.err, mj.finishedAt, mj.visibleAt, mj.seq = false, "", time.Time{}, at, m.seq
-	mj.job.Attempt = 0
+	j := mj.job
+	j.State, j.Attempt, j.Error, j.ScheduledAt, j.CompletedAt = JobPending, 0, "", at, time.Time{}
+	mj.seq = m.seq
 	return nil
 }
 
-func (m *memoryBackend) DeleteJob(_ context.Context, id string) error {
+// CancelJob implements AdminDriver.
+func (m *MemoryDriver) CancelJob(_ context.Context, id string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.jobs[id]; ok {
-		delete(m.jobs, id)
-		return nil
+	mj := m.jobs[id]
+	if mj == nil || mj.job.State != JobPending && mj.job.State != JobRunning {
+		return ErrJobNotFound
 	}
-	for i, mj := range m.completed {
-		if mj.job.ID == id {
-			m.completed = slices.Delete(m.completed, i, i+1)
-			return nil
-		}
-	}
-	return ErrJobNotFound
+	mj.job.State, mj.job.CompletedAt, mj.job.Lease = JobCancelled, now, ""
+	return nil
 }
 
-func (m *memoryBackend) PurgeJobs(_ context.Context, kind string, state JobState, now time.Time) (int, error) {
+// DeleteJob implements AdminDriver.
+func (m *MemoryDriver) DeleteJob(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	match := func(mj *memJob) bool {
-		s := mj.state(now)
-		return (kind == "" || mj.job.Kind == kind) && s != JobRunning && (state == "" || s == state)
+	if _, ok := m.jobs[id]; !ok {
+		return ErrJobNotFound
 	}
+	delete(m.jobs, id)
+	return nil
+}
+
+// Purge implements AdminDriver.
+func (m *MemoryDriver) Purge(_ context.Context, f JobFilter) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	n := 0
 	for id, mj := range m.jobs {
-		if match(mj) {
+		if mj.job.State != JobRunning && matches(mj.job, f) {
 			delete(m.jobs, id)
 			n++
 		}
 	}
-	kept := m.completed[:0]
-	for _, mj := range m.completed {
-		if match(mj) {
-			n++
-			continue
-		}
-		kept = append(kept, mj)
-	}
-	clear(m.completed[len(kept):])
-	m.completed = kept
 	return n, nil
+}
+
+// Prune implements AdminDriver.
+func (m *MemoryDriver) Prune(_ context.Context, cutoff time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for id, mj := range m.jobs {
+		if mj.job.State.Finished() && mj.job.CompletedAt.Before(cutoff) {
+			delete(m.jobs, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
+// PauseQueue implements AdminDriver.
+func (m *MemoryDriver) PauseQueue(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.paused[name] = true
+	return nil
+}
+
+// ResumeQueue implements AdminDriver.
+func (m *MemoryDriver) ResumeQueue(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.paused, name)
+	return nil
+}
+
+// QueueStats implements AdminDriver.
+func (m *MemoryDriver) QueueStats(context.Context) ([]QueueStats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	by := map[string]*QueueStats{}
+	get := func(name string) *QueueStats {
+		s, ok := by[name]
+		if !ok {
+			s = &QueueStats{Name: name, Paused: m.paused[name], Counts: map[JobState]int{}}
+			by[name] = s
+		}
+		return s
+	}
+	for _, mj := range m.jobs {
+		get(mj.job.Queue).Counts[mj.job.State]++
+	}
+	for name := range m.paused {
+		get(name)
+	}
+	out := make([]QueueStats, 0, len(by))
+	for _, s := range by {
+		out = append(out, *s)
+	}
+	slices.SortFunc(out, func(a, b QueueStats) int { return cmp.Compare(a.Name, b.Name) })
+	return out, nil
 }

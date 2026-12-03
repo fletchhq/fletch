@@ -24,7 +24,7 @@ require (
 	github.com/fletchhq/fletch/nock/sqlite v0.0.0
 	github.com/fletchhq/fletch/pubsub v0.0.0
 	github.com/fletchhq/fletch/quiver v0.0.0
-	github.com/fletchhq/fletch/quiver/goqite v0.0.0
+	github.com/fletchhq/fletch/quiver/sqlite v0.0.0
 	github.com/fletchhq/fletch/router v0.0.0
 	github.com/fletchhq/fletch/storage v0.0.0
 )
@@ -71,7 +71,7 @@ replace (
 	github.com/fletchhq/fletch/nock/sqlite => ./nock/sqlite
 	github.com/fletchhq/fletch/pubsub => ./pubsub
 	github.com/fletchhq/fletch/quiver => ./quiver
-	github.com/fletchhq/fletch/quiver/goqite => ./quiver/goqite
+	github.com/fletchhq/fletch/quiver/sqlite => ./quiver/sqlite
 	github.com/fletchhq/fletch/router => ./router
 	github.com/fletchhq/fletch/storage => ./storage
 )

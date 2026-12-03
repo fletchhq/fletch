@@ -84,12 +84,12 @@ func TestDevAXTools(t *testing.T) {
 		t.Fatalf("query without a JSON body: %d", code)
 	}
 
-	if err := quiver.Enqueue(context.Background(), app.Quiver(), pingJob{}); err != nil {
+	if _, err := quiver.Enqueue(context.Background(), app.Quiver(), pingJob{}); err != nil {
 		t.Fatal(err)
 	}
 	code, body = callAX(app, "jobs", `{}`, local, js)
 	var j JobsResult
-	if code != 200 || json.Unmarshal([]byte(body), &j) != nil || j.Provider != "quiver.goqite" || j.Settings["jobs_table"] == "" ||
+	if code != 200 || json.Unmarshal([]byte(body), &j) != nil || j.Provider != "quiver.sqlite" || j.Settings["jobs_table"] == "" ||
 		j.Summary == nil || j.Summary.Pending != 1 || j.Summary.Schedules == nil {
 		t.Fatalf("jobs: %d %s", code, body)
 	}

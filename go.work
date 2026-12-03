@@ -43,7 +43,9 @@ use (
 	./pubsub/pgnotify
 	./quiver
 	./quiver/goqite
-	./quiver/river
+	./quiver/sqlite
+	./quiver/postgres
+	./quiver/sqs
 	./router
 	./router/ratelimit/postgres
 	./router/ratelimit/redis

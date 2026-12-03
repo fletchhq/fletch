@@ -280,7 +280,7 @@ func TestDocsSearchFindsMultiNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"sticky routing pgnotify nats state plan", "fail-on-remount state manifest", "quiver_schedules river"} {
+	for _, q := range []string{"sticky routing pgnotify nats state plan", "fail-on-remount state manifest", "quiver_schedules skip locked notify"} {
 		found := false
 		for _, h := range ix.Search(q, 3) {
 			found = found || h.Path == "multi-node.md"

@@ -234,7 +234,12 @@ const liveCrestTemplate = `<section>
 
 const jobTemplate = `package {{pkg}}
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/fletchhq/fletch/quiver"
+)
 
 // {{Name}}Args is the payload of the {{pkg}}.{{name}} job.
 type {{Name}}Args struct{}
@@ -242,7 +247,18 @@ type {{Name}}Args struct{}
 // Kind names the job type.
 func ({{Name}}Args) Kind() string { return "{{pkg}}.{{name}}" }
 
-func (m *Module) run{{Name}}(ctx context.Context, args {{Name}}Args) error {
+// Defaults are the queue, priority (1 is most urgent, 4 least), attempts,
+// and timeout of every {{pkg}}.{{name}} job. Options to Enqueue override them.
+func ({{Name}}Args) Defaults() quiver.JobDefaults {
+	return quiver.JobDefaults{
+		Queue:       quiver.DefaultQueue,
+		Priority:    2,
+		MaxAttempts: 5,
+		Timeout:     time.Minute,
+	}
+}
+
+func (m *Module) run{{Name}}(ctx context.Context, job *quiver.Job[{{Name}}Args]) error {
 	return nil
 }
 `

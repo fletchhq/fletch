@@ -116,13 +116,13 @@ func TestDevBanner(t *testing.T) {
 	sum.Subsystems = map[string]struct {
 		Provider string            `json:"provider"`
 		Settings map[string]string `json:"settings"`
-	}{"quiver": {Provider: "quiver.goqite"}, "mailer": {Provider: "mail.outbox"}, "pubsub": {Provider: "pubsub.memory"}, "assets": {Provider: "assets.fs"}}
+	}{"quiver": {Provider: "quiver.sqlite"}, "mailer": {Provider: "mail.outbox"}, "pubsub": {Provider: "pubsub.memory"}, "assets": {Provider: "assets.fs"}}
 	sum.jobs.Listed, sum.jobs.Handlers = true, []string{"a", "b"}
 	sum.inbox = true
 	var out bytes.Buffer
 	writeDevBanner(&out, "http://localhost:3000", "", "http://localhost:4000", 1500*time.Millisecond, sum, true)
 	text := out.String()
-	for _, want := range []string{"shop  dev  ready in 1500 ms", "App:        http://localhost:3000", "Dashboard:  http://localhost:4000", "routes    4", "database  sqlite", "quiver.goqite · 2 handlers · 0 schedules", "dev inbox", "1 page · pubsub.memory", "assets    assets.fs"} {
+	for _, want := range []string{"shop  dev  ready in 1500 ms", "App:        http://localhost:3000", "Dashboard:  http://localhost:4000", "routes    4", "database  sqlite", "quiver.sqlite · 2 handlers · 0 schedules", "dev inbox", "1 page · pubsub.memory", "assets    assets.fs"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("banner lacks %q:\n%s", want, text)
 		}

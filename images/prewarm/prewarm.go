@@ -53,7 +53,8 @@ func Register(q quiver.Queue, svc images.Service) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNotPrewarmer, svc.Describe().Provider)
 	}
-	quiver.Handle(q, func(ctx context.Context, j Job) error {
+	quiver.Handle(q, func(ctx context.Context, job *quiver.Job[Job]) error {
+		j := job.Args
 		ref, err := j.Ref()
 		if err != nil {
 			return err
@@ -69,5 +70,6 @@ func Enqueue(ctx context.Context, q quiver.Queue, ref images.Ref, presets ...str
 	if ref.IsZero() {
 		return errors.New("prewarm: empty ref")
 	}
-	return quiver.Enqueue(ctx, q, Job{RefKind: string(ref.Kind()), RefKey: ref.Key(), Presets: presets})
+	_, err := quiver.Enqueue(ctx, q, Job{RefKind: string(ref.Kind()), RefKey: ref.Key(), Presets: presets})
+	return err
 }

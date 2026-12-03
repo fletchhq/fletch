@@ -51,7 +51,7 @@ import (
 	"github.com/fletchhq/fletch/mail/postmark"
 	"github.com/fletchhq/fletch/pubsub"
 	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/goqite"
+	quiversqlite "github.com/fletchhq/fletch/quiver/sqlite"
 	"github.com/fletchhq/fletch/storage/s3"
 )
 
@@ -279,7 +279,7 @@ func run(args []string, stdout io.Writer, getenv func(string) string) error {
 		log.Print("TASKFLOW_SMTP_HOST is not set: digests go to an in-memory outbox")
 	}
 	dev := os.Getenv("TASKFLOW_DEV") != ""
-	queue := goqite.New(db.DB)
+	queue := quiversqlite.New(db.DB)
 
 	d := app.Deps{
 		DB:             db.DB,

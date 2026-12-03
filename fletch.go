@@ -139,7 +139,7 @@ func WithImageOptions(opts ...images.Option) Option {
 
 // WithDB sets the application database. Handlers and Live sessions reach it
 // with DB(ctx). When no queue or session store is given, a SQLite database
-// also backs them: a goqite queue and database-backed sessions.
+// also backs them: a quiver/sqlite queue and database-backed sessions.
 func WithDB(db *sql.DB) Option { return func(a *App) { a.db = db } }
 
 // WithStorage sets the upload store. Default: disk under data/uploads. The
@@ -151,7 +151,7 @@ func WithStorage(s storage.Store) Option { return func(a *App) { a.storage = s }
 // WithCache sets the cache. Default: a 64 MiB in-process LRU.
 func WithCache(c cache.Cache) Option { return func(a *App) { a.cache = c } }
 
-// WithQuiver sets the job queue. Default: an in-process queue, or goqite
+// WithQuiver sets the job queue. Default: an in-process queue, or quiver/sqlite
 // over the WithDB database when it is SQLite.
 func WithQuiver(q quiver.Queue) Option { return func(a *App) { a.queue = q } }
 

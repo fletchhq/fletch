@@ -203,16 +203,16 @@ func (a *App) devJobs(r *http.Request, _ json.RawMessage) (any, *ax.ToolError) {
 	d := a.queue.Describe()
 	res := JobsResult{Provider: d.Provider, Settings: d.Settings}
 	jobs, sched := d.Settings["jobs_table"], d.Settings["schedules_table"]
-	if d.Provider != "quiver.goqite" || a.db == nil || !sqlIdent.MatchString(jobs) || !sqlIdent.MatchString(sched) {
+	if d.Provider != "quiver.sqlite" || a.db == nil || !sqlIdent.MatchString(jobs) || !sqlIdent.MatchString(sched) {
 		return res, nil
 	}
 	sum := &JobsSummary{Schedules: []ScheduleStatus{}}
 	err := data.ReadOnlyTx(r.Context(), a.db, data.SQLite, func(ctx context.Context, tx *sql.Tx) error {
 		now := time.Now().UnixNano()
 		err := tx.QueryRowContext(ctx, `SELECT
-			COALESCE(SUM(CASE WHEN dead = 0 AND visible_at <= ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN dead = 0 AND visible_at > ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN dead <> 0 THEN 1 ELSE 0 END), 0)
+			COALESCE(SUM(CASE WHEN state = 'pending' AND scheduled_at <= ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN state = 'pending' AND scheduled_at > ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0)
 			FROM `+jobs, now, now).Scan(&sum.Pending, &sum.Delayed, &sum.Dead)
 		if err != nil {
 			return err

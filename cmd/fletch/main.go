@@ -79,7 +79,7 @@ const usage = `usage:
   fletch docs search <query> [--json]      search the bundled docs
   fletch app <command> [args...]           run the app's own command line (also: fletch run), even when a
                                            command shares a name with a fletch command
-  fletch <app command> [args...]           any other command runs as an app command: serve, migrate, work,
+  fletch <app command> [args...]           any other command runs as an app command: serve, migrate, work, jobs,
                                            routes, and the commands in app/commands
   fletch help                              this help, plus the app's commands when run in an app`
 

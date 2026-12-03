@@ -79,7 +79,7 @@ func (a *App) runStartHooks(ctx context.Context) error {
 // since a restart or a second replica would lose or never see the jobs.
 func WithAllowMemoryQueue() Option { return func(a *App) { a.allowMemQ = true } }
 
-var errMemoryQueue = errors.New("fletch: the database is Postgres but no job queue was given, so jobs would live in this process's memory and be lost on restart; pass fletch.WithQuiver (such as quiver/river) or opt in with fletch.WithAllowMemoryQueue")
+var errMemoryQueue = errors.New("fletch: the database is Postgres but no job queue was given, so jobs would live in this process's memory and be lost on restart; pass fletch.WithQuiver (such as quiver/postgres) or opt in with fletch.WithAllowMemoryQueue")
 
 // checkQueue refuses the in-memory fallback queue of a Postgres app outside
 // dev mode.

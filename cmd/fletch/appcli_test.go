@@ -187,7 +187,7 @@ func TestFletchProxiesAppCommands(t *testing.T) {
 	if !strings.Contains(errOut, "building") {
 		t.Errorf("the first --help did not build the app: %q", errOut)
 	}
-	for _, want := range []string{"fletch new <name>", "App commands", "seed-demo", "Seed demo rows", "serve", "(default)", "migrate", "work", "routes",
+	for _, want := range []string{"fletch new <name>", "App commands", "seed-demo", "Seed demo rows", "serve", "(default)", "migrate", "work", "jobs", "routes",
 		"shadowed by fletch dev; run fletch app dev"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("--help lacks %q:\n%s", want, out)
@@ -203,10 +203,10 @@ func TestFletchProxiesAppCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cached cachedManifest
-	if err := json.Unmarshal(raw, &cached); err != nil || cached.Key == "" || len(cached.Manifest.Commands) != 8 {
+	if err := json.Unmarshal(raw, &cached); err != nil || cached.Key == "" || len(cached.Manifest.Commands) != 9 {
 		t.Fatalf("cache: %v %+v", err, cached)
 	}
-	cached.Manifest.Commands[4].Summary = "FROM THE CACHE"
+	cached.Manifest.Commands[5].Summary = "FROM THE CACHE"
 	b, _ := json.Marshal(cached)
 	os.WriteFile(cacheFile, b, 0o644)
 	out, errOut, _ = runCLI(t, "help")
@@ -230,6 +230,12 @@ func TestFletchProxiesAppCommands(t *testing.T) {
 	}
 	if _, errOut, code = runCLI(t, "migrate"); code != 1 || !strings.Contains(errOut, "no database") {
 		t.Fatalf("migrate without a database: exit %d %q", code, errOut)
+	}
+	if _, errOut, code = runCLI(t, "jobs", "stats"); code != 1 || !strings.Contains(errOut, "quiver.memory") {
+		t.Fatalf("jobs on an in-process queue: exit %d %q", code, errOut)
+	}
+	if _, errOut, code = runCLI(t, "jobs", "bogus"); code != 2 || !strings.Contains(errOut, "unknown action") {
+		t.Fatalf("jobs with a bad action: exit %d %q", code, errOut)
 	}
 	for _, hatch := range []string{"app", "run"} {
 		if out, errOut, code = runCLI(t, hatch, "dev", "x"); code != 0 || out != "app dev x\n" {

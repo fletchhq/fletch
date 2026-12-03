@@ -81,7 +81,7 @@ func requiredModules(t *testing.T, dir string) []string {
 // nothing outside the standard library and import no other Fletch module,
 // tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "billing/stripe", "pdf"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "billing/stripe", "pdf"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {
@@ -233,7 +233,10 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"images/vips", []string{"images"}, false},
 		{"pubsub/nats", []string{"pubsub"}, false},
 		{"pubsub/pgnotify", []string{"pubsub"}, false},
-		{"quiver/river", []string{"quiver"}, false},
+		{"quiver/postgres", []string{"quiver", "nock"}, false},
+		{"quiver/sqs", []string{"quiver"}, false},
+		{"quiver/sqlite", []string{"quiver"}, false},
+		{"quiver/goqite", []string{"quiver", "quiver/sqlite"}, false},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			t.Setenv("CGO_ENABLED", "0")
