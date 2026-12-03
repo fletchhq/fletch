@@ -290,7 +290,7 @@ func (s *Service) PurgeUnattached(ctx context.Context, olderThan time.Duration) 
 	var errs []error
 	seen := map[string]bool{}
 	for {
-		blobs, err := s.repo.PurgeCandidates(ctx, cutoff, now, purgeBatch)
+		blobs, err := s.repo.PurgeCandidates(ctx, cutoff, now.Add(-time.Second), purgeBatch)
 		if err != nil {
 			return purged, err
 		}

@@ -196,7 +196,12 @@ func TestPurgeKeepsConfirmedUploadWithValidCredential(t *testing.T) {
 	if _, err := e.svc.FindBlob(ctx, b.ID); err != nil {
 		t.Fatalf("confirmed blob purged early: %v", err)
 	}
-	*e.now = e.now.Add(time.Hour)
+	// At expires_at + 500ms SignedDisk still accepts the credential (Unix-second granularity).
+	*e.now = up.Expires.Add(500 * time.Millisecond)
+	if n, err := e.svc.PurgeUnattached(ctx, 0); err != nil || n != 0 {
+		t.Fatalf("purged %d, %v within expiry second while credential is still valid", n, err)
+	}
+	*e.now = up.Expires.Add(2 * time.Second)
 	if n, err := e.svc.PurgeUnattached(ctx, 0); err != nil || n != 1 {
 		t.Fatalf("purged %d, %v after expiry", n, err)
 	}

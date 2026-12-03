@@ -442,7 +442,28 @@ func copyResult(resp *http.Response) error {
 		ETag    string `xml:"ETag"`
 	}
 	dec := xml.NewDecoder(bytes.NewReader(b))
-	if err := dec.Decode(&x); err != nil {
+	var root xml.StartElement
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return fmt.Errorf("s3: decode copy result: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			root = t
+		case xml.ProcInst, xml.Comment:
+			continue
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) != 0 {
+				return errors.New("s3: unexpected text before copy result")
+			}
+			continue
+		default:
+			return errors.New("s3: unexpected token before copy result")
+		}
+		break
+	}
+	if err := dec.DecodeElement(&x, &root); err != nil {
 		return fmt.Errorf("s3: decode copy result: %w", err)
 	}
 	for {

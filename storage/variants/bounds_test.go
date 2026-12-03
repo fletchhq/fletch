@@ -85,4 +85,9 @@ func TestOutputPixelsAreBounded(t *testing.T) {
 	if _, err := e.svc.Process(ctx, "photos", "small.png", variants.Transform{Mode: variants.ResizeToFill, Width: 25, Height: 40}); err != nil {
 		t.Errorf("1000-pixel output rejected: %v", err)
 	}
+	eBig := newEnv(t, func(c *variants.Config) { c.MaxInputPixels = 1000; c.MaxOutputDimension = 1 << 40 })
+	eBig.put(t, "small.png", pngOf(t, 10, 10))
+	if _, err := eBig.svc.Process(ctx, "photos", "small.png", variants.Transform{Mode: variants.ResizeToFill, Width: 1 << 32, Height: 1 << 32}); !errors.Is(err, variants.ErrInvalidTransform) {
+		t.Errorf("overflow dimensions = %v, want ErrInvalidTransform", err)
+	}
 }

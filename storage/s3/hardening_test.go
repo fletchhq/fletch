@@ -28,6 +28,7 @@ func TestCopyRequiresCopyObjectResult(t *testing.T) {
 		"trailing element":   {body: `<CopyObjectResult><ETag>"abc"</ETag></CopyObjectResult><Error/>`},
 		"last modified only": {body: `<CopyObjectResult><LastModified>not-a-date</LastModified></CopyObjectResult>`},
 		"empty etag":         {body: `<CopyObjectResult><ETag>""</ETag></CopyObjectResult>`},
+		"leading text":       {body: `garbage<CopyObjectResult><ETag>"abc"</ETag></CopyObjectResult>`},
 		"trailing space":     {body: "<?xml version=\"1.0\"?>\n<CopyObjectResult><ETag>\"abc\"</ETag></CopyObjectResult>\n", ok: true},
 	} {
 		t.Run(name, func(t *testing.T) {

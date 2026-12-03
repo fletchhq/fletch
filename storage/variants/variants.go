@@ -419,7 +419,10 @@ func resize(src image.Image, t Transform, maxDim int, maxPixels int64) (image.Im
 }
 
 func checkOutputPixels(w, h int, maxPixels int64) error {
-	if int64(w)*int64(h) > maxPixels {
+	if w <= 0 || h <= 0 || maxPixels <= 0 {
+		return fmt.Errorf("%w: output %dx%d pixels, limit %d", ErrInvalidTransform, w, h, maxPixels)
+	}
+	if int64(w) > maxPixels/int64(h) {
 		return fmt.Errorf("%w: output %dx%d pixels, limit %d", ErrInvalidTransform, w, h, maxPixels)
 	}
 	return nil
