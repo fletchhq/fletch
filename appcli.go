@@ -20,6 +20,8 @@ import (
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/data"
+	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/nock/migrate"
 	"github.com/fletchhq/fletch/quiver"
 )
 
@@ -241,18 +243,35 @@ func (a *App) routesCommand() cli.Command {
 
 func (a *App) migrateCommand() cli.Command {
 	return cli.Command{
-		Name: "migrate", BuiltIn: true, Usage: "migrate [--dir db/migrations] [--dsn <dsn> [--driver sqlite]] [--status | --dry-run]",
+		Name: "migrate", BuiltIn: true, Usage: "migrate [--dir database/migrations] [--dsn <dsn> [--driver sqlite]] [--status | --dry-run]",
 		Summary: "Apply the database migrations that have not run yet",
 		Flags: func(fs *flag.FlagSet) {
-			fs.String("dir", filepath.Join("db", "migrations"), "directory of *.sql migrations")
+			fs.String("dir", "", "directory of *.sql migrations (default database/migrations, else db/migrations)")
 			fs.String("dsn", "", "database to migrate instead of the app's own (fletch.WithDB)")
 			fs.String("driver", "sqlite", "database/sql driver for --dsn; the app must link it")
 			fs.Bool("status", false, "list applied and pending migrations without applying any")
 			fs.Bool("dry-run", false, "list the migrations that would be applied without applying them")
 		},
 		Run: func(ctx context.Context, c *cli.Context) error {
-			if a.usesNockMigrations() && !c.IsSet("dir") && !c.IsSet("dsn") {
-				return a.runDB(ctx, c, "migrate")
+			var src migrationSource
+			if c.IsSet("dir") {
+				dir := c.String("dir")
+				if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+					return fmt.Errorf("migrate: no migrations directory %s", dir)
+				}
+				src = migrationSource{dir: dir, fsys: os.DirFS(dir), nock: isNockDir(dir)}
+			} else {
+				s, ok := a.migrationSource()
+				if !ok {
+					if a.usesNockMigrations() && !c.IsSet("dsn") {
+						return a.runDB(ctx, c, "migrate")
+					}
+					if a.db == nil && c.String("dsn") == "" {
+						return errors.New("migrate: the app has no database; configure fletch.WithDB or pass --dsn")
+					}
+					return fmt.Errorf("migrate: no migrations directory %s or %s", nockMigrationsDir, legacyMigrationsDir)
+				}
+				src = s
 			}
 			db := a.db
 			if dsn := c.String("dsn"); dsn != "" {
@@ -266,24 +285,28 @@ func (a *App) migrateCommand() cli.Command {
 			if db == nil {
 				return errors.New("migrate: the app has no database; configure fletch.WithDB or pass --dsn")
 			}
-			dir := c.String("dir")
-			if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-				return fmt.Errorf("migrate: no migrations directory %s", dir)
-			}
-			fsys := os.DirFS(dir)
 			st := cli.StyleFor(c.Stdout)
+			states, err := func() ([]migrationState, error) {
+				if c.Bool("status") || c.Bool("dry-run") {
+					return src.states(ctx, a, db, c.String("dsn") != "")
+				}
+				return nil, nil
+			}()
+			if err != nil {
+				return err
+			}
 			if !c.Bool("status") && !c.Bool("dry-run") {
-				applied, err := data.MigrateDir(ctx, db, fsys)
+				applied, err := src.apply(ctx, a, db, c.String("dsn") != "")
 				for _, v := range applied {
 					fmt.Fprintln(c.Stdout, st.Green("applied"), v)
 				}
 				if err == nil && len(applied) == 0 {
-					fmt.Fprintln(c.Stdout, st.Dim("up to date"))
+					if src.nock {
+						fmt.Fprintln(c.Stdout, st.Dim("nothing to do"))
+					} else {
+						fmt.Fprintln(c.Stdout, st.Dim("up to date"))
+					}
 				}
-				return err
-			}
-			states, err := migrationStates(ctx, db, fsys)
-			if err != nil {
 				return err
 			}
 			pending := 0
@@ -307,6 +330,96 @@ func (a *App) migrateCommand() cli.Command {
 			return nil
 		},
 	}
+}
+
+const legacyMigrationsDir = "db/migrations"
+
+// migrationSource is the migrations the migrate command and the dashboard
+// act on: Nock's (database/migrations or WithMigrations, tracked in
+// nock_migrations) or the legacy data migrator's (db/migrations).
+type migrationSource struct {
+	dir  string
+	fsys fs.FS
+	nock bool
+}
+
+// isNockDir reports whether the *.sql files of dir use Nock's
+// -- +fletch directives.
+func isNockDir(dir string) bool {
+	if filepath.ToSlash(filepath.Clean(dir)) == nockMigrationsDir {
+		return true
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err == nil && strings.Contains(string(b), "-- +fletch") {
+			return true
+		}
+	}
+	return false
+}
+
+// migrationSource resolves the app's migrations: WithMigrations, then
+// database/migrations, then the legacy db/migrations.
+func (a *App) migrationSource() (migrationSource, bool) {
+	if a.migrations != nil {
+		return migrationSource{dir: nockMigrationsDir, fsys: a.migrations, nock: true}, true
+	}
+	for _, d := range []string{nockMigrationsDir, legacyMigrationsDir} {
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			return migrationSource{dir: d, fsys: os.DirFS(d), nock: d == nockMigrationsDir || isNockDir(d)}, true
+		}
+	}
+	return migrationSource{}, false
+}
+
+func (s migrationSource) migrator(a *App, db *sql.DB, external bool) (*migrate.Migrator, error) {
+	if !external && a.db == db {
+		return a.migrator(s.fsys)
+	}
+	dialect := nock.SQLite
+	if isPostgres(db) {
+		dialect = nock.Postgres
+	}
+	return migrate.New(nock.Wrap(db, dialect), s.fsys), nil
+}
+
+func (s migrationSource) states(ctx context.Context, a *App, db *sql.DB, external bool) ([]migrationState, error) {
+	if !s.nock {
+		return migrationStates(ctx, db, s.fsys)
+	}
+	m, err := s.migrator(a, db, external)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := m.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]migrationState, len(rows))
+	for i, r := range rows {
+		out[i] = migrationState{r.Version + "_" + r.Name, r.Status}
+	}
+	return out, nil
+}
+
+func (s migrationSource) apply(ctx context.Context, a *App, db *sql.DB, external bool) ([]string, error) {
+	if !s.nock {
+		return data.MigrateDir(ctx, db, s.fsys)
+	}
+	m, err := s.migrator(a, db, external)
+	if err != nil {
+		return nil, err
+	}
+	migs, err := m.Up(ctx)
+	out := make([]string, len(migs))
+	for i, mg := range migs {
+		out[i] = mg.Version + "_" + mg.Name
+	}
+	return out, err
 }
 
 type migrationState struct{ version, state string }

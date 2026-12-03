@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,10 +15,6 @@ import (
 
 	"github.com/fletchhq/fletch/data"
 )
-
-// migrationsDir is where the migrate command and the dashboard look for
-// migrations, relative to the working directory.
-const migrationsDir = "db/migrations"
 
 const (
 	dashRowsDefault  = 50
@@ -112,16 +107,31 @@ func (d *dashboard) database(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := map[string]any{
-		"dialect":            string(dialect),
-		"driver":             dbDriver(d.app),
-		"tables":             tables,
-		"migrations_dir":     migrationsDir,
+		"dialect": string(dialect),
+		"driver":  dbDriver(d.app),
+		"tables":  tables,
+	}
+	for k, v := range d.migrationsPayload(ctx, db) {
+		out[k] = v
+	}
+	writeDashJSON(w, http.StatusOK, out)
+}
+
+// migrationsPayload is the migrations part of the database overview.
+func (d *dashboard) migrationsPayload(ctx context.Context, db *sql.DB) map[string]any {
+	src, hasSrc := d.app.migrationSource()
+	if !hasSrc {
+		src.dir = nockMigrationsDir
+	}
+	out := map[string]any{
+		"migrations_dir":     src.dir,
+		"migrations_engine":  map[bool]string{true: "nock", false: "data"}[src.nock],
 		"migrations_present": false,
 		"migrations":         []map[string]string{},
 	}
-	if st, err := os.Stat(migrationsDir); err == nil && st.IsDir() {
+	if hasSrc {
 		out["migrations_present"] = true
-		states, err := migrationStates(ctx, db, os.DirFS(migrationsDir))
+		states, err := src.states(ctx, d.app, db, false)
 		if err != nil {
 			out["migrations_error"] = err.Error()
 		}
@@ -131,7 +141,15 @@ func (d *dashboard) database(w http.ResponseWriter, r *http.Request) {
 		}
 		out["migrations"] = list
 	}
-	writeDashJSON(w, http.StatusOK, out)
+	return out
+}
+
+func (d *dashboard) databaseMigrations(w http.ResponseWriter, r *http.Request) {
+	db, _, ok := d.dbDialect(w)
+	if !ok {
+		return
+	}
+	writeDashJSON(w, http.StatusOK, d.migrationsPayload(r.Context(), db))
 }
 
 func tableColumns(ctx context.Context, db *sql.DB, dialect data.Dialect, table string) ([]dashColumn, error) {
@@ -480,18 +498,19 @@ func (d *dashboard) databaseQuery(w http.ResponseWriter, r *http.Request) {
 	writeDashJSON(w, status, out)
 }
 
-// databaseMigrate applies the pending migrations of migrationsDir.
+// databaseMigrate applies the app's pending migrations.
 func (d *dashboard) databaseMigrate(w http.ResponseWriter, r *http.Request) {
 	db, _, ok := d.dbDialect(w)
 	if !ok {
 		return
 	}
-	if st, err := os.Stat(migrationsDir); err != nil || !st.IsDir() {
-		dashError(w, http.StatusNotFound, "no migrations directory "+migrationsDir)
+	src, ok := d.app.migrationSource()
+	if !ok {
+		dashError(w, http.StatusNotFound, "no migrations directory "+nockMigrationsDir+" or "+legacyMigrationsDir)
 		return
 	}
 	start := time.Now()
-	applied, err := data.MigrateDir(r.Context(), db, os.DirFS(migrationsDir))
+	applied, err := src.apply(r.Context(), d.app, db, false)
 	out := map[string]any{"applied": orEmpty(applied), "duration_ms": float64(time.Since(start).Microseconds()) / 1000, "error": nil}
 	status := http.StatusOK
 	if err != nil {

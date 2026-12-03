@@ -175,7 +175,16 @@ const noExpiry int64 = 100_000_000_000_000
 // it drops the id from the previous owner's index, adds it to the new one,
 // prunes expired members, and bounds the index key's lifetime to its longest
 // member.
-var saveScript = goredis.NewScript(`
+var saveScript = goredis.NewScript(saveBody)
+
+// touchScript is saveScript guarded by a compare-and-set: it writes only
+// while the session key still holds ARGV[7], the value Touch read, so a
+// session deleted or replaced in between is never written back.
+var touchScript = goredis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[7] then return 0 end
+` + saveBody)
+
+const saveBody = `
 local id, raw, ttl, score, now, noexp = ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4], ARGV[5], ARGV[6]
 if KEYS[3] ~= "" then redis.call('ZREM', KEYS[3], id) end
 if ttl > 0 then redis.call('SET', KEYS[1], raw, 'PX', ttl) else redis.call('SET', KEYS[1], raw) end
@@ -198,7 +207,7 @@ else
   redis.call('PEXPIRE', KEYS[2], string.format('%.0f', maxScore - tonumber(now)))
 end
 return 1
-`)
+`
 
 // deleteScript deletes session keys that still belong to the subject and
 // removes only the processed ids from the subject's index, so sessions added
@@ -256,6 +265,64 @@ func (s *Store) Save(ctx context.Context, sess auth.Session) error {
 		[]string{s.sessKey(sess.ID), s.userKey(sess.Subject), oldIdx},
 		sess.ID, raw, ttl.Milliseconds(), score, now.UnixMilli(), noExpiry,
 	).Err()
+}
+
+// touchAttempts bounds how often Touch retries after a concurrent Save
+// changed the session between its read and its write.
+const touchAttempts = 5
+
+// Touch sets the expiry of an existing session, keeping its TTL and the
+// user's index in step. It never recreates a deleted session: a missing or
+// expired id is auth.ErrNotFound.
+func (s *Store) Touch(ctx context.Context, id string, exp time.Time) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	for range touchAttempts {
+		raw, err := s.client.Get(ctx, s.sessKey(id)).Bytes()
+		if errors.Is(err, goredis.Nil) {
+			return auth.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var sess auth.Session
+		if err := json.Unmarshal(raw, &sess); err != nil {
+			return err
+		}
+		now := s.now()
+		if expired(sess, now) {
+			_ = s.remove(ctx, sess)
+			return auth.ErrNotFound
+		}
+		sess.ExpiresAt = exp
+		var ttl time.Duration
+		score := noExpiry
+		if !exp.IsZero() {
+			if ttl = exp.Sub(now); ttl <= 0 {
+				return s.remove(ctx, sess)
+			}
+			if ttl < time.Millisecond {
+				ttl = time.Millisecond
+			}
+			score = max(exp.UnixMilli(), now.UnixMilli()+1)
+		}
+		next, err := json.Marshal(sess)
+		if err != nil {
+			return err
+		}
+		n, err := touchScript.Run(ctx, s.client,
+			[]string{s.sessKey(id), s.userKey(sess.Subject), ""},
+			id, next, ttl.Milliseconds(), score, now.UnixMilli(), noExpiry, raw,
+		).Int()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			return nil
+		}
+	}
+	return errors.New("auth/redis: session changed concurrently during Touch")
 }
 
 func (s *Store) remove(ctx context.Context, sess auth.Session) error {
@@ -329,4 +396,7 @@ func (s *Store) Close() error {
 	return s.client.Close()
 }
 
-var _ auth.UserSessionStore = (*Store)(nil)
+var (
+	_ auth.UserSessionStore = (*Store)(nil)
+	_ auth.SessionToucher   = (*Store)(nil)
+)

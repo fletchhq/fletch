@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/fletchhq/fletch/assets/pipeline"
@@ -28,6 +29,10 @@ import (
 	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/devtls"
 )
+
+// devSignals end fletch dev: Ctrl-C and a plain kill both stop the app
+// child and the proxy instead of orphaning the child.
+var devSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("dev", stderr)
@@ -50,7 +55,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	started := time.Now()
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	ctx, stop := signal.NotifyContext(ctx, devSignals...)
 	defer stop()
 	if *tidy {
 		if err := devTidy(ctx, stderr); err != nil {

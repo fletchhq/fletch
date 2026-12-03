@@ -378,8 +378,12 @@ jobs:
           - audit/postgres
           - cache/postgres
           - router/ratelimit/postgres
+          - nock/postgres
+          - data/postgres
     env:
       POSTGRES_DSN: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable
+      FLETCH_TEST_POSTGRES_DSN: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable
+      FLETCH_TEST_POSTGRES_URL: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

@@ -276,12 +276,23 @@ func (c *SessionCookie) AuthenticateSession(r *http.Request) (Session, error) {
 	if c.idle > 0 {
 		if next := c.expiry(sess, now); next.Sub(sess.ExpiresAt) >= c.idle/10 {
 			sess.ExpiresAt = next
-			if err := c.store.Save(r.Context(), sess); err != nil {
+			if err := c.slide(r.Context(), sess); errors.Is(err, ErrNotFound) {
+				return Session{}, ErrUnauthenticated
+			} else if err != nil {
 				return Session{}, err
 			}
 		}
 	}
 	return sess, nil
+}
+
+// slide stores the new expiry of sess. A plain Save would write the whole
+// session back, recreating it if a concurrent Logout deleted it after Load.
+func (c *SessionCookie) slide(ctx context.Context, sess Session) error {
+	if t, ok := c.store.(SessionToucher); ok {
+		return t.Touch(ctx, sess.ID, sess.ExpiresAt)
+	}
+	return c.store.Save(ctx, sess)
 }
 
 // Session returns the request's loaded session, so an app can read its id

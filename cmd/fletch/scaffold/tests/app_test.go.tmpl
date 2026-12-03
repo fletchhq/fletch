@@ -14,12 +14,24 @@ import (
 	"{{module}}/config"
 )
 
+func start(t *testing.T, tk *testkit.TK) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done, err := tk.App.Start(ctx)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); <-done })
+}
+
 func TestAppServesTheHomePage(t *testing.T) {
 	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
 		cfg := config.Config{Env: "test"}
 		cfg.Database = config.DatabaseConfig{URL: ":memory:", AutoMigrate: true, MigrationsDir: "../database/migrations"}
 		return bootstrap.New(cfg, d.Options()...)
 	})
+	start(t, tk)
 	body := tk.Get("/").RequireStatus(200).Text()
 	if !strings.Contains(body, "Welcome to {{name}}") {
 		t.Fatalf("home page = %q", body)
@@ -36,6 +48,7 @@ func TestSignedStorageRoundTrip(t *testing.T) {
 		}}
 		return bootstrap.New(cfg, d.Options()...)
 	})
+	start(t, tk)
 	disk := tk.App.StorageManager().MustDisk("local")
 	if err := disk.Put(context.Background(), "notes/a.txt", strings.NewReader("hello")); err != nil {
 		t.Fatal(err)

@@ -18,8 +18,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fletchhq/fletch/storage"
@@ -33,6 +35,8 @@ const (
 	DefaultMaxOutputDimension = 4096
 	DefaultQuality            = 85
 	immutable                 = "public, max-age=31536000, immutable"
+	// flightTimeout bounds a shared generation that no caller can cancel.
+	flightTimeout = 2 * time.Minute
 )
 
 var (
@@ -161,6 +165,9 @@ type Config struct {
 	MaxInputBytes      int64
 	MaxInputPixels     int64
 	MaxOutputDimension int
+	// MaxConcurrent caps how many variants are decoded and encoded at once
+	// across the Service. Zero or less means GOMAXPROCS.
+	MaxConcurrent int
 	// Now replaces time.Now, for tests.
 	Now func() time.Time
 }
@@ -170,6 +177,8 @@ type Service struct {
 	cfg      Config
 	basePath string
 	allowed  map[string]bool
+	flights  flightGroup
+	slots    chan struct{}
 }
 
 // Result is a variant in the cache store.
@@ -196,8 +205,11 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.MaxConcurrent <= 0 {
+		cfg.MaxConcurrent = runtime.GOMAXPROCS(0)
+	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	s := &Service{cfg: cfg}
+	s := &Service{cfg: cfg, slots: make(chan struct{}, cfg.MaxConcurrent)}
 	if cfg.BaseURL != "" {
 		u, err := url.Parse(cfg.BaseURL)
 		if err != nil || u.RawQuery != "" {
@@ -292,6 +304,21 @@ func (s *Service) Process(ctx context.Context, disk, sourceKey string, t Transfo
 			}
 		}
 	}
+	flight := strings.Join([]string{disk, sourceKey, version, t.String()}, "\x00")
+	return s.flights.do(ctx, flight, func(ctx context.Context) (Result, error) {
+		return s.generate(ctx, src, disk, sourceKey, version, t)
+	})
+}
+
+// generate makes and caches one variant, holding one of the Service's
+// MaxConcurrent slots while it decodes and encodes.
+func (s *Service) generate(ctx context.Context, src storage.Store, disk, sourceKey, version string, t Transform) (Result, error) {
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
 	data, err := s.readSource(ctx, src, sourceKey)
 	if err != nil {
 		return Result{}, err
@@ -321,6 +348,56 @@ func (s *Service) Process(ctx context.Context, disk, sourceKey string, t Transfo
 		return Result{}, err
 	}
 	return Result{Key: key, Meta: m}, nil
+}
+
+type flightGroup struct {
+	mu    sync.Mutex
+	calls map[string]*flightCall
+}
+
+type flightCall struct {
+	done chan struct{}
+	res  Result
+	err  error
+}
+
+// do runs fn once per key among concurrent callers. fn runs on its own
+// goroutine with a context detached from every caller's cancellation, so a
+// caller that gives up returns ctx.Err() at once while the others, and the
+// cache, still get the result.
+func (g *flightGroup) do(ctx context.Context, key string, fn func(context.Context) (Result, error)) (Result, error) {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = map[string]*flightCall{}
+	}
+	c, ok := g.calls[key]
+	if !ok {
+		c = &flightCall{done: make(chan struct{})}
+		g.calls[key] = c
+		go g.run(context.WithoutCancel(ctx), key, c, fn)
+	}
+	g.mu.Unlock()
+	select {
+	case <-c.done:
+		return c.res, c.err
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+}
+
+func (g *flightGroup) run(ctx context.Context, key string, c *flightCall, fn func(context.Context) (Result, error)) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.err = fmt.Errorf("variants: generating variant panicked: %v", r)
+		}
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+	ctx, cancel := context.WithTimeout(ctx, flightTimeout)
+	defer cancel()
+	c.res, c.err = fn(ctx)
 }
 
 func (s *Service) readSource(ctx context.Context, st storage.Store, key string) ([]byte, error) {

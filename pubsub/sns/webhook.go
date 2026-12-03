@@ -29,6 +29,15 @@ import (
 const (
 	maxWebhookBody = 1 << 20
 	maxCertBody    = 64 << 10
+	// DefaultWebhookMaxAge is how old a notification's signed Timestamp may
+	// be before the webhook refuses it as a replay.
+	DefaultWebhookMaxAge = time.Hour
+	// webhookClockSkew is how far ahead of this host's clock a Timestamp
+	// may be.
+	webhookClockSkew = 5 * time.Minute
+	// seenMessageIDs bounds how many delivered MessageIds the webhook
+	// remembers to drop repeats.
+	seenMessageIDs = 10_000
 )
 
 type webhookConfig struct {
@@ -38,8 +47,37 @@ type webhookConfig struct {
 	// roots verifies signing certificates; nil means the system roots.
 	roots *x509.CertPool
 
+	maxAge time.Duration
+
 	mu    sync.Mutex
 	certs map[string]*rsa.PublicKey
+	seen  seenIDs
+}
+
+// seenIDs remembers the last seenMessageIDs MessageIds, oldest evicted
+// first.
+type seenIDs struct {
+	set  map[string]struct{}
+	ring []string
+	next int
+}
+
+// add records id and reports whether it was new.
+func (s *seenIDs) add(id string) bool {
+	if _, ok := s.set[id]; ok {
+		return false
+	}
+	if s.set == nil {
+		s.set = map[string]struct{}{}
+		s.ring = make([]string, seenMessageIDs)
+	}
+	if old := s.ring[s.next]; old != "" {
+		delete(s.set, old)
+	}
+	s.ring[s.next] = id
+	s.next = (s.next + 1) % len(s.ring)
+	s.set[id] = struct{}{}
+	return true
 }
 
 func errNoRedirects(*http.Request, []*http.Request) error {
@@ -59,7 +97,19 @@ func defaultWebhookConfig() webhookConfig {
 		client:      noRedirects(&http.Client{Timeout: 10 * time.Second}),
 		domains:     []string{"amazonaws.com"},
 		autoConfirm: true,
+		maxAge:      DefaultWebhookMaxAge,
 		certs:       map[string]*rsa.PublicKey{},
+	}
+}
+
+// WithWebhookMaxAge sets how old a signed Timestamp may be before the
+// webhook refuses the request as a replay. Default DefaultWebhookMaxAge;
+// raise it for a delivery policy that retries for longer.
+func WithWebhookMaxAge(d time.Duration) Option {
+	return func(b *Broker) {
+		if d > 0 {
+			b.hook.maxAge = d
+		}
 	}
 }
 
@@ -132,6 +182,11 @@ func (b *Broker) serveWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	if err := b.checkFresh(n.Timestamp); err != nil {
+		slog.Default().Warn("pubsub/sns: rejected webhook request", "type", n.Type, "topic_arn", n.TopicArn, "message_id", n.MessageId, "error", err)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	switch n.Type {
 	case "SubscriptionConfirmation":
 		if !b.hook.autoConfirm {
@@ -150,9 +205,34 @@ func (b *Broker) serveWebhook(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
+		b.hook.mu.Lock()
+		fresh := b.hook.seen.add(n.TopicArn + "\x00" + n.MessageId)
+		b.hook.mu.Unlock()
+		if !fresh {
+			slog.Default().Info("pubsub/sns: dropped repeated notification", "topic_arn", n.TopicArn, "message_id", n.MessageId)
+			return
+		}
 		msg.Topic = topic
 		b.dispatch(msg)
 	}
+}
+
+// checkFresh refuses a signed Timestamp older than the max age or further
+// ahead than the clock skew allows, so a captured request cannot be
+// replayed later.
+func (b *Broker) checkFresh(ts string) error {
+	at, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return fmt.Errorf("bad Timestamp %q", ts)
+	}
+	now := time.Now()
+	if now.Sub(at) > b.hook.maxAge {
+		return fmt.Errorf("Timestamp %s is older than %s", ts, b.hook.maxAge)
+	}
+	if at.Sub(now) > webhookClockSkew {
+		return fmt.Errorf("Timestamp %s is in the future", ts)
+	}
+	return nil
 }
 
 // stringToSign builds the canonical text SNS signs.

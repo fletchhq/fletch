@@ -180,6 +180,29 @@ func (v *HMACVerifier) Verify(r *http.Request, body []byte) error {
 	return nil
 }
 
+// SignedEventIDer is implemented by a Verifier that can name a delivery
+// from the bytes its signature covers. Handle's default event ID uses it,
+// so de-duplication never trusts a header the signature leaves out.
+type SignedEventIDer interface {
+	SignedEventID(r *http.Request, body []byte) string
+}
+
+// SignedEventID implements SignedEventIDer. The signature covers only the
+// timestamp and body, never an ID header, so the ID is the body's
+// top-level string "id", else a SHA-256 of the signed payload.
+func (v *HMACVerifier) SignedEventID(r *http.Request, body []byte) string {
+	if id := bodyID(body); id != "" {
+		return id
+	}
+	h := sha256.New()
+	if v.TimestampHeader != "" {
+		h.Write([]byte(strings.TrimSpace(r.Header.Get(v.TimestampHeader))))
+		h.Write([]byte("."))
+	}
+	h.Write(body)
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
 // Store remembers which event IDs were processed.
 type Store interface {
 	// Claim records id and reports whether this is the first claim. A claim
@@ -245,8 +268,10 @@ func MaxBody(n int64) Option { return func(c *config) { c.maxBody = n } }
 func DedupeTTL(d time.Duration) Option { return func(c *config) { c.ttl = d } }
 
 // EventID sets how the event ID is found. Return "" for none, which skips
-// de-duplication for that delivery. The default reads the Webhook-Id,
-// X-Webhook-Id or X-Event-Id header, then a top-level string "id" in the JSON.
+// de-duplication for that delivery. The default asks a Verifier that
+// implements SignedEventIDer, such as HMACVerifier; for any other Verifier
+// it reads the Webhook-Id, X-Webhook-Id or X-Event-Id header, then a
+// top-level string "id" in the JSON.
 func EventID(f func(r *http.Request, body []byte) string) Option {
 	return func(c *config) { c.eventID = f }
 }
@@ -257,6 +282,10 @@ func defaultEventID(r *http.Request, body []byte) string {
 			return v
 		}
 	}
+	return bodyID(body)
+}
+
+func bodyID(body []byte) string {
 	var probe struct {
 		ID string `json:"id"`
 	}
@@ -273,6 +302,9 @@ func defaultEventID(r *http.Request, body []byte) string {
 // retry and the answer is 500. A nil store turns de-duplication off.
 func Handle[T any](v Verifier, store Store, fn func(ctx context.Context, event T) error, opts ...Option) http.Handler {
 	cfg := config{maxBody: DefaultMaxBody, ttl: 24 * time.Hour, eventID: defaultEventID}
+	if s, ok := v.(SignedEventIDer); ok {
+		cfg.eventID = s.SignedEventID
+	}
 	for _, o := range opts {
 		o(&cfg)
 	}

@@ -54,3 +54,15 @@ func TestDBSessionsCreatesTableLazily(t *testing.T) {
 		t.Fatal("unsafe table accepted")
 	}
 }
+
+func TestDBSessionToucher(t *testing.T) {
+	authtest.RunSessionToucher(t, func(t *testing.T, now func() time.Time) auth.SessionStore {
+		return auth.DBSessions(openDB(t), auth.WithClock(now))
+	})
+}
+
+func TestDBSessionPruner(t *testing.T) {
+	authtest.RunSessionPruner(t, func(t *testing.T, now func() time.Time) auth.SessionStore {
+		return auth.DBSessions(openDB(t), auth.WithClock(now))
+	})
+}

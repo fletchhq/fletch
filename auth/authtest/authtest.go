@@ -244,3 +244,106 @@ func RunUserSessions(t *testing.T, newStore func(*testing.T, func() time.Time) a
 		}
 	})
 }
+
+// RunSessionToucher exercises the Touch method of a store from newStore,
+// which must use the given clock for expiry.
+func RunSessionToucher(t *testing.T, newStore func(*testing.T, func() time.Time) auth.SessionStore) {
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T) (auth.SessionStore, auth.SessionToucher, *clock) {
+		clk := &clock{t: start}
+		s := newStore(t, clk.Now)
+		tc, ok := s.(auth.SessionToucher)
+		if !ok {
+			t.Fatalf("%T does not implement auth.SessionToucher", s)
+		}
+		return s, tc, clk
+	}
+
+	t.Run("ExtendsExisting", func(t *testing.T) {
+		s, tc, _ := setup(t)
+		in := auth.Session{ID: "a", Subject: "u", Data: map[string]string{"k": "v"}, ExpiresAt: start.Add(time.Minute)}
+		if err := s.Save(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		if err := tc.Touch(ctx, "a", start.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Load(ctx, "a")
+		if err != nil || !got.ExpiresAt.Equal(start.Add(time.Hour)) || got.Subject != "u" || got.Data["k"] != "v" {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+
+	t.Run("NeverRecreatesDeleted", func(t *testing.T) {
+		s, tc, _ := setup(t)
+		if err := s.Save(ctx, auth.Session{ID: "a", Subject: "u", ExpiresAt: start.Add(time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Delete(ctx, "a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tc.Touch(ctx, "a", start.Add(time.Hour)); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("Touch after Delete err = %v, want ErrNotFound", err)
+		}
+		if _, err := s.Load(ctx, "a"); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("deleted session came back: %v", err)
+		}
+		if err := tc.Touch(ctx, "never", start.Add(time.Hour)); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("Touch of unknown id err = %v", err)
+		}
+	})
+
+	t.Run("ExpiredIsNotFound", func(t *testing.T) {
+		s, tc, clk := setup(t)
+		if err := s.Save(ctx, auth.Session{ID: "a", Subject: "u", ExpiresAt: start.Add(time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Minute)
+		if err := tc.Touch(ctx, "a", clk.Now().Add(time.Hour)); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("Touch of expired err = %v", err)
+		}
+		if _, err := s.Load(ctx, "a"); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("expired session revived: %v", err)
+		}
+	})
+}
+
+// RunSessionPruner exercises the Prune method of a store from newStore,
+// which must use the given clock for expiry.
+func RunSessionPruner(t *testing.T, newStore func(*testing.T, func() time.Time) auth.SessionStore) {
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := newStore(t, (&clock{t: start}).Now)
+	p, ok := s.(auth.SessionPruner)
+	if !ok {
+		t.Fatalf("%T does not implement auth.SessionPruner", s)
+	}
+	for _, x := range []auth.Session{
+		{ID: "old1", Subject: "u", ExpiresAt: start.Add(time.Minute)},
+		{ID: "old2", Subject: "u", ExpiresAt: start.Add(2 * time.Minute)},
+		{ID: "live", Subject: "u", ExpiresAt: start.Add(time.Hour)},
+		{ID: "forever", Subject: "u"},
+	} {
+		if err := s.Save(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := p.Prune(ctx, start.Add(2*time.Minute))
+	if err != nil || n != 2 {
+		t.Fatalf("Prune = %d, %v; want 2", n, err)
+	}
+	for _, id := range []string{"live", "forever"} {
+		if _, err := s.Load(ctx, id); err != nil {
+			t.Fatalf("%s pruned: %v", id, err)
+		}
+	}
+	for _, id := range []string{"old1", "old2"} {
+		if _, err := s.Load(ctx, id); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("%s survived Prune: %v", id, err)
+		}
+	}
+	if n, err := p.Prune(ctx, start.Add(2*time.Minute)); err != nil || n != 0 {
+		t.Fatalf("second Prune = %d, %v", n, err)
+	}
+}

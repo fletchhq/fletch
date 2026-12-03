@@ -978,10 +978,12 @@ auth: imethod SessionAuthenticator embeds Authenticator
 auth: imethod SessionAuthenticator.Authenticate(*net/http.Request) (string, error)
 auth: imethod SessionAuthenticator.AuthenticateSession(*net/http.Request) (Session, error)
 auth: imethod SessionAuthenticator.Describe() Description
+auth: imethod SessionPruner.Prune(context.Context, time.Time) (int64, error)
 auth: imethod SessionStore.Delete(context.Context, string) error
 auth: imethod SessionStore.Describe() Description
 auth: imethod SessionStore.Load(context.Context, string) (Session, error)
 auth: imethod SessionStore.Save(context.Context, Session) error
+auth: imethod SessionToucher.Touch(context.Context, string, time.Time) error
 auth: imethod UserSessionStore embeds SessionStore
 auth: imethod UserSessionStore.Delete(context.Context, string) error
 auth: imethod UserSessionStore.DeleteByUser(context.Context, string) error
@@ -1011,7 +1013,9 @@ auth: type Session struct
 auth: type SessionAuthenticator interface
 auth: type SessionCookie struct
 auth: type SessionOption func(*sessionConfig)
+auth: type SessionPruner interface
 auth: type SessionStore interface
+auth: type SessionToucher interface
 auth: type UserSessionStore interface
 auth: var ErrCSRF error
 auth: var ErrForbidden error
@@ -1022,6 +1026,7 @@ pubsub: const CapGroups untyped string = "groups"
 pubsub: const CapOutbox untyped string = "outbox"
 pubsub: const CapPatterns untyped string = "patterns"
 pubsub: const CapTx untyped string = "tx"
+pubsub: const DefaultOutboxMaxAttempts untyped int = 10
 pubsub: const EventDecodeError EventKind = "decode_error"
 pubsub: const EventDeliver EventKind = "deliver"
 pubsub: const EventPublish EventKind = "publish"
@@ -1104,6 +1109,7 @@ pubsub: func WithObserver(func(EventRecord)) BusOption
 pubsub: func WithOnDecodeError(func(context.Context, *RawMessage, error)) SubscribeOption
 pubsub: func WithOutbox(*database/sql.DB, ...OutboxOption) BusOption
 pubsub: func WithOutboxInterval(time.Duration) OutboxOption
+pubsub: func WithOutboxMaxAttempts(int) OutboxOption
 pubsub: func WithTrace(string) PublishOption
 pubsub: func WithTraceExtractor(func(context.Context, string) context.Context) BusOption
 pubsub: func WithTraceInjector(func(context.Context) string) BusOption

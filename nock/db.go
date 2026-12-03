@@ -3,6 +3,7 @@ package nock
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"runtime"
 	"strconv"
@@ -218,20 +219,21 @@ func isPlainRead(query string) bool {
 }
 
 // BeginTx starts a transaction and runs the begin hooks. On SQLite a
-// read-only transaction sets PRAGMA query_only for its duration.
+// read-only transaction pins a connection and sets PRAGMA query_only on it
+// until the transaction ends.
 func (d *Database) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Transaction, error) {
-	readOnly := opts != nil && opts.ReadOnly
-	tx, err := d.db.BeginTx(ctx, opts)
-	if err != nil {
-		return nil, d.NormalizeError(err)
-	}
-	t := &Transaction{tx: tx, db: d}
-	if readOnly && d.dialect == SQLite {
-		if _, err := tx.ExecContext(ctx, "PRAGMA query_only = 1"); err != nil {
-			tx.Rollback()
+	var t *Transaction
+	if opts != nil && opts.ReadOnly && d.dialect == SQLite {
+		var err error
+		if t, err = d.beginQueryOnly(ctx, opts); err != nil {
 			return nil, err
 		}
-		t.queryOnly = true
+	} else {
+		tx, err := d.db.BeginTx(ctx, opts)
+		if err != nil {
+			return nil, d.NormalizeError(err)
+		}
+		t = &Transaction{tx: tx, db: d}
 	}
 	for _, h := range d.beginHooks {
 		if err := h(ctx, t); err != nil {
@@ -242,12 +244,35 @@ func (d *Database) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Transacti
 	return t, nil
 }
 
+// beginQueryOnly sets query_only on a pinned connection rather than inside
+// the transaction: database/sql rolls a transaction back on its own when
+// its context is cancelled, after which the transaction can no longer reset
+// the pragma and the pooled connection would stay read-only.
+func (d *Database) beginQueryOnly(ctx context.Context, opts *sql.TxOptions) (*Transaction, error) {
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		return nil, d.NormalizeError(err)
+	}
+	t := &Transaction{db: d, conn: conn, ctx: ctx}
+	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = 1"); err != nil {
+		t.releaseConn()
+		return nil, err
+	}
+	if t.tx, err = conn.BeginTx(ctx, opts); err != nil {
+		t.releaseConn()
+		return nil, d.NormalizeError(err)
+	}
+	return t, nil
+}
+
 // Transaction is a *sql.Tx with its Database's dialect, observers, and error
 // normalization.
 type Transaction struct {
-	tx        *sql.Tx
-	db        *Database
-	queryOnly bool
+	tx  *sql.Tx
+	db  *Database
+	ctx context.Context
+	// conn is the pinned connection of a SQLite read-only transaction.
+	conn *sql.Conn
 }
 
 // Dialect returns the database's dialect.
@@ -274,28 +299,32 @@ func (t *Transaction) QueryContext(ctx context.Context, query string, args ...an
 	return rows, t.db.NormalizeError(err)
 }
 
-func (t *Transaction) resetQueryOnly() error {
-	if !t.queryOnly {
-		return nil
+// releaseConn resets query_only on the pinned connection and returns it to
+// the pool, or discards it when the reset fails so no later caller gets a
+// read-only connection.
+func (t *Transaction) releaseConn() {
+	conn := t.conn
+	if conn == nil {
+		return
 	}
-	t.queryOnly = false
-	_, err := t.tx.ExecContext(context.Background(), "PRAGMA query_only = 0")
-	return err
+	t.conn = nil
+	if _, err := conn.ExecContext(context.WithoutCancel(t.ctx), "PRAGMA query_only = 0"); err != nil {
+		conn.Raw(func(any) error { return driver.ErrBadConn })
+		return
+	}
+	conn.Close()
 }
 
 // Commit commits the transaction.
 func (t *Transaction) Commit() error {
-	if err := t.resetQueryOnly(); err != nil {
-		t.tx.Rollback()
-		return err
-	}
+	defer t.releaseConn()
 	return t.db.NormalizeError(t.tx.Commit())
 }
 
 // Rollback aborts the transaction.
 func (t *Transaction) Rollback() error {
-	err := t.resetQueryOnly()
-	return errors.Join(err, t.tx.Rollback())
+	defer t.releaseConn()
+	return t.tx.Rollback()
 }
 
 var internalPkgs = map[string]bool{

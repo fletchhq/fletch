@@ -120,6 +120,30 @@ func dashboardAddr(explicit string, appAddr net.Addr) (string, error) {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), nil
 }
 
+var sensitiveQueryParams = map[string]bool{
+	"sig": true, "signature": true, "token": true, "access_token": true, "refresh_token": true,
+	"code": true, "state": true, "key": true, "api_key": true, "apikey": true, "secret": true,
+	"password": true, "passwd": true, "auth": true, "authorization": true, "credential": true, "session": true,
+}
+
+// redactQuery returns q with the values of credential-bearing parameters
+// replaced, so the request ring never holds a signature or token.
+func redactQuery(q map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(q))
+	for k, vs := range q {
+		if !sensitiveQueryParams[strings.ToLower(k)] {
+			out[k] = vs
+			continue
+		}
+		masked := make([]string, len(vs))
+		for i := range vs {
+			masked[i] = "[REDACTED]"
+		}
+		out[k] = masked
+	}
+	return out
+}
+
 // devRequest is one request in the dashboard's ring.
 type devRequest struct {
 	ID         int64     `json:"id"`
@@ -237,7 +261,7 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 			e := devRequest{
 				Time: start, Method: r.Method, Path: path, Status: status,
 				DurationMS: float64(time.Since(start).Microseconds()) / 1000, Bytes: rw.bytes,
-				RequestID: w.Header().Get(RequestIDHeader), Query: r.URL.Query(),
+				RequestID: w.Header().Get(RequestIDHeader), Query: redactQuery(r.URL.Query()),
 				RequestHeaders: reqHeaders, ResponseHeaders: redactHeaders(w.Header()),
 				RemoteAddr: r.RemoteAddr, Panic: trace.value, Stack: trace.stack,
 			}
@@ -437,6 +461,7 @@ func (d *dashboard) routesMux() *http.ServeMux {
 	}))
 
 	m.HandleFunc("GET /api/database", d.database)
+	m.HandleFunc("GET /api/database/migrations", d.databaseMigrations)
 	m.HandleFunc("GET /api/database/tables/{name}", d.databaseTable)
 	m.HandleFunc("GET /api/database/history", d.databaseHistory)
 	m.Handle("POST /api/database/query", d.mutating(d.databaseQuery))

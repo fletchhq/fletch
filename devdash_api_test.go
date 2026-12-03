@@ -560,6 +560,43 @@ func TestDashboardDatabase(t *testing.T) {
 	s.json(http.MethodGet, "/api/database/tables/posts", nil, 200, nil)
 }
 
+func TestDashboardDatabaseNockMigrations(t *testing.T) {
+	clearDevEnv(t)
+	t.Chdir(t.TempDir())
+	writeNockMigrations(t)
+	s := newDashServer(t, sqliteApp(t))
+
+	var db struct {
+		MigrationsDir     string `json:"migrations_dir"`
+		MigrationsPresent bool   `json:"migrations_present"`
+		Migrations        []map[string]string
+	}
+	s.json(http.MethodGet, "/api/database", nil, 200, &db)
+	if db.MigrationsDir != "database/migrations" || !db.MigrationsPresent || len(db.Migrations) != 2 ||
+		db.Migrations[0]["version"] != "20260101000000_create_notes" || db.Migrations[0]["state"] != "pending" {
+		t.Fatalf("database = %+v", db)
+	}
+	var mp struct {
+		MigrationsDir     string `json:"migrations_dir"`
+		MigrationsPresent bool   `json:"migrations_present"`
+		Migrations        []map[string]string
+	}
+	s.json(http.MethodGet, "/api/database/migrations", nil, 200, &mp)
+	if mp.MigrationsDir != db.MigrationsDir || !mp.MigrationsPresent || len(mp.Migrations) != 2 || mp.Migrations[0]["state"] != "pending" {
+		t.Fatalf("migrations = %+v", mp)
+	}
+	var mig struct{ Applied []string }
+	s.json(http.MethodPost, "/api/database/migrate", nil, 200, &mig)
+	if len(mig.Applied) != 2 || mig.Applied[1] != "20260102000000_add_title" {
+		t.Fatalf("migrate = %+v", mig)
+	}
+	s.json(http.MethodGet, "/api/database", nil, 200, &db)
+	if db.Migrations[0]["state"] != "applied" || db.Migrations[1]["state"] != "applied" {
+		t.Fatalf("after migrate = %+v", db)
+	}
+	s.json(http.MethodGet, "/api/database/tables/notes", nil, 200, nil)
+}
+
 func urlPath(s string) string {
 	return strings.NewReplacer(" ", "%20", `"`, "%22", ";", "%3B", "=", "%3D", ")", "%29").Replace(s)
 }
@@ -691,6 +728,41 @@ func TestDashboardDumpStopsWithTheDashboard(t *testing.T) {
 	Dump("after")
 	if devHub.dumps.len() != 0 {
 		t.Error("Dump recorded after the dashboard stopped")
+	}
+}
+
+func TestDevRequestLogRedactsSensitiveQuery(t *testing.T) {
+	clearDevEnv(t)
+	a := cliApp()
+	ring := &requestRing{}
+	srv := httptest.NewServer(devRequestLog(a.Handler(), ring, nil))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/hello?page=2&q=hello&sig=abc123&Token=t0k&code=c&state=s&api_key=k&password=pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	s := newDashServer(t, a)
+	s.ring.add(ring.list()[0])
+	var list []devRequest
+	_, body, _ := s.do(http.MethodGet, "/api/requests", nil, nil)
+	if err := json.Unmarshal(body, &list); err != nil || len(list) != 1 {
+		t.Fatalf("requests: %v %s", err, body)
+	}
+	q := list[0].Query
+	if q["page"][0] != "2" || q["q"][0] != "hello" {
+		t.Errorf("benign params changed: %v", q)
+	}
+	for _, k := range []string{"sig", "Token", "code", "state", "api_key", "password"} {
+		if len(q[k]) != 1 || q[k][0] != "[REDACTED]" {
+			t.Errorf("%s = %v, want [REDACTED]", k, q[k])
+		}
+	}
+	for _, leak := range []string{"abc123", "t0k", "pw"} {
+		if strings.Contains(string(body), leak) {
+			t.Errorf("/api/requests leaks %q: %s", leak, body)
+		}
 	}
 }
 

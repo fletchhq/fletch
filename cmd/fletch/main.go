@@ -37,6 +37,8 @@ const usage = `usage:
                                            3-way merge the app's scaffold files with this Fletch's templates
   fletch mod sync [--dir <app>] [--dry-run] [--json]
                                            replace every module of a local Fletch checkout in go.mod, then go mod tidy
+  fletch build [-o <file>] [--os <goos>] [--arch <goarch>] [--ldflags <flags>] [--tags <tags>] [--skip-assets] [--json]
+                                           generate, build assets, and compile the app with CGO_ENABLED=0
   fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard] [--https] [--store-dir <dir>] [--tidy]
                                            run the app with rebuilds, CSS swap, an error overlay, and the
                                            dev dashboard on its own port (--tidy runs fletch mod sync first)
@@ -121,6 +123,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return gen(ctx, args[1:], stdout, stderr)
 	case "check":
 		return checkCmd(ctx, args[1:], stdout, stderr)
+	case "build":
+		return buildCmd(ctx, args[1:], stdout, stderr)
 	case "dev":
 		return devCmd(ctx, args[1:], stdout, stderr)
 	case "mod":

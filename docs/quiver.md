@@ -65,7 +65,7 @@ id, err := quiver.Enqueue(ctx, q, SendDigest{UserID: 7},
 - `Unique(key)` returns the live job's ID while a job with that key is pending or running; `UniqueFor(d)` keeps the key for `d` after the job completes, counted from completion, not from the enqueue.
 - `quiver.EnqueueTx(ctx, q, tx, args)` joins a transaction: a `*nock.Transaction`, a `*sql.Tx`, or on `quiver/postgres` a `pgx.Tx`. The job exists only if the transaction commits.
 - `quiver.EnqueueMany(ctx, q, quiver.NewEnqueueItem(a), quiver.NewEnqueueItem(b))` stores a batch in one round trip (`SendMessageBatch` on SQS).
-- A driver without transactions, such as SQS, gets `EnqueueTx` from `quiver.WithOutbox(db)`: jobs are written to a `quiver_outbox` table in your transaction and relayed to the driver after commit.
+- A driver without transactions, such as SQS, gets `EnqueueTx` from `quiver.WithOutbox(db)`: jobs are written to a `quiver_outbox` table in your transaction and relayed to the driver after commit. A row that cannot be decoded, or that fails to store on 10 relays, is dead-lettered (`dead_lettered_at`, `last_error`) and logged at error level so later jobs keep flowing.
 
 ## Queues, heartbeats, retention
 
