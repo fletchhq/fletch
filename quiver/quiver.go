@@ -109,7 +109,10 @@ type RawJob struct {
 	// Trace is the trace context an Observer recorded at enqueue.
 	Trace     string `json:"trace,omitempty"`
 	UniqueKey string `json:"unique_key,omitempty"`
-	// UniqueUntil holds UniqueKey after the job finishes, for UniqueFor.
+	// UniqueFor is how long UniqueKey stays held after the job completes.
+	UniqueFor time.Duration `json:"unique_for,omitempty"`
+	// UniqueUntil is when a completed job releases UniqueKey: its
+	// completion time plus UniqueFor.
 	UniqueUntil time.Time `json:"unique_until,omitzero"`
 	// Timeout bounds one run of the handler; zero uses the kind's.
 	Timeout time.Duration `json:"timeout,omitempty"`

@@ -139,6 +139,7 @@ func (d *Driver) schemaSQL() string {
 	meta jsonb NOT NULL DEFAULT '{}',
 	trace text NOT NULL DEFAULT '',
 	unique_key text,
+	unique_for_ns bigint NOT NULL DEFAULT 0,
 	unique_until timestamptz,
 	timeout_ns bigint NOT NULL DEFAULT 0,
 	error text NOT NULL DEFAULT '',
@@ -178,14 +179,40 @@ func (d *Driver) Migrate(ctx context.Context) error {
 	return nil
 }
 
-func (d *Driver) init(ctx context.Context) error {
+func (d *Driver) needsMigrate() bool {
 	d.mu.Lock()
-	ready := d.ready || !d.o.autoMigrate
-	d.mu.Unlock()
-	if ready {
+	defer d.mu.Unlock()
+	return !d.ready && d.o.autoMigrate
+}
+
+func (d *Driver) init(ctx context.Context) error {
+	if !d.needsMigrate() {
 		return nil
 	}
 	return d.Migrate(ctx)
+}
+
+// initTx creates missing tables inside the caller's transaction, since the
+// caller may hold the pool's last connection. It leaves d.ready unset
+// because the transaction may still roll back.
+func (d *Driver) initTx(ctx context.Context, ex executor) error {
+	if !d.needsMigrate() {
+		return nil
+	}
+	var exists bool
+	if err := ex.queryRow(ctx, `SELECT to_regclass($1::text) IS NOT NULL`, d.jobs).Scan(&exists); err != nil {
+		return fmt.Errorf("quiver/postgres: migrate: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	if _, err := ex.exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(migrateLockKey)); err != nil {
+		return fmt.Errorf("quiver/postgres: migrate: %w", err)
+	}
+	if _, err := ex.exec(ctx, d.schemaSQL()); err != nil {
+		return fmt.Errorf("quiver/postgres: migrate: %w", err)
+	}
+	return nil
 }
 
 // executor is what enqueue needs from a pool or a transaction.
@@ -224,8 +251,8 @@ func (s sqlExec) queryRow(ctx context.Context, q string, args ...any) interface{
 	return s.tx.QueryRowContext(ctx, q, args...)
 }
 
-const insertCols = `(id, kind, queue, priority, payload, max_attempts, tags, meta, trace, unique_key, unique_until, timeout_ns, enqueued_at, scheduled_at)`
-const nInsertCols = 14
+const insertCols = `(id, kind, queue, priority, payload, max_attempts, tags, meta, trace, unique_key, unique_until, timeout_ns, enqueued_at, scheduled_at, unique_for_ns)`
+const nInsertCols = 15
 
 func insertArgs(j *quiver.RawJob) ([]any, error) {
 	tags := j.Tags
@@ -250,7 +277,7 @@ func insertArgs(j *quiver.RawJob) ([]any, error) {
 		until = j.UniqueUntil
 	}
 	return []any{j.ID, j.Kind, j.Queue, j.Priority, string(j.Payload), j.MaxAttempts, string(tb), string(mb), j.Trace,
-		unique, until, int64(j.Timeout), j.EnqueuedAt, j.ScheduledAt}, nil
+		unique, until, int64(j.Timeout), j.EnqueuedAt, j.ScheduledAt, int64(j.UniqueFor)}, nil
 }
 
 func placeholders(row, n int) string {
@@ -364,7 +391,7 @@ func (d *Driver) EnqueueTx(ctx context.Context, tx any, j *quiver.RawJob) error 
 	} else {
 		return quiver.ErrNoTx
 	}
-	if err := d.init(ctx); err != nil {
+	if err := d.initTx(ctx, ex); err != nil {
 		return err
 	}
 	if j.UniqueKey != "" {
@@ -375,20 +402,21 @@ func (d *Driver) EnqueueTx(ctx context.Context, tx any, j *quiver.RawJob) error 
 }
 
 const jobColumns = `id, kind, queue, priority, payload, state, attempt, max_attempts, tags, meta, trace,
-	COALESCE(unique_key, ''), unique_until, timeout_ns, error, enqueued_at, scheduled_at, started_at, completed_at, COALESCE(lease, '')`
+	COALESCE(unique_key, ''), unique_for_ns, unique_until, timeout_ns, error, enqueued_at, scheduled_at, started_at, completed_at, COALESCE(lease, '')`
 
 func scanJob(row pgx.Row) (*quiver.RawJob, error) {
 	var j quiver.RawJob
 	var payload, tags, meta []byte
 	var state string
 	var priority int16
-	var timeout int64
+	var timeout, uniqueFor int64
 	var until, started, completed *time.Time
 	if err := row.Scan(&j.ID, &j.Kind, &j.Queue, &priority, &payload, &state, &j.Attempt, &j.MaxAttempts, &tags, &meta, &j.Trace,
-		&j.UniqueKey, &until, &timeout, &j.Error, &j.EnqueuedAt, &j.ScheduledAt, &started, &completed, &j.Lease); err != nil {
+		&j.UniqueKey, &uniqueFor, &until, &timeout, &j.Error, &j.EnqueuedAt, &j.ScheduledAt, &started, &completed, &j.Lease); err != nil {
 		return nil, err
 	}
 	j.Priority, j.Payload, j.State, j.Timeout = int(priority), payload, quiver.JobState(state), time.Duration(timeout)
+	j.UniqueFor = time.Duration(uniqueFor)
 	if err := json.Unmarshal(tags, &j.Tags); err != nil {
 		return nil, err
 	}
@@ -453,7 +481,8 @@ func (d *Driver) leased(ctx context.Context, j *quiver.RawJob, set string, args 
 
 // Ack implements quiver.Driver.
 func (d *Driver) Ack(ctx context.Context, j *quiver.RawJob, now time.Time) error {
-	return d.leased(ctx, j, `state = 'completed', completed_at = $1, lease = NULL, lease_until = NULL`, now)
+	return d.leased(ctx, j, `state = 'completed', completed_at = $1, lease = NULL, lease_until = NULL,
+		unique_until = CASE WHEN unique_for_ns > 0 THEN $1::timestamptz + (unique_for_ns / 1000) * interval '1 microsecond' ELSE unique_until END`, now)
 }
 
 // Retry implements quiver.Driver.

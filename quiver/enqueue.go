@@ -58,8 +58,8 @@ func Timeout(d time.Duration) EnqueueOption { return func(o *EnqueueOptions) { o
 // UniqueOption customizes Unique.
 type UniqueOption func(*EnqueueOptions)
 
-// UniqueFor keeps the key taken for d after the enqueue, even once the job
-// has finished, so a job runs at most once per window.
+// UniqueFor keeps the key taken for d after the job completes, so a job
+// runs at most once per window.
 func UniqueFor(d time.Duration) UniqueOption { return func(o *EnqueueOptions) { o.UniqueFor = d } }
 
 // Unique makes the enqueue a no-op while a job with the same key is pending

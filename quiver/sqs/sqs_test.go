@@ -259,3 +259,52 @@ func TestNewValidates(t *testing.T) {
 		t.Fatalf("unknown queue = %v", err)
 	}
 }
+
+// TestFIFOSnoozeAttempts checks that a snooze, and the early receive that
+// defers the snoozed message on a FIFO queue, do not use an attempt.
+func TestFIFOSnoozeAttempts(t *testing.T) {
+	ctx := t.Context()
+	f, q, clk := setup(t, []string{"default.fifo"})
+	var attempts []int
+	quiver.Handle(q, func(_ context.Context, j *quiver.Job[pingJob]) error {
+		attempts = append(attempts, j.Attempt)
+		if j.Args.N == 1 && len(attempts) == 1 {
+			return quiver.Snooze(10 * time.Minute)
+		}
+		return nil
+	})
+	if _, err := quiver.Enqueue(ctx, q, pingJob{1}, quiver.MaxAttempts(1)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := q.RunDue(ctx); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if n, err := q.RunDue(ctx); err != nil || n != 0 {
+		t.Fatalf("RunDue during the snooze = %d, %v", n, err)
+	}
+	clk.Advance(10 * time.Minute)
+	if n, err := q.RunDue(ctx); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if len(attempts) != 2 || attempts[0] != 1 || attempts[1] != 1 {
+		t.Fatalf("attempts = %v, want [1 1]", attempts)
+	}
+	if left := f.bodies("default.fifo"); len(left) != 0 {
+		t.Fatalf("queue kept %d messages after the job completed", len(left))
+	}
+
+	attempts = nil
+	if _, err := quiver.Enqueue(ctx, q, pingJob{2}, quiver.MaxAttempts(1), quiver.In(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := q.RunDue(ctx); err != nil || n != 0 {
+		t.Fatalf("RunDue before the delay ended = %d, %v", n, err)
+	}
+	clk.Advance(30 * time.Minute)
+	if n, err := q.RunDue(ctx); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if len(attempts) != 1 || attempts[0] != 1 {
+		t.Fatalf("delayed FIFO attempts = %v, want one delivery at attempt 1", attempts)
+	}
+}

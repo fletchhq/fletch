@@ -26,7 +26,8 @@ type Driver interface {
 	// The claim sets State running, increments Attempt, sets StartedAt to
 	// Now, mints a new Lease, and hides the job until LeaseUntil.
 	Claim(ctx context.Context, req ClaimRequest) (*RawJob, error)
-	// Ack completes the delivery.
+	// Ack completes the delivery and, when job.UniqueFor is set, holds its
+	// UniqueKey until now plus UniqueFor.
 	Ack(ctx context.Context, job *RawJob, now time.Time) error
 	// Retry makes the delivery pending again at at, recording reason.
 	Retry(ctx context.Context, job *RawJob, at time.Time, reason string) error
@@ -61,7 +62,7 @@ type TxDriver interface {
 // UniqueDriver is implemented by drivers that enforce RawJob.UniqueKey.
 type UniqueDriver interface {
 	// EnqueueUnique stores job unless a job with the same UniqueKey is
-	// pending or running, or holds it through UniqueUntil after
+	// pending or running, or completed with a UniqueUntil after
 	// job.EnqueuedAt. Then it sets job.ID to that job's ID and reports
 	// true.
 	EnqueueUnique(ctx context.Context, job *RawJob) (duplicate bool, err error)

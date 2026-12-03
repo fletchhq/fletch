@@ -83,7 +83,7 @@ func (d *Driver) q(s string) string {
 }
 
 const jobColumns = `id, seq, kind, queue, priority, payload, state, attempt, max_attempts, tags, meta, trace,
-	unique_key, unique_until, timeout_ns, error, enqueued_at, scheduled_at, started_at, completed_at, lease`
+	unique_key, unique_for_ns, unique_until, timeout_ns, error, enqueued_at, scheduled_at, started_at, completed_at, lease`
 
 // schemaStatements create the jobs, paused-queues, and schedules tables;
 // {jobs}, {queues}, and {sched} stand for the table names.
@@ -102,6 +102,7 @@ var schemaStatements = []string{
 		meta TEXT NOT NULL DEFAULT '{}',
 		trace TEXT NOT NULL DEFAULT '',
 		unique_key TEXT NOT NULL DEFAULT '',
+		unique_for_ns INTEGER NOT NULL DEFAULT 0,
 		unique_until INTEGER NOT NULL DEFAULT 0,
 		timeout_ns INTEGER NOT NULL DEFAULT 0,
 		error TEXT NOT NULL DEFAULT '',
@@ -173,7 +174,7 @@ func (d *Driver) migrateV1(ctx context.Context) error {
 			priority INTEGER NOT NULL DEFAULT 2, payload BLOB NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
 			attempt INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL, tags TEXT NOT NULL DEFAULT '[]',
 			meta TEXT NOT NULL DEFAULT '{}', trace TEXT NOT NULL DEFAULT '', unique_key TEXT NOT NULL DEFAULT '',
-			unique_until INTEGER NOT NULL DEFAULT 0, timeout_ns INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+			unique_for_ns INTEGER NOT NULL DEFAULT 0, unique_until INTEGER NOT NULL DEFAULT 0, timeout_ns INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
 			enqueued_at INTEGER NOT NULL DEFAULT 0, scheduled_at INTEGER NOT NULL, started_at INTEGER NOT NULL DEFAULT 0,
 			completed_at INTEGER NOT NULL DEFAULT 0, lease TEXT NOT NULL DEFAULT '', lease_until INTEGER NOT NULL DEFAULT 0
 		)`,
@@ -222,7 +223,7 @@ func insertArgs(j *quiver.RawJob) ([]any, error) {
 		meta = []byte("{}")
 	}
 	return []any{j.ID, j.Kind, j.Queue, j.Priority, []byte(j.Payload), j.MaxAttempts, string(tags), string(meta), j.Trace,
-		j.UniqueKey, ns(j.UniqueUntil), int64(j.Timeout), ns(j.EnqueuedAt), ns(j.ScheduledAt)}, nil
+		j.UniqueKey, int64(j.UniqueFor), ns(j.UniqueUntil), int64(j.Timeout), ns(j.EnqueuedAt), ns(j.ScheduledAt)}, nil
 }
 
 func nonNil(s []string) []string {
@@ -232,8 +233,8 @@ func nonNil(s []string) []string {
 	return s
 }
 
-const insertCols = `(id, seq, kind, queue, priority, payload, max_attempts, tags, meta, trace, unique_key, unique_until, timeout_ns, enqueued_at, scheduled_at)`
-const insertVals = `?, COALESCE((SELECT MAX(seq) FROM {jobs}), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+const insertCols = `(id, seq, kind, queue, priority, payload, max_attempts, tags, meta, trace, unique_key, unique_for_ns, unique_until, timeout_ns, enqueued_at, scheduled_at)`
+const insertVals = `?, COALESCE((SELECT MAX(seq) FROM {jobs}), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
 
 func (d *Driver) insert(ctx context.Context, ex execer, j *quiver.RawJob) (bool, error) {
 	args, err := insertArgs(j)
@@ -315,11 +316,11 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanJob(s scanner) (*quiver.RawJob, error) {
 	var j quiver.RawJob
-	var seq, uniqueUntil, timeout, enq, sched, started, completed int64
+	var seq, uniqueFor, uniqueUntil, timeout, enq, sched, started, completed int64
 	var payload []byte
 	var tags, meta, state string
 	if err := s.Scan(&j.ID, &seq, &j.Kind, &j.Queue, &j.Priority, &payload, &state, &j.Attempt, &j.MaxAttempts, &tags, &meta,
-		&j.Trace, &j.UniqueKey, &uniqueUntil, &timeout, &j.Error, &enq, &sched, &started, &completed, &j.Lease); err != nil {
+		&j.Trace, &j.UniqueKey, &uniqueFor, &uniqueUntil, &timeout, &j.Error, &enq, &sched, &started, &completed, &j.Lease); err != nil {
 		return nil, err
 	}
 	j.Payload, j.State = payload, quiver.JobState(state)
@@ -335,7 +336,7 @@ func scanJob(s scanner) (*quiver.RawJob, error) {
 	if len(j.Meta) == 0 {
 		j.Meta = nil
 	}
-	j.UniqueUntil, j.Timeout = fromNS(uniqueUntil), time.Duration(timeout)
+	j.UniqueFor, j.UniqueUntil, j.Timeout = time.Duration(uniqueFor), fromNS(uniqueUntil), time.Duration(timeout)
 	j.EnqueuedAt, j.ScheduledAt, j.StartedAt, j.CompletedAt = fromNS(enq), fromNS(sched), fromNS(started), fromNS(completed)
 	return &j, nil
 }
@@ -386,7 +387,8 @@ func (d *Driver) leased(ctx context.Context, j *quiver.RawJob, set string, args 
 
 // Ack implements quiver.Driver.
 func (d *Driver) Ack(ctx context.Context, j *quiver.RawJob, now time.Time) error {
-	return d.leased(ctx, j, `state = 'completed', completed_at = ?, lease = ''`, ns(now))
+	return d.leased(ctx, j, `state = 'completed', completed_at = ?, lease = '',
+		unique_until = CASE WHEN unique_for_ns > 0 THEN ? + unique_for_ns ELSE unique_until END`, ns(now), ns(now))
 }
 
 // Retry implements quiver.Driver.

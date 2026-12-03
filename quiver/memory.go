@@ -217,6 +217,9 @@ func (m *MemoryDriver) Ack(_ context.Context, j *RawJob, now time.Time) error {
 	defer m.mu.Unlock()
 	if s := m.current(j); s != nil {
 		s.State, s.CompletedAt, s.Lease = JobCompleted, now, ""
+		if s.UniqueFor > 0 {
+			s.UniqueUntil = now.Add(s.UniqueFor)
+		}
 	}
 	return nil
 }

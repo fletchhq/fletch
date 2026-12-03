@@ -311,3 +311,56 @@ func TestSchemaSQLAndOptions(t *testing.T) {
 		t.Fatalf("EnqueueTx with a string = %v, want ErrNoTx before any I/O", err)
 	}
 }
+
+// TestFirstEnqueueTxOnSingleConnectionPool makes EnqueueTx a fresh driver's
+// first operation while the caller's transaction holds the pool's only
+// connection, so creating the tables must not need a second one.
+func TestFirstEnqueueTxOnSingleConnectionPool(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig(dsn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	for _, commit := range []bool{false, true} {
+		d, err := postgres.New(one, postgres.WithSchema(schema(t, pool(t))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := quiver.New(d)
+		tx, err := one.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		id, err := quiver.EnqueueTx(ctx, q, tx, kJob{1})
+		if err != nil {
+			t.Fatalf("first EnqueueTx (commit=%v): %v", commit, err)
+		}
+		if _, err := quiver.EnqueueTx(ctx, q, tx, kJob{2}, quiver.Unique("one-conn")); err != nil {
+			t.Fatalf("second EnqueueTx in the same tx: %v", err)
+		}
+		if !commit {
+			if err := tx.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := quiver.Enqueue(ctx, q, kJob{3}); err != nil {
+				t.Fatalf("Enqueue after the creating tx rolled back: %v", err)
+			}
+			continue
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.GetJob(ctx, id); err != nil {
+			t.Fatalf("committed job: %v", err)
+		}
+	}
+}

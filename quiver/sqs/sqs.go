@@ -5,7 +5,8 @@
 // job's lease is its message's visibility, renewed by the engine's
 // heartbeat with ChangeMessageVisibility (at most 12 hours). A job is the
 // message body, a JSON quiver.RawJob, and its attempt is the attempts the
-// body carries plus the message's ApproximateReceiveCount. EnqueueMany sends
+// body carries plus the message's ApproximateReceiveCount, less on FIFO
+// queues the receives that only deferred it. EnqueueMany sends
 // SendMessageBatch requests of ten.
 //
 // What SQS cannot do:
@@ -14,7 +15,9 @@
 //   - Delays past 15 minutes (At, In, Snooze, retries): the message is sent
 //     with the longest delay SQS allows and deferred again when received
 //     early. On FIFO queues, which have no per-message delay, a deferral
-//     extends the visibility and counts as a receive, so it uses an attempt.
+//     extends the visibility; the driver tells deferrals from attempts by
+//     ApproximateFirstReceiveTimestamp, so it relies on worker clocks close
+//     to SQS's. A snooze sends a fresh copy of the message.
 //   - Unique: only on FIFO queues, as SQS's five-minute deduplication of
 //     MessageDeduplicationId. A deduplicated enqueue returns a new ID that
 //     is never delivered. UniqueFor is ignored.
@@ -287,7 +290,10 @@ func (d *Driver) Claim(ctx context.Context, req quiver.ClaimRequest) (*quiver.Ra
 		for range maxDefers {
 			out, err := d.api.ReceiveMessage(ctx, &awssqs.ReceiveMessageInput{
 				QueueUrl: aws.String(url), MaxNumberOfMessages: 1, WaitTimeSeconds: wait, VisibilityTimeout: visibility,
-				MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameApproximateReceiveCount},
+				MessageSystemAttributeNames: []types.MessageSystemAttributeName{
+					types.MessageSystemAttributeNameApproximateReceiveCount,
+					types.MessageSystemAttributeNameApproximateFirstReceiveTimestamp,
+				},
 			})
 			if err != nil {
 				if ctx.Err() != nil {
@@ -298,7 +304,7 @@ func (d *Driver) Claim(ctx context.Context, req quiver.ClaimRequest) (*quiver.Ra
 			if len(out.Messages) == 0 {
 				break
 			}
-			j, err := d.decode(queue, out.Messages[0], req.Now)
+			j, err := d.decode(queue, isFIFO(url), out.Messages[0], req.Now)
 			if err != nil {
 				return nil, err
 			}
@@ -313,25 +319,48 @@ func (d *Driver) Claim(ctx context.Context, req quiver.ClaimRequest) (*quiver.Ra
 	return nil, nil
 }
 
-func (d *Driver) decode(queue string, m types.Message, now time.Time) (*quiver.RawJob, error) {
+func (d *Driver) decode(queue string, fifo bool, m types.Message, now time.Time) (*quiver.RawJob, error) {
 	var j quiver.RawJob
 	if err := json.Unmarshal([]byte(aws.ToString(m.Body)), &j); err != nil {
 		return nil, fmt.Errorf("quiver/sqs: message %s is not a quiver job: %w", aws.ToString(m.MessageId), err)
 	}
 	received, _ := strconv.Atoi(m.Attributes[string(types.MessageSystemAttributeNameApproximateReceiveCount)])
+	if fifo && !j.ScheduledAt.After(now) {
+		received -= fifoDeferrals(m, j.ScheduledAt)
+	}
 	j.Attempt += max(received, 1)
 	j.Queue, j.State, j.StartedAt, j.Lease = queue, quiver.JobRunning, now, aws.ToString(m.ReceiptHandle)
 	return &j, nil
 }
 
-// requeue makes j visible again at at with base attempts used. On a
-// standard queue it sends a fresh copy and deletes the delivery; on FIFO it
-// extends the delivery's visibility.
-func (d *Driver) requeue(ctx context.Context, url string, j *quiver.RawJob, base int, at time.Time) error {
-	wait := at.Sub(d.o.clock())
-	if isFIFO(url) {
-		return d.visibility(ctx, url, j, seconds(wait, MaxVisibility))
+// fifoDeferrals counts the receives of a FIFO message, due at scheduled,
+// that came before it was due: each extended the visibility by at most
+// MaxVisibility towards scheduled.
+func fifoDeferrals(m types.Message, scheduled time.Time) int {
+	ms, err := strconv.ParseInt(m.Attributes[string(types.MessageSystemAttributeNameApproximateFirstReceiveTimestamp)], 10, 64)
+	if err != nil {
+		return 0
 	}
+	early := scheduled.Sub(time.UnixMilli(ms))
+	if early <= 0 {
+		return 0
+	}
+	return int((early + MaxVisibility - 1) / MaxVisibility)
+}
+
+// requeue makes j visible again at at with base attempts used. On a
+// standard queue it resends j; on FIFO it extends the delivery's
+// visibility.
+func (d *Driver) requeue(ctx context.Context, url string, j *quiver.RawJob, base int, at time.Time) error {
+	if isFIFO(url) {
+		return d.visibility(ctx, url, j, seconds(at.Sub(d.o.clock()), MaxVisibility))
+	}
+	return d.resend(ctx, url, j, base, at)
+}
+
+// resend sends a fresh copy of j due at at with base attempts used, and
+// deletes the delivery.
+func (d *Driver) resend(ctx context.Context, url string, j *quiver.RawJob, base int, at time.Time) error {
 	if err := d.visibility(ctx, url, j, seconds(MaxDelay, MaxVisibility)); err != nil {
 		return err
 	}
@@ -413,7 +442,7 @@ func (d *Driver) Snooze(ctx context.Context, j *quiver.RawJob, at time.Time) err
 	if err != nil {
 		return err
 	}
-	return ignoreStale(d.requeue(ctx, url, j, j.Attempt-1, at))
+	return ignoreStale(d.resend(ctx, url, j, j.Attempt-1, at))
 }
 
 // Bury implements quiver.Driver.

@@ -371,8 +371,8 @@ func (e *engine) build(items []EnqueueItem) ([]*RawJob, error) {
 			State: JobPending, MaxAttempts: attempts, Tags: slices.Clone(o.Tags), Meta: maps.Clone(o.Meta),
 			UniqueKey: o.UniqueKey, Timeout: max(o.Timeout, 0), EnqueuedAt: now, ScheduledAt: runAt,
 		}
-		if o.UniqueKey != "" && o.UniqueFor > 0 {
-			j.UniqueUntil = now.Add(o.UniqueFor)
+		if o.UniqueKey != "" {
+			j.UniqueFor = max(o.UniqueFor, 0)
 		}
 		if j.UniqueKey != "" && !e.caps["unique"] {
 			return nil, ErrNoUnique

@@ -729,6 +729,29 @@ func (s *suite) unique(t *testing.T) {
 			t.Fatalf("calls = %d", calls.Load())
 		}
 	})
+	t.Run("UniqueForCountsFromCompletion", func(t *testing.T) {
+		e := s.setup(t)
+		calls := e.counter("digest", nil)
+		opt := quiver.Unique("late", quiver.UniqueFor(time.Hour))
+		a := e.enqueue(rawKind("digest"), quiver.In(2*time.Hour), opt)
+		e.clk.Advance(2 * time.Hour)
+		e.due(1)
+		if b := e.enqueue(rawKind("digest"), opt); b != a {
+			t.Fatal("key released at completion; UniqueFor must count from completion, not enqueue")
+		}
+		e.clk.Advance(59 * time.Minute)
+		if b := e.enqueue(rawKind("digest"), opt); b != a {
+			t.Fatal("key released before UniqueFor elapsed after completion")
+		}
+		e.clk.Advance(time.Minute + time.Second)
+		if c := e.enqueue(rawKind("digest"), opt); c == a {
+			t.Fatal("key held past UniqueFor after completion")
+		}
+		e.due(1)
+		if calls.Load() != 2 {
+			t.Fatalf("calls = %d", calls.Load())
+		}
+	})
 	t.Run("FromJobDefaults", func(t *testing.T) {
 		e := s.setup(t)
 		got := make(chan *quiver.Job[invoiceJob], 2)

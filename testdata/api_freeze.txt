@@ -601,6 +601,7 @@ quiver: field RawJob.State JobState `json:"state"`
 quiver: field RawJob.Tags []string `json:"tags,omitempty"`
 quiver: field RawJob.Timeout time.Duration `json:"timeout,omitempty"`
 quiver: field RawJob.Trace string `json:"trace,omitempty"`
+quiver: field RawJob.UniqueFor time.Duration `json:"unique_for,omitempty"`
 quiver: field RawJob.UniqueKey string `json:"unique_key,omitempty"`
 quiver: field RawJob.UniqueUntil time.Time `json:"unique_until,omitzero"`
 quiver: field ScheduleInfo.Kind string `json:"kind"`
