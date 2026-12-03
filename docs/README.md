@@ -18,6 +18,7 @@ These docs ship with the `github.com/fletchhq/fletch` module, so the copy in you
 | `testing.md` | `testkit`: in-process apps, Live driver, virtual clock |
 | `cli-and-ax.md` | `fletch dev`, `tls`, `dns`, `link`, `sites`, `proxy`, `check`, `gen`, `db`, `ax`, `mcp`, `lsp`, `island` |
 | `dev-dashboard.md` | v1.3 dev dashboard panels, `fletch.Dump`, its security model, custom panels, local HTTPS and `*.test` DNS |
+| `pubsub.md` | PubSub v2: topics, broadcast and consumer groups, patterns, `PublishTx` and outbox, backends (memory, Postgres, NATS, SNS, Redis), Events panel |
 | `multi-node.md` | Sticky routing, pub/sub and session backends, deploy gating |
 | `benchmarks.md` | Measured numbers, Tier 3 island size budget |
 | `security.md` | v1.0 security review, Autobahn conformance, fuzzing |

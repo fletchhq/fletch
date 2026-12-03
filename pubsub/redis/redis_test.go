@@ -1,0 +1,279 @@
+package redis
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/fletchhq/fletch/pubsub"
+	"github.com/fletchhq/fletch/pubsub/pubsubtest"
+	goredis "github.com/redis/go-redis/v9"
+)
+
+func newBroker(t *testing.T, opts ...Option) (*Broker, *miniredis.Miniredis) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	b := New("redis://"+mr.Addr(), append([]Option{WithRetryDelay(100 * time.Millisecond)}, opts...)...)
+	t.Cleanup(func() { b.Close() })
+	return b, mr
+}
+
+func recv[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out")
+		panic("unreachable")
+	}
+}
+
+func TestConformance(t *testing.T) {
+	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		b, _ := newBroker(t)
+		return b
+	})
+}
+
+func TestConformanceRealRedis(t *testing.T) {
+	url := os.Getenv("FLETCH_TEST_REDIS_URL")
+	if url == "" {
+		t.Skip("FLETCH_TEST_REDIS_URL not set")
+	}
+	var n atomic.Int32
+	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		b := New(url, WithPrefix(fmt.Sprintf("fletchtest:%d:%d:", time.Now().UnixNano(), n.Add(1))), WithRetryDelay(100*time.Millisecond))
+		t.Cleanup(func() { b.Close() })
+		return b
+	})
+}
+
+func TestCompetingConsumersHandleEachMessageOnce(t *testing.T) {
+	b, _ := newBroker(t)
+	var mu sync.Mutex
+	seen := map[string]int{}
+	var a, c atomic.Int32
+	for i, cnt := range []*atomic.Int32{&a, &c} {
+		cancel, err := pubsub.SubscribeRaw(context.Background(), b, "jobs", func(_ context.Context, m *pubsub.RawMessage) error {
+			mu.Lock()
+			seen[string(m.Payload)]++
+			mu.Unlock()
+			cnt.Add(1)
+			return nil
+		}, pubsub.WithGroup("w"))
+		if err != nil {
+			t.Fatalf("member %d: %v", i, err)
+		}
+		t.Cleanup(cancel)
+	}
+	const n = 40
+	for i := range n {
+		if err := pubsub.PublishRaw(context.Background(), b, "jobs", []byte(fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for a.Load()+c.Load() < n && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != n {
+		t.Fatalf("handled %d distinct messages, want %d", len(seen), n)
+	}
+	for k, v := range seen {
+		if v != 1 {
+			t.Fatalf("message %s handled %d times", k, v)
+		}
+	}
+}
+
+func TestHandlerErrorIsNotAckedAndRedelivered(t *testing.T) {
+	b, mr := newBroker(t)
+	var calls atomic.Int32
+	done := make(chan struct{})
+	cancel, err := pubsub.SubscribeRaw(context.Background(), b, "flaky", func(context.Context, *pubsub.RawMessage) error {
+		if calls.Add(1) < 3 {
+			return errors.New("boom")
+		}
+		close(done)
+		return nil
+	}, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if err := pubsub.PublishRaw(context.Background(), b, "flaky", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	recv(t, done)
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("calls = %d, want 3", got)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if p, _ := goredis.NewClient(&goredis.Options{Addr: mr.Addr()}).XPending(context.Background(), b.stream("flaky"), "g").Result(); p != nil && p.Count == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("entry was not acknowledged after success")
+}
+
+func TestMaxAttemptsDrops(t *testing.T) {
+	b, _ := newBroker(t, WithMaxAttempts(2), WithRetryDelay(20*time.Millisecond))
+	var calls atomic.Int32
+	cancel, err := pubsub.SubscribeRaw(context.Background(), b, "bad", func(context.Context, *pubsub.RawMessage) error {
+		calls.Add(1)
+		return errors.New("always")
+	}, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	_ = pubsub.PublishRaw(context.Background(), b, "bad", []byte("x"))
+	time.Sleep(1500 * time.Millisecond)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("calls = %d, want 2", got)
+	}
+}
+
+func TestStaleEntryOfDeadMemberIsClaimed(t *testing.T) {
+	b, mr := newBroker(t, WithAckWait(150*time.Millisecond))
+	ctx := context.Background()
+	raw := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	defer raw.Close()
+	key := b.stream("crash")
+	if err := raw.XGroupCreateMkStream(ctx, key, "g", "$").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pubsub.PublishRaw(ctx, b, "crash", []byte("orphan"), pubsub.WithID("o-1")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := raw.XReadGroup(ctx, &goredis.XReadGroupArgs{Group: "g", Consumer: "ghost", Streams: []string{key, ">"}, Count: 1, Block: -1}).Result()
+	if err != nil || len(res) != 1 || len(res[0].Messages) != 1 {
+		t.Fatalf("ghost read: %v %v", res, err)
+	}
+	got := make(chan *pubsub.RawMessage, 1)
+	cancel, err := pubsub.SubscribeRaw(ctx, b, "crash", func(_ context.Context, m *pubsub.RawMessage) error { got <- m; return nil }, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if m := recv(t, got); m.ID != "o-1" || m.Group != "g" {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestPatternsAreExact(t *testing.T) {
+	b, _ := newBroker(t)
+	got := make(chan string, 8)
+	cancel, err := b.SubscribePattern(context.Background(), "a.*.c", func(_ context.Context, m *pubsub.RawMessage) error { got <- m.Topic; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	for _, topic := range []string{"a.b.c", "a.b.x.c", "a.b", "a.b.c.d"} {
+		_ = pubsub.PublishRaw(context.Background(), b, topic, nil)
+	}
+	if v := recv(t, got); v != "a.b.c" {
+		t.Fatal(v)
+	}
+	select {
+	case v := <-got:
+		t.Fatalf("unexpected %q", v)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := b.SubscribePattern(context.Background(), "a.>.b", nil); err == nil {
+		t.Fatal("invalid pattern accepted")
+	}
+}
+
+func TestGlobCharsInTopicAreLiteral(t *testing.T) {
+	b, _ := newBroker(t)
+	got := make(chan string, 4)
+	cancel, err := b.SubscribePattern(context.Background(), "x[1].>", func(_ context.Context, m *pubsub.RawMessage) error { got <- m.Topic; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	_ = pubsub.PublishRaw(context.Background(), b, "x1.a", nil)
+	_ = pubsub.PublishRaw(context.Background(), b, "x[1].a", nil)
+	if v := recv(t, got); v != "x[1].a" {
+		t.Fatal(v)
+	}
+}
+
+func TestEnvelopeRoundTrip(t *testing.T) {
+	b, _ := newBroker(t)
+	got := make(chan *pubsub.RawMessage, 1)
+	cancel, _ := b.Subscribe(context.Background(), "env", func(_ context.Context, m *pubsub.RawMessage) error { got <- m; return nil })
+	defer cancel()
+	err := pubsub.PublishRaw(context.Background(), b, "env", []byte(`{"a":1}`),
+		pubsub.WithID("id-1"), pubsub.WithMeta("k", "v"), pubsub.WithTrace("00-abc-def-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := recv(t, got)
+	if m.ID != "id-1" || m.Topic != "env" || string(m.Payload) != `{"a":1}` || m.Meta["k"] != "v" || m.Trace != "00-abc-def-01" || m.PublishedAt.IsZero() || m.Group != "" {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestCancelStopsGroupReader(t *testing.T) {
+	b, _ := newBroker(t)
+	var n atomic.Int32
+	cancel, err := pubsub.SubscribeRaw(context.Background(), b, "stop", func(context.Context, *pubsub.RawMessage) error { n.Add(1); return nil }, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	cancel()
+	time.Sleep(400 * time.Millisecond)
+	_ = pubsub.PublishRaw(context.Background(), b, "stop", nil)
+	time.Sleep(400 * time.Millisecond)
+	if n.Load() != 0 {
+		t.Fatal("delivered after cancel")
+	}
+	done := make(chan struct{})
+	go func() { b.Close(); close(done) }()
+	recv(t, done)
+}
+
+func TestDescribeRedactsAndReports(t *testing.T) {
+	b := New("redis://alice:s3cret@cache.internal:6380/2")
+	d := b.Describe()
+	if d.Provider != "pubsub.redis" || !slices.Contains(d.Capabilities, pubsub.CapGroups) || !slices.Contains(d.Capabilities, pubsub.CapPatterns) {
+		t.Fatalf("%+v", d)
+	}
+	for k, v := range d.Settings {
+		if strings.Contains(v, "s3cret") || strings.Contains(v, "alice") {
+			t.Fatalf("%s leaks credentials: %q", k, v)
+		}
+	}
+	if d.Settings["auth"] != pubsub.Redacted || d.Settings["addr"] != "cache.internal:6380" || d.Settings["db"] != "2" {
+		t.Fatalf("%v", d.Settings)
+	}
+	if err := New("not a url ::").Publish(context.Background(), pubsub.NewRawMessage(context.Background(), "t", nil)); err == nil {
+		t.Fatal("bad URL accepted")
+	}
+}
+
+func TestConstructorDoesNoIO(t *testing.T) {
+	start := time.Now()
+	b := New("redis://203.0.113.1:6379")
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatal("constructor did I/O")
+	}
+	b.Close()
+}

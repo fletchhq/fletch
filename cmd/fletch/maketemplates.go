@@ -152,10 +152,37 @@ func (m *Module) jobs(a *fletch.App) {
 `},
 	{"events.go", `package {{pkg}}
 
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/pubsub"
+)
+
 // Created is published when a {{pkg}} row is created. Other modules may
 // subscribe to it; it carries ids, not rows.
 type Created struct {
 	ID int64
+}
+
+// CreatedTopic carries Created values as JSON.
+var CreatedTopic = pubsub.NewTopic[Created]("{{pkg}}.created")
+
+// PublishCreated tells every subscriber that a {{pkg}} row exists.
+func PublishCreated(ctx context.Context, b pubsub.Broker, id int64) error {
+	return pubsub.Publish(ctx, b, CreatedTopic, Created{ID: id})
+}
+
+// OnCreated calls fn for each Created event. With a group name the members
+// of the group share the events, one member handling each, and an error
+// from fn has the event redelivered; without one every subscriber gets
+// every event. Groups need a broker that supports them: pubsub.Memory,
+// pubsub/postgres, pubsub/nats, pubsub/sns, and pubsub/redis do.
+func OnCreated(ctx context.Context, b pubsub.Broker, group string, fn func(context.Context, *pubsub.Message[Created]) error) (cancel func(), err error) {
+	var opts []pubsub.SubscribeOption
+	if group != "" {
+		opts = append(opts, pubsub.WithGroup(group))
+	}
+	return pubsub.Subscribe(ctx, b, CreatedTopic, fn, opts...)
 }
 `},
 	{"policy.go", `package {{pkg}}

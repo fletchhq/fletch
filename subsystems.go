@@ -68,6 +68,7 @@ func describeBroker(b pubsub.Broker) ax.SubsystemInfo {
 	d := b.Describe()
 	si := info(d.Provider, d.Settings)
 	si.Capabilities = pubsub.Capabilities(b)
+	si.Topics, si.Groups = d.Topics, d.Groups
 	return si
 }
 

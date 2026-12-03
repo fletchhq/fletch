@@ -234,6 +234,7 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"pubsub/nats", []string{"pubsub"}, false},
 		{"pubsub/pgnotify", []string{"pubsub", "pubsub/postgres"}, false},
 		{"pubsub/postgres", []string{"pubsub"}, false},
+		{"pubsub/redis", []string{"pubsub"}, false},
 		{"pubsub/sns", []string{"pubsub"}, false},
 		{"quiver/postgres", []string{"quiver", "nock"}, false},
 		{"quiver/sqs", []string{"quiver"}, false},

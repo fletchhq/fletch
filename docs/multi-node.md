@@ -39,7 +39,7 @@ app := fletch.New(fletch.WithPubSub(broker))
 broker := nats.New("nats://nats:4222", nats.WithStream("fletch"), nats.WithMaxAge(time.Hour))
 ```
 
-Start with `pgnotify`; move to `nats` when notification volume or node count makes Postgres the bottleneck. Both pass the same `pubsubtest` conformance suite, so the swap is one line.
+The full broker reference, including SNS and Redis, is [pubsub.md](pubsub.md). Start with `pgnotify` (now `pubsub/postgres`); move to `nats` when notification volume or node count makes Postgres the bottleneck. Both pass the same `pubsubtest` conformance suite, so the swap is one line.
 
 ## Shared sessions and cache
 
