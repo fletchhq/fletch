@@ -119,11 +119,11 @@ func TestIslandSDKIsTinyGoSafe(t *testing.T) {
 	}
 }
 
-// TestNoCrossFletchLeaves: images, auth, quiver, and data import no other
+// TestNoCrossFletchLeaves: images, auth, quiver, data, and config import no other
 // Fletch module, tests included. They may use their own pure-Go external
 // dependencies (x/crypto, x/image, and so on).
 func TestNoCrossFletchLeaves(t *testing.T) {
-	for _, dir := range []string{"images", "auth", "quiver", "data"} {
+	for _, dir := range []string{"images", "auth", "quiver", "data", "config"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			for _, m := range requiredModules(t, dir) {
@@ -227,6 +227,7 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"auth/redis", []string{"auth"}, false},
 		{"cache/postgres", []string{"cache"}, false},
 		{"cache/redis", []string{"cache"}, false},
+		{"config/aws", []string{"config"}, false},
 		{"router/ratelimit/postgres", []string{"router"}, false},
 		{"router/ratelimit/redis", []string{"router"}, false},
 		{"images/prewarm", []string{"images", "quiver"}, false},

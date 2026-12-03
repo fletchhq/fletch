@@ -35,6 +35,8 @@ jobs:
           - cache/redis
           - cache/sqlitecheck
           - cli
+          - config
+          - config/aws
           - mail
           - mail/postmark
           - mail/resend

@@ -33,6 +33,7 @@ import (
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cache"
 	"github.com/fletchhq/fletch/cli"
+	"github.com/fletchhq/fletch/config"
 	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/plugin"
 	"github.com/fletchhq/fletch/crest/slot"
@@ -103,6 +104,7 @@ type App struct {
 	redactPanics bool
 	lives        liveSet
 	streams      streamSet
+	configReport *config.Report
 
 	started  atomic.Bool
 	working  atomic.Bool
