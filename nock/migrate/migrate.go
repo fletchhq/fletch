@@ -424,29 +424,97 @@ func sqliteIndexes(ctx context.Context, conn *sql.Conn) ([]sqliteIndex, error) {
 	return out, nil
 }
 
-var dropIndexRe = regexp.MustCompile(`(?i)\bDROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\.)?("(?:[^"]|"")+"|` + "`[^`]+`" + `|\[[^\]]+\]|\w+)`)
+var (
+	dropIndexRe = regexp.MustCompile(`(?i)\bDROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\.)?("(?:[^"]|"")+"|` + "`[^`]+`" + `|\[[^\]]+\]|\w+)`)
+	dropTableRe = regexp.MustCompile(`(?i)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\.)?("(?:[^"]|"")+"|` + "`[^`]+`" + `|\[[^\]]+\]|\w+)`)
+)
 
-func droppedIndexes(body string) map[string]bool {
-	out := map[string]bool{}
-	for _, m := range dropIndexRe.FindAllStringSubmatch(body, -1) {
-		name := m[1]
+func unquoteSQLIdent(name string) string {
+	if len(name) >= 2 {
 		switch name[0] {
 		case '"':
-			name = strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+			return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
 		case '`', '[':
-			name = name[1 : len(name)-1]
+			return name[1 : len(name)-1]
 		}
-		out[strings.ToLower(name)] = true
+	}
+	return name
+}
+
+func stripSQLComments(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '\'', '"', '`':
+			q := s[i]
+			b.WriteByte(q)
+			i++
+			for i < len(s) {
+				b.WriteByte(s[i])
+				if s[i] == q {
+					i++
+					if i < len(s) && s[i] == q {
+						b.WriteByte(s[i])
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case '-':
+			if i+1 < len(s) && s[i+1] == '-' {
+				i += 2
+				for i < len(s) && s[i] != '\n' {
+					i++
+				}
+				b.WriteByte(' ')
+				continue
+			}
+			b.WriteByte(s[i])
+			i++
+		case '/':
+			if i+1 < len(s) && s[i+1] == '*' {
+				i += 2
+				for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
+					i++
+				}
+				if i+1 < len(s) {
+					i += 2
+				}
+				b.WriteByte(' ')
+				continue
+			}
+			b.WriteByte(s[i])
+			i++
+		default:
+			b.WriteByte(s[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+func droppedNames(re *regexp.Regexp, body string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(body, -1) {
+		out[strings.ToLower(unquoteSQLIdent(m[1]))] = true
 	}
 	return out
 }
 
 // restoreSQLiteIndexes recreates indexes that a SQLite table rebuild (DROP
 // TABLE, then renaming a copy into its place) removed as a side effect. An
-// index the migration dropped by name, or whose table or columns are gone,
-// stays gone.
+// index on a table that was not dropped, an index the migration dropped by
+// name, or one whose table or columns are gone stays gone.
 func restoreSQLiteIndexes(ctx context.Context, conn *sql.Conn, before []sqliteIndex, body string) error {
 	if len(before) == 0 {
+		return nil
+	}
+	clean := stripSQLComments(body)
+	rebuiltTables := droppedNames(dropTableRe, clean)
+	if len(rebuiltTables) == 0 {
 		return nil
 	}
 	after, err := sqliteIndexes(ctx, conn)
@@ -457,8 +525,11 @@ func restoreSQLiteIndexes(ctx context.Context, conn *sql.Conn, before []sqliteIn
 	for _, ix := range after {
 		exists[strings.ToLower(ix.name)] = true
 	}
-	dropped := droppedIndexes(body)
+	dropped := droppedNames(dropIndexRe, clean)
 	for _, ix := range before {
+		if !rebuiltTables[strings.ToLower(ix.table)] {
+			continue
+		}
 		key := strings.ToLower(ix.name)
 		if exists[key] || dropped[key] {
 			continue
