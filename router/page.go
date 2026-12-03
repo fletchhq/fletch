@@ -96,7 +96,8 @@ func (f *FormErrors) AddError(field, msg string) {
 // GetPage registers a typed GET route that answers a PageResult, so a page
 // can set its status and headers or redirect. Unlike the JSON routes, errors
 // are answered as text/plain: a StatusError (or any error with HTTPStatus)
-// picks the status, anything else is 500.
+// picks the status, an error with NotFound() true is 404, anything else is
+// 500.
 func GetPage[In any, P interface {
 	*In
 	Input
@@ -204,6 +205,8 @@ func writePageErr(c *Ctx, err error, status int) {
 		status, msg = se.Status, se.Message
 	case errors.As(err, &hs):
 		status = hs.HTTPStatus()
+	case isNotFound(err):
+		status = http.StatusNotFound
 	case errors.As(err, &be):
 		msg = be.Error()
 	}

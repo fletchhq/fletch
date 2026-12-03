@@ -197,7 +197,11 @@ func (q *SelectQuery) buildBody(b *builder) {
 	}
 	if q.from != nil {
 		b.write(" FROM ")
-		b.ident(q.from.TableName())
+		if s, ok := q.from.(subquery); ok {
+			s.build(b)
+		} else {
+			b.ident(q.from.TableName())
+		}
 	}
 	for _, j := range q.joins {
 		b.write(" " + j.kind + " ")

@@ -86,7 +86,7 @@ func Scalar[T any](ctx context.Context, ex Executor, q Query) (T, error) {
 			return nil
 		}
 		found = true
-		return s.Scan(&v)
+		return s.Scan(scanDest(&v))
 	})
 	if err == nil && !found {
 		err = ErrNotFound
@@ -144,7 +144,7 @@ func scanInto(s RowScanner, dst any) error {
 	v := reflect.ValueOf(dst).Elem()
 	t := v.Type()
 	if t.Kind() != reflect.Struct || t == timeType || reflect.PointerTo(t).Implements(scannerType) {
-		return s.Scan(dst)
+		return s.Scan(scanDest(dst))
 	}
 	cols, err := s.Columns()
 	if err != nil {
@@ -157,7 +157,7 @@ func scanInto(s RowScanner, dst any) error {
 		if !ok {
 			return fmt.Errorf("nock: column %q has no field in %s", c, t)
 		}
-		dest[i] = v.FieldByIndex(idx).Addr().Interface()
+		dest[i] = scanDest(v.FieldByIndex(idx).Addr().Interface())
 	}
 	return s.Scan(dest...)
 }

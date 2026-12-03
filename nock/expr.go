@@ -283,7 +283,7 @@ func (n not) build(b *builder) {
 func Not(e Expr) Expr { return not{e} }
 
 // When returns e when cond is true and an empty condition otherwise, so
-// optional filters stay inline: Where(nock.When(q != "", Listings.Title.ILike("%"+q+"%"))).
+// optional filters stay inline: Where(nock.When(q != "", Listings.Title.ContainsFold(q))).
 // An empty condition does not count as a Where for the unscoped guard.
 func When(cond bool, e Expr) Expr {
 	if cond {

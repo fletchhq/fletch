@@ -34,7 +34,7 @@ func (in *ListTasks) Authorize(ctx context.Context) error {
 - Tags: `path`, `query`, `form`, `json`, `validate`.
 - `fletch gen` writes the `Bind` method into `<file>_bind.go` (no reflection at run time).
 - A route anyone may call embeds `fletch.Public` (`router.Public` without the meta-module).
-- `Authorize` returning an error answers 403; a `*router.StatusError` picks the status.
+- `Authorize` returning an error answers 403; a `*router.StatusError` picks the status. An error whose `NotFound() bool` method reports true, such as `nock.ErrNotFound`, wrapped or not, answers 404 from a handler or `Authorize`; other handler errors answer 500.
 
 ## Auth checks
 

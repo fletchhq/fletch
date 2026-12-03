@@ -93,10 +93,12 @@ type IndexSpec struct {
 }
 
 // TableSpec is a table's definition. Module is the directory that declares
-// it, filled in by the schema parser.
+// it, filled in by the schema parser. GoName is set by TableDef.GoName and
+// only affects generated code, so the migration snapshot leaves it out.
 type TableSpec struct {
 	Name    string       `json:"name"`
 	Module  string       `json:"module,omitempty"`
+	GoName  string       `json:"-"`
 	Columns []ColumnSpec `json:"columns"`
 	Indexes []IndexSpec  `json:"indexes,omitempty"`
 }
@@ -243,10 +245,35 @@ func (d *TableDef) Unique(cols ...string) *TableDef {
 	return d.addIndex(IndexSpec{Columns: cols, Unique: true})
 }
 
+// IndexNamed adds an index called name, for adopting an existing index
+// such as users_stripe_id_index.
+func (d *TableDef) IndexNamed(name string, cols ...string) *TableDef {
+	return d.addIndex(IndexSpec{Name: name, Columns: cols})
+}
+
+// UniqueNamed adds a unique index called name.
+func (d *TableDef) UniqueNamed(name string, cols ...string) *TableDef {
+	return d.addIndex(IndexSpec{Name: name, Columns: cols, Unique: true})
+}
+
 // PartialIndex adds an index on cols over the rows where whereExpr holds.
 func (d *TableDef) PartialIndex(name, whereExpr string, cols ...string) *TableDef {
 	return d.addIndex(IndexSpec{Name: name, Columns: cols, Where: whereExpr})
 }
+
+// UniquePartialIndex adds CREATE UNIQUE INDEX name ... WHERE whereExpr: cols
+// are unique among the rows where whereExpr holds, such as one active
+// subscription per user.
+func (d *TableDef) UniquePartialIndex(name, whereExpr string, cols ...string) *TableDef {
+	return d.addIndex(IndexSpec{Name: name, Columns: cols, Unique: true, Where: whereExpr})
+}
+
+// GoName sets the Go name fletch gen uses for the table in place of the one
+// derived from the table name: the descriptor variable is name, the types
+// are nameRow, nameNew, namePatch, and nameTable, and relations and loaders
+// start with name. Use it when the derived name collides with another
+// declaration in the package. Row field names and SQL are unchanged.
+func (d *TableDef) GoName(name string) *TableDef { d.t.GoName = name; return d }
 
 // Spec returns the table's definition.
 func (d *TableDef) Spec() TableSpec {

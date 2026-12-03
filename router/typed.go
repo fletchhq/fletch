@@ -36,8 +36,8 @@ type Renderer interface {
 }
 
 // StatusError carries the HTTP status a typed route should answer with. A
-// handler or Authorize returns it to pick the status; any other error becomes
-// 500 (403 from Authorize). Message is shown to the client; Err is the cause,
+// handler or Authorize returns it to pick the status; an error with
+// NotFound() true becomes 404 and any other 500 (403 from Authorize). Message is shown to the client; Err is the cause,
 // kept for errors.Is and logs.
 type StatusError struct {
 	Status  int
@@ -265,6 +265,14 @@ type bindErrorBody struct {
 	Field string `json:"field,omitempty"`
 }
 
+// isNotFound reports whether err, or an error it wraps, has a NotFound
+// method that returns true, as nock.ErrNotFound does, so a missing row is a
+// 404 without router importing the database package.
+func isNotFound(err error) bool {
+	var nf interface{ NotFound() bool }
+	return errors.As(err, &nf) && nf.NotFound()
+}
+
 func writeErr(c *Ctx, err error, status int, msg string) {
 	var se *StatusError
 	if errors.As(err, &se) {
@@ -272,6 +280,10 @@ func writeErr(c *Ctx, err error, status int, msg string) {
 			c.report(err)
 		}
 		c.Error(se.Status, se.Message)
+		return
+	}
+	if isNotFound(err) {
+		c.Error(http.StatusNotFound, "not found")
 		return
 	}
 	if status >= 500 {

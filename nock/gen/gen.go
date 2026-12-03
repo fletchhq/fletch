@@ -60,7 +60,7 @@ func Generate(s *diff.Schema) ([]File, error) {
 		} else {
 			declared = nil
 		}
-		g := &fileGen{pkg: pkg, module: m.Dir, tables: tables, all: s, owner: owner, declared: declared}
+		g := &fileGen{pkg: pkg, module: m.Dir, tables: tables, all: s, owner: owner, declared: declared, declaredIn: m.DeclaredIn}
 		src, err := g.render()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("gen %s: %w", m.Dir, err))
@@ -152,18 +152,35 @@ type fileGen struct {
 	all      *diff.Schema
 	owner    map[string]string
 	declared []string
-	buf      bytes.Buffer
-	used     map[string]string
+	// declaredIn names the file of each declared name, for the error.
+	declaredIn map[string]string
+	buf        bytes.Buffer
+	used       map[string]string
 }
 
 func (g *fileGen) p(format string, args ...any) { fmt.Fprintf(&g.buf, format, args...) }
 
-func (g *fileGen) claim(name, what string) error {
+// tablePrefix is the start of every generated name for t: its GoName, or
+// the Go form of its table name.
+func tablePrefix(t schema.TableSpec) string {
+	if t.GoName != "" {
+		return t.GoName
+	}
+	return GoName(t.Name)
+}
+
+// claim reserves a generated package-level name for table.
+func (g *fileGen) claim(name, what, table string) error {
+	hint := fmt.Sprintf("rename that declaration, or give the table another Go name with schema.Table(%q, ...).GoName(%q)", table, GoName(table)+"Tbl")
 	if slices.Contains(g.declared, name) {
-		return fmt.Errorf("generated %s %s collides with %s declared in schema.go; rename that declaration", what, name, name)
+		file := g.declaredIn[name]
+		if file == "" {
+			file = "schema.go"
+		}
+		return fmt.Errorf("generated %s %s (table %s) collides with %s declared in %s; %s", what, name, table, name, file, hint)
 	}
 	if prev, ok := g.used[name]; ok {
-		return fmt.Errorf("generated %s %s collides with generated %s", what, name, prev)
+		return fmt.Errorf("generated %s %s (table %s) collides with generated %s; %s", what, name, table, prev, hint)
 	}
 	g.used[name] = what
 	return nil
@@ -204,7 +221,7 @@ func (g *fileGen) relations() []relation {
 				base += "_ref"
 			}
 			rels = append(rels, relation{
-				varName: GoName(t.Name) + GoName(base) + "Relation",
+				varName: tablePrefix(t) + GoName(base) + "Relation",
 				rel:     t.Name + "." + base,
 				from:    t,
 				fromCol: c,
@@ -282,7 +299,7 @@ func (g *fileGen) render() ([]byte, error) {
 		}
 	}
 	for _, r := range rels {
-		if err := g.claim(r.varName, "relation"); err != nil {
+		if err := g.claim(r.varName, "relation", r.from.Name); err != nil {
 			return nil, err
 		}
 		g.p("// %s is the foreign key %s.%s -> %s.%s.\n", r.varName, r.from.Name, r.fromCol.Name, r.to.Name, r.fromCol.References.Column)
@@ -291,15 +308,16 @@ func (g *fileGen) render() ([]byte, error) {
 		if !r.local {
 			continue
 		}
-		fromRow, toRow := GoName(r.from.Name)+"Row", GoName(r.to.Name)+"Row"
+		fromRow, toRow := tablePrefix(r.from)+"Row", tablePrefix(r.to)+"Row"
 		fromKey := rowFields[r.from.Name][r.fromCol.Name]
 		toKey := rowFields[r.to.Name][r.fromCol.References.Column]
-		fwd := GoName(r.from.Name) + "Load" + r.fwdField
-		rev := GoName(r.to.Name) + "Load" + r.revField
-		for _, n := range []string{fwd, rev} {
-			if err := g.claim(n, "loader"); err != nil {
-				return nil, err
-			}
+		fwd := tablePrefix(r.from) + "Load" + r.fwdField
+		rev := tablePrefix(r.to) + "Load" + r.revField
+		if err := g.claim(fwd, "loader", r.from.Name); err != nil {
+			return nil, err
+		}
+		if err := g.claim(rev, "loader", r.to.Name); err != nil {
+			return nil, err
 		}
 		g.p("// %s fills %s.%s with nock.Preload.\n", fwd, fromRow, r.fwdField)
 		g.p("var %s = nock.BelongsTo(%s, func(r *%s) any { return r.%s }, func(r *%s, v *%s) { r.%s = v })\n\n",
@@ -316,10 +334,12 @@ func (g *fileGen) render() ([]byte, error) {
 }
 
 func (g *fileGen) table(t schema.TableSpec, rowField map[string]string, rels []relation) error {
-	name := GoName(t.Name)
+	name := tablePrefix(t)
 	desc, tableType, row, newT, patch := name, name+"Table", name+"Row", name+"New", name+"Patch"
-	for n, what := range map[string]string{desc: "table descriptor", tableType: "table type", row: "row type", newT: "insert type", patch: "patch type"} {
-		if err := g.claim(n, what); err != nil {
+	for _, c := range []struct{ n, what string }{
+		{desc, "table descriptor"}, {tableType, "table type"}, {row, "row type"}, {newT, "insert type"}, {patch, "patch type"},
+	} {
+		if err := g.claim(c.n, c.what, t.Name); err != nil {
 			return err
 		}
 	}
@@ -335,10 +355,10 @@ func (g *fileGen) table(t schema.TableSpec, rowField map[string]string, rels []r
 			continue
 		}
 		if r.from.Name == t.Name {
-			g.p("\t%s *%sRow `db:\"-\"`\n", r.fwdField, GoName(r.to.Name))
+			g.p("\t%s *%sRow `db:\"-\"`\n", r.fwdField, tablePrefix(r.to))
 		}
 		if r.to.Name == t.Name {
-			g.p("\t%s []%sRow `db:\"-\"`\n", r.revField, GoName(r.from.Name))
+			g.p("\t%s []%sRow `db:\"-\"`\n", r.revField, tablePrefix(r.from))
 		}
 	}
 	g.p("}\n\n")
