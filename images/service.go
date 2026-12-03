@@ -20,12 +20,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
 	defaultMaxPixels = 40_000_000
 	urlPrefix        = "/_fletch/img/"
 	memoLimit        = 4096
+	// flightTimeout bounds a shared generation that no caller can cancel.
+	flightTimeout = 2 * time.Minute
 )
 
 var (
@@ -418,9 +421,7 @@ func (s *local) genPlaceholder(ctx context.Context, data []byte, w io.Writer) (I
 }
 
 func (s *local) placeholder(ctx context.Context, ref Ref, orig original) (string, error) {
-	b, _, err := s.variant(ctx, ref, orig, placeholderOp, func(data []byte, w io.Writer) (Info, error) {
-		return s.genPlaceholder(ctx, data, w)
-	})
+	b, _, err := s.variant(ctx, ref, orig, placeholderOp, s.genPlaceholder)
 	if err != nil {
 		return "", err
 	}
@@ -431,20 +432,20 @@ func (s *local) placeholder(ctx context.Context, ref Ref, orig original) (string
 
 // variant returns a stored variant, generating it at most once per process
 // for concurrent requests of the same key.
-func (s *local) variant(ctx context.Context, ref Ref, orig original, op Op, gen func([]byte, io.Writer) (Info, error)) (io.ReadCloser, Info, error) {
+func (s *local) variant(ctx context.Context, ref Ref, orig original, op Op, gen func(context.Context, []byte, io.Writer) (Info, error)) (io.ReadCloser, Info, error) {
 	key := NewVariantKey(orig.hash, op, s.cfg.processor.Name())
 	if rc, info, err := s.cfg.store.Get(ctx, key); err == nil {
 		return rc, info, nil
 	} else if !errors.Is(err, ErrNotFound) {
 		return nil, Info{}, err
 	}
-	err := s.flights.do(ctx, key, func() error {
-		if rc, _, err := s.cfg.store.Get(ctx, key); err == nil {
+	err := s.flights.do(ctx, key, func(genCtx context.Context) error {
+		if rc, _, err := s.cfg.store.Get(genCtx, key); err == nil {
 			rc.Close()
 			return nil
 		}
-		return s.generate(ctx, func() error {
-			data, fresh, err := s.load(ctx, ref)
+		return s.generate(genCtx, func() error {
+			data, fresh, err := s.load(genCtx, ref)
 			if err != nil {
 				return err
 			}
@@ -452,11 +453,11 @@ func (s *local) variant(ctx context.Context, ref Ref, orig original, op Op, gen 
 				return fmt.Errorf("images: %s changed while it was being read; retry", ref)
 			}
 			var out bytes.Buffer
-			info, err := gen(data, &out)
+			info, err := gen(genCtx, data, &out)
 			if err != nil {
 				return err
 			}
-			return s.cfg.store.Put(ctx, key, &out, info)
+			return s.cfg.store.Put(genCtx, key, &out, info)
 		})
 	})
 	if err != nil {
@@ -574,8 +575,8 @@ func (s *local) serve(w http.ResponseWriter, req *http.Request) {
 	if op.Format == "" {
 		op.Format = defaultFormat(orig.info.Format)
 	}
-	rc, info, err := s.variant(ctx, ref, orig, op, func(data []byte, w io.Writer) (Info, error) {
-		return s.cfg.processor.Process(ctx, bytes.NewReader(data), op, w)
+	rc, info, err := s.variant(ctx, ref, orig, op, func(genCtx context.Context, data []byte, w io.Writer) (Info, error) {
+		return s.cfg.processor.Process(genCtx, bytes.NewReader(data), op, w)
 	})
 	if err != nil {
 		writeError(w, err)
@@ -733,29 +734,41 @@ type flightCall struct {
 	err  error
 }
 
-// do runs fn once per key among concurrent callers; the rest wait for it.
-func (g *flightGroup) do(ctx context.Context, key VariantKey, fn func() error) error {
+// do runs fn once per key among concurrent callers. fn runs on its own
+// goroutine with a context detached from every caller's cancellation, so a
+// caller that gives up returns ctx.Err() at once while the others, and the
+// variant store, still get the result.
+func (g *flightGroup) do(ctx context.Context, key VariantKey, fn func(context.Context) error) error {
 	g.mu.Lock()
 	if g.calls == nil {
 		g.calls = map[VariantKey]*flightCall{}
 	}
-	if c, ok := g.calls[key]; ok {
-		g.mu.Unlock()
-		select {
-		case <-c.done:
-			return c.err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	c, ok := g.calls[key]
+	if !ok {
+		c = &flightCall{done: make(chan struct{})}
+		g.calls[key] = c
+		go g.run(context.WithoutCancel(ctx), key, c, fn)
 	}
-	c := &flightCall{done: make(chan struct{})}
-	g.calls[key] = c
 	g.mu.Unlock()
+	select {
+	case <-c.done:
+		return c.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
-	c.err = fn()
-	g.mu.Lock()
-	delete(g.calls, key)
-	g.mu.Unlock()
-	close(c.done)
-	return c.err
+func (g *flightGroup) run(ctx context.Context, key VariantKey, c *flightCall, fn func(context.Context) error) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.err = fmt.Errorf("images: generating variant %s panicked: %v", key, r)
+		}
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+	ctx, cancel := context.WithTimeout(ctx, flightTimeout)
+	defer cancel()
+	c.err = fn(ctx)
 }
