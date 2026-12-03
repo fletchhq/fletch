@@ -295,11 +295,11 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 // isComponentTag reports whether tag names a Go type: Card, or ui.Card for
 // a type of an imported package.
 func isComponentTag(tag string) bool {
-	if tag != "" && unicode.IsUpper(rune(tag[0])) && !strings.Contains(tag, ":") {
-		return true
-	}
 	q, name, ok := strings.Cut(tag, ".")
-	return ok && token.IsIdentifier(q) && token.IsIdentifier(name) && goast.IsExported(name)
+	if !ok {
+		return tag != "" && unicode.IsUpper(rune(tag[0])) && !strings.Contains(tag, ":")
+	}
+	return token.IsIdentifier(q) && token.IsIdentifier(name) && goast.IsExported(name)
 }
 
 // builtinElements maps each built-in f: tag to the registration that

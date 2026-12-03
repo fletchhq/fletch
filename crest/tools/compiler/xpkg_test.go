@@ -192,10 +192,34 @@ func TestIsComponentTag(t *testing.T) {
 	for tag, want := range map[string]bool{
 		"Card": true, "ui.Card": true, "components.Badge": true,
 		"div": false, "svg": false, "foreignObject": false, "my-element": false, "my-el.x": false,
-		"f:img": false, "slot:header": false, "ui.card": false, "ui.": false, ".Card": false, "a.b.C": false,
+		"f:img": false, "slot:header": false, "ui.card": false, "UI.badge": false, "UI.Badge": true, "ui.": false, ".Card": false, "a.b.C": false,
 	} {
 		if got := isComponentTag(tag); got != want {
 			t.Errorf("isComponentTag(%q) = %v, want %v", tag, got, want)
 		}
+	}
+}
+
+func TestUppercaseAliasUnexportedTag(t *testing.T) {
+	mod := xpkgModule(t, map[string]string{
+		"views/page.crest": `<UI.badge title="x" />`,
+		"views/alias.go":   "package views\n\nimport UI \"example.com/app/ui/components\"\n\nvar _ = UI.Panel{}\n",
+	})
+	dir := filepath.Join(mod, "views")
+	outs, err := New().CompileDir(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := findDiag(outs[0].Diagnostics, "W0308")
+	want := "<UI.badge>: badge is not exported, so it is not a component; write <UI.Badge>"
+	if d == nil || !strings.Contains(d.Message, want) || d.Severity != "error" {
+		t.Fatalf("want W0308 %q, got %+v", want, outs[0].Diagnostics)
+	}
+	diags, err := New().Generate(context.Background(), dir)
+	if err == nil && !HasErrors(diags) {
+		t.Fatalf("Generate succeeded: %+v", diags)
+	}
+	if code, rerr := os.ReadFile(filepath.Join(dir, "page_crest.go")); rerr == nil && strings.Contains(string(code), "UI.badge{") {
+		t.Fatalf("emitted &UI.badge{}:\n%s", code)
 	}
 }
