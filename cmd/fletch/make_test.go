@@ -290,6 +290,34 @@ func TestMakeEmailForceKeepsLayout(t *testing.T) {
 	}
 }
 
+func TestMakeEmailForceRollbackOnCompileError(t *testing.T) {
+	newScaffoldApp(t)
+	mustMake(t, "email", "welcome_email")
+	origGo, _ := os.ReadFile("ui/emails/welcome_email.go")
+	origCrest, _ := os.ReadFile("ui/emails/welcome_email.crest")
+	customGo := append(origGo, []byte("// keep me\n")...)
+	customCrest := append(origCrest, []byte("<!-- keep me -->\n")...)
+	if err := os.WriteFile("ui/emails/welcome_email.go", customGo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("ui/emails/welcome_email.crest", customCrest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("ui/emails/broken_other.crest", []byte("<p>{unterminated</p>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := runCLI(t, "make", "email", "welcome_email", "--force", "--json")
+	if code == 0 || !strings.Contains(out, `"make_failed"`) {
+		t.Fatalf("expected make_failed, got exit %d %s", code, out)
+	}
+	if got, _ := os.ReadFile("ui/emails/welcome_email.go"); string(got) != string(customGo) {
+		t.Errorf("welcome_email.go not restored after failed --force")
+	}
+	if got, _ := os.ReadFile("ui/emails/welcome_email.crest"); string(got) != string(customCrest) {
+		t.Errorf("welcome_email.crest not restored after failed --force")
+	}
+}
+
 func TestMakeEmailRejectsBadNames(t *testing.T) {
 	newScaffoldApp(t)
 	for _, name := range []string{"layout_", "Layout", "notice_linux", "notice_arm64", "security_test", "welcome_crest"} {

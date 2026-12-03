@@ -66,8 +66,6 @@ type maker struct {
 	method string
 	path   string
 	res    makeResult
-
-	preexisting []string
 }
 
 // edit runs fn, which may change file, and lists file as updated when it
@@ -624,26 +622,31 @@ func (m *maker) email(ctx context.Context, name string, stderr io.Writer) error 
 	}
 	layout := filepath.Join(dir, "layout")
 	var fresh []string
-	for _, p := range []string{layout + "_crest.go", file + "_crest.go"} {
-		if _, err := os.Stat(p); err != nil {
+	prev := map[string][]byte{}
+	for _, p := range []string{layout + ".go", layout + ".crest", file + ".go", file + ".crest", layout + "_crest.go", file + "_crest.go"} {
+		if b, err := os.ReadFile(p); err == nil {
+			prev[filepath.ToSlash(p)] = b
+		} else if strings.HasSuffix(p, "_crest.go") {
 			fresh = append(fresh, p)
 		}
 	}
 	cleanup := func() {
 		for _, f := range m.res.Files {
-			if !slices.Contains(m.preexisting, f) {
-				os.Remove(filepath.FromSlash(f))
+			if b, ok := prev[f]; ok {
+				_ = os.WriteFile(filepath.FromSlash(f), b, 0o644)
+			} else {
+				_ = os.Remove(filepath.FromSlash(f))
+			}
+		}
+		for _, p := range []string{layout + "_crest.go", file + "_crest.go"} {
+			if b, ok := prev[filepath.ToSlash(p)]; ok {
+				_ = os.WriteFile(p, b, 0o644)
 			}
 		}
 		for _, p := range fresh {
-			os.Remove(p)
+			_ = os.Remove(p)
 		}
 		m.res.Files = []string{}
-	}
-	for _, p := range []string{layout + ".go", layout + ".crest", file + ".go", file + ".crest"} {
-		if _, err := os.Stat(p); err == nil {
-			m.preexisting = append(m.preexisting, filepath.ToSlash(p))
-		}
 	}
 	for _, f := range []struct{ ext, content string }{{".go", emailLayoutGoTemplate}, {".crest", emailLayoutCrestTemplate}} {
 		if _, err := os.Stat(layout + f.ext); err == nil {
