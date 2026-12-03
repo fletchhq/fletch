@@ -901,6 +901,49 @@ func TestSecretParseErrorsHideTheValue(t *testing.T) {
 	}
 }
 
+func TestSecretParseErrorsInCollectionsHideTheValue(t *testing.T) {
+	type node struct {
+		Port   int `secret:"true"`
+		Weight int
+	}
+	type vaultNode struct{ Port int }
+	type cfg struct {
+		Nodes  []node
+		ByName map[string]*node
+		Vaults []vaultNode `secret:"true"`
+		Tokens []struct{ APIToken int }
+	}
+	fsys := fstest.MapFS{"app.yaml": {Data: []byte(`nodes:
+  - port: SECRET_BAD_INT
+    weight: PLAIN_BAD_INT
+by_name:
+  a: {port: SECRET_BAD_INT}
+vaults:
+  - port: SECRET_BAD_INT
+tokens:
+  - api_token: SECRET_BAD_INT
+`)}}
+	_, rep, err := config.LoadWithReport[cfg](config.WithFS(fsys), config.WithNoDotEnv())
+	var verr *config.ValidationError
+	if !errors.As(err, &verr) || len(verr.Errors) != 4 {
+		t.Fatalf("want 4 field errors, got %v", err)
+	}
+	if strings.Contains(err.Error(), "SECRET_BAD_INT") {
+		t.Fatalf("error leaks a secret: %v", err)
+	}
+	for _, fe := range verr.Errors {
+		if strings.Contains(fe.Error(), "SECRET_BAD_INT") {
+			t.Fatalf("field error leaks a secret: %v", fe)
+		}
+	}
+	if !strings.Contains(err.Error(), "PLAIN_BAD_INT") {
+		t.Errorf("a neutral field should keep its value in the error: %v", err)
+	}
+	if b, _ := json.Marshal(rep); bytes.Contains(b, []byte("SECRET_BAD_INT")) {
+		t.Fatalf("report leaks: %s", b)
+	}
+}
+
 func TestNeutralNamedURLPasswordsAreMasked(t *testing.T) {
 	type cfg struct {
 		Upstream string
@@ -1045,21 +1088,30 @@ func TestInspectMatchesLoadPrecedence(t *testing.T) {
 
 func TestValidateCredentialsYAML(t *testing.T) {
 	for in, ok := range map[string]bool{
-		"":                   true,
-		"# only a comment\n": true,
-		"~\n":                true,
-		"a: 1\nb: {c: 2}\n":  true,
-		"---\na: 1\n":        true,
-		"a: 1\n---\nb: 2\n":  false,
-		"a: 1\n---\n":        false,
-		"just a string\n":    false,
-		"- a\n- b\n":         false,
-		"a: [1\n":            false,
+		"":                       true,
+		"# only a comment\n":     true,
+		"~\n":                    false,
+		"null\n":                 false,
+		"---\nnull\n":            false,
+		"a: 1\na: 2\n":           false,
+		"a: {b: 1, b: 2}\n":      false,
+		"a:\n  - {x: 1, x: 2}\n": false,
+		"a: {b: 1}\nc: {b: 2}\n": true,
+		"a: 1\nb: {c: 2}\n":      true,
+		"---\na: 1\n":            true,
+		"a: 1\n---\nb: 2\n":      false,
+		"a: 1\n---\n":            false,
+		"just a string\n":        false,
+		"- a\n- b\n":             false,
+		"a: [1\n":                false,
 	} {
 		err := config.ValidateCredentialsYAML([]byte(in))
 		if (err == nil) != ok {
 			t.Errorf("ValidateCredentialsYAML(%q) = %v", in, err)
 		}
+	}
+	if err := config.ValidateCredentialsYAML([]byte("db:\n  password: a\n  password: b\n")); err == nil || !strings.Contains(err.Error(), `duplicate key "db.password"`) {
+		t.Errorf("duplicate-key error should name the key: %v", err)
 	}
 	if err := config.ValidateCredentialsYAML([]byte("a: 1\n---\nb: 2\n")); err == nil || !strings.Contains(err.Error(), "more than one document") {
 		t.Errorf("multi-document error should say so: %v", err)

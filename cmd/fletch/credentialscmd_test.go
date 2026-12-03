@@ -289,6 +289,37 @@ func TestCredentialsEditRejectsMultiDocumentAndNonMapping(t *testing.T) {
 	}
 }
 
+func TestCredentialsEditRejectsNullAndDuplicateKeys(t *testing.T) {
+	dir := credentialsDir(t)
+	mustCLI(t, "credentials", "init")
+	mustCLI(t, "credentials", "edit", "--set", "db.password=kept")
+	before, err := os.ReadFile("config/credentials.yaml.enc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]string{
+		"null\n":                              "must be a mapping",
+		"~\n":                                 "must be a mapping",
+		"db:\n  password: a\n  password: b\n": `duplicate key "db.password"`,
+		"api_key: a\ndb: {password: x}\napi_key: b\n": `duplicate key "api_key"`,
+	} {
+		src := filepath.Join(dir, "in.yaml")
+		if err := os.WriteFile(src, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, errOut, code := runCLI(t, "credentials", "edit", "--from-file", src); code == 0 || !strings.Contains(errOut, "not saved") || !strings.Contains(errOut, want) {
+			t.Errorf("--from-file %q: exit %d %s", body, code, errOut)
+		}
+	}
+	after, _ := os.ReadFile("config/credentials.yaml.enc")
+	if !bytes.Equal(before, after) {
+		t.Fatal("a rejected edit changed the encrypted file")
+	}
+	if out := mustCLI(t, "credentials", "show"); !strings.Contains(out, "kept") {
+		t.Errorf("existing credentials should be intact: %s", out)
+	}
+}
+
 func TestCredentialsEditTempDirIsPrivateAndCleanupErrorsSurface(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the editor is a shell script")

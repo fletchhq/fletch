@@ -306,6 +306,36 @@ func TestConfigWithATypedApp(t *testing.T) {
 	}
 }
 
+func TestConfigShowFailsWhenTheAppCannotLoadItsConfig(t *testing.T) {
+	fletchApp(t, map[string]string{
+		"main.go":         typedConfigMain,
+		"config/app.yaml": "name: from-yaml\n",
+	})
+	t.Setenv("API_KEY", "")
+	t.Setenv("FLETCH_ENV", "")
+	t.Setenv("APP_ENV", "")
+
+	out, errOut, code := runCLI(t, "config", "show")
+	if code == 0 {
+		t.Fatalf("show: exit 0 although the app failed to load its config\n%s%s", out, errOut)
+	}
+	if !strings.Contains(out, "from: the config files") || !strings.Contains(out, "name") || !strings.Contains(errOut, "did not report its config") {
+		t.Errorf("show should print the file report and the app error: out %q err %q", out, errOut)
+	}
+
+	js, errOut, code := runCLI(t, "config", "show", "--json")
+	if code == 0 {
+		t.Fatalf("show --json: exit 0 although the app failed to load its config\n%s%s", js, errOut)
+	}
+	var v struct{ Via string }
+	if err := json.Unmarshal([]byte(js), &v); err != nil || v.Via != "files" {
+		t.Errorf("show --json should still print the file report: %v %+v\n%s", err, v, js)
+	}
+	if !strings.Contains(errOut, "did not report its config") {
+		t.Errorf("show --json should name the app error: %s", errOut)
+	}
+}
+
 func TestAxInspectConfigFallsBackToTheFiles(t *testing.T) {
 	credentialsDir(t)
 	t.Setenv("FLETCH_ENV", "")
@@ -351,6 +381,78 @@ type Config struct {
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("output lacks %q:\n%s", line, out)
+		}
+	}
+}
+
+func TestConfigEnvExampleSecretStructsCoverNestedFields(t *testing.T) {
+	credentialsDir(t)
+	writeProject(t, map[string]string{
+		"config/config.go": `package config
+
+type Config struct {
+	Vault   Vault   ` + "`secret:\"true\"`" + `
+	Auth    *Auth
+	Plain   Plain
+	Inline  struct {
+		Deep struct {
+			Leaf string ` + "`env:\"INLINE_LEAF\" default:\"should-not-leak-3\"`" + `
+		}
+	} ` + "`secret:\"true\"`" + `
+	Tree    Node
+}
+
+type Vault struct {
+	Neutral string ` + "`env:\"NEUTRAL_VAR\" default:\"should-not-leak\"`" + `
+	Embedded
+	Inner   []Inner
+}
+
+type Embedded struct {
+	Region string ` + "`env:\"EMBEDDED_VAR\" default:\"should-not-leak-1\"`" + `
+}
+
+type Inner struct {
+	Host string ` + "`env:\"INNER_VAR\" default:\"should-not-leak-2\"`" + `
+}
+
+type Auth = AuthSettings
+
+type AuthSettings struct {
+	Credentials Creds
+}
+
+type Creds struct {
+	User string ` + "`env:\"CREDS_USER\" default:\"should-not-leak-4\"`" + `
+}
+
+type Plain struct {
+	Host string ` + "`env:\"PLAIN_HOST\" default:\"localhost\"`" + `
+}
+
+type Node struct {
+	Name     string ` + "`env:\"NODE_NAME\" default:\"root\"`" + `
+	Children []Node
+	Next     *Node
+}
+`,
+	})
+	out := mustCLI(t, "config", "env-example")
+	if strings.Contains(out, "should-not-leak") {
+		t.Fatalf("env-example wrote a default from inside a secret struct:\n%s", out)
+	}
+	for _, line := range []string{
+		"# secret\nNEUTRAL_VAR=\n", "# secret\nEMBEDDED_VAR=\n", "# secret\nINNER_VAR=\n",
+		"# secret\nINLINE_LEAF=\n", "# secret\nCREDS_USER=\n",
+		"PLAIN_HOST=localhost\n", "NODE_NAME=root\n",
+	} {
+		if !strings.Contains(out, line) {
+			t.Errorf("output lacks %q:\n%s", line, out)
+		}
+	}
+	for _, name := range []string{"PLAIN_HOST", "NODE_NAME"} {
+		if strings.Contains(out, "# secret\n"+name+"=") {
+			t.Errorf("%s should not be secret:\n%s", name, out)
 		}
 	}
 }

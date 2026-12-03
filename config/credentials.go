@@ -228,9 +228,10 @@ func atomicWrite(path string, data []byte, mode fs.FileMode, exclusive bool) err
 }
 
 // ValidateCredentialsYAML checks decrypted credentials: valid YAML holding
-// at most one document, whose top level is a mapping unless it is empty or
-// only comments. fletch credentials edit runs it before encrypting, and
-// Load runs it after decrypting.
+// at most one document, whose top level is a mapping with no duplicate keys
+// at any depth, unless it is empty or only comments. An explicit null is
+// rejected. fletch credentials edit runs it before encrypting, and Load
+// runs it after decrypting.
 func ValidateCredentialsYAML(data []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
@@ -251,11 +252,39 @@ func ValidateCredentialsYAML(data []byte) error {
 		return nil
 	}
 	root := doc.Content[0]
-	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
-		return nil
-	}
 	if root.Kind != yaml.MappingNode {
 		return errors.New("invalid YAML: the top level must be a mapping")
+	}
+	return checkDuplicateKeys(root, "")
+}
+
+func checkDuplicateKeys(n *yaml.Node, path string) error {
+	switch n.Kind {
+	case yaml.MappingNode:
+		seen := make(map[string]bool, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" {
+				continue
+			}
+			p := k.Value
+			if path != "" {
+				p = path + "." + k.Value
+			}
+			if seen[k.Value] {
+				return fmt.Errorf("invalid YAML: duplicate key %q (line %d)", p, k.Line)
+			}
+			seen[k.Value] = true
+			if err := checkDuplicateKeys(v, p); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		for i, c := range n.Content {
+			if err := checkDuplicateKeys(c, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

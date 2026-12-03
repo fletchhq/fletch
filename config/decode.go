@@ -82,6 +82,13 @@ func isStructNode(t reflect.Type) bool {
 	return t.Kind() == reflect.Struct && !isText(t)
 }
 
+func derefType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
 func isText(t reflect.Type) bool {
 	return reflect.PointerTo(t).Implements(textUnmarshalerType)
 }
@@ -221,7 +228,7 @@ func (d *decoder) decodeLeaf(fv reflect.Value, fi fieldInfo, raw any, found bool
 	var err error
 	switch {
 	case fromTree:
-		err = assignValue(fv, raw)
+		err = assignValue(fv, raw, secret)
 	case useStr:
 		err = assignString(fv, strVal)
 	}
@@ -300,15 +307,16 @@ func scalarString(raw any) (string, error) {
 	return fmt.Sprint(raw), nil
 }
 
-// assignValue sets fv from merged YAML-shaped data.
-func assignValue(fv reflect.Value, raw any) error {
+// assignValue sets fv from merged YAML-shaped data. secret marks a value
+// under a secret field, so errors from struct children never carry raw text.
+func assignValue(fv reflect.Value, raw any, secret bool) error {
 	t := fv.Type()
 	if t.Kind() == reflect.Pointer {
 		if raw == nil {
 			return nil
 		}
 		nv := reflect.New(t.Elem())
-		if err := assignValue(nv.Elem(), raw); err != nil {
+		if err := assignValue(nv.Elem(), raw, secret); err != nil {
 			return err
 		}
 		fv.Set(nv)
@@ -327,7 +335,7 @@ func assignValue(fv reflect.Value, raw any) error {
 		case []any:
 			out := reflect.MakeSlice(t, len(x), len(x))
 			for i, e := range x {
-				if err := assignValue(out.Index(i), e); err != nil {
+				if err := assignValue(out.Index(i), e, secret); err != nil {
 					return fmt.Errorf("[%d]: %w", i, err)
 				}
 			}
@@ -354,7 +362,7 @@ func assignValue(fv reflect.Value, raw any) error {
 		slices.Sort(keys)
 		for _, k := range keys {
 			ev := reflect.New(t.Elem()).Elem()
-			if err := assignValue(ev, m[k]); err != nil {
+			if err := assignValue(ev, m[k], secret); err != nil {
 				return fmt.Errorf("%s: %w", k, err)
 			}
 			out.SetMapIndex(reflect.ValueOf(k).Convert(t.Key()), ev)
@@ -366,7 +374,7 @@ func assignValue(fv reflect.Value, raw any) error {
 		if !ok && raw != nil {
 			return fmt.Errorf("expected a mapping, got %s", kindOf(raw))
 		}
-		return assignStruct(fv, m)
+		return assignStruct(fv, m, secret)
 	case reflect.Interface:
 		if raw != nil {
 			fv.Set(reflect.ValueOf(raw))
@@ -377,7 +385,9 @@ func assignValue(fv reflect.Value, raw any) error {
 }
 
 // assignStruct fills a struct inside a list or map: YAML and defaults only.
-func assignStruct(v reflect.Value, m map[string]any) error {
+// A child that is secret by tag, type, or name (or under a secret parent)
+// reports parse errors without its value.
+func assignStruct(v reflect.Value, m map[string]any, parentSecret bool) error {
 	var errs []error
 	for _, fi := range fieldsOf(v.Type()) {
 		fv := v.FieldByIndex(fi.field.Index)
@@ -386,18 +396,23 @@ func assignStruct(v reflect.Value, m map[string]any) error {
 				fv.Set(reflect.New(fv.Type().Elem()))
 				fv = fv.Elem()
 			}
-			if err := assignStruct(fv, m); err != nil {
+			if err := assignStruct(fv, m, parentSecret || fi.secret); err != nil {
 				errs = append(errs, err)
 			}
 			continue
 		}
+		secret := parentSecret || fi.secret || holdsSecret(fi.field.Type) ||
+			IsSensitiveName(fi.name) || IsSensitiveName(fi.field.Name)
 		_, raw, found := child(m, fi.name)
 		var err error
 		switch {
 		case found && raw != nil:
-			err = assignValue(fv, raw)
+			err = assignValue(fv, raw, secret)
 		case fi.hasDef:
 			err = assignString(fv, fi.def)
+		}
+		if err != nil && secret && !isStructNode(derefType(fi.field.Type)) {
+			err = sanitizeErr(err, fi.field.Type, true)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", fi.name, err))

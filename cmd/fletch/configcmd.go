@@ -171,14 +171,15 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		view.Entries = []config.Entry{}
 	}
 	// The partial report is still printed, but a load problem such as a
-	// missing master key fails the command.
+	// missing master key, or an app that failed to load its typed config,
+	// fails the command.
 	code := 0
 	if *asJSON {
 		code = writeValue(stdout, stderr, view)
 	} else {
 		printConfig(stdout, view)
 	}
-	if loadErr != nil {
+	if loadErr != nil || appErr != nil {
 		return 1
 	}
 	return code
@@ -386,7 +387,9 @@ func configEnvExample(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// scanConfigGo reads the struct tags of config/*.go.
+// scanConfigGo reads the struct tags of config/*.go. A struct reached
+// through a secret field (by tag, by type, or by name) marks every env var
+// under it secret, through embedded, nested, and named struct types.
 func scanConfigGo(get func(string) *envVarSpec) error {
 	entries, err := os.ReadDir(configDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -396,6 +399,7 @@ func scanConfigGo(get func(string) *envVarSpec) error {
 		return err
 	}
 	fset := token.NewFileSet()
+	var files []*ast.File
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
@@ -404,45 +408,115 @@ func scanConfigGo(get func(string) *envVarSpec) error {
 		if err != nil {
 			return err
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			st, ok := n.(*ast.StructType)
-			if !ok {
-				return true
+		files = append(files, f)
+	}
+	sc := &configGoScan{get: get, types: map[string]ast.Expr{}, seen: map[structVisit]bool{}}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.TYPE {
+				for _, spec := range gd.Specs {
+					if ts, ok := spec.(*ast.TypeSpec); ok {
+						sc.types[ts.Name.Name] = ts.Type
+					}
+				}
 			}
-			for _, fld := range st.Fields.List {
-				if fld.Tag == nil {
-					continue
-				}
-				raw, err := strconv.Unquote(fld.Tag.Value)
-				if err != nil {
-					continue
-				}
-				tag := reflect.StructTag(raw)
-				name := tag.Get("env")
-				if name == "" {
-					continue
-				}
-				v := get(name)
-				if def, ok := tag.Lookup("default"); ok && !v.hasDef {
-					v.def, v.hasDef = def, true
-				}
-				switch req := tag.Get("required"); req {
-				case "", "false":
-				case "true", "always":
-					v.required["required"] = true
-				case "prod":
-					v.required["required in production"] = true
-				case "nondev":
-					v.required["required outside development"] = true
-				default:
-					v.required["required ("+req+")"] = true
-				}
-				if tag.Get("secret") == "true" || holdsSecretExpr(fld.Type) || slices.ContainsFunc(fld.Names, func(n *ast.Ident) bool { return config.IsSensitiveName(n.Name) }) {
-					v.secret = true
-				}
+		}
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if st, ok := n.(*ast.StructType); ok {
+				sc.walk(st, false)
 			}
 			return true
 		})
+	}
+	return nil
+}
+
+type structVisit struct {
+	st     *ast.StructType
+	secret bool
+}
+
+type configGoScan struct {
+	get   func(string) *envVarSpec
+	types map[string]ast.Expr
+	seen  map[structVisit]bool
+}
+
+func (sc *configGoScan) walk(st *ast.StructType, parentSecret bool) {
+	k := structVisit{st, parentSecret}
+	if sc.seen[k] {
+		return
+	}
+	sc.seen[k] = true
+	for _, fld := range st.Fields.List {
+		var tag reflect.StructTag
+		if fld.Tag != nil {
+			if raw, err := strconv.Unquote(fld.Tag.Value); err == nil {
+				tag = reflect.StructTag(raw)
+			}
+		}
+		secret := parentSecret || tag.Get("secret") == "true"
+		if len(fld.Names) > 0 {
+			yamlName, _, _ := strings.Cut(tag.Get("yaml"), ",")
+			secret = secret || holdsSecretExpr(fld.Type) || config.IsSensitiveName(yamlName) ||
+				slices.ContainsFunc(fld.Names, func(n *ast.Ident) bool { return config.IsSensitiveName(n.Name) })
+		}
+		if name := tag.Get("env"); name != "" {
+			sc.record(sc.get(name), tag, secret)
+		}
+		if child := sc.structOf(fld.Type); child != nil {
+			sc.walk(child, secret)
+		}
+	}
+}
+
+func (sc *configGoScan) record(v *envVarSpec, tag reflect.StructTag, secret bool) {
+	if def, ok := tag.Lookup("default"); ok && !v.hasDef {
+		v.def, v.hasDef = def, true
+	}
+	switch req := tag.Get("required"); req {
+	case "", "false":
+	case "true", "always":
+		v.required["required"] = true
+	case "prod":
+		v.required["required in production"] = true
+	case "nondev":
+		v.required["required outside development"] = true
+	default:
+		v.required["required ("+req+")"] = true
+	}
+	if secret {
+		v.secret = true
+	}
+}
+
+// structOf finds the struct a field type decodes into: an inline struct or
+// a struct type declared in the package, through pointers, slices, arrays,
+// maps, and type aliases.
+func (sc *configGoScan) structOf(e ast.Expr) *ast.StructType {
+	for range 32 {
+		switch x := e.(type) {
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.ArrayType:
+			e = x.Elt
+		case *ast.MapType:
+			e = x.Value
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.StructType:
+			return x
+		case *ast.Ident:
+			t, ok := sc.types[x.Name]
+			if !ok {
+				return nil
+			}
+			e = t
+		default:
+			return nil
+		}
 	}
 	return nil
 }
