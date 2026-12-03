@@ -23,19 +23,26 @@ func recv[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
+func raw(fn func([]byte)) pubsub.Handler {
+	return func(_ context.Context, m *pubsub.RawMessage) error {
+		fn(m.Payload)
+		return nil
+	}
+}
+
 func TestFanOutPreservesOrder(t *testing.T) {
 	ctx := context.Background()
 	b := pubsub.Memory()
 	chs := [3]chan string{make(chan string, 10), make(chan string, 10), make(chan string, 10)}
 	for _, ch := range chs {
-		cancel, err := b.Subscribe(ctx, "t", func(p []byte) { ch <- string(p) })
+		cancel, err := b.Subscribe(ctx, "t", raw(func(p []byte) { ch <- string(p) }))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer cancel()
 	}
 	for i := range 5 {
-		if err := b.Publish(ctx, "t", []byte(fmt.Sprint(i))); err != nil {
+		if err := pubsub.PublishRaw(ctx, b, "t", []byte(fmt.Sprint(i))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,13 +59,13 @@ func TestTopicsAreIsolated(t *testing.T) {
 	ctx := context.Background()
 	b := pubsub.Memory()
 	var n atomic.Int32
-	cancel, _ := b.Subscribe(ctx, "a", func([]byte) { n.Add(1) })
+	cancel, _ := b.Subscribe(ctx, "a", raw(func([]byte) { n.Add(1) }))
 	defer cancel()
-	b.Publish(ctx, "b", []byte("x"))
+	pubsub.PublishRaw(ctx, b, "b", []byte("x"))
 	done := make(chan struct{})
-	c2, _ := b.Subscribe(ctx, "a", func([]byte) { close(done) })
+	c2, _ := b.Subscribe(ctx, "a", raw(func([]byte) { close(done) }))
 	defer c2()
-	b.Publish(ctx, "a", []byte("y"))
+	pubsub.PublishRaw(ctx, b, "a", []byte("y"))
 	recv(t, done)
 	if n.Load() > 1 {
 		t.Fatal("received message from another topic")
@@ -69,11 +76,11 @@ func TestCancelStopsDeliveryAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	b := pubsub.Memory()
 	var n atomic.Int32
-	cancel, _ := b.Subscribe(ctx, "t", func([]byte) { n.Add(1) })
+	cancel, _ := b.Subscribe(ctx, "t", raw(func([]byte) { n.Add(1) }))
 	cancel()
 	cancel()
 	for range 10 {
-		b.Publish(ctx, "t", []byte("x"))
+		pubsub.PublishRaw(ctx, b, "t", []byte("x"))
 	}
 	time.Sleep(20 * time.Millisecond)
 	if n.Load() != 0 {
@@ -87,24 +94,24 @@ func TestCancelFromInsideHandlerAndSlowSubscriber(t *testing.T) {
 	var cancel func()
 	got := make(chan struct{}, 1)
 	var err error
-	cancel, err = b.Subscribe(ctx, "t", func([]byte) {
+	cancel, err = b.Subscribe(ctx, "t", raw(func([]byte) {
 		cancel()
 		got <- struct{}{}
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	block := make(chan struct{})
-	c2, _ := b.Subscribe(ctx, "t", func([]byte) { <-block })
+	c2, _ := b.Subscribe(ctx, "t", raw(func([]byte) { <-block }))
 	defer c2()
 	fast := make(chan string, 1)
-	c3, _ := b.Subscribe(ctx, "t", func(p []byte) { fast <- string(p) })
+	c3, _ := b.Subscribe(ctx, "t", raw(func(p []byte) { fast <- string(p) }))
 	defer c3()
 
 	done := make(chan struct{})
 	go func() {
 		for range 100 {
-			b.Publish(ctx, "t", []byte("m"))
+			pubsub.PublishRaw(ctx, b, "t", []byte("m"))
 		}
 		close(done)
 	}()
@@ -118,20 +125,20 @@ func TestContextCancelUnsubscribes(t *testing.T) {
 	b := pubsub.Memory()
 	ctx, stop := context.WithCancel(context.Background())
 	var n atomic.Int32
-	if _, err := b.Subscribe(ctx, "t", func([]byte) { n.Add(1) }); err != nil {
+	if _, err := b.Subscribe(ctx, "t", raw(func([]byte) { n.Add(1) })); err != nil {
 		t.Fatal(err)
 	}
 	stop()
 	time.Sleep(20 * time.Millisecond)
-	b.Publish(context.Background(), "t", []byte("x"))
+	pubsub.PublishRaw(context.Background(), b, "t", []byte("x"))
 	time.Sleep(20 * time.Millisecond)
 	if n.Load() != 0 {
 		t.Fatal("delivered after context cancel")
 	}
-	if _, err := b.Subscribe(ctx, "t", func([]byte) {}); err == nil {
+	if _, err := b.Subscribe(ctx, "t", raw(func([]byte) {})); err == nil {
 		t.Fatal("Subscribe on canceled context succeeded")
 	}
-	if err := b.Publish(ctx, "t", nil); err == nil {
+	if err := pubsub.PublishRaw(ctx, b, "t", nil); err == nil {
 		t.Fatal("Publish on canceled context succeeded")
 	}
 }
@@ -141,11 +148,11 @@ func TestPayloadIsCopiedPerSubscriber(t *testing.T) {
 	b := pubsub.Memory()
 	ch := make(chan []byte, 2)
 	for range 2 {
-		c, _ := b.Subscribe(ctx, "t", func(p []byte) { p[0] = 'X'; ch <- p })
+		c, _ := b.Subscribe(ctx, "t", raw(func(p []byte) { p[0] = 'X'; ch <- p }))
 		defer c()
 	}
 	in := []byte("abc")
-	b.Publish(ctx, "t", in)
+	pubsub.PublishRaw(ctx, b, "t", in)
 	recv(t, ch)
 	recv(t, ch)
 	if string(in) != "abc" {
@@ -181,7 +188,7 @@ func TestTypedTopic(t *testing.T) {
 	if err := pubsub.Publish(ctx, b, topic, order{ID: 2}); err != nil {
 		t.Fatal(err)
 	}
-	b.Publish(ctx, "orders", []byte("not json"))
+	pubsub.PublishRaw(ctx, b, "orders", []byte("not json"))
 	if got := recv(t, ch); got.ID != 1 || got.Email != "a@example.com" {
 		t.Fatalf("got %+v", got)
 	}
@@ -206,8 +213,8 @@ func TestConcurrentUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 20 {
-				c, _ := b.Subscribe(ctx, "t", func([]byte) { got.Add(1) })
-				b.Publish(ctx, "t", []byte("x"))
+				c, _ := b.Subscribe(ctx, "t", raw(func([]byte) { got.Add(1) }))
+				pubsub.PublishRaw(ctx, b, "t", []byte("x"))
 				c()
 			}
 		}()
@@ -222,5 +229,5 @@ func TestDescribe(t *testing.T) {
 }
 
 func TestConformance(t *testing.T) {
-	pubsubtest.Run(t, func(*testing.T) pubsub.Broker { return pubsub.Memory() })
+	pubsubtest.RunDriverSuite(t, func(*testing.T) pubsub.Broker { return pubsub.Memory() })
 }

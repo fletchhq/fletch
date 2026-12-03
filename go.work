@@ -41,6 +41,8 @@ use (
 	./pubsub
 	./pubsub/nats
 	./pubsub/pgnotify
+	./pubsub/postgres
+	./pubsub/sns
 	./quiver
 	./quiver/goqite
 	./quiver/sqlite

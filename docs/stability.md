@@ -15,7 +15,7 @@ From v1.0, the Crest plugin API and the nine subsystem contracts are stable unde
 | `cache` | `Cache`, `Description` |
 | `quiver` | `Queue`, `Driver`, `Periodic`, `Spec`, `Observer`, `JobArgs`, `Job`, `RawJob`, `Handle`, `Enqueue`, `Schedule`, `Every` (v2 since v1.5) |
 | `auth` | `Authenticator`, `SessionStore`, `Session`, `Description` |
-| `pubsub` | `Broker`, `Topic`, `TypedTopic`, `Publish`, `Subscribe` |
+| `pubsub` | `Broker`, `RawMessage`, `Message`, `Handler`, `Topic`, `TypedTopic`, `Publish`, `Subscribe`, `Bus` (v2 since v1.6) |
 | `mail` | `Mailer`, `Message`, `Description` |
 | `data` | `Describer`, `Observer`, the context helpers (`WithDB`, `DB`), read-only transactions, and migrations; the database handle itself is the standard `*sql.DB` |
 

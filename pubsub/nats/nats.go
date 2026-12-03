@@ -1,12 +1,22 @@
 // Package nats is a pubsub.Broker over NATS JetStream. Topics map to subjects
-// under a prefix inside one stream; every subscriber gets its own ordered
-// ephemeral consumer that starts at the next published message.
+// under a prefix inside one stream, with each '.'-separated topic segment
+// one subject token, so patterns use NATS's own '*' and '>' wildcards.
+//
+// A broadcast subscriber gets its own ordered ephemeral consumer that starts
+// at the next published message. A consumer group (pubsub.GroupDriver) is a
+// durable consumer with explicit acks shared by its members, so each
+// message is handled once per group and a handler error naks it for
+// redelivery after a backoff. The envelope (ID, metadata, trace, publish
+// time) travels in message headers.
 package nats
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -15,6 +25,15 @@ import (
 	"github.com/fletchhq/fletch/pubsub"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+)
+
+// Header names carrying the message envelope.
+const (
+	HeaderID          = "Fletch-Id"
+	HeaderTopic       = "Fletch-Topic"
+	HeaderMeta        = "Fletch-Meta"
+	HeaderTrace       = "Fletch-Trace"
+	HeaderPublishedAt = "Fletch-Published-At"
 )
 
 // Option configures a Broker.
@@ -27,7 +46,8 @@ func WithStream(name string) Option { return func(b *Broker) { b.stream = name }
 // "fletch.pubsub".
 func WithSubjectPrefix(prefix string) Option { return func(b *Broker) { b.prefix = prefix } }
 
-// WithMaxAge sets how long the stream keeps messages. Default 1h.
+// WithMaxAge sets how long the stream keeps messages, including ones a
+// consumer group has not handled yet. Default 1h.
 func WithMaxAge(d time.Duration) Option { return func(b *Broker) { b.maxAge = d } }
 
 // WithMemoryStorage keeps the stream in memory instead of on disk.
@@ -39,14 +59,48 @@ func WithNATSOptions(opts ...natsgo.Option) Option {
 	return func(b *Broker) { b.natsOpts = append(b.natsOpts, opts...) }
 }
 
+// WithMaxAttempts sets how many times a consumer group delivery is tried
+// before it is terminated. Default 10.
+func WithMaxAttempts(n int) Option {
+	return func(b *Broker) {
+		if n > 0 {
+			b.maxAttempts = n
+		}
+	}
+}
+
+// WithRetryDelay sets the wait before the first redelivery of a failed
+// group delivery; each later one waits twice as long, up to a minute.
+// Default 1s.
+func WithRetryDelay(d time.Duration) Option {
+	return func(b *Broker) {
+		if d > 0 {
+			b.retryDelay = d
+		}
+	}
+}
+
+// WithAckWait sets how long a group delivery may run before JetStream
+// redelivers it. Default 30s.
+func WithAckWait(d time.Duration) Option {
+	return func(b *Broker) {
+		if d > 0 {
+			b.ackWait = d
+		}
+	}
+}
+
 // Broker implements pubsub.Broker over NATS JetStream.
 type Broker struct {
-	url      string
-	stream   string
-	prefix   string
-	maxAge   time.Duration
-	storage  jetstream.StorageType
-	natsOpts []natsgo.Option
+	url         string
+	stream      string
+	prefix      string
+	maxAge      time.Duration
+	storage     jetstream.StorageType
+	natsOpts    []natsgo.Option
+	maxAttempts int
+	retryDelay  time.Duration
+	ackWait     time.Duration
 
 	startMu sync.Mutex
 	started bool
@@ -59,19 +113,26 @@ type Broker struct {
 	subs map[*subscriber]struct{}
 }
 
-var _ pubsub.Broker = (*Broker)(nil)
+var (
+	_ pubsub.Broker        = (*Broker)(nil)
+	_ pubsub.GroupDriver   = (*Broker)(nil)
+	_ pubsub.PatternDriver = (*Broker)(nil)
+)
 
 // New returns a Broker for the given server URL (comma-separated for several
 // servers). It does no I/O; call Start, or let the first Publish/Subscribe
 // start it.
 func New(serverURL string, opts ...Option) *Broker {
 	b := &Broker{
-		url:     serverURL,
-		stream:  "FLETCH_PUBSUB",
-		prefix:  "fletch.pubsub",
-		maxAge:  time.Hour,
-		storage: jetstream.FileStorage,
-		subs:    map[*subscriber]struct{}{},
+		url:         serverURL,
+		stream:      "FLETCH_PUBSUB",
+		prefix:      "fletch.pubsub",
+		maxAge:      time.Hour,
+		storage:     jetstream.FileStorage,
+		maxAttempts: 10,
+		retryDelay:  time.Second,
+		ackWait:     30 * time.Second,
+		subs:        map[*subscriber]struct{}{},
 	}
 	for _, o := range opts {
 		o(b)
@@ -167,7 +228,8 @@ func redactErr(err error, raw string) string {
 	return msg
 }
 
-// Close ends all subscriptions and closes the connection.
+// Close ends all subscriptions and closes the connection. Consumer groups'
+// durable consumers stay on the server.
 func (b *Broker) Close() error {
 	b.startMu.Lock()
 	if b.closed {
@@ -206,19 +268,17 @@ func (b *Broker) ensureStarted(ctx context.Context) error {
 	return b.Start(ctx)
 }
 
-// subject maps any topic string to one subject token under the prefix:
-// '%', '.', '*', '>', whitespace and control or non-ASCII bytes are
-// percent-escaped, and the empty topic is a lone '%'.
-func (b *Broker) subject(topic string) string {
-	if topic == "" {
-		return b.prefix + ".%"
+// escapeToken maps one topic segment to a subject token: '%', '*', '>',
+// whitespace and control or non-ASCII bytes are percent-escaped, and the
+// empty segment is a lone '%'.
+func escapeToken(seg string) string {
+	if seg == "" {
+		return "%"
 	}
 	var sb strings.Builder
-	sb.WriteString(b.prefix)
-	sb.WriteByte('.')
-	for i := 0; i < len(topic); i++ {
-		c := topic[i]
-		if c <= ' ' || c >= 0x7f || strings.IndexByte("%.*>", c) >= 0 {
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if c <= ' ' || c >= 0x7f || strings.IndexByte("%*>", c) >= 0 {
 			fmt.Fprintf(&sb, "%%%02X", c)
 			continue
 		}
@@ -227,24 +287,94 @@ func (b *Broker) subject(topic string) string {
 	return sb.String()
 }
 
-// Publish stores payload in the stream and waits for the server's ack.
-func (b *Broker) Publish(ctx context.Context, topic string, payload []byte) error {
+// subject maps a topic to a subject under the prefix, one token per
+// '.'-separated segment.
+func (b *Broker) subject(topic string) string {
+	segs := strings.Split(topic, ".")
+	for i, s := range segs {
+		segs[i] = escapeToken(s)
+	}
+	return b.prefix + "." + strings.Join(segs, ".")
+}
+
+// patternSubject maps a pubsub pattern to a subject filter; '*' and '>'
+// segments stay NATS wildcards.
+func (b *Broker) patternSubject(pattern string) string {
+	segs := strings.Split(pattern, ".")
+	for i, s := range segs {
+		if s != "*" && s != ">" {
+			segs[i] = escapeToken(s)
+		}
+	}
+	return b.prefix + "." + strings.Join(segs, ".")
+}
+
+// Publish stores msg in the stream and waits for the server's ack.
+func (b *Broker) Publish(ctx context.Context, msg *pubsub.RawMessage) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := b.ensureStarted(ctx); err != nil {
 		return err
 	}
-	if _, err := b.js.Publish(ctx, b.subject(topic), payload); err != nil {
+	nm := natsgo.NewMsg(b.subject(msg.Topic))
+	nm.Data = msg.Payload
+	nm.Header.Set(HeaderID, msg.ID)
+	nm.Header.Set(HeaderTopic, msg.Topic)
+	nm.Header.Set(HeaderPublishedAt, msg.PublishedAt.UTC().Format(time.RFC3339Nano))
+	if msg.Trace != "" {
+		nm.Header.Set(HeaderTrace, msg.Trace)
+	}
+	if len(msg.Meta) > 0 {
+		raw, err := json.Marshal(msg.Meta)
+		if err != nil {
+			return fmt.Errorf("nats: publish: %w", err)
+		}
+		nm.Header.Set(HeaderMeta, string(raw))
+	}
+	if msg.DedupID != "" {
+		nm.Header.Set(natsgo.MsgIdHdr, msg.DedupID)
+	}
+	if _, err := b.js.PublishMsg(ctx, nm); err != nil {
 		return fmt.Errorf("nats: publish: %w", err)
 	}
 	return nil
 }
 
-// Subscribe delivers messages published after it returns.
-func (b *Broker) Subscribe(ctx context.Context, topic string, fn func([]byte)) (func(), error) {
+func (b *Broker) decode(m jetstream.Msg) *pubsub.RawMessage {
+	h := m.Headers()
+	msg := &pubsub.RawMessage{
+		ID:      h.Get(HeaderID),
+		Topic:   h.Get(HeaderTopic),
+		Payload: append([]byte(nil), m.Data()...),
+		Trace:   h.Get(HeaderTrace),
+	}
+	if raw := h.Get(HeaderMeta); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &msg.Meta)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, h.Get(HeaderPublishedAt)); err == nil {
+		msg.PublishedAt = at
+	}
+	return msg
+}
+
+// Subscribe delivers messages published on topic after it returns.
+func (b *Broker) Subscribe(ctx context.Context, topic string, fn pubsub.Handler) (func(), error) {
+	return b.subscribeOrdered(ctx, b.subject(topic), fn)
+}
+
+// SubscribePattern delivers messages published after it returns on every
+// topic pattern matches.
+func (b *Broker) SubscribePattern(ctx context.Context, pattern string, fn pubsub.Handler) (func(), error) {
+	if err := pubsub.ValidatePattern(pattern); err != nil {
+		return nil, err
+	}
+	return b.subscribeOrdered(ctx, b.patternSubject(pattern), fn)
+}
+
+func (b *Broker) subscribeOrdered(ctx context.Context, filter string, fn pubsub.Handler) (func(), error) {
 	if fn == nil {
-		return nil, errors.New("pubsub: nil subscriber")
+		return nil, errors.New("pubsub: nil handler")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -252,15 +382,107 @@ func (b *Broker) Subscribe(ctx context.Context, topic string, fn func([]byte)) (
 	if err := b.ensureStarted(ctx); err != nil {
 		return nil, err
 	}
-	s := newSubscriber(fn)
 	cons, err := b.jstream.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{b.subject(topic)},
+		FilterSubjects: []string{filter},
 		DeliverPolicy:  jetstream.DeliverNewPolicy,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("nats: consumer: %w", err)
 	}
-	cc, err := cons.Consume(func(m jetstream.Msg) { s.push(append([]byte(nil), m.Data()...)) })
+	s := newSubscriber(ctx, func(ctx context.Context, d delivery) { _ = fn(ctx, d.msg) }, nil)
+	return b.consume(ctx, cons, s, "")
+}
+
+// durableName is the consumer name of group on topic: the group with
+// unsafe characters replaced, plus a hash of both, so names stay unique.
+func durableName(group, topic string) string {
+	h := fnv.New64a()
+	h.Write([]byte(group + "\x00" + topic))
+	safe := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, group)
+	if len(safe) > 32 {
+		safe = safe[:32]
+	}
+	return fmt.Sprintf("%s_%016x", safe, h.Sum64())
+}
+
+func (b *Broker) backoff(attempt int) time.Duration {
+	d := b.retryDelay
+	for i := 1; i < attempt && d < time.Minute; i++ {
+		d *= 2
+	}
+	return min(d, time.Minute)
+}
+
+// SubscribeGroup joins consumer group group on topic. The group is a
+// durable consumer that starts with the first subscription; later members
+// share it.
+func (b *Broker) SubscribeGroup(ctx context.Context, topic, group string, fn pubsub.Handler) (func(), error) {
+	if fn == nil {
+		return nil, errors.New("pubsub: nil handler")
+	}
+	if group == "" {
+		return nil, errors.New("nats: empty group name")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := b.ensureStarted(ctx); err != nil {
+		return nil, err
+	}
+	cons, err := b.jstream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+		Durable:       durableName(group, topic),
+		FilterSubject: b.subject(topic),
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		DeliverPolicy: jetstream.DeliverNewPolicy,
+		AckWait:       b.ackWait,
+		MaxDeliver:    b.maxAttempts,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("nats: consumer group %q: %w", group, err)
+	}
+	s := newSubscriber(ctx, func(ctx context.Context, d delivery) {
+		d.msg.Group = group
+		herr := fn(ctx, d.msg)
+		if herr == nil {
+			_ = d.jm.Ack()
+			return
+		}
+		attempt := 1
+		if md, err := d.jm.Metadata(); err == nil {
+			attempt = int(md.NumDelivered)
+		}
+		if attempt >= b.maxAttempts {
+			slog.Default().Error("pubsub/nats: group delivery failed for good",
+				"topic", d.msg.Topic, "group", group, "id", d.msg.ID, "attempts", attempt, "error", herr)
+			_ = d.jm.TermWithReason(herr.Error())
+			return
+		}
+		_ = d.jm.NakWithDelay(b.backoff(attempt))
+	}, func(d delivery) { _ = d.jm.Nak() })
+	return b.consume(ctx, cons, s, group)
+}
+
+// DeleteGroup removes consumer group group on topic from the server.
+func (b *Broker) DeleteGroup(ctx context.Context, topic, group string) error {
+	if err := b.ensureStarted(ctx); err != nil {
+		return err
+	}
+	return b.jstream.DeleteConsumer(ctx, durableName(group, topic))
+}
+
+func (b *Broker) consume(ctx context.Context, cons jetstream.Consumer, s *subscriber, group string) (func(), error) {
+	cc, err := cons.Consume(func(m jetstream.Msg) {
+		msg := b.decode(m)
+		if msg.Topic == "" {
+			msg.Topic = b.topicOf(m.Subject())
+		}
+		s.push(delivery{msg: msg, jm: m})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("nats: consume: %w", err)
 	}
@@ -280,46 +502,81 @@ func (b *Broker) Subscribe(ctx context.Context, topic string, fn func([]byte)) (
 		})
 	}
 	stop := context.AfterFunc(ctx, cleanup)
-	cancel := func() {
+	return func() {
 		stop()
 		cleanup()
+	}, nil
+}
+
+// topicOf reverses subject for messages published without the topic
+// header.
+func (b *Broker) topicOf(subject string) string {
+	segs := strings.Split(strings.TrimPrefix(subject, b.prefix+"."), ".")
+	for i, s := range segs {
+		if s == "%" {
+			segs[i] = ""
+			continue
+		}
+		if u, err := url.PathUnescape(s); err == nil {
+			segs[i] = u
+		}
 	}
-	return cancel, nil
+	return strings.Join(segs, ".")
+}
+
+type delivery struct {
+	msg *pubsub.RawMessage
+	jm  jetstream.Msg
 }
 
 type subscriber struct {
-	fn     func([]byte)
-	halt   func()
-	mu     sync.Mutex
-	cond   *sync.Cond
-	queue  [][]byte
-	closed bool
+	ctx      context.Context
+	handle   func(context.Context, delivery)
+	leftover func(delivery)
+	halt     func()
+	mu       sync.Mutex
+	cond     *sync.Cond
+	queue    []delivery
+	closed   bool
 }
 
-func newSubscriber(fn func([]byte)) *subscriber {
-	s := &subscriber{fn: fn}
+func newSubscriber(ctx context.Context, handle func(context.Context, delivery), leftover func(delivery)) *subscriber {
+	s := &subscriber{ctx: ctx, handle: handle, leftover: leftover}
 	s.cond = sync.NewCond(&s.mu)
 	return s
 }
 
-func (s *subscriber) push(p []byte) {
+func (s *subscriber) push(d delivery) {
 	s.mu.Lock()
-	if !s.closed {
-		s.queue = append(s.queue, p)
+	closed := s.closed
+	if !closed {
+		s.queue = append(s.queue, d)
 		s.cond.Signal()
 	}
 	s.mu.Unlock()
+	if closed && s.leftover != nil {
+		s.leftover(d)
+	}
 }
 
 func (s *subscriber) stop() {
 	s.mu.Lock()
 	already := s.closed
 	s.closed = true
+	left := s.queue
 	s.queue = nil
 	s.cond.Broadcast()
 	s.mu.Unlock()
-	if !already && s.halt != nil {
+	if already {
+		return
+	}
+	if s.halt != nil {
 		s.halt()
+	}
+	if s.leftover != nil {
+		for _, d := range left {
+			s.leftover(d)
+		}
 	}
 }
 
@@ -333,10 +590,10 @@ func (s *subscriber) run() {
 			s.mu.Unlock()
 			return
 		}
-		p := s.queue[0]
-		s.queue[0] = nil
+		d := s.queue[0]
+		s.queue[0] = delivery{}
 		s.queue = s.queue[1:]
 		s.mu.Unlock()
-		s.fn(p)
+		s.handle(s.ctx, d)
 	}
 }

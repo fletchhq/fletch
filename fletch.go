@@ -162,7 +162,9 @@ func WithSessions(s auth.SessionStore) Option { return func(a *App) { a.sessions
 // WithAuth sets the Authenticator. Default: every request is unauthenticated.
 func WithAuth(au auth.Authenticator) Option { return func(a *App) { a.auth = au } }
 
-// WithPubSub sets the Live pub/sub Broker. Default: in process.
+// WithPubSub sets the pub/sub Broker. Default: in process. The App wraps
+// it in a pubsub.Bus unless it is one, so pass a Bus to add middleware,
+// observers, or an outbox.
 func WithPubSub(b pubsub.Broker) Option { return func(a *App) { a.pubsub = b } }
 
 // WithMailer sets the Mailer. Default: an in-process outbox that sends nothing.
@@ -261,6 +263,9 @@ func New(opts ...Option) *App {
 	if a.pubsub == nil {
 		a.pubsub = defaultBroker()
 	}
+	if _, ok := a.pubsub.(*pubsub.Bus); !ok {
+		a.pubsub = pubsub.NewBus(a.pubsub)
+	}
 	if a.mailer == nil {
 		a.mailer = defaultMailer()
 	}
@@ -303,7 +308,8 @@ func New(opts ...Option) *App {
 }
 
 // Start runs the app's background work until ctx is done: the job queue's
-// workers (Quiver().Run), unless WithoutQueueWorker. It returns at once with
+// workers (Quiver().Run), unless WithoutQueueWorker, and the pub/sub
+// outbox relay when the Bus has one. It returns at once with
 // a channel that is closed once that work has stopped, after in-flight jobs
 // finish. An App starts once; a second call is an error.
 func (a *App) Start(ctx context.Context) (<-chan struct{}, error) {
@@ -315,6 +321,9 @@ func (a *App) Start(ctx context.Context) (<-chan struct{}, error) {
 	}
 	if err := a.runStartHooks(ctx); err != nil {
 		return nil, err
+	}
+	if bus := a.PubSubBus(); bus != nil {
+		bus.Start()
 	}
 	done := make(chan struct{})
 	if a.noWorker {
@@ -457,8 +466,15 @@ func (a *App) Sessions() auth.SessionStore { return a.sessions }
 // Auth returns the Authenticator.
 func (a *App) Auth() auth.Authenticator { return a.auth }
 
-// PubSub returns the pub/sub Broker.
+// PubSub returns the pub/sub Broker, a *pubsub.Bus.
 func (a *App) PubSub() pubsub.Broker { return a.pubsub }
+
+// PubSubBus returns the Bus around the pub/sub Broker, for observers such
+// as the dev dashboard.
+func (a *App) PubSubBus() *pubsub.Bus {
+	bus, _ := a.pubsub.(*pubsub.Bus)
+	return bus
+}
 
 // Mailer returns the Mailer.
 func (a *App) Mailer() mail.Mailer { return a.mailer }
