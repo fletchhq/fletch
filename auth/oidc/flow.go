@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ type flowState struct {
 	Verifier string `json:"v"`
 	ReturnTo string `json:"r"`
 	Expires  int64  `json:"e"`
+	// MaxAge is max_age in seconds when the login sent one, else nil.
+	MaxAge *int64   `json:"m,omitempty"`
+	ACR    []string `json:"a,omitempty"`
 }
 
 func randomToken() (string, error) {
@@ -101,7 +105,22 @@ func safeLocalPath(s string) bool {
 // LoginHandler starts the authorization code flow: it stores state, nonce,
 // and PKCE verifier in a signed short-lived cookie and redirects to the
 // issuer. A local ?return_to= path is honored after sign-in.
-func (p *Provider) LoginHandler() http.Handler {
+func (p *Provider) LoginHandler() http.Handler { return p.loginHandler(p.cfg.stepUp) }
+
+// StepUpHandler is LoginHandler for a step-up before a sensitive action: it
+// sends prompt=login and max_age=maxAge (and acr_values when given), and the
+// callback rejects an ID token whose auth_time is older than maxAge or whose
+// acr is not one of acr. The new session's AuthTime and AMR come from the
+// token.
+func (p *Provider) StepUpHandler(maxAge time.Duration, acr ...string) http.Handler {
+	su := stepUp{prompt: "login", maxAge: max(maxAge, 0), hasAge: true, acr: p.cfg.stepUp.acr}
+	if len(acr) > 0 {
+		su.acr = acr
+	}
+	return p.loginHandler(su)
+}
+
+func (p *Provider) loginHandler(su stepUp) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m, err := p.metadata(r.Context())
 		if err != nil {
@@ -120,6 +139,11 @@ func (p *Provider) LoginHandler() http.Handler {
 			f.ReturnTo = rt
 		}
 		f.Expires = p.cfg.now().Add(p.cfg.flowTTL).Unix()
+		if su.hasAge {
+			secs := int64(su.maxAge / time.Second)
+			f.MaxAge = &secs
+		}
+		f.ACR = su.acr
 		val, err := p.encodeFlow(f)
 		if err != nil {
 			p.fail(w, r, err)
@@ -139,6 +163,15 @@ func (p *Provider) LoginHandler() http.Handler {
 		q.Set("nonce", f.Nonce)
 		q.Set("code_challenge", pkceChallenge(f.Verifier))
 		q.Set("code_challenge_method", "S256")
+		if su.prompt != "" {
+			q.Set("prompt", su.prompt)
+		}
+		if f.MaxAge != nil {
+			q.Set("max_age", strconv.FormatInt(*f.MaxAge, 10))
+		}
+		if len(su.acr) > 0 {
+			q.Set("acr_values", strings.Join(su.acr, " "))
+		}
 		authURL.RawQuery = q.Encode()
 		http.SetCookie(w, p.flowCookie(val, int(p.cfg.flowTTL/time.Second)))
 		w.Header().Set("Cache-Control", "no-store")
@@ -182,6 +215,9 @@ func (p *Provider) CallbackHandler() http.Handler {
 			return
 		}
 		claims, err := p.verifyIDToken(r.Context(), idToken, f.Nonce, accessToken)
+		if err == nil {
+			err = p.checkStepUp(f, claims)
+		}
 		if err != nil {
 			p.fail(w, r, err)
 			return
@@ -195,12 +231,30 @@ func (p *Provider) CallbackHandler() http.Handler {
 			p.fail(w, r, fmt.Errorf("%w: mapper returned an empty subject", auth.ErrForbidden))
 			return
 		}
-		if err := p.cookie.Login(w, r, u.Subject, u.Data); err != nil {
+		sess := auth.Session{Subject: u.Subject, Data: u.Data, AuthTime: claims.AuthTime, AMR: claims.AMR}
+		if err := p.cookie.LoginSession(w, r, sess); err != nil {
 			p.fail(w, r, err)
 			return
 		}
 		http.Redirect(w, r, f.ReturnTo, http.StatusSeeOther)
 	})
+}
+
+// checkStepUp enforces the max_age and acr_values the login sent.
+func (p *Provider) checkStepUp(f flowState, c Claims) error {
+	if f.MaxAge != nil {
+		if c.AuthTime.IsZero() {
+			return fmt.Errorf("%w: auth_time required with max_age", ErrToken)
+		}
+		limit := c.AuthTime.Add(time.Duration(*f.MaxAge)*time.Second + p.cfg.skew)
+		if p.cfg.now().After(limit) {
+			return fmt.Errorf("%w: auth_time older than max_age", ErrToken)
+		}
+	}
+	if len(f.ACR) > 0 && !slices.Contains(f.ACR, c.ACR) {
+		return fmt.Errorf("%w: acr %q not one of the requested acr_values", ErrToken, c.ACR)
+	}
+	return nil
 }
 
 // LogoutHandler deletes the session, clears the cookie, and redirects to the

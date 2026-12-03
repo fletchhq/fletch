@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"maps"
 	"net/http"
 	"net/url"
@@ -66,6 +67,14 @@ type session struct {
 	closeOnce sync.Once
 
 	events bucket
+
+	// pushed holds PushEvent calls for the next frame; redirect is a
+	// Redirect not yet sent; head is the view's Head after the dead render.
+	pushed   [][]any
+	redirect string
+	head     template.HTML
+	// bind is the session's WithSessionBinding key; guarded by h.mu.
+	bind string
 }
 
 // ringFrame is the diff frame one sequence number sent.
@@ -96,6 +105,11 @@ type evtMsg struct {
 	// Shared signals join sig, so an action's Set always reaches a client that changed a
 	// Shared signal on its own, as a local op does.
 	state map[string]json.RawMessage
+	// isPush marks a hook's pushEvent: push is its name and payload its
+	// data, for the view's EventHandler; h is empty.
+	isPush  bool
+	push    string
+	payload json.RawMessage
 }
 
 type subMsg struct{}
@@ -114,6 +128,7 @@ func newSession(h *Handler, r *http.Request) *session {
 		cancel:  cancel,
 		mail:    make(chan any, h.mailbox),
 		subWake: make(chan struct{}, 1),
+		bind:    h.bindingKey(r),
 	}
 	s.vctx = &Ctx{Context: ctx, req: r, s: s}
 	return s
@@ -268,6 +283,9 @@ func (s *session) handle(m any) (alive bool) {
 		}
 	case subMsg:
 		return s.drain()
+	case closeMsg:
+		s.closeWith(m)
+		return false
 	}
 	return true
 }
@@ -315,7 +333,7 @@ func (s *session) attach(m attachMsg) {
 	s.conn = m.conn
 	s.vctx.req = m.req
 	s.timer.Stop()
-	s.h.attach(s)
+	s.h.attach(s, s.h.bindingKey(m.req))
 	s.enc = newEncoder()
 	j := m.join
 	first := !s.attached
@@ -331,7 +349,7 @@ func (s *session) attach(m attachMsg) {
 	case first && !s.stale:
 		s.seq++
 		s.base, s.ring, s.ringSize = s.seq, nil, 0
-		s.write(mustJSON(map[string]any{"t": "mount", "seq": s.seq, "d": map[string]any{"fp": s.cur.Fingerprint}}))
+		s.write(mustJSON(s.withPushed(map[string]any{"t": "mount", "seq": s.seq, "d": map[string]any{"fp": s.cur.Fingerprint}})))
 	case !first && j.Last != nil && s.canReplay(*j.Last):
 		frames := []json.RawMessage{}
 		for _, f := range s.ring {
@@ -343,6 +361,7 @@ func (s *session) attach(m attachMsg) {
 	default:
 		s.sendMount("rerender", "")
 	}
+	s.flushRedirect()
 	s.updateMemory()
 }
 
@@ -365,7 +384,7 @@ func (s *session) sendMount(rec, sid string) {
 		d["sig"] = sig
 	}
 	s.enc.flush(d)
-	f := map[string]any{"t": "mount", "seq": s.seq, "rec": rec, "d": d}
+	f := s.withPushed(map[string]any{"t": "mount", "seq": s.seq, "rec": rec, "d": d})
 	if sid != "" {
 		f["sid"] = sid
 	}
@@ -381,15 +400,24 @@ func (s *session) dispatch(m evtMsg) {
 		return
 	}
 	h, ok := s.cur.Handlers[m.h]
+	if m.isPush {
+		eh, can := s.comp.(EventHandler)
+		ok = can && m.push != ""
+		h = func(context.Context) error { return eh.HandleEvent(s.vctx, m.push, m.payload) }
+	}
 	if !ok {
-		writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h)
+		writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h+m.push)
 		return
 	}
 	if sig := s.clientSignals(m); len(sig) > 0 {
 		s.cur.Signals = withClientSignals(s.cur.Signals, sig)
 	}
 	s.vctx.form = m.form
-	actErr := s.observeEvent(m.h, func() error { return s.call(func() error { return h(s.vctx) }) })
+	name := m.h
+	if m.isPush {
+		name = "push:" + m.push
+	}
+	actErr := s.observeEvent(name, func() error { return s.call(func() error { return h(s.vctx) }) })
 	s.vctx.form = nil
 	var failed map[string]string
 	var fe *slot.FieldError
@@ -466,7 +494,7 @@ func (s *session) push(ref int, failed map[string]string) {
 	d := s.enc.diff(&s.cur, &next)
 	s.cur = next
 	s.seq++
-	f := map[string]any{"t": "diff", "seq": s.seq, "d": d}
+	f := s.withPushed(map[string]any{"t": "diff", "seq": s.seq, "d": d})
 	if ref != 0 {
 		f["ref"] = ref
 	}
@@ -476,6 +504,7 @@ func (s *session) push(ref int, failed map[string]string) {
 	b := mustJSON(f)
 	s.remember(b)
 	s.write(b)
+	s.flushRedirect()
 }
 
 func (s *session) call(fn func() error) (err error) {

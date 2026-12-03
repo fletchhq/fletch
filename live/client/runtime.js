@@ -24,6 +24,13 @@ export function safeURL(u) {
   return true;
 }
 
+// navigable reports whether a server redirect may go to u: a relative URL
+// or http(s), never a script-capable scheme.
+export function navigable(u) {
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(String(u).replace(/^[\u0000-\u0020]+/, ""));
+  return !m || /^https?$/i.test(m[1]);
+}
+
 // safeAttr returns false (leave the attribute out) for on* handlers and
 // srcdoc, and UNSAFE_URL for a URL attribute with a script-capable URL.
 export function safeAttr(name, v) {
@@ -258,7 +265,7 @@ function scan(first, stop) {
             slots[part.slice(0, at)] = { el: n, name: part.slice(at + 1) };
           }
         }
-        walk(n.firstChild, null);
+        if (!n.hasAttribute("data-f-ignore")) walk(n.firstChild, null);
       }
     }
   };
@@ -268,6 +275,20 @@ function scan(first, stop) {
 
 function clear(open, close) {
   while (open.nextSibling !== close) open.nextSibling.remove();
+}
+
+// keepIgnored runs render, then puts back every data-f-ignore element with
+// an id that render replaced, so a third-party widget (a payment iframe, a
+// chart) survives a full re-render.
+function keepIgnored(container, render) {
+  const old = new Map();
+  for (const el of container.querySelectorAll("[data-f-ignore][id]")) old.set(el.id, el);
+  render();
+  if (!old.size) return;
+  for (const el of container.querySelectorAll("[data-f-ignore][id]")) {
+    const prev = old.get(el.id);
+    if (prev && prev !== el) el.replaceWith(prev);
+  }
 }
 
 function insertHTML(before, html) {
@@ -328,8 +349,10 @@ export function patcher(tpls) {
     if (v === null) return clear(s.open, s.close);
     if ("kc" in v) return patchList(s, v);
     if (v.t) {
-      clear(s.open, s.close);
-      insertHTML(s.close, renderScope(tpls, v.t, v));
+      keepIgnored(s.close.parentNode, () => {
+        clear(s.open, s.close);
+        insertHTML(s.close, renderScope(tpls, v.t, v));
+      });
       return;
     }
     patchScope(scan(s.open.nextSibling, s.close), v);
@@ -390,13 +413,27 @@ export function patcher(tpls) {
   return function apply(root, d, fp) {
     if (d.p) Object.assign(tpls, d.p);
     if (d.fp && tpls[d.fp] && (d.fp !== fp || d.p && d.p[d.fp])) {
-      root.innerHTML = renderScope(tpls, d.fp, d);
+      keepIgnored(root, () => { root.innerHTML = renderScope(tpls, d.fp, d); });
       return d.fp;
     }
     patchScope(scan(root.firstChild, null), d);
     return d.fp || fp;
   };
 }
+
+// Hooks give JS control of an element marked data-f-hook="Name":
+// Fletch.registerHook("Name", { mounted() {}, updated() {}, destroyed() {} }).
+// In each callback this.el is the element, this.pushEvent(name, payload)
+// calls the view's HandleEvent, and this.handleEvent(name, fn) receives the
+// view's PushEvent calls. updated runs after every server frame.
+const Fletch = (globalThis.Fletch ||= {});
+const hookDefs = (Fletch.hooks ||= {});
+const rescans = new Set();
+export function registerHook(name, def) {
+  hookDefs[name] = def;
+  for (const r of rescans) r();
+}
+Fletch.registerHook = registerHook;
 
 export function boot(root) {
   const tpls = {};
@@ -407,8 +444,11 @@ export function boot(root) {
   // mode is "ws" or "sse" when the server fixed the transport; without it
   // the runtime falls back to SSE+POST once a WebSocket fails to open.
   const mode = root.dataset.fTransport;
+  // endpoint is where the root attaches when it is not the page's own URL.
+  const endpoint = root.dataset.fEndpoint;
   const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, sse: mode === "sse" || typeof WebSocket === "undefined" };
   const here = () => location.pathname + location.search;
+  const target = () => endpoint || here();
   // POST headers for SSE+POST: CSRF middleware in front of the page wants
   // the token the dead render put on the root, or the page's meta tag.
   const csrf = root.dataset.fCsrf || globalThis.document?.querySelector('meta[name="csrf-token"]')?.content;
@@ -435,6 +475,7 @@ export function boot(root) {
   const pushers = [];
   const bindings = () => {
     for (const el of root.querySelectorAll("[data-f-show],[data-f-text],[data-f-attr],[data-f-bind]")) {
+      if (el.parentElement?.closest("[data-f-ignore]")) continue;
       const show = el.getAttribute("data-f-show");
       if (show) setShown(el, run(code(show), sig, setSig));
       const text = el.getAttribute("data-f-text");
@@ -449,6 +490,44 @@ export function boot(root) {
     }
     for (const push of pushers) push();
   };
+  const live = new Map();
+  const hooks = () => {
+    const seen = new Set();
+    for (const el of root.querySelectorAll("[data-f-hook]")) {
+      const def = hookDefs[el.getAttribute("data-f-hook")];
+      if (!def) continue;
+      seen.add(el);
+      let h = live.get(el);
+      if (h) {
+        h.updated?.();
+        continue;
+      }
+      const off = [];
+      h = Object.assign(Object.create(def), {
+        el,
+        pushEvent: (n, p) => send({ t: "push", ref: ++st.ref, n, p }),
+        handleEvent: (n, fn) => {
+          const l = (e) => fn(e.detail);
+          root.addEventListener("fletch:event:" + n, l);
+          off.push(() => root.removeEventListener("fletch:event:" + n, l));
+        },
+        _off: off,
+      });
+      live.set(el, h);
+      h.mounted?.();
+    }
+    for (const [el, h] of live) {
+      if (seen.has(el)) continue;
+      live.delete(el);
+      for (const f of h._off) f();
+      h.destroyed?.();
+    }
+  };
+  rescans.add(hooks);
+  const emit = (events) => {
+    for (const [n, p] of events || []) root.dispatchEvent(new CustomEvent("fletch:event:" + n, { detail: p, bubbles: true }));
+  };
+
   const signals = (patch) => {
     for (const id in patch || {}) {
       if (patch[id] === null) delete sig[id];
@@ -461,10 +540,10 @@ export function boot(root) {
   // SSE+POST events go out one at a time so the server sees them in order.
   const send = (m) => {
     if (st.ws && st.ws.readyState === 1) return st.ws.send(JSON.stringify(m));
-    if (!st.c || m.t !== "evt") return;
+    if (!st.c || m.t === "ping") return;
     const es = st.es;
     m.c = st.c;
-    const post = () => fetch(here(), { method: "POST", headers: hdrs({ "Content-Type": "application/json" }), body: JSON.stringify(m) })
+    const post = () => fetch(target(), { method: "POST", headers: hdrs({ "Content-Type": "application/json" }), body: JSON.stringify(m) })
       .then((r) => { if (!r.ok) drop(es); }, () => drop(es));
     st.q = st.q ? st.q.then(post) : post();
   };
@@ -502,9 +581,14 @@ export function boot(root) {
           for (const id in f.d.sig || {}) p.server.add(id);
         }
         bindings();
+        hooks();
+        emit(f.e);
         if (f.err) fail({ t: "err", ref: f.ref, d: f.err });
         break;
       }
+      case "redirect":
+        if (navigable(f.to)) location.assign(f.to);
+        break;
       case "resume":
         for (const x of f.frames) frame(x);
         st.last = f.seq;
@@ -536,7 +620,7 @@ export function boot(root) {
   const retry = () => setTimeout(connect, Math.min(5000, 200 * 2 ** st.retry++));
 
   const ws = () => {
-    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + here());
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + target());
     let opened = false;
     st.ws = ws;
     ws.onopen = () => {
@@ -566,7 +650,7 @@ export function boot(root) {
   const sse = () => {
     const s = new AbortController();
     st.es = s;
-    fetch(here(), { method: "POST", signal: s.signal, headers: hdrs({ Accept: "text/event-stream", "Content-Type": "application/json" }), body: JSON.stringify(join()) })
+    fetch(target(), { method: "POST", signal: s.signal, headers: hdrs({ Accept: "text/event-stream", "Content-Type": "application/json" }), body: JSON.stringify(join()) })
       .then(async (r) => {
         if (!r.ok) {
           // A refused join answers its error frame, such as W0404 from Mount.
@@ -655,7 +739,8 @@ export function boot(root) {
       for (const type of ["pointerdown", "focusin", "keydown", "input"]) host.addEventListener(type, go, { once: true });
     } else go();
   }
-  if (!st.sid) return st;
+  hooks();
+  if (!st.sid && !endpoint) return st;
   setInterval(() => send({ t: "ping" }), 25000);
   connect();
   return st;

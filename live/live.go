@@ -153,6 +153,8 @@ type Handler struct {
 	now        func() time.Time
 	requestID  func(*http.Request) string
 	csrfToken  func(*http.Request) string
+	nonce      func(*http.Request) string
+	endpoint   string
 	devErrors  bool
 
 	eventLimit int
@@ -171,6 +173,8 @@ type Handler struct {
 	streams   map[string]*sseConn
 	memBytes  int64
 	evictions int64
+	// closing is set by Shutdown; joins are refused from then on.
+	closing bool
 }
 
 // Option configures a Handler.
@@ -271,8 +275,8 @@ func New(newView func() Component, opts ...Option) *Handler {
 	return h
 }
 
-func defaultLayout(w io.Writer, _ *http.Request, root []byte) error {
-	_, err := io.WriteString(w, "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"+string(root)+"</body></html>")
+func defaultLayout(w io.Writer, r *http.Request, root []byte) error {
+	_, err := io.WriteString(w, "<!doctype html><html><head><meta charset=\"utf-8\">"+string(Head(r))+"</head><body>"+string(root)+"</body></html>")
 	return err
 }
 
@@ -305,7 +309,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sid := ""
 	switch {
 	case err == nil:
+		if s.redirect != "" {
+			h.end(s, SessionExpire)
+			http.Redirect(w, r, s.redirect, http.StatusSeeOther)
+			return
+		}
 		sid = h.sign(s.id, h.bindingKey(r))
+		if s.head != "" {
+			r = r.WithContext(context.WithValue(r.Context(), headKey{}, s.head))
+		}
 	case !errors.Is(err, errFull):
 		h.mountFailed(w, err)
 		return
@@ -318,6 +330,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body.WriteString(` data-f-csrf="` + html.EscapeString(tok) + `"`)
 		}
 	}
+	if h.endpoint != "" {
+		body.WriteString(` data-f-endpoint="` + html.EscapeString(h.endpoint) + `"`)
+	}
 	switch {
 	case h.transport == TransportWebSocket:
 		body.WriteString(` data-f-transport="ws"`)
@@ -326,7 +341,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body.WriteString(`>`)
 	slot.WriteHTML(&body, &out)
-	body.WriteString(`</div><script type="module" src="` + html.EscapeString(h.runtimeURL) + `"></script>`)
+	nonce := ""
+	if h.nonce != nil {
+		nonce = h.nonce(r)
+	}
+	body.WriteString(`</div>` + scriptTag(h.runtimeURL, nonce))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	h.layout(w, r, body.Bytes())
@@ -402,6 +421,9 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		return nil, slot.Rendered{}, err
 	}
 	s.cur = first
+	if hp, ok := s.comp.(HeadProvider); ok {
+		s.head = hp.Head()
+	}
 	if !registered {
 		return nil, first, errFull
 	}
@@ -459,9 +481,11 @@ func (h *Handler) detach(s *session) {
 	}
 }
 
-// attach records that s has a socket again.
-func (h *Handler) attach(s *session) {
+// attach records that s has a socket again, from a request whose binding
+// key is bind.
+func (h *Handler) attach(s *session, bind string) {
 	h.mu.Lock()
+	s.bind = bind
 	resumed := s.elem != nil
 	if resumed {
 		h.detached.Remove(s.elem)
@@ -544,6 +568,18 @@ type clientMsg struct {
 	Sig   map[string]json.RawMessage `json:"sig,omitempty"`
 	State map[string]json.RawMessage `json:"state,omitempty"`
 	Form  map[string]json.RawMessage `json:"form,omitempty"`
+	// N and P are the name and payload of a hook's pushEvent ("push").
+	N string          `json:"n,omitempty"`
+	P json.RawMessage `json:"p,omitempty"`
+}
+
+// event is the evtMsg of an "evt" or "push" frame from conn.
+func (m clientMsg) event(conn transport) evtMsg {
+	e := evtMsg{conn: conn, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}
+	if m.T == "push" {
+		e.h, e.isPush, e.push, e.payload = "", true, m.N, m.P
+	}
+	return e
 }
 
 // formValues converts a frame's form, whose values are strings or string
@@ -585,6 +621,10 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wc := &wsConn{c}
+	if h.shuttingDown() {
+		c.Close(websocket.StatusGoingAway, "server shutting down")
+		return
+	}
 	s, remount, jerr := h.joinSession(r, j)
 	if jerr != nil {
 		writeErr(ctx, wc, 0, jerr.code, jerr.msg)
@@ -609,8 +649,8 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 		switch m.T {
 		case "ping":
 			writeFrame(ctx, c, map[string]any{"t": "pong"})
-		case "evt":
-			if !s.offer(evtMsg{conn: wc, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}) {
+		case "evt", "push":
+			if !s.offer(m.event(wc)) {
 				writeErr(ctx, wc, m.Ref, "W6002", "session mailbox is full")
 				c.Close(websocket.StatusTryAgainLater, "mailbox full")
 				s.post(context.Background(), detachMsg{conn: wc})

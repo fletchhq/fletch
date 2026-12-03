@@ -75,6 +75,10 @@ type serveConfig struct {
 	// is on.
 	https bool
 	tls   *devTLSInfo
+	// grace and deregister time the graceful stop (see Run);
+	// closeProviders closes the app's providers after it.
+	grace, deregister time.Duration
+	closeProviders    bool
 }
 
 // devServeConfig is the serve configuration from the environment that
@@ -380,6 +384,9 @@ func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
 		{ID: "jobs", Title: "Jobs", Data: d.jobs},
 		{ID: "mail", Title: "Mail", Data: d.mail},
 		{ID: "commands", Title: "Commands", Data: d.commands},
+	}
+	if a.nock != nil {
+		d.panels = append(d.panels, DevPanel{ID: "queries", Title: "Queries", Data: func(*http.Request) (any, error) { return devQueries.list(), nil }})
 	}
 	for _, p := range a.dash.Panels {
 		if !panelIDRE.MatchString(p.ID) || slices.Contains(reservedPanelIDs, p.ID) || p.Data == nil {
@@ -850,6 +857,11 @@ func (a *App) startDashboard(cfg serveConfig, appLn net.Listener, ring *requestR
 	d.dashURL, _ = cli.LocalURL(ln.Addr().String())
 	d.tls = cfg.tls
 	release := devHub.activate()
+	if a.nock != nil {
+		unobserve := a.nock.AddObserver(devQueryObserver{})
+		prev := release
+		release = func() { unobserve(); prev() }
+	}
 	srv := &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan struct{})
 	go func() {

@@ -258,13 +258,18 @@ type LiveSessionInfo struct {
 	Path    string `json:"path"`
 	View    string `json:"view"`
 	Mounted string `json:"mounted"`
+	// State is the view's exported fields after its last render. Fields
+	// tagged fletch:"phi" read "[redacted]"; unexported ones are left out.
+	State map[string]any `json:"state,omitempty"`
+
+	comp live.Component
 }
 
 func (l *liveSessions) add(c *live.Ctx, comp live.Component) {
 	if l == nil {
 		return
 	}
-	info := &LiveSessionInfo{View: viewName(comp), Mounted: time.Now().UTC().Format(time.RFC3339)}
+	info := &LiveSessionInfo{View: viewName(comp), Mounted: time.Now().UTC().Format(time.RFC3339), comp: comp}
 	if r := c.Request(); r != nil {
 		info.Path = r.URL.Path
 	}
@@ -278,6 +283,103 @@ func (l *liveSessions) add(c *live.Ctx, comp live.Component) {
 		defer l.mu.Unlock()
 		l.all = slices.DeleteFunc(l.all, func(x *LiveSessionInfo) bool { return x == info })
 	})
+}
+
+// snapshot records comp's state after a render. It runs on the session's
+// goroutine, the only one that touches the view.
+func (l *liveSessions) snapshot(comp live.Component) {
+	if l == nil {
+		return
+	}
+	st := inspectState(comp)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range l.all {
+		if s.comp == comp {
+			s.State = st
+		}
+	}
+}
+
+// stateDepth bounds how deep inspectState walks nested values, and
+// stateItems how many elements of a slice or map it shows.
+const (
+	stateDepth = 4
+	stateItems = 50
+)
+
+// inspectState is v's exported fields as JSON-ready values, with fields
+// tagged fletch:"phi" (at any depth) replaced by "[redacted]".
+func inspectState(v any) map[string]any {
+	out, _ := stateValue(reflect.ValueOf(v), 0).(map[string]any)
+	return out
+}
+
+var (
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[interface{ MarshalText() ([]byte, error) }]()
+)
+
+func marshals(t reflect.Type) bool {
+	return t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType) ||
+		reflect.PointerTo(t).Implements(jsonMarshalerType) || reflect.PointerTo(t).Implements(textMarshalerType)
+}
+
+func isPHIField(f reflect.StructField) bool {
+	return slices.Contains(strings.Split(f.Tag.Get("fletch"), ","), "phi")
+}
+
+func stateValue(rv reflect.Value, depth int) any {
+	for rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() {
+		return nil
+	}
+	if depth < stateDepth && !marshals(rv.Type()) {
+		switch rv.Kind() {
+		case reflect.Struct:
+			t := rv.Type()
+			m := map[string]any{}
+			for i := range t.NumField() {
+				f := t.Field(i)
+				switch {
+				case !f.IsExported():
+				case isPHIField(f):
+					m[f.Name] = redacted
+				default:
+					m[f.Name] = stateValue(rv.Field(i), depth+1)
+				}
+			}
+			return m
+		case reflect.Slice, reflect.Array:
+			n := min(rv.Len(), stateItems)
+			items := make([]any, n)
+			for i := range n {
+				items[i] = stateValue(rv.Index(i), depth+1)
+			}
+			return items
+		case reflect.Map:
+			if rv.Type().Key().Kind() == reflect.String {
+				m := map[string]any{}
+				for i, it := 0, rv.MapRange(); it.Next() && i < stateItems; i++ {
+					m[it.Key().String()] = stateValue(it.Value(), depth+1)
+				}
+				return m
+			}
+		}
+	}
+	if !rv.CanInterface() {
+		return nil
+	}
+	b, err := json.Marshal(rv.Interface())
+	if err != nil {
+		return "<" + rv.Type().String() + ">"
+	}
+	return json.RawMessage(b)
 }
 
 func (l *liveSessions) state(args json.RawMessage) (any, *ax.ToolError) {
