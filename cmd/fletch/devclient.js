@@ -48,23 +48,31 @@
     return es;
   };
 
+  // The channel opens at once, so a tab still loading gets the events the
+  // stream holder relays; only the stream itself waits for load.
+  let channel = null;
+  const subscribe = () => {
+    if (!shared || channel) return;
+    channel = new BroadcastChannel("fletch-dev");
+    channel.onmessage = (e) => apply(e.data.type, e.data.data);
+  };
+
   let session = null;
   let timer = 0;
   const start = () => {
     clearTimeout(timer);
+    subscribe();
     if (session) return;
-    const s = (session = { es: null, channel: null, abort: null, release: null });
+    const s = (session = { es: null, abort: null, release: null });
     if (!shared) {
       s.es = listen(null);
       return;
     }
-    s.channel = new BroadcastChannel("fletch-dev");
-    s.channel.onmessage = (e) => apply(e.data.type, e.data.data);
     s.abort = new AbortController();
     navigator.locks
       .request("fletch-dev-sse", { signal: s.abort.signal }, () => {
         if (session !== s) return;
-        s.es = listen(s.channel);
+        s.es = listen(channel);
         return new Promise((resolve) => (s.release = resolve));
       })
       .catch((err) => {
@@ -73,16 +81,18 @@
   };
   const stop = () => {
     clearTimeout(timer);
+    if (channel) channel.close();
+    channel = null;
     const s = session;
     session = null;
     if (!s) return;
     if (s.abort) s.abort.abort();
     if (s.es) s.es.close();
     if (s.release) s.release();
-    if (s.channel) s.channel.close();
   };
   // Start after the page's own CSS, scripts, and images have their sockets.
   const schedule = () => {
+    subscribe();
     if (document.readyState === "complete") start();
     else timer = setTimeout(start, 2000);
   };

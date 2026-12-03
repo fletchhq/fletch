@@ -704,11 +704,11 @@ func (m *missWriter) Flush() {
 
 // events is the server-sent event stream browsers listen to.
 func (s *devServer) events(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	rc := http.NewResponseController(w)
 	ch := s.hub.subscribe()
 	defer s.hub.unsubscribe(ch)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -716,7 +716,9 @@ func (s *devServer) events(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.WriteString(w, ": fletch dev\n\n"); err != nil {
 		return
 	}
-	flusher.Flush()
+	if err := rc.Flush(); err != nil {
+		return
+	}
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()
 	for {
@@ -730,10 +732,12 @@ func (s *devServer) events(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+		if err == nil {
+			err = rc.Flush()
+		}
 		if err != nil {
 			return
 		}
-		flusher.Flush()
 	}
 }
 

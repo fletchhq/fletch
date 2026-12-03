@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -781,6 +782,62 @@ func TestDevEventsStopOnWriteError(t *testing.T) {
 			case <-done:
 			case <-time.After(2 * time.Second):
 				t.Fatal("events kept running after a failed write")
+			}
+			if n := s.hub.count(); n != 0 {
+				t.Fatalf("%d subscriptions left after the stream ended", n)
+			}
+		})
+	}
+}
+
+// flushFailingStream accepts every write but fails each flush after the
+// first ok ones, as a connection does when its buffered bytes hit a closed
+// socket.
+type flushFailingStream struct {
+	header http.Header
+	mu     sync.Mutex
+	ok     int
+}
+
+func (f *flushFailingStream) Header() http.Header         { return f.header }
+func (f *flushFailingStream) WriteHeader(int)             {}
+func (f *flushFailingStream) Write(b []byte) (int, error) { return len(b), nil }
+func (f *flushFailingStream) Flush()                      { f.FlushError() }
+func (f *flushFailingStream) FlushError() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ok == 0 {
+		return syscall.EPIPE
+	}
+	f.ok--
+	return nil
+}
+
+// TestDevEventsStopOnFlushError: a write can succeed into the buffer and
+// the flush still fail; the stream must end and unsubscribe then too.
+func TestDevEventsStopOnFlushError(t *testing.T) {
+	for _, ok := range []int{0, 1} {
+		t.Run(strconv.Itoa(ok), func(t *testing.T) {
+			s := newDevServer(testLog{t}, (&fakeBuild{}).build, nil)
+			req := httptest.NewRequest(http.MethodGet, "/_fletch/dev", nil).WithContext(context.Background())
+			done := make(chan struct{})
+			go func() {
+				s.events(&flushFailingStream{header: http.Header{}, ok: ok}, req)
+				close(done)
+			}()
+			waitFor(t, "the stream to subscribe or exit", func() bool {
+				select {
+				case <-done:
+					return true
+				default:
+					return s.hub.count() == 1
+				}
+			})
+			s.hub.broadcast(devEvent{Type: "reload"})
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("events kept running after a failed flush")
 			}
 			if n := s.hub.count(); n != 0 {
 				t.Fatalf("%d subscriptions left after the stream ended", n)

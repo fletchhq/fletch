@@ -238,3 +238,30 @@ func TestDevClientSharesOneStream(t *testing.T) {
 	last.waitFor("Back", has("v=1"), "true")
 	waitFor(t, "the stream to come back after Back", func() bool { return s.hub.count() == 1 })
 }
+
+// TestDevClientLoadingTabGetsRelayedEvents: a tab whose image is still
+// loading has not started its stream yet, but must already hear the events
+// the stream holder relays, or it stays stale.
+func TestDevClientLoadingTabGetsRelayedEvents(t *testing.T) {
+	findChrome(t)
+	s, ts := newTestDev(t, &fakeBuild{}, nil)
+	s.rebuild(t.Context())
+	b := launchChrome(t)
+
+	leader := b.open(ts.URL + "/")
+	leader.waitFor("the leader to load", `document.readyState === "complete" && document.body.innerText.includes("v=1")`, "true")
+	waitFor(t, "the leader's stream", func() bool { return s.hub.count() == 1 })
+
+	loading := b.open(ts.URL + "/loading")
+	loading.waitFor("the loading tab to run the dev client", `window.__fletchDev === true && document.body.innerText.includes("v=1")`, "true")
+	if state := loading.eval("document.readyState"); state == "complete" {
+		t.Fatal("the loading tab finished loading; its image should still hang")
+	}
+
+	s.hub.broadcast(devEvent{Type: "statics", Patches: []textPatch{{From: "v=1", To: "v=one"}}})
+	leader.waitFor("the leader to get the event", `document.body.innerText.includes("v=one")`, "true")
+	loading.waitFor("the loading tab to get the relayed event", `document.readyState !== "complete" && document.body.innerText.includes("v=one")`, "true")
+	if n := s.hub.count(); n != 1 {
+		t.Fatalf("%d event streams open, want 1", n)
+	}
+}
