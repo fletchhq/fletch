@@ -424,9 +424,11 @@ func sqliteIndexes(ctx context.Context, conn *sql.Conn) ([]sqliteIndex, error) {
 	return out, nil
 }
 
+const sqlIdentPat = `"(?:[^"]|"")+"|` + "`(?:[^`]|``)+`" + `|\[[^\]]+\]|\w+`
+
 var (
-	dropIndexRe = regexp.MustCompile(`(?i)\bDROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\.)?("(?:[^"]|"")+"|` + "`[^`]+`" + `|\[[^\]]+\]|\w+)`)
-	dropTableRe = regexp.MustCompile(`(?i)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\.)?("(?:[^"]|"")+"|` + "`[^`]+`" + `|\[[^\]]+\]|\w+)`)
+	dropIndexRe = regexp.MustCompile(`(?i)\bDROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?(?:(?:` + sqlIdentPat + `)\s*\.\s*)?(` + sqlIdentPat + `)`)
+	dropTableRe = regexp.MustCompile(`(?i)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:` + sqlIdentPat + `)\s*\.\s*)?(` + sqlIdentPat + `)`)
 )
 
 func unquoteSQLIdent(name string) string {
@@ -434,7 +436,9 @@ func unquoteSQLIdent(name string) string {
 		switch name[0] {
 		case '"':
 			return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
-		case '`', '[':
+		case '`':
+			return strings.ReplaceAll(name[1:len(name)-1], "``", "`")
+		case '[':
 			return name[1 : len(name)-1]
 		}
 	}
