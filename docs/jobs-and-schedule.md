@@ -96,3 +96,7 @@ tk.Jobs.RunDue(ctx)
 ```
 
 A new driver proves itself with `quivertest.RunDriverSuite(t, factory)`.
+
+## Retrying mail sends
+
+`errors.Is(err, mail.ErrNotSent)` is true when a `Mailer` provably did not hand the message to the transport (dial, TLS, auth, or recipient failures, and API rejections), so a job can retry without risking a duplicate. Any other transport error is ambiguous: the message may have been delivered. `errors.As` to `*mail.DeliveryError` for the `State`. Validation errors (`mail.ErrInvalidMessage`) are neither.
