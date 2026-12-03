@@ -1,6 +1,6 @@
 // Package bindgen writes Bind methods for router inputs from their struct
 // tags, so typed routes bind requests without reflection. fletch gen calls
-// Generate; the generated code imports only router, strconv, and
+// Generate; the generated code imports only router, strconv, strings, and
 // unicode/utf8.
 //
 // An input is a struct type of the package that declares Authorize or
@@ -289,29 +289,59 @@ func (g *gen) input(in *input) error {
 	return nil
 }
 
-func (g *gen) bindField(src, name string, f field) error {
+func (g *gen) bindField(src, tag string, f field) error {
 	elem, slice := strings.CutPrefix(f.typ, "[]")
 	if !scalar(elem) || slice && src == "path" {
 		return fmt.Errorf("field %s: unsupported %s type %s", f.name, src, f.typ)
 	}
+	name, clean := tag, ""
+	if src != "path" {
+		var opts string
+		name, opts, _ = strings.Cut(tag, ",")
+		for _, o := range strings.Split(opts, ",") {
+			switch o {
+			case "":
+			case "trim":
+				if elem != "string" {
+					return fmt.Errorf("field %s: trim needs a string field, got %s", f.name, f.typ)
+				}
+				g.imports["strings"] = true
+				clean = "v = strings.TrimSpace(v)\n"
+			default:
+				return fmt.Errorf("field %s: unknown %s tag option %q; supported: trim", f.name, src, o)
+			}
+		}
+	}
 	dst := "in." + f.name
 	key := strconv.Quote(name)
+	all := map[string]string{"query": "c.QueryAll", "form": "c.FormAll"}[src]
+	numeric := elem != "string" && elem != "bool"
 	if slice {
-		all := map[string]string{"query": "c.QueryAll", "form": "c.FormAll"}[src]
-		fmt.Fprintf(&g.b, "if vs := %s(%s); len(vs) > 0 {\n%s = make(%s, 0, len(vs))\nfor _, v := range vs {\n", all, key, dst, f.typ)
+		fmt.Fprintf(&g.b, "if vs := %s(%s); len(vs) > 0 {\n%s = make(%s, 0, len(vs))\nfor _, v := range vs {\n%s", all, key, dst, f.typ, clean)
+		if elem != "string" {
+			g.b.WriteString("if v == \"\" {\ncontinue\n}\n")
+		}
 		g.parse(name, elem, func(val string) string { return dst + " = append(" + dst + ", " + val + ")" })
 		g.b.WriteString("}\n}\n")
 		return nil
 	}
-	switch src {
-	case "path":
+	switch {
+	case src == "path":
 		fmt.Fprintf(&g.b, "{\nv := c.Param(%s)\n", key)
-	case "query":
-		fmt.Fprintf(&g.b, "if v, ok := c.Query(%s); ok {\n", key)
-	case "form":
-		fmt.Fprintf(&g.b, "if v, ok := c.FormValue(%s); ok {\n", key)
+	case elem == "bool":
+		fmt.Fprintf(&g.b, "if vs := %s(%s); len(vs) > 0 {\nv := vs[len(vs)-1]\n", all, key)
+	case src == "query":
+		fmt.Fprintf(&g.b, "if v, ok := c.Query(%s); ok {\n%s", key, clean)
+	default:
+		fmt.Fprintf(&g.b, "if v, ok := c.FormValue(%s); ok {\n%s", key, clean)
 	}
-	g.parse(name, elem, func(val string) string { return dst + " = " + val })
+	if numeric && src != "path" {
+		g.b.WriteString("if v != \"\" {\n")
+		g.parse(name, elem, func(val string) string { return dst + " = " + val })
+		g.b.WriteString("}\n")
+	} else {
+		g.parse(name, elem, func(val string) string { return dst + " = " + val })
+	}
 	g.b.WriteString("}\n")
 	return nil
 }
@@ -326,10 +356,12 @@ func (g *gen) parse(name, typ string, set func(string) string) {
 		g.b.WriteString(set("v") + "\n")
 		return
 	}
+	if typ == "bool" {
+		g.b.WriteString("x, err := router.ParseBool(v)\n" + fail("must be true or false") + set("x") + "\n")
+		return
+	}
 	g.imports["strconv"] = true
 	switch {
-	case typ == "bool":
-		g.b.WriteString("x, err := strconv.ParseBool(v)\n" + fail("must be true or false") + set("x") + "\n")
 	case intBits[typ] > 0:
 		fmt.Fprintf(&g.b, "x, err := strconv.ParseInt(v, 10, %d)\n%s%s\n", intBits[typ], fail("must be an integer"), set(typ+"(x)"))
 	case uintBits[typ] > 0:

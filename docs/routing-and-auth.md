@@ -12,7 +12,12 @@ fletch.WithRoutes(func(r *router.Router) {
 })
 ```
 
-- Patterns start with `/`. A `{param}` fills a whole segment: `/users/{id}`, not `/u{id}`.
+- Patterns start with `/`. A `{param}` starts a segment: `/users/{id}`, not `/u{id}`.
+- A static suffix may follow it in the same segment: `/rt/o/{token}.gif` gives `token` without `.gif`.
+- `{name:regexp}` adds a constraint, compiled at registration: `/exports/{id:[0-9]+}`. A segment that does not match falls through to the other routes, and to 404 when none matches. The constraint must match the whole segment.
+- A trailing `{path...}` captures the rest of the path.
+- At one position the router tries a suffix (longest first), then a constraint, then a plain parameter, then a catch-all; static segments always win.
+- `r.URL("pixel", "token", "abc")` builds `/rt/o/abc.gif`; a value that breaks the constraint is an error.
 - Route names are unique. Duplicate names or method + path pairs panic at startup.
 - `fletch check --json` finds these statically: W0101 duplicate name, W0102 duplicate method and path, W0103 invalid pattern.
 
@@ -35,6 +40,100 @@ func (in *ListTasks) Authorize(ctx context.Context) error {
 - `fletch gen` writes the `Bind` method into `<file>_bind.go` (no reflection at run time).
 - A route anyone may call embeds `fletch.Public` (`router.Public` without the meta-module).
 - `Authorize` returning an error answers 403; a `*router.StatusError` picks the status.
+- `form` and `query` tags take a `trim` option for string fields: `form:"email,trim"` trims spaces before `validate` runs.
+
+## Errors
+
+A typed route's handler or `Authorize` may return any error. The status is chosen in this order:
+
+1. a `*router.StatusError` (its `Message` is shown);
+2. mappers set with `router.WithErrorMapper(fn)` or `router.MapError(target, status)`, in order;
+3. an error with `HTTPStatus() int`;
+4. an error with `NotFound() bool` that returns true, or `sql.ErrNoRows`: 404;
+5. otherwise 500 from a handler, 403 from `Authorize`, 400 from `Bind`.
+
+Wrapped errors match. Only a `StatusError` or bind error message reaches the client; other errors show the status text, so map domain errors once instead of wrapping them in every handler:
+
+```go
+r := router.New(
+	router.MapError(tasks.ErrForbidden, http.StatusForbidden),
+	router.MapError(tasks.ErrConflict, http.StatusConflict),
+	router.WithErrorPage(func(req *http.Request, status int, err error) router.Renderer {
+		return pages.Error(status)
+	}),
+)
+```
+
+`WithErrorPage` renders HTML errors for `GetPage` and the form routes, and handler errors of `GetHTML`. It gets the original error: do not show it for a 5xx. A nil page, or one that fails to render, falls back to plain text. JSON routes answer `{"error": "..."}` with the same status. 5xx errors go to `WithErrorReporter`.
+
+## HTML forms
+
+`PostForm`, `PutForm`, `PatchForm` and `DeleteForm` take a handler `func(*router.Ctx, *In) (*router.PageResult, error)`. Embed `router.FormErrors` in the input to get every bind error instead of a 400:
+
+```go
+type SaveSettings struct {
+	router.FormErrors
+	Email   string  `form:"email,trim" validate:"required"`
+	Notify  bool    `form:"notify"`
+	TagIDs  []int64 `form:"tag_ids"`
+}
+
+func save(c *router.Ctx, in *SaveSettings) (*router.PageResult, error) {
+	if !in.Valid() {
+		return router.Page(views.Settings(in)), nil // 422, Cache-Control: no-store
+	}
+	if err := settings.Save(c.Context(), in); errors.Is(err, settings.ErrEmailTaken) {
+		in.AddError("email", "is taken")
+		return router.Page(views.Settings(in)), nil
+	}
+	return router.SeeOther("/settings"), nil // 303
+}
+```
+
+- A result with a body, no `Location` and no status is answered 422 while the input is not `Valid`. Every 422 page gets `Cache-Control: no-store` unless the result sets one. An explicit `WithStatus` wins.
+- `FieldError("email")` returns the first message for a field; `Errors()` returns all of them.
+- Booleans read `1`, `t`, `true`, `on`, `yes` as true and `""`, `0`, `f`, `false`, `off`, `no` as false, ignoring case (`router.ParseBool`). An unchecked checkbox sends nothing, so the field stays false.
+- A bool takes the last value sent. The Rails pattern of a hidden input before the checkbox, `<input type="hidden" name="notify" value="false">`, therefore reads false when unchecked and true when checked.
+- A blank value leaves a number field at zero (use `validate:"required"` to reject it) and is skipped in a number slice, so a hidden `tag_ids=""` sentinel for an empty checkbox group works.
+- Slices take every value: `<select multiple>` and checkbox groups bind to `[]string` or `[]int64`.
+- `router.BindRequest(r, &dst)` and `router.BindRequestAs[T](r)` bind the same tags in a plain `http.Handler`.
+
+Generated `Bind` methods (`fletch gen`) follow the same rules.
+
+## Shared page state
+
+A `router.RenderKey[T]` carries request-scoped values that every layout needs, such as the current user, the active nav item and the flash message. Set it once in middleware and read it from any view or handler:
+
+```go
+var Shell = router.NewRenderKey[ShellProps]("shell")
+
+r.Use(auth.SessionMiddleware(sessions))
+r.Use(router.Provide(Shell, func(w http.ResponseWriter, req *http.Request) ShellProps {
+	user, _ := auth.User(req.Context())
+	msgs, _ := flashes.Pop(w, req)
+	return ShellProps{User: user, Nav: req.URL.Path, Flash: msgs}
+}))
+
+// in a layout or handler
+props := Shell.Get(ctx)
+```
+
+`Provide` runs the function at most once per request, on the first `Get`, so JSON routes and redirects never pop the flash. Add it after the middleware whose context values it reads. `Shell.WithValue(ctx, v)` sets a value directly, for tests or a handler that overrides it.
+
+## Rate limiting
+
+`router/ratelimit.New(limit, window, opts...)` is fixed-window middleware. Stores:
+
+- `ratelimit.NewMemoryStore()`: one process (the default).
+- `ratelimit.NewCacheStore(c)`: any `cache.Cache` (`cache.Memory()`, `cache/redis`, `cache/postgres`). Exact within one `CacheStore` instance while entries remain cached; across nodes two requests in the same instant can both pass, so the limit is approximate. It is also best-effort on a cache that evicts: if the cache drops a counter before its window ends, the counter resets. Use `ratelimit/postgres`, or `ratelimit/redis` on a deployment that does not evict rate-limit keys, when the limit must hold strictly under eviction or across replicas.
+- `ratelimit/postgres` and `ratelimit/redis`: atomic across nodes (Redis requires a non-evicting policy for strict retention).
+
+```go
+r.Use(ratelimit.New(10, time.Minute,
+	ratelimit.WithStore(ratelimit.NewCacheStore(app.Cache(), ratelimit.WithCachePrefix("login:"))),
+	ratelimit.WithMethods(http.MethodPost),
+))
+```
 
 ## Auth checks
 

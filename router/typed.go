@@ -143,7 +143,11 @@ func GetHTML[In any, P interface {
 	add(r, http.MethodGet, name, pattern, "html", reflect.TypeFor[Renderer](), h, false, func(c *Ctx, in P) {
 		page, err := h(c, in)
 		if err != nil {
-			writeErr(c, err, http.StatusInternalServerError, "internal server error")
+			if c.st != nil && c.st.errorPage != nil {
+				writePageErr(c, err, http.StatusInternalServerError)
+			} else {
+				writeErr(c, err, http.StatusInternalServerError, "internal server error")
+			}
 			return
 		}
 		var b strings.Builder
@@ -265,14 +269,15 @@ type bindErrorBody struct {
 	Field string `json:"field,omitempty"`
 }
 
-func writeErr(c *Ctx, err error, status int, msg string) {
-	var se *StatusError
-	if errors.As(err, &se) {
-		if se.Status >= 500 {
-			c.report(err)
-		}
-		c.Error(se.Status, se.Message)
-		return
+// writeErr answers err as JSON. A StatusError shows its Message, a mapped
+// error its status text, and anything else msg.
+func writeErr(c *Ctx, err error, fallback int, msg string) {
+	status, se := c.errorStatus(err, fallback)
+	switch {
+	case se != nil:
+		msg = se.Message
+	case status != fallback:
+		msg = strings.ToLower(http.StatusText(status))
 	}
 	if status >= 500 {
 		c.report(err)

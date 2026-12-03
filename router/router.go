@@ -104,6 +104,8 @@ type state struct {
 
 	observer    Observer
 	errReporter func(context.Context, error)
+	errMappers  []func(error) int
+	errorPage   func(*http.Request, int, error) Renderer
 }
 
 // Router implements http.Handler. A Router returned by Group shares the route
