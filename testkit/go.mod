@@ -27,7 +27,7 @@ require (
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
 	github.com/fletchhq/fletch/cli v0.0.0 // indirect
 	github.com/fletchhq/fletch/nock v0.0.0 // indirect
-	github.com/fletchhq/fletch/quiver/goqite v0.0.0 // indirect
+	github.com/fletchhq/fletch/quiver/sqlite v0.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
@@ -69,7 +69,7 @@ replace (
 	github.com/fletchhq/fletch/nock/sqlite => ../nock/sqlite
 	github.com/fletchhq/fletch/pubsub => ../pubsub
 	github.com/fletchhq/fletch/quiver => ../quiver
-	github.com/fletchhq/fletch/quiver/goqite => ../quiver/goqite
+	github.com/fletchhq/fletch/quiver/sqlite => ../quiver/sqlite
 	github.com/fletchhq/fletch/router => ../router
 	github.com/fletchhq/fletch/storage => ../storage
 )

@@ -757,3 +757,8 @@ button.pill[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
 @media (max-width: 767px) {
   .pane__bar .searchwrap { flex: 1 1 100%; }
 }
+
+/* jobs: queue chips with their pause toggle */
+.queues { flex-wrap: wrap; gap: var(--sp-2); }
+.qchip { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.qchip--paused .pill { background: var(--pill-warn-bg); color: var(--pill-warn-fg); }

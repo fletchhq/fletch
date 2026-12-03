@@ -203,7 +203,7 @@ func (a *App) devJobs(r *http.Request, _ json.RawMessage) (any, *ax.ToolError) {
 	d := a.queue.Describe()
 	res := JobsResult{Provider: d.Provider, Settings: d.Settings}
 	jobs, sched := d.Settings["jobs_table"], d.Settings["schedules_table"]
-	if d.Provider != "quiver.goqite" || a.db == nil || !sqlIdent.MatchString(jobs) || !sqlIdent.MatchString(sched) {
+	if d.Provider != "quiver.sqlite" || a.db == nil || !sqlIdent.MatchString(jobs) || !sqlIdent.MatchString(sched) {
 		return res, nil
 	}
 	sum := &JobsSummary{Schedules: []ScheduleStatus{}}

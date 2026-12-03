@@ -708,6 +708,7 @@ quiver: imethod Queue.HandleRaw(string, HandlerFunc)
 quiver: imethod Queue.Run(context.Context) error
 quiver: imethod Queue.RunDue(context.Context) (int, error)
 quiver: imethod Queue.Use(...Middleware)
+quiver: imethod QueueSelector.WorkQueues(...string)
 quiver: imethod ScheduleDriver.AdvanceSchedule(context.Context, string, time.Time, time.Time) (bool, error)
 quiver: imethod ScheduleDriver.DueSchedules(context.Context, time.Time) ([]DueSchedule, error)
 quiver: imethod ScheduleDriver.ListSchedules(context.Context) ([]DueSchedule, error)
@@ -779,6 +780,7 @@ quiver: type Option func(*Config)
 quiver: type Periodic interface
 quiver: type Queue interface
 quiver: type QueueConfig struct
+quiver: type QueueSelector interface
 quiver: type QueueStats struct
 quiver: type RawJob struct
 quiver: type ScheduleDriver interface

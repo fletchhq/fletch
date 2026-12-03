@@ -254,7 +254,7 @@ func TestWithDBBacksHandlersAndDefaults(t *testing.T) {
 		t.Errorf("DB(ctx) = %p, App.DB = %p, want %p", got, app.DB(), db.DB)
 	}
 	subs := app.Inspect().Subsystems
-	if p := subs["quiver"].Provider; p != "quiver.goqite" {
+	if p := subs["quiver"].Provider; p != "quiver.sqlite" {
 		t.Errorf("queue with a SQLite DB = %q", p)
 	}
 	if p := subs["sessions"].Provider; p != "auth.dbsessions" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -183,5 +184,41 @@ func TestRunWakesOnEnqueue(t *testing.T) {
 	case <-ran:
 	case <-time.After(2 * time.Second):
 		t.Fatal("an idle lane slept through an enqueue instead of waking")
+	}
+}
+
+type laneJob struct{}
+
+func (laneJob) Kind() string { return "lane" }
+
+func TestWorkQueuesLimitsRun(t *testing.T) {
+	q := quiver.Memory(quiver.WithPollInterval(5*time.Millisecond), quiver.Queues(quiver.QueueConfig{Name: "critical", Concurrency: 1}))
+	sel, ok := q.(quiver.QueueSelector)
+	if !ok {
+		t.Fatal("the queue does not implement QueueSelector")
+	}
+	var mu sync.Mutex
+	ran := map[string]int{}
+	quiver.Handle(q, func(_ context.Context, j *quiver.Job[laneJob]) error {
+		mu.Lock()
+		ran[j.Queue]++
+		mu.Unlock()
+		return nil
+	})
+	for _, name := range []string{"critical", "default"} {
+		if _, err := quiver.Enqueue(t.Context(), q, laneJob{}, quiver.OnQueue(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sel.WorkQueues("critical")
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := q.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if ran["critical"] != 1 || ran["default"] != 0 {
+		t.Fatalf("ran = %v, want only critical", ran)
 	}
 }

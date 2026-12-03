@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/fletchhq/fletch/quiver v0.0.0
+	github.com/fletchhq/fletch/quiver/sqlite v0.0.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -19,4 +20,7 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/fletchhq/fletch/quiver => ../
+replace (
+	github.com/fletchhq/fletch/quiver => ../
+	github.com/fletchhq/fletch/quiver/sqlite => ../sqlite
+)

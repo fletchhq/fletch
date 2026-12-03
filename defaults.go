@@ -14,7 +14,7 @@ import (
 	"github.com/fletchhq/fletch/mail"
 	"github.com/fletchhq/fletch/pubsub"
 	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/goqite"
+	"github.com/fletchhq/fletch/quiver/sqlite"
 	"github.com/fletchhq/fletch/storage"
 )
 
@@ -44,10 +44,10 @@ func defaultMailer() mail.Mailer { return mail.Outbox() }
 func defaultAuth() auth.Authenticator { return auth.NoAuth() }
 
 // defaultQueue is the SQLite-backed queue when the app has a SQLite
-// database, and an in-process queue otherwise: goqite speaks only SQLite.
+// database, and an in-process queue otherwise: quiver/sqlite speaks only SQLite.
 func defaultQueue(db *sql.DB, opts ...quiver.Option) quiver.Queue {
 	if db != nil && !isPostgres(db) {
-		return goqite.New(db, opts...)
+		return sqlite.New(db, opts...)
 	}
 	return quiver.Memory(opts...)
 }

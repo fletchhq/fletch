@@ -235,6 +235,8 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"pubsub/pgnotify", []string{"pubsub"}, false},
 		{"quiver/postgres", []string{"quiver", "nock"}, false},
 		{"quiver/sqs", []string{"quiver"}, false},
+		{"quiver/sqlite", []string{"quiver"}, false},
+		{"quiver/goqite", []string{"quiver", "quiver/sqlite"}, false},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			t.Setenv("CGO_ENABLED", "0")

@@ -43,6 +43,7 @@ use (
 	./pubsub/pgnotify
 	./quiver
 	./quiver/goqite
+	./quiver/sqlite
 	./quiver/postgres
 	./quiver/sqs
 	./router

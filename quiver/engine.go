@@ -238,6 +238,8 @@ type engine struct {
 
 	wakeMu sync.Mutex
 	wake   map[string]chan struct{}
+
+	only []string
 }
 
 // New builds a Queue on d. It does no I/O.
@@ -696,6 +698,36 @@ func sleep(ctx context.Context, d time.Duration, wake <-chan struct{}) {
 	}
 }
 
+func (e *engine) WorkQueues(names ...string) {
+	e.mu.Lock()
+	e.only = slices.Clone(names)
+	e.mu.Unlock()
+}
+
+// runLanes is the lanes Run works: every lane, or the ones WorkQueues named.
+func (e *engine) runLanes() []QueueConfig {
+	lanes := e.cfg.lanes()
+	e.mu.RLock()
+	only := e.only
+	e.mu.RUnlock()
+	if len(only) == 0 {
+		return lanes
+	}
+	var out []QueueConfig
+	for _, name := range only {
+		if slices.ContainsFunc(out, func(l QueueConfig) bool { return l.Name == name }) {
+			continue
+		}
+		i := slices.IndexFunc(lanes, func(l QueueConfig) bool { return l.Name == name })
+		if i < 0 {
+			out = append(out, QueueConfig{Name: name, Concurrency: e.cfg.Concurrency})
+		} else {
+			out = append(out, lanes[i])
+		}
+	}
+	return out
+}
+
 func (e *engine) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	handlerCtx := context.WithoutCancel(ctx)
@@ -715,7 +747,7 @@ func (e *engine) Run(ctx context.Context) error {
 			}
 		})
 	}
-	for _, lane := range e.cfg.lanes() {
+	for _, lane := range e.runLanes() {
 		queues := []string{lane.Name}
 		for range lane.Concurrency {
 			wg.Go(func() {

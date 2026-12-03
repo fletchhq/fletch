@@ -22,6 +22,7 @@ func (d *dashboard) jobs(r *http.Request) (any, error) {
 		"summary":   nil,
 		"managed":   false,
 		"counts":    map[quiver.JobState]int{},
+		"queues":    []quiver.QueueStats{},
 		"jobs":      map[quiver.JobState][]*quiver.RawJob{},
 	}
 	if in, ok := d.app.queue.(quiver.Inspector); ok {
@@ -55,9 +56,16 @@ func (d *dashboard) jobs(r *http.Request) (any, error) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n < limit {
 		limit = n
 	}
+	queues, err := m.QueueStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if queues == nil {
+		queues = []quiver.QueueStats{}
+	}
 	lists := map[quiver.JobState][]*quiver.RawJob{}
 	for _, st := range quiver.JobStates {
-		jobs, err := m.Jobs(ctx, quiver.JobFilter{State: st, Kind: r.URL.Query().Get("kind"), Limit: limit})
+		jobs, err := m.Jobs(ctx, quiver.JobFilter{State: st, Kind: r.URL.Query().Get("kind"), Queue: r.URL.Query().Get("queue"), Limit: limit})
 		if err != nil {
 			return nil, err
 		}
@@ -66,7 +74,7 @@ func (d *dashboard) jobs(r *http.Request) (any, error) {
 		}
 		lists[st] = jobs
 	}
-	out["managed"], out["counts"], out["jobs"] = true, counts, lists
+	out["managed"], out["counts"], out["jobs"], out["queues"] = true, counts, lists, queues
 	return out, nil
 }
 
@@ -121,6 +129,47 @@ func (d *dashboard) jobsRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJobsResult(w, m.Retry(r.Context(), req.ID), map[string]any{"ok": true, "id": req.ID})
+}
+
+func (d *dashboard) jobsCancel(w http.ResponseWriter, r *http.Request) {
+	m, req, ok := d.readJobsRequest(w, r)
+	if !ok {
+		return
+	}
+	if req.ID == "" {
+		dashError(w, http.StatusBadRequest, `cancel needs {"id": "<job id>"}`)
+		return
+	}
+	writeJobsResult(w, m.Cancel(r.Context(), req.ID), map[string]any{"ok": true, "id": req.ID})
+}
+
+// jobsPauseQueue and jobsResumeQueue take the queue from the path, so a
+// queue name never has to travel in a body.
+func (d *dashboard) jobsPauseQueue(w http.ResponseWriter, r *http.Request) {
+	d.setQueuePaused(w, r, true)
+}
+
+func (d *dashboard) jobsResumeQueue(w http.ResponseWriter, r *http.Request) {
+	d.setQueuePaused(w, r, false)
+}
+
+func (d *dashboard) setQueuePaused(w http.ResponseWriter, r *http.Request, paused bool) {
+	m, ok := d.jobsManager(w)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	if name == "" {
+		dashError(w, http.StatusBadRequest, "queue name is empty")
+		return
+	}
+	var err error
+	if paused {
+		err = m.PauseQueue(r.Context(), name)
+	} else {
+		err = m.ResumeQueue(r.Context(), name)
+	}
+	writeJobsResult(w, err, map[string]any{"ok": true, "queue": name, "paused": paused})
 }
 
 func (d *dashboard) jobsDelete(w http.ResponseWriter, r *http.Request) {

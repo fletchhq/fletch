@@ -46,7 +46,7 @@ Addresses are printed as URLs a terminal can open: `:8080`, `0.0.0.0:8080`, and 
 
   routes    12
   database  sqlite
-  jobs      quiver.goqite · 3 handlers · 1 schedule · workers on
+  jobs      quiver.sqlite · 3 handlers · 1 schedule · workers on
   mail      mail.outbox · dev inbox (nothing is delivered)
   live      2 pages · pubsub.memory
   assets    tailwind
@@ -65,7 +65,7 @@ The page is embedded in the binary: no CDN, no Node, light and dark themes from 
 | Overview | `/api/overview` | App, Fletch and Go versions, uptime, app URL, goroutines, memory, route and command counts, database, and every subsystem's provider (as in `fletch ax inspect`) |
 | Routes | `/api/routes` | Every route and mount with method, name, kind, and handler; GET routes without parameters link to the app; searchable |
 | Requests | `/api/requests` | The last 200 requests: time, method, path, status, duration, size, error |
-| Jobs | `/api/jobs` | The queue provider and settings, its job handlers and schedules (queues that implement `quiver.Inspector`, which every built-in queue does), and pending, delayed, and dead counts for goqite |
+| Jobs | `/api/jobs` | The queue provider and settings, its job handlers and schedules (queues that implement `quiver.Inspector`, which every built-in queue does), and pending, delayed, and dead counts for managed queues, each queue's counts and paused state, and the Pause, Resume, Retry, Cancel, Delete, Purge, and Run now actions |
 | Mail | `/api/mail` | With the default `mail.Outbox` mailer, every message sent, with headers, text, and HTML in a sandboxed frame |
 | Commands | `/api/commands` | The app's commands with usage, summaries, and flags |
 
@@ -143,7 +143,8 @@ Built-in commands:
 | --- | --- |
 | `serve [--addr host:port] [--dev [--https]] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]` | Serves HTTP and runs the job queue's workers (unless `fletch.WithoutQueueWorker`) until SIGINT or SIGTERM, then shuts down gracefully. Address: `--addr`, then `FLETCH_ADDR`, then `:$PORT`, then `:8080`. Prints the startup banner (see Terminal output). `--dev` (or `FLETCH_DEV=1`) adds the request log and the dev dashboard. It is the default: no command, or a leading flag, runs `serve`, so `go run ./cmd/<name>` and `fletch dev` work unchanged. |
 | `migrate [--dir db/migrations] [--dsn <dsn> [--driver sqlite]] [--status] [--dry-run]` | Applies pending `*.sql` migrations to the `fletch.WithDB` database, or to `--dsn` opened with a `database/sql` driver the app links. `--status` lists each as applied or pending; `--dry-run` lists what would run. Neither writes to the database. |
-| `work` | Runs the job queue's workers without HTTP until SIGINT or SIGTERM, also when the web process uses `fletch.WithoutQueueWorker`. It refuses the in-process default queue, which another process cannot share. |
+| `work [--queues a,b]` | Runs the job queue's workers without HTTP until SIGINT or SIGTERM, also when the web process uses `fletch.WithoutQueueWorker`. `--queues` limits it to the named queues, each with its configured concurrency. It refuses the in-process default queue, which another process cannot share. |
+| `jobs list\|stats\|retry <id>\|cancel <id>\|pause <queue>\|resume <queue>` | Lists and manages stored jobs (`--queue`, `--state`, `--limit`, `--json`). Needs a queue shared between processes. See [quiver.md](quiver.md). |
 | `routes [--json]` | Lists the registered routes. |
 | `help [command]` | Lists the commands, or one command's flags. |
 

@@ -3,7 +3,7 @@
 // concurrency, priorities, unique and transactional enqueues, lease
 // heartbeats, retention, middleware, and typed periodic schedules. Storage
 // is a Driver; the core depends on nothing outside the standard library.
-// Drivers: Memory (in process), quiver/goqite (SQLite), quiver/postgres, and
+// Drivers: Memory (in process), quiver/sqlite (SQLite), quiver/postgres, and
 // quiver/sqs.
 package quiver
 
@@ -228,6 +228,16 @@ type ScheduleInfo struct {
 	Spec string `json:"spec"`
 	// Kind is the kind of job each occurrence enqueues.
 	Kind string `json:"kind"`
+}
+
+// QueueSelector is implemented by queues whose Run can be limited to some
+// named queues, such as a worker process that serves only the critical
+// queue.
+type QueueSelector interface {
+	// WorkQueues limits Run to the named queues, each with its configured
+	// lane concurrency, or the default concurrency when it has no lane.
+	// With no names Run works every lane again. Call it before Run.
+	WorkQueues(names ...string)
 }
 
 // KindBackoff is implemented by queues that can retry one job kind on its

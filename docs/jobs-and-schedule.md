@@ -1,11 +1,11 @@
 # Jobs and schedules
 
-Quiver is Fletch's job queue: at-least-once delivery, retries with backoff, discard and snooze, named queues with their own workers, priorities, unique and transactional enqueues, lease heartbeats, retention, middleware, and typed periodic schedules. The core is stdlib-only; storage is a `quiver.Driver`:
+Quiver is Fletch's job queue (full reference: [quiver.md](quiver.md)): at-least-once delivery, retries with backoff, discard and snooze, named queues with their own workers, priorities, unique and transactional enqueues, lease heartbeats, retention, middleware, and typed periodic schedules. The core is stdlib-only; storage is a `quiver.Driver`:
 
 | Driver | Use |
 |---|---|
 | `quiver.Memory()` | Tests and single-process development (the default without a database). |
-| `quiver/goqite` | SQLite (the default with a SQLite database). |
+| `quiver/sqlite` | SQLite (the default with a SQLite database). `quiver/goqite` is a deprecated alias. |
 | `quiver/postgres` | Postgres: `FOR UPDATE SKIP LOCKED` claims and `LISTEN/NOTIFY` wakeups. |
 | `quiver/sqs` | Amazon SQS, paired with an outbox and a schedule store (see below). |
 
@@ -58,7 +58,7 @@ Options: `OnQueue(name)`, `Priority(1..4)` (1 runs first, default 2), `In(d)`, `
 ## Queues, heartbeats, retention, middleware
 
 ```go
-q := goqite.New(db,
+q := sqlite.New(db,
 	quiver.Queues(quiver.QueueConfig{Name: "critical", Concurrency: 4}, quiver.QueueConfig{Name: "bulk", Concurrency: 1}),
 	quiver.WithVisibilityTimeout(30*time.Second), quiver.WithHeartbeat(10*time.Second),
 	quiver.WithRetention(72*time.Hour),
@@ -79,7 +79,7 @@ quiver.Every(app.Quiver(), "cleanup", quiver.Interval(time.Hour), func(ctx conte
 
 ## Operations
 
-Queues implement `quiver.Manager`: `Jobs`, `Job`, `JobCounts`, `QueueStats`, `Retry`, `Cancel`, `Delete`, `Purge`, `PauseQueue`, `ResumeQueue`, `ScheduleStates`, and `RunScheduleNow`. Without the `admin` capability the job methods return `quiver.ErrNotManaged`. With `fletch dev` running, the `jobs` tool lists queued, running, and failed jobs.
+Queues implement `quiver.Manager`: `Jobs`, `Job`, `JobCounts`, `QueueStats`, `Retry`, `Cancel`, `Delete`, `Purge`, `PauseQueue`, `ResumeQueue`, `ScheduleStates`, and `RunScheduleNow`. Without the `admin` capability the job methods return `quiver.ErrNotManaged`. From the command line, `./my-app jobs list|stats|retry|cancel|pause|resume` (also `fletch jobs ...`) and `./my-app work --queues=critical,mail` do the same for a shared queue. With `fletch dev` running, the Jobs tab of the dashboard and the `jobs` tool list, retry, cancel, and pause. See [quiver.md](quiver.md).
 
 ## Rules
 

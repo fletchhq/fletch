@@ -20,6 +20,7 @@ import (
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/data"
+	"github.com/fletchhq/fletch/quiver"
 )
 
 // WithCommands adds commands to the app's command line (see RunCLI). A
@@ -32,7 +33,7 @@ func WithCommands(cmds ...cli.Command) Option {
 func (a *App) Command(cmds ...cli.Command) { a.commands = append(a.commands, cmds...) }
 
 // Commands returns the app's command line: the built-in serve, migrate,
-// work, and routes, then the app's own commands.
+// work, jobs, and routes, then the app's own commands.
 func (a *App) Commands() []cli.Command { return a.runner(nil, nil, nil).Commands() }
 
 type appKey struct{}
@@ -93,7 +94,7 @@ func programName() string {
 
 func (a *App) runner(stdin io.Reader, stdout, stderr io.Writer) *cli.Runner {
 	r := &cli.Runner{Program: programName(), Default: "serve", Stdin: stdin, Stdout: stdout, Stderr: stderr}
-	r.Add(a.serveCommand(), a.migrateCommand(), a.workCommand(), a.routesCommand())
+	r.Add(a.serveCommand(), a.migrateCommand(), a.workCommand(), a.jobsCommand(), a.routesCommand())
 	if a.usesNockMigrations() {
 		r.Add(a.dbCommand())
 	}
@@ -167,11 +168,30 @@ func (a *App) serveCommand() cli.Command {
 
 func (a *App) workCommand() cli.Command {
 	return cli.Command{
-		Name: "work", BuiltIn: true,
+		Name: "work", BuiltIn: true, Usage: "work [--queues critical,mail,default]",
 		Summary: "Run the job queue's workers without serving HTTP until SIGINT or SIGTERM",
+		Flags: func(fs *flag.FlagSet) {
+			fs.String("queues", "", "comma-separated queues to work, each with its configured concurrency (default every queue)")
+		},
 		Run: func(ctx context.Context, c *cli.Context) error {
+			var names []string
+			for n := range strings.SplitSeq(c.String("queues"), ",") {
+				if n = strings.TrimSpace(n); n != "" {
+					names = append(names, n)
+				}
+			}
+			if c.IsSet("queues") && len(names) == 0 {
+				return &cli.ExitError{Code: 2, Err: errors.New("work: --queues needs at least one queue name")}
+			}
 			if d := a.queue.Describe(); d.Provider == "quiver.memory" {
 				return errors.New("work: the job queue is in process (quiver.memory), so a separate worker would see no jobs; give the app a shared queue with fletch.WithDB or fletch.WithQuiver")
+			}
+			if len(names) > 0 {
+				sel, ok := a.queue.(quiver.QueueSelector)
+				if !ok {
+					return fmt.Errorf("work: the job queue %s cannot be limited to queues", a.queue.Describe().Provider)
+				}
+				sel.WorkQueues(names...)
 			}
 			if !a.started.CompareAndSwap(false, true) {
 				return errors.New("work: the app is already running")
@@ -183,7 +203,11 @@ func (a *App) workCommand() cli.Command {
 			}
 			a.working.Store(true)
 			defer a.working.Store(false)
-			fmt.Fprintf(c.Stdout, "%s: job workers running (%s)\n", programName(), a.queue.Describe().Provider)
+			lanes := ""
+			if len(names) > 0 {
+				lanes = ", queues " + strings.Join(names, ",")
+			}
+			fmt.Fprintf(c.Stdout, "%s: job workers running (%s%s)\n", programName(), a.queue.Describe().Provider, lanes)
 			if err := a.queue.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				return err
 			}

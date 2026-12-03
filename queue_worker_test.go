@@ -21,7 +21,7 @@ func (workerPing) Kind() string { return "fletch.test.worker_ping" }
 func TestDefaultQueueUsesTheAppClock(t *testing.T) {
 	for name, opts := range map[string][]Option{
 		"memory": nil,
-		"goqite": {WithDB(openMemoryDB(t).DB)},
+		"sqlite": {WithDB(openMemoryDB(t).DB)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var now atomic.Pointer[time.Time]

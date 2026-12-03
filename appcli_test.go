@@ -11,13 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/goqite"
+	"github.com/fletchhq/fletch/quiver/sqlite"
 	"github.com/fletchhq/fletch/router"
 )
 
@@ -150,7 +151,7 @@ func TestAppCommandsRunWithTheAppInContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"serve (default)", "migrate", "work", "routes", "seed-demo", "Seed demo rows", "hello"} {
+	for _, want := range []string{"serve (default)", "migrate", "work", "jobs", "routes", "seed-demo", "Seed demo rows", "hello"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help lacks %q:\n%s", want, out)
 		}
@@ -178,7 +179,7 @@ func TestCommandManifestAndInspect(t *testing.T) {
 	for _, c := range m.Commands {
 		byName[c.Name] = c
 	}
-	for _, name := range []string{"serve", "migrate", "work", "routes"} {
+	for _, name := range []string{"serve", "migrate", "work", "jobs", "routes"} {
 		if !byName[name].BuiltIn {
 			t.Errorf("%s is missing or not built in: %+v", name, byName[name])
 		}
@@ -196,10 +197,10 @@ func TestCommandManifestAndInspect(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &cmds); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if len(cmds) != 5 || cmds[0].Name != "migrate" || !cmds[0].BuiltIn || cmds[4].Name != "seed-demo" || cmds[4].BuiltIn {
+	if len(cmds) != 6 || cmds[0].Name != "jobs" || !cmds[0].BuiltIn || cmds[5].Name != "seed-demo" || cmds[5].BuiltIn {
 		t.Fatalf("inspect commands = %+v", cmds)
 	}
-	if rep := a.Inspect(); len(rep.Commands) != 5 {
+	if rep := a.Inspect(); len(rep.Commands) != 6 {
 		t.Fatalf("report commands = %+v", rep.Commands)
 	}
 	var routes []ax.RouteInfo
@@ -293,7 +294,7 @@ func TestWorkCommand(t *testing.T) {
 		t.Fatalf("work on an in-process queue: %v", err)
 	}
 	db := openMemoryDB(t).DB
-	a := cliApp(WithDB(db), WithoutQueueWorker(), WithQuiver(goqite.New(db, quiver.WithPollInterval(5*time.Millisecond))))
+	a := cliApp(WithDB(db), WithoutQueueWorker(), WithQuiver(sqlite.New(db, quiver.WithPollInterval(5*time.Millisecond))))
 	ran := make(chan struct{}, 1)
 	quiver.Handle(a.Quiver(), func(context.Context, *quiver.Job[cliPing]) error { ran <- struct{}{}; return nil })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -316,5 +317,123 @@ func TestWorkCommand(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("work did not stop when its context ended")
+	}
+}
+
+type cliLaneJob struct{}
+
+func (cliLaneJob) Kind() string { return "fletch.test.cli_lane" }
+
+func TestWorkQueuesFlag(t *testing.T) {
+	db := openMemoryDB(t).DB
+	a := cliApp(WithDB(db), WithoutQueueWorker(), WithQuiver(sqlite.New(db, quiver.WithPollInterval(5*time.Millisecond))))
+	var mu sync.Mutex
+	ran := map[string]int{}
+	quiver.Handle(a.Quiver(), func(_ context.Context, j *quiver.Job[cliLaneJob]) error {
+		mu.Lock()
+		ran[j.Queue]++
+		mu.Unlock()
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	for _, q := range []string{"critical", "bulk"} {
+		if _, err := quiver.Enqueue(ctx, a.Quiver(), cliLaneJob{}, quiver.OnQueue(q)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	if err := a.runCLI(ctx, []string{"work", "--queues=critical"}, strings.NewReader(""), &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if ran["critical"] != 1 || ran["bulk"] != 0 || !strings.Contains(out.String(), "queues critical") {
+		t.Fatalf("ran = %v, out = %q; want only the critical queue", ran, out.String())
+	}
+	if _, _, err := runApp(t, a, "work", "--queues", " , "); cli.ExitCode(err) != 2 {
+		t.Fatalf("empty --queues: %v", err)
+	}
+	if out, _, err := runApp(t, a, "help"); err != nil || !strings.Contains(out, "work") {
+		t.Fatalf("help: %v %s", err, out)
+	}
+}
+
+func TestJobsCommand(t *testing.T) {
+	if _, _, err := runApp(t, cliApp(), "jobs", "stats"); err == nil || !strings.Contains(err.Error(), "quiver.memory") {
+		t.Fatalf("jobs on an in-process queue: %v", err)
+	}
+	db := openMemoryDB(t).DB
+	a := cliApp(WithDB(db), WithoutQueueWorker(), WithQuiver(sqlite.New(db)))
+	ctx := context.Background()
+	id1, err := quiver.Enqueue(ctx, a.Quiver(), cliLaneJob{}, quiver.OnQueue("mail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := quiver.Enqueue(ctx, a.Quiver(), cliLaneJob{}, quiver.OnQueue("bulk")); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := runApp(t, a, "jobs", "list", "--queue", "mail", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobs []quiver.RawJob
+	if err := json.Unmarshal([]byte(out), &jobs); err != nil || len(jobs) != 1 || jobs[0].ID != id1 || jobs[0].State != quiver.JobPending {
+		t.Fatalf("jobs list --queue mail: %v %s", err, out)
+	}
+	if out, _, err = runApp(t, a, "jobs", "list", "--state", "pending"); err != nil || !strings.Contains(out, id1) || !strings.Contains(out, "fletch.test.cli_lane") {
+		t.Fatalf("jobs list table: %v %s", err, out)
+	}
+	if _, _, err := runApp(t, a, "jobs", "list", "--state", "nope"); cli.ExitCode(err) != 2 {
+		t.Fatalf("bad --state: %v", err)
+	}
+
+	if _, _, err := runApp(t, a, "jobs", "pause", "mail"); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = runApp(t, a, "jobs", "stats", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats []quiver.QueueStats
+	if err := json.Unmarshal([]byte(out), &stats); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	paused := map[string]bool{}
+	for _, s := range stats {
+		paused[s.Name] = s.Paused
+	}
+	if !paused["mail"] || paused["bulk"] {
+		t.Fatalf("stats after pause = %+v", stats)
+	}
+	if _, _, err := runApp(t, a, "jobs", "resume", "mail"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err = runApp(t, a, "jobs", "stats"); err != nil || !strings.Contains(out, "QUEUE") || !strings.Contains(out, "mail") {
+		t.Fatalf("stats table: %v %s", err, out)
+	}
+
+	if _, _, err := runApp(t, a, "jobs", "cancel", id1); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ = runApp(t, a, "jobs", "list", "--state", "cancelled", "--json")
+	if !strings.Contains(out, id1) {
+		t.Fatalf("job not cancelled: %s", out)
+	}
+	if _, _, err := runApp(t, a, "jobs", "retry", id1); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ = runApp(t, a, "jobs", "list", "--state", "pending", "--json")
+	if !strings.Contains(out, id1) {
+		t.Fatalf("job not retried: %s", out)
+	}
+	if _, _, err := runApp(t, a, "jobs", "retry", "missing"); cli.ExitCode(err) != 1 {
+		t.Fatalf("retry of an unknown job: %v", err)
+	}
+	for _, args := range [][]string{{"jobs"}, {"jobs", "bogus"}, {"jobs", "retry"}, {"jobs", "pause"}, {"jobs", "list", "extra"}} {
+		if _, _, err := runApp(t, a, args...); cli.ExitCode(err) != 2 {
+			t.Errorf("%v: exit %d, want 2 (%v)", args, cli.ExitCode(err), err)
+		}
 	}
 }

@@ -84,6 +84,12 @@ func TestMakeGeneratesCompilingParts(t *testing.T) {
 	if jobs, _ := os.ReadFile("modules/posts/jobs.go"); !strings.Contains(string(jobs), "quiver.Handle(a.Quiver(), m.runSendDigest)") || !strings.Contains(string(jobs), `"github.com/fletchhq/fletch/quiver"`) {
 		t.Errorf("jobs.go:\n%s", jobs)
 	}
+	job, _ := os.ReadFile("modules/posts/job_send_digest.go")
+	for _, want := range []string{"func (SendDigestArgs) Defaults() quiver.JobDefaults", "Queue:       quiver.DefaultQueue", "Priority:    2", "MaxAttempts: 5", "Timeout:     time.Minute", "job *quiver.Job[SendDigestArgs]"} {
+		if !strings.Contains(string(job), want) {
+			t.Errorf("job_send_digest.go lacks %q:\n%s", want, job)
+		}
+	}
 	pol, _ := os.ReadFile("modules/posts/policy.go")
 	for _, want := range []string{"type Policy struct", "type AdminPolicy struct", "type OwnerPolicy struct"} {
 		if !strings.Contains(string(pol), want) {
