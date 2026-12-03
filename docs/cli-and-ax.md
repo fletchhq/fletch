@@ -68,6 +68,7 @@ The page is embedded in the binary: no CDN, no Node, light and dark themes from 
 | Jobs | `/api/jobs` | The queue provider and settings, its job handlers and schedules (queues that implement `quiver.Inspector`, which every built-in queue does), and pending, delayed, and dead counts for managed queues, each queue's counts and paused state, and the Pause, Resume, Retry, Cancel, Delete, Purge, and Run now actions |
 | Mail | `/api/mail` | With the default `mail.Outbox` mailer, every message sent, with headers, text, and HTML in a sandboxed frame |
 | Commands | `/api/commands` | The app's commands with usage, summaries, and flags |
+| Storage | `/api/storage/disks`, `/api/storage/objects` | Every storage disk and its objects: browse, preview, upload, sign, delete (see [storage.md](storage.md)) |
 | Config | `/api/config` | The app's configuration report, read-only, with secrets masked: environment, files, and each value's source and env var |
 
 The v1.3 dashboard adds a database explorer, an interactive command runner, job management, a full mail inspector, logs, and `fletch.Dump` output; [dev-dashboard.md](dev-dashboard.md) covers them. `/api/panels` lists the panels. Add one with `fletch.WithDevDashboard(fletch.DevDashboard{Panels: []fletch.DevPanel{{ID: "flags", Title: "Feature flags", Data: func(r *http.Request) (any, error) { ... }}}})`: its data is served at `/api/<ID>` and shown as a table when it is a list of objects, as JSON otherwise.
@@ -165,8 +166,20 @@ The fletch CLI runs them too. In an app directory, any command that is not a fle
 
 [config.md](config.md) has the details.
 
+## fletch storage
+
+- `fletch storage ls [prefix] [--disk <name>] [--delimiter /] [--limit 100] [--cursor <c>] [--json]`: a page of folders and objects.
+- `fletch storage stat <key> [--disk <name>] [--json]`: size, type, modified, ETag, SHA-256, and the rest of an object's metadata.
+- `fletch storage put <key> <local-file|-> [--disk <name>] [--content-type <t>] [--cache-control <v>] [--visibility public|private] [--json]`: upload a file, or stdin with `-`.
+- `fletch storage get <key> [dest-file|-] [--disk <name>]`: download to a file, or to stdout.
+- `fletch storage rm <key...> [--disk <name>] [--prefix] [--json]`: remove keys, or with `--prefix` everything under each prefix (an empty prefix is refused).
+- `fletch storage sign <key> [--disk <name>] [--ttl 15m] [--method GET|PUT] [--content-type <t>] [--max-size <bytes>] [--json]`: a time-limited download or upload URL.
+
+The disks are read from `config/storage.yaml` (or the `storage:` block of `config/app.yaml`); `--disk` picks one and the default is `storage.default`. With no config, a `storage/` directory is the local disk `local`. [storage.md](storage.md) has the config format and the rest of Storage v2.
+
 ## fletch ax
 
+- `fletch ax inspect storage [--json]`: the configured disks, the default disk, each disk's provider, capabilities (`list`, `copy`, `batch_delete`, `range`, `options`, `meta`, `upload_signer`), and redacted settings. It asks the app when it can be inspected (`"source": "app"`) and reads `config/storage.yaml` otherwise (`"source": "config"`). Signing keys and access keys are never printed. The `storage` entry of `subsystems` carries the same `default` and `disks`.
 - `fletch ax inspect [subsystems|assets|images|elements|commands|config] --json`: the active providers, asset pipeline, image presets, Crest elements, the app's commands, and its redacted configuration (see [config.md](config.md)). It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
 - `fletch ax sync`: writes the `AGENTS.md` block, `CLAUDE.md` (once), `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`.
 

@@ -18,6 +18,7 @@ require (
 	github.com/fletchhq/fletch/quiver v0.0.0
 	github.com/fletchhq/fletch/router v0.0.0
 	github.com/fletchhq/fletch/storage v0.0.0
+	github.com/fletchhq/fletch/storage/s3 v0.0.0 // indirect
 )
 
 require (
@@ -75,4 +76,5 @@ replace (
 	github.com/fletchhq/fletch/quiver/sqlite => ../quiver/sqlite
 	github.com/fletchhq/fletch/router => ../router
 	github.com/fletchhq/fletch/storage => ../storage
+	github.com/fletchhq/fletch/storage/s3 => ../storage/s3
 )

@@ -35,6 +35,10 @@ Every subsystem has a default that needs no external service: disk storage under
 
 `github.com/fletchhq/fletch/config` loads layered, typed settings into a struct: `default` tags, `config/*.yaml` (one file or one per section), `config/environments/<env>.yaml`, AES-256-GCM encrypted credentials (`fletch credentials`), `.env` files, providers such as AWS SSM, then the OS environment, with `${VAR:-default}` interpolation and every problem reported at once. A provenance report with secrets masked feeds `fletch config show`, `fletch config check`, `fletch config env-example`, `fletch ax inspect config`, and the dev dashboard's Config panel. See `docs/config.md`.
 
+## Storage
+
+`github.com/fletchhq/fletch/storage` is a stdlib-only object storage contract with a multi-disk `Manager` (`fletch.WithStorageManager`), optional interfaces for listing, copying, batch deletes, ranges, options, and metadata, HMAC-signed local disks with direct uploads, and `Disk`, `Memory`, and `storagetest.Fake`. `storage/s3` adds S3, R2, MinIO, and Spaces; `storage/blob` adds attachments with direct uploads; `storage/variants` adds cached image variants. `fletch storage ls|stat|put|get|rm|sign`, `fletch ax inspect storage`, and the dev dashboard's Storage panel work on the disks in `config/storage.yaml`. See `docs/storage.md`.
+
 ## Crest element plugins
 
 List plugins in `fletch.plugins.go` at the app root:

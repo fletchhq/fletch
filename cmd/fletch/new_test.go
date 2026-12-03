@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/fletchhq/fletch/ax"
 )
 
 func goIn(t *testing.T, dir string, args ...string) string {
@@ -140,6 +143,48 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 	exerciseScaffoldConfig(t, false)
 }
 
+// exerciseScaffoldStorage drives the storage CLI and AX inspection against
+// the scaffold's own disk config.
+func exerciseScaffoldStorage(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile("hello.txt", []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove("hello.txt")
+	if b, _ := os.ReadFile(configFileFor(t)); !strings.Contains(string(b), "dev-local-storage-secret") || !strings.Contains(string(b), "root: storage/uploads") {
+		t.Fatalf("scaffold storage config:\n%s", b)
+	}
+	if out, errOut, code := runCLI(t, "storage", "put", "greetings/hello.txt", "hello.txt"); code != 0 || !strings.Contains(out, "put local:greetings/hello.txt") {
+		t.Fatalf("storage put: exit %d %s %s", code, out, errOut)
+	}
+	if out, errOut, code := runCLI(t, "storage", "ls", "greetings/", "--json"); code != 0 || !strings.Contains(out, "greetings/hello.txt") {
+		t.Fatalf("storage ls: exit %d %s %s", code, out, errOut)
+	}
+	if out, errOut, code := runCLI(t, "storage", "sign", "greetings/hello.txt"); code != 0 || !strings.HasPrefix(out, "http://localhost:3000/_fletch/storage/greetings/hello.txt?") {
+		t.Fatalf("storage sign: exit %d %s %s", code, out, errOut)
+	}
+	if _, errOut, code := runCLI(t, "storage", "rm", "greetings/hello.txt"); code != 0 {
+		t.Fatalf("storage rm: exit %d %s", code, errOut)
+	}
+	out, errOut, code := runCLI(t, "ax", "inspect", "storage", "--json")
+	var st ax.StorageInspect
+	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || st.Source != "app" || st.Default != "local" || len(st.Disks) != 1 {
+		t.Fatalf("ax inspect storage: exit %d %s\n%s", code, errOut, out)
+	}
+	d := st.Disks[0]
+	if d.Provider != "storage.signed" || d.Settings["secret"] != "[redacted]" || !slices.Contains(d.Capabilities, "upload_signer") || strings.Contains(out, "dev-local-storage-secret") {
+		t.Fatalf("scaffold disk = %+v\n%s", d, out)
+	}
+}
+
+func configFileFor(t *testing.T) string {
+	t.Helper()
+	if _, err := os.Stat("config/storage.yaml"); err == nil {
+		return "config/storage.yaml"
+	}
+	return "config/app.yaml"
+}
+
 // unsetEnv removes k for the test: an empty value would still count as set.
 func unsetEnv(t *testing.T, k string) {
 	t.Helper()
@@ -161,7 +206,7 @@ func exerciseScaffoldConfig(t *testing.T, single bool) {
 	for _, k := range []string{"APP_ENV", "FLETCH_ENV", "APP_URL", "DATABASE_URL", "MAIL_PASSWORD", "FLETCH_MASTER_KEY"} {
 		unsetEnv(t, k)
 	}
-	for _, f := range []string{"config/database.yaml", "config/mail.yaml"} {
+	for _, f := range []string{"config/database.yaml", "config/mail.yaml", "config/storage.yaml"} {
 		_, err := os.Stat(f)
 		if single == (err == nil) {
 			t.Errorf("%s present = %v, want %v", f, err == nil, !single)
@@ -218,10 +263,16 @@ func exerciseScaffoldConfig(t *testing.T, single bool) {
 		t.Fatalf("config check --env production without APP_URL: exit %d %s", code, errOut)
 	}
 	t.Setenv("APP_URL", "https://demo.example.com")
+	if _, errOut, code := runCLI(t, "config", "check", "--env", "production"); code != 1 || !strings.Contains(errOut, "STORAGE_SIGNING_KEY") {
+		t.Fatalf("config check --env production with the public dev signing secret: exit %d %s", code, errOut)
+	}
+	t.Setenv("STORAGE_SIGNING_KEY", "0123456789abcdef0123456789abcdef")
 	if out, errOut, code := runCLI(t, "config", "check", "--env", "production"); code != 0 {
 		t.Fatalf("config check --env production: exit %d %s %s", code, out, errOut)
 	}
 	unsetEnv(t, "APP_URL")
+	unsetEnv(t, "STORAGE_SIGNING_KEY")
+	exerciseScaffoldStorage(t)
 
 	ex, errOut, code := runCLI(t, "config", "env-example")
 	if code != 0 {

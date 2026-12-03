@@ -281,6 +281,15 @@ func routeKey(method, pattern string) string { return method + " " + pattern }
 
 func cloneSubsystem(s SubsystemInfo) SubsystemInfo {
 	s.Settings = maps.Clone(s.Settings)
+	if s.Disks != nil {
+		disks := make([]DiskInspect, len(s.Disks))
+		for i, d := range s.Disks {
+			d.Settings = maps.Clone(d.Settings)
+			d.Capabilities = slices.Clone(d.Capabilities)
+			disks[i] = d
+		}
+		s.Disks = disks
+	}
 	return s
 }
 

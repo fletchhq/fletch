@@ -28,7 +28,7 @@ import (
 )
 
 // inspectSections are the sections of `fletch ax inspect`.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "commands", "config"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "commands", "config", "storage"}
 
 // appSource describes the app in the working directory.
 type appSource int
@@ -467,6 +467,8 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 			return ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}}, nil
 		}
 		return rep.Config, nil
+	case "storage":
+		return storageFromReport(rep), nil
 	}
 	return nil, &ax.ToolError{Code: "bad_arguments", Message: "unknown section " + section, Hint: "one of all, " + strings.Join(inspectSections, ", ")}
 }

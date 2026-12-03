@@ -63,6 +63,31 @@ type SubsystemInfo struct {
 	// groups the app has subscribed to.
 	Topics []string `json:"topics,omitempty"`
 	Groups []string `json:"groups,omitempty"`
+	// Default and Disks describe the named disks of the storage subsystem.
+	Default string        `json:"default,omitempty"`
+	Disks   []DiskInspect `json:"disks,omitempty"`
+}
+
+// DiskInspect is one named storage disk: its provider, the optional
+// interfaces it implements, and its settings with secrets redacted. Error
+// says why a configured disk could not be built.
+type DiskInspect struct {
+	Name         string            `json:"name"`
+	Default      bool              `json:"default"`
+	Provider     string            `json:"provider"`
+	Capabilities []string          `json:"capabilities"`
+	Settings     map[string]string `json:"settings,omitempty"`
+	Error        string            `json:"error,omitempty"`
+}
+
+// StorageInspect is the storage section of `fletch ax inspect`. Source is
+// "app" for an inspected app and "config" for the project's storage config
+// files read without running it.
+type StorageInspect struct {
+	Source      string        `json:"source"`
+	Default     string        `json:"default"`
+	Disks       []DiskInspect `json:"disks"`
+	ConfigFiles []string      `json:"config_files,omitempty"`
 }
 
 // AssetsInspect describes the active asset Resolver and Pipeline.

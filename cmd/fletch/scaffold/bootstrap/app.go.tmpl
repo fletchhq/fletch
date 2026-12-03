@@ -42,14 +42,22 @@ func New(cfg config.Config, opts ...fletch.Option) (*fletch.App, error) {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}
+	disks, err := newDisks(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("storage: %w", err)
+	}
 	base := []fletch.Option{
 		fletch.WithDB(db.StdDB()),
 		fletch.WithCommands(commands.All()...),
+	}
+	if disks != nil {
+		base = append(base, fletch.WithStorageManager(disks.Manager))
 	}
 	if r := assetResolver(); r != nil {
 		base = append(base, fletch.WithAssets(r))
 	}
 	app := fletch.New(append(base, opts...)...)
+	disks.mount(app)
 	if err := app.Mount(
 		home.New(db, "{{name}}"),
 	); err != nil {

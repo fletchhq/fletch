@@ -67,8 +67,8 @@ var canonicalTools = []Tool{
 		Input:   json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`),
 		Summary: "Search the bundled docs for this Fletch version"},
 	{ReadOnly: true, Name: "ax_inspect", Needs: Static,
-		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements","commands","modules","schema","openapi"]}}}`),
-		Summary: "Active subsystem providers, asset pipeline, image presets, Crest elements, app commands, the modules, the declared schema, and the OpenAPI document"},
+		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements","commands","storage","modules","schema","openapi"]}}}`),
+		Summary: "Active subsystem providers, asset pipeline, image presets, Crest elements, app commands, storage disks, the modules, the declared schema, and the OpenAPI document"},
 }
 
 // Tools lists the canonical tools in a fixed order.

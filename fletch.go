@@ -743,7 +743,7 @@ func dbMiddleware(db *sql.DB) func(http.Handler) http.Handler {
 }
 
 // inspectSections are the sections --fletch-inspect can print.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components", "commands", "config"}
+var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components", "commands", "config", "storage"}
 
 // HandleInspectFlag answers --fletch-inspect [section] (or
 // --fletch-inspect=section) in args by writing the inspect document as JSON
@@ -791,6 +791,12 @@ func (a *App) HandleInspectFlag(args []string, w io.Writer) bool {
 				rep.Config = &ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}}
 			}
 			enc.Encode(rep.Config)
+		case "storage":
+			si := rep.Subsystems["storage"]
+			if si.Disks == nil {
+				si.Disks = []ax.DiskInspect{}
+			}
+			enc.Encode(ax.StorageInspect{Source: "app", Default: si.Default, Disks: si.Disks})
 		default:
 			enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
 		}
@@ -822,7 +828,7 @@ func (a *App) Registry() *ax.Registry {
 	reg.SetImages(imagesInspect(id))
 
 	for name, s := range map[string]ax.SubsystemInfo{
-		"storage":  describeStorage(a.storage),
+		"storage":  describeStorageDisks(a.storage, a.StorageManager()),
 		"cache":    describeCache(a.cache),
 		"quiver":   a.describeQueue(),
 		"sessions": describeSessions(a.sessions),

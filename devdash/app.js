@@ -451,7 +451,7 @@ function seg(options, value, onChange) {
 
 const NAV = [
   ["App", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"], ["config", "Config", "lock"]]],
-  ["Data", [["database", "Database", "database"], ["jobs", "Jobs", "jobs"], ["events", "Events", "events"], ["mail", "Mail", "mail"]]],
+  ["Data", [["database", "Database", "database"], ["storage", "Storage", "storage"], ["jobs", "Jobs", "jobs"], ["events", "Events", "events"], ["mail", "Mail", "mail"]]],
   ["Runtime", [["requests", "Requests", "requests"], ["logs", "Logs", "logs"], ["dumps", "Dumps", "dumps"], ["commands", "Commands", "terminal"]]],
 ];
 const FIXED = new Set(["overview", "routes", "requests", "jobs", "mail", "commands"]);
@@ -1172,6 +1172,181 @@ VIEWS.config = {
       el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
         el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Path"), el("th", { class: "c-flex" }, "Value"), el("th", { class: "c-fit" }, "Source"), el("th", { class: "c-fit hide-md" }, "Env var"))),
         body)));
+  },
+};
+
+// ------------------------------------------------------------------ storage
+
+async function uploadObject(form) {
+  if (!csrf) await request("panels");
+  const go = () => request("storage/upload", { method: "POST", headers: { "X-Fletch-CSRF": csrf }, body: form });
+  let res = await go();
+  if (res.status === 403) { await request("panels"); res = await go(); }
+  return readJSON(res);
+}
+const objectURL = (disk, key, raw) => "/api/storage/object?disk=" + enc(disk) + "&key=" + enc(key) + (raw ? "&raw=1" : "");
+
+VIEWS.storage = {
+  title: "Storage",
+  cls: "view--flush",
+  async mount(c) {
+    c.root.append(loadbar());
+    const info = await get("storage/disks");
+    if (c.dead) return;
+    const disks = info.disks || [];
+    if (!disks.length) {
+      c.root.replaceChildren(el("div", { class: "stack" }, empty("No storage disks", "Register disks with ", code("fletch.WithStorageManager"), ".")));
+      return;
+    }
+    let disk = ls.get("fletch.devdash.storage.disk", info.default);
+    if (!disks.some((d) => d.name === disk)) disk = info.default || disks[0].name;
+    let prefix = "", cursor = "", selected = "", listing = { prefixes: [], objects: [], next_cursor: "" };
+    const diskInfo = () => disks.find((d) => d.name === disk);
+    const body = el("tbody");
+    const crumbs = el("div", { class: "crumbs", role: "navigation", "aria-label": "Prefix" });
+    const moreHost = el("div", { class: "pane__bar" });
+    const uploadHost = el("div", { class: "pane__bar", hidden: true });
+
+    const drawCrumbs = () => {
+      const parts = prefix.split("/").filter(Boolean);
+      const out = [el("button", { type: "button", class: "crumb mono", onclick: () => go("") }, disk + ":")];
+      let acc = "";
+      parts.forEach((p) => {
+        acc += p + "/";
+        const target = acc;
+        out.push(el("span", { class: "c-dim" }, "/"), el("button", { type: "button", class: "crumb mono", onclick: () => go(target) }, p));
+      });
+      crumbs.replaceChildren(...out);
+    };
+    const drawRows = () => {
+      const rows = [];
+      for (const p of listing.prefixes) {
+        rows.push(el("tr", { class: "clickable", onclick: () => go(p) },
+          el("td", { class: "c-mono c-flex" }, icon("chevron-right", 12), " ", p.slice(prefix.length)),
+          el("td", { class: "c-dim c-r c-fit" }, "—"), el("td", { class: "c-dim c-fit hide-md" }, "folder"), el("td", { class: "c-dim c-fit hide-md" }, "")));
+      }
+      for (const o of listing.objects) {
+        const tr = el("tr", { class: "clickable", "aria-selected": String(o.key === selected), onclick: () => inspect(o.key) },
+          el("td", { class: "c-mono c-flex", title: o.key }, o.key.slice(prefix.length)),
+          el("td", { class: "c-mono c-r c-fit tnum" }, bytes(o.size)),
+          el("td", { class: "c-mono c-dim c-fit hide-md" }, o.content_type || ""),
+          el("td", { class: "c-dim c-fit hide-md", title: abs(o.mod_time) }, rel(o.mod_time)));
+        rows.push(tr);
+      }
+      body.replaceChildren(...rows);
+      if (!rows.length) body.append(el("tr", {}, el("td", { colspan: 4 }, empty(prefix ? "Nothing under this prefix." : "This disk is empty."))));
+      moreHost.hidden = !listing.next_cursor;
+      moreHost.replaceChildren(btn("Load more", { onclick: () => load(true) }));
+      c.meta(`${disk} · ${listing.prefixes.length} folders · ${listing.objects.length} objects${listing.next_cursor ? "+" : ""}`);
+    };
+    async function load(more) {
+      const q = "storage/objects?disk=" + enc(disk) + "&prefix=" + enc(prefix) + (more ? "&cursor=" + enc(listing.next_cursor) : "");
+      try {
+        const r = await get(q);
+        if (c.dead) return;
+        listing = more ? { ...r, prefixes: [...listing.prefixes, ...r.prefixes], objects: [...listing.objects, ...r.objects] } : r;
+        drawCrumbs();
+        drawRows();
+      } catch (e) {
+        if (c.dead) return;
+        body.replaceChildren(el("tr", {}, el("td", { colspan: 4 }, errorBanner(e, () => load(false)))));
+        moreHost.hidden = true;
+      }
+    }
+    function go(p) { prefix = p; selected = ""; closeDrawer(); load(false); }
+
+    async function inspect(key) {
+      selected = key;
+      drawRows();
+      const host = el("div", { class: "stack", style: "padding:0" }, loadbar());
+      openDrawer(el("span", { class: "mono truncate", title: key }, key), host, () => { selected = ""; drawRows(); });
+      try {
+        const r = await get(objectURL(disk, key).slice(5));
+        if (c.dead || selected !== key) return;
+        const m = r.meta;
+        let preview = null;
+        if (r.preview_kind === "image") preview = el("img", { class: "objimg", src: objectURL(disk, key, true), alt: key });
+        else if (r.preview_kind === "text") preview = el("div", { class: "section" }, el("pre", { class: "pre objpre" }, r.preview), r.preview_truncated ? el("span", { class: "note" }, "Preview cut at 64 KiB.") : null);
+        else preview = el("span", { class: "note" }, "No preview for this content type.");
+        const ttl = el("input", { class: "input input--mono", type: "number", min: "1", max: "604800", value: "900", "aria-label": "TTL in seconds", style: "width:90px" });
+        const out = el("input", { class: "input input--mono", readonly: true, "aria-label": "Signed URL", placeholder: "signed URL appears here", style: "flex:1" });
+        const sign = btn("Sign", {
+          icon: "lock", onclick: async () => {
+            try {
+              const s = await send("storage/sign", { disk, key, ttl_seconds: Number(ttl.value) || 900 });
+              out.value = s.url;
+            } catch (e) { out.value = ""; toast(e.message); }
+          },
+        });
+        const dl = el("a", { class: "btn", href: objectURL(disk, key, true), download: key.split("/").pop(), rel: "noopener" }, icon("external"), "Download");
+        host.replaceChildren(
+          kv([["Disk", disk], ["Key", el("span", { class: "mono" }, m.key)], ["Size", m.size < 1024 ? `${num(m.size)} B` : `${bytes(m.size)} (${num(m.size)} B)`], ["Type", m.content_type],
+            ["Modified", abs(m.mod_time)], ["ETag", el("span", { class: "mono" }, m.etag)], ["SHA-256", el("span", { class: "mono" }, m.sha256)],
+            ["Cache-Control", m.cache_control], ["Visibility", m.visibility],
+            ["Metadata", m.metadata && Object.keys(m.metadata).length ? JSON.stringify(m.metadata) : ""]]),
+          section("Preview", preview),
+          section("Signed URL", el("div", { class: "pane__bar", style: "padding:0;border:0" }, ttl, el("span", { class: "note" }, "seconds"), sign),
+            el("div", { class: "pane__bar", style: "padding:0;border:0" }, out, copyBtn(() => out.value, "Copy signed URL")),
+            diskInfo().can_sign ? null : el("span", { class: "note" }, "This disk cannot sign URLs.")),
+          el("div", { class: "rowacts", style: "justify-content:flex-start" }, dl,
+            confirmAction({
+              label: "Delete", icon: "trash", prompt: () => `Delete ${key}?`, confirmLabel: "Delete",
+              onConfirm: async () => {
+                await send("storage/object?disk=" + enc(disk) + "&key=" + enc(key), undefined, "DELETE");
+                closeDrawer();
+                await load(false);
+              },
+            })));
+      } catch (e) {
+        if (!c.dead) host.replaceChildren(errorBanner(e, () => inspect(key)));
+      }
+    }
+
+    const buildUpload = () => {
+      const file = el("input", { type: "file", "aria-label": "File" });
+      const key = el("input", { class: "input input--mono", placeholder: "key", "aria-label": "Object key", style: "flex:1;min-width:160px" });
+      const vis = el("select", { class: "select", "aria-label": "Visibility" }, el("option", { value: "" }, "visibility: default"), el("option", { value: "public" }, "public"), el("option", { value: "private" }, "private"));
+      file.addEventListener("change", () => { if (file.files[0] && !key.value) key.value = prefix + file.files[0].name; });
+      const go2 = btn("Upload", {
+        cls: "btn--primary", icon: "play", onclick: async () => {
+          if (!file.files[0] || !key.value) { toast("Choose a file and a key."); return; }
+          const f = new FormData();
+          f.append("disk", disk);
+          f.append("key", key.value);
+          if (vis.value) f.append("visibility", vis.value);
+          f.append("file", file.files[0]);
+          go2.disabled = true;
+          try {
+            await uploadObject(f);
+            toast("Uploaded " + key.value, "ok");
+            file.value = ""; key.value = "";
+            await load(false);
+          } catch (e) { toast(e.message); }
+          go2.disabled = false;
+        },
+      });
+      uploadHost.replaceChildren(file, key, vis, go2, el("span", { class: "note" }, "up to 20 MiB"));
+    };
+
+    const diskSel = el("select", { class: "select", "aria-label": "Disk" }, disks.map((d) =>
+      el("option", { value: d.name, selected: d.name === disk }, d.name + (d.default ? " (default)" : ""))));
+    const diskPills = el("span", { class: "pane__pills" });
+    const drawDisk = () => {
+      const d = diskInfo();
+      diskPills.replaceChildren(pill(d.provider, "acc"), ...d.capabilities.map((x) => pill(x, "")));
+    };
+    diskSel.addEventListener("change", () => { disk = diskSel.value; ls.set("fletch.devdash.storage.disk", disk); drawDisk(); go(""); });
+    drawDisk();
+    buildUpload();
+    c.tools(btn("Upload", { icon: "play", onclick: () => { uploadHost.hidden = !uploadHost.hidden; } }), iconBtn("refresh", "Refresh", () => load(false)));
+    c.root.replaceChildren(
+      el("div", { class: "pane__bar" }, diskSel, crumbs, spacer(), diskPills),
+      uploadHost,
+      el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
+        el("thead", {}, el("tr", {}, el("th", { class: "c-flex" }, "Key"), el("th", { class: "c-fit c-r" }, "Size"), el("th", { class: "c-fit hide-md" }, "Type"), el("th", { class: "c-fit hide-md" }, "Modified"))),
+        body)),
+      moreHost);
+    await load(false);
   },
 };
 

@@ -27,6 +27,7 @@ type Config struct {
 	App      AppConfig      `yaml:"app"`
 	Database DatabaseConfig `yaml:"database"`
 	Mail     MailConfig     `yaml:"mail"`
+	Storage  StorageConfig  `yaml:"storage"`
 }
 
 // AppConfig is the app section.
@@ -52,6 +53,26 @@ type MailConfig struct {
 	From     string         `yaml:"from" default:"hello@localhost"`
 	Host     string         `yaml:"host" env:"MAIL_HOST"`
 	Password fconfig.Secret `yaml:"password" env:"MAIL_PASSWORD"`
+}
+
+// StorageConfig is the storage section: named disks and the default one.
+type StorageConfig struct {
+	Default string                `yaml:"default" default:"local"`
+	Disks   map[string]DiskConfig `yaml:"disks"`
+}
+
+// DiskConfig is one storage disk. Driver is local or memory here; see
+// bootstrap/storage.go to add s3, r2, minio, or spaces.
+type DiskConfig struct {
+	Driver string `yaml:"driver"`
+	// Root is the directory of a local disk.
+	Root string `yaml:"root"`
+	// URL is where the app serves the local disk's signed URLs, a path such
+	// as /_fletch/storage.
+	URL string `yaml:"url"`
+	// SigningSecret keys the HMAC of the local disk's signed URLs. A disk
+	// without one cannot sign.
+	SigningSecret fconfig.Secret `yaml:"signing_secret"`
 }
 
 // Load reads the configuration. The report says where every value came

@@ -373,7 +373,7 @@ type dashboard struct {
 }
 
 // reservedPanelIDs are dashboard API paths a custom panel cannot take.
-var reservedPanelIDs = []string{"panels", "events", "pubsub", "config", "database", "logs", "dumps"}
+var reservedPanelIDs = []string{"panels", "events", "pubsub", "config", "storage", "database", "logs", "dumps"}
 
 func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
 	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text(), queries: newQueryHistory(), pubsub: newPubSubLog()}
@@ -458,6 +458,13 @@ func (d *dashboard) routesMux() *http.ServeMux {
 	m.Handle("POST /api/mail/clear", d.mutating(d.mailClear))
 
 	m.HandleFunc("GET /api/config", d.config)
+
+	m.HandleFunc("GET /api/storage/disks", d.storageDisksList)
+	m.HandleFunc("GET /api/storage/objects", d.storageObjects)
+	m.HandleFunc("GET /api/storage/object", d.storageObject)
+	m.Handle("POST /api/storage/upload", d.mutating(d.storageUpload))
+	m.Handle("POST /api/storage/sign", d.mutating(d.storageSign))
+	m.Handle("DELETE /api/storage/object", d.mutating(d.storageDelete))
 
 	m.HandleFunc("GET /api/pubsub", d.pubsubEvents)
 	m.HandleFunc("GET /api/pubsub/stream", d.pubsubStream)

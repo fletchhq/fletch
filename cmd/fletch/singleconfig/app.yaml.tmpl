@@ -16,3 +16,29 @@ mail:
   # (fletch credentials edit --set mail.password=...) or in MAIL_PASSWORD.
   from: ${MAIL_FROM:-hello@localhost}
   host: ""
+
+storage:
+  default: local
+  disks:
+    # Files on this machine, with signed download and upload URLs served by
+    # the app at url. Set STORAGE_SIGNING_KEY (32 random bytes, hex) outside
+    # development, or put the secret in encrypted credentials.
+    local:
+      driver: local
+      root: storage/uploads
+      url: /_fletch/storage
+      signing_secret: ${STORAGE_SIGNING_KEY:-dev-local-storage-secret}
+    # S3-compatible disks (drivers s3, r2, minio, spaces) need the adapter
+    # in bootstrap/storage.go: go get github.com/fletchhq/fletch/storage/s3
+    # s3:
+    #   driver: s3
+    #   bucket: ${S3_BUCKET:?set S3_BUCKET}
+    #   region: us-east-1
+    # r2:
+    #   driver: r2
+    #   account_id: ${R2_ACCOUNT_ID}
+    #   bucket: ${R2_BUCKET}
+    # minio:
+    #   driver: minio
+    #   endpoint: http://localhost:9000
+    #   bucket: uploads
