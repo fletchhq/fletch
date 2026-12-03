@@ -43,7 +43,16 @@ A tag that starts with an upper-case letter is a component of the same package. 
 </Card>
 ```
 
-A component of another package is a qualified tag, `<components.Badge>`. A `.go` file of the template's package must import that package; a blank import such as `_ "example.com/app/ui/components"` is enough (W0308 otherwise).
+A component of another package is a qualified tag, `<components.Badge>`. A `.go` file of the template's package must import that package; a blank import such as `_ "example.com/app/ui/components"` is enough (W0308 otherwise). The qualifier is the import's name: with `import ui "example.com/app/ui/components"` the tag is `<ui.Badge>`, and the generated file imports the package under that name. Qualified tags take props, children, named slots, and handlers like local ones, in both `Render` and Live.
+
+```crest
+<ui.Panel title="Board">
+  <slot:header><h2 on:click={p.Refresh}>Board</h2></slot:header>
+  <ui.Badge tone="ok" />
+</ui.Panel>
+```
+
+The compiler reads the imported package's structs, so a misspelled prop or slot is W0308 with that struct's fields, and an unknown type lists the package's exported structs. A type alias such as `type Badge = components.Badge` is followed the same way, so `<Badge>` is checked too; the qualified tag makes the alias unnecessary. `<ui.badge>` with an imported `ui` is W0308: the type name must be exported. Tags with a hyphen (`<my-element>`), HTML and SVG tags, and `f:` elements are never components.
 
 A template in the same package, such as `<Layout>` in `ui/emails/`, is an unqualified tag. Email templates (`fletch make email <name>`) compile like any other `.crest` file; render one with `mail.RenderHTML(ctx, emails.Welcome{...})` (see [modules.md](modules.md)).
 
