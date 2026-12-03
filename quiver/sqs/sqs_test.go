@@ -308,3 +308,52 @@ func TestFIFOSnoozeAttempts(t *testing.T) {
 		t.Fatalf("delayed FIFO attempts = %v, want one delivery at attempt 1", attempts)
 	}
 }
+
+// TestFIFODelayedPollingGapAttempts checks that a FIFO job deferred once,
+// then not polled again until well after the deferral ended, still runs at
+// attempts 1 and 2 before it is buried.
+func TestFIFODelayedPollingGapAttempts(t *testing.T) {
+	ctx := t.Context()
+	f, _, _ := setup(t, []string{"default.fifo"})
+	clk := quivertest.NewVirtualClock(quivertest.Start)
+	f.clock = clk.Now
+	q := quiver.New(newDriver(t, f, []string{"default.fifo"}, sqs.WithDeadLetter(f.url("dead"))), quiver.WithClock(clk.Now))
+	var attempts []int
+	quiver.Handle(q, func(_ context.Context, j *quiver.Job[pingJob]) error {
+		attempts = append(attempts, j.Attempt)
+		return errors.New("always fails")
+	})
+	if err := quiver.Backoff[pingJob](q, func(int) time.Duration { return time.Minute }); err != nil {
+		t.Fatal(err)
+	}
+	id, err := quiver.Enqueue(ctx, q, pingJob{}, quiver.In(13*time.Hour), quiver.MaxAttempts(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := q.RunDue(ctx); err != nil || n != 0 {
+		t.Fatalf("RunDue before the delay ended = %d, %v", n, err)
+	}
+	clk.Advance(13 * time.Hour)
+	if n, err := q.RunDue(ctx); err != nil || n != 1 {
+		t.Fatalf("RunDue when due = %d, %v", n, err)
+	}
+	clk.Advance(time.Minute)
+	if n, err := q.RunDue(ctx); err != nil || n != 1 {
+		t.Fatalf("RunDue after the backoff = %d, %v", n, err)
+	}
+	clk.Advance(13 * time.Hour)
+	if n, err := q.RunDue(ctx); err != nil || n != 0 {
+		t.Fatalf("RunDue after the job was buried = %d, %v", n, err)
+	}
+	if len(attempts) != 2 || attempts[0] != 1 || attempts[1] != 2 {
+		t.Fatalf("attempts = %v, want [1 2]", attempts)
+	}
+	if left := f.bodies("default.fifo"); len(left) != 0 {
+		t.Fatalf("queue kept %d messages after the job was buried", len(left))
+	}
+	dead := f.bodies("dead")
+	var j quiver.RawJob
+	if len(dead) != 1 || json.Unmarshal([]byte(dead[0]), &j) != nil || j.ID != id || j.Attempt != 2 || j.State != quiver.JobFailed {
+		t.Fatalf("dead letters = %v", dead)
+	}
+}

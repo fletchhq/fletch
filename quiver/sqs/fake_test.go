@@ -23,7 +23,7 @@ import (
 // fakeSQS is an in-memory SQS speaking the AWS JSON 1.0 protocol the SDK
 // uses, on a clock the test controls. It models delays (at most 15
 // minutes), visibility (at most 12 hours), receive counts, receipt handles
-// that change on every receive, first-receive timestamps, FIFO deduplication (5 minutes) and message
+// that change on every receive, FIFO deduplication (5 minutes) and message
 // groups, and the MD5 checksums the SDK verifies.
 type fakeSQS struct {
 	t     *testing.T
@@ -51,7 +51,6 @@ type fakeDedup struct {
 type fakeMsg struct {
 	id, body, group string
 	visibleAt       time.Time
-	firstReceived   time.Time
 	receipt         string
 	received        int
 }
@@ -254,17 +253,13 @@ func (f *fakeSQS) receiveOne(url string, visibility int) (map[string]any, error)
 		}
 		f.seq++
 		m.received++
-		if m.received == 1 {
-			m.firstReceived = now
-		}
 		m.receipt = fmt.Sprintf("rh-%s-%d", m.id, f.seq)
 		f.receipts[m.receipt] = true
 		m.visibleAt = now.Add(time.Duration(visibility) * time.Second)
 		return map[string]any{
 			"MessageId": m.id, "ReceiptHandle": m.receipt, "Body": m.body, "MD5OfBody": md5hex(m.body),
 			"Attributes": map[string]string{
-				"ApproximateReceiveCount":          strconv.Itoa(m.received),
-				"ApproximateFirstReceiveTimestamp": strconv.FormatInt(m.firstReceived.UnixMilli(), 10),
+				"ApproximateReceiveCount": strconv.Itoa(m.received),
 			},
 		}, nil
 	}
