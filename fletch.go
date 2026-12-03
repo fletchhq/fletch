@@ -71,6 +71,7 @@ type App struct {
 	images   images.Service
 	imageOpt []images.Option
 	storage  storage.Store
+	disks    *storage.Manager
 	cache    cache.Cache
 	queue    quiver.Queue
 	sessions auth.SessionStore
@@ -98,6 +99,8 @@ type App struct {
 	auditOnce    sync.Once
 	audited      map[string]string
 	openapi      []byte
+	storageSet   bool
+	disksOnce    sync.Once
 	health       healthConfig
 	allowMemQ    bool
 	memQueue     bool
@@ -149,6 +152,10 @@ func WithDB(db *sql.DB) Option { return func(a *App) { a.db = db } }
 // in memory when the store is in memory. Stored refs still need an
 // images.Authorizer, so an app that renders them passes its own WithImages.
 func WithStorage(s storage.Store) Option { return func(a *App) { a.storage = s } }
+
+// WithStorageManager sets named storage disks. Without WithStorage, the
+// manager's default disk is also the upload store that Storage returns.
+func WithStorageManager(m *storage.Manager) Option { return func(a *App) { a.disks = m } }
 
 // WithCache sets the cache. Default: a 64 MiB in-process LRU.
 func WithCache(c cache.Cache) Option { return func(a *App) { a.cache = c } }
@@ -235,6 +242,14 @@ func New(opts ...Option) *App {
 	a.adoptDatabases()
 	if a.assets == nil {
 		a.assets = assets.NewFSResolver(noAssets{}, assets.Manifest{})
+	}
+	a.storageSet = a.storage != nil || a.disks != nil
+	if a.storage == nil && a.disks != nil {
+		if d := a.disks.Default(); d != nil {
+			a.storage = d
+		} else {
+			a.storage = a.disks
+		}
 	}
 	if a.storage == nil {
 		a.storage = defaultStorage()
@@ -441,6 +456,17 @@ func (a *App) Handler() http.Handler { return a.handler }
 
 // Storage returns the upload store.
 func (a *App) Storage() storage.Store { return a.storage }
+
+// StorageManager returns the disks given with WithStorageManager. An app
+// given only WithStorage gets a one-disk manager named "default" around
+// that store; an app given neither gets nil.
+func (a *App) StorageManager() *storage.Manager {
+	if a.disks != nil || !a.storageSet {
+		return a.disks
+	}
+	a.disksOnce.Do(func() { a.disks = storage.NewManager("default", a.storage) })
+	return a.disks
+}
 
 // Cache returns the cache.
 func (a *App) Cache() cache.Cache { return a.cache }

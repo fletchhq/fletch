@@ -461,12 +461,43 @@ images: var ErrTooLarge error
 images: var ErrUnknownPreset error
 images: var ErrUnsigned error
 images: var ErrUnsupported error
+storage: const CapBatchDelete untyped string = "batch_delete"
+storage: const CapCopy untyped string = "copy"
+storage: const CapList untyped string = "list"
+storage: const CapMeta untyped string = "meta"
+storage: const CapOptions untyped string = "options"
+storage: const CapRange untyped string = "range"
+storage: const CapUploadSigner untyped string = "upload_signer"
 storage: const Redacted untyped string = "[redacted]"
+storage: const VisibilityPrivate Visibility = "private"
+storage: const VisibilityPublic Visibility = "public"
 storage: field Description.Provider string `json:"provider"`
 storage: field Description.Settings map[string]string `json:"settings,omitempty"`
+storage: field DiskDescription.Capabilities []string `json:"capabilities"`
+storage: field DiskDescription.Default bool `json:"default"`
+storage: field DiskDescription.Description Description `json:"description"`
+storage: field DiskDescription.Name string `json:"name"`
+storage: field ListOptions.Cursor string
+storage: field ListOptions.Delimiter string
+storage: field ListOptions.Limit int
+storage: field ListPage.NextCursor string `json:"next_cursor,omitempty"`
+storage: field ListPage.Objects []ObjectMeta `json:"objects"`
+storage: field ListPage.Prefixes []string `json:"prefixes,omitempty"`
+storage: field ManagerDescription.Default string `json:"default"`
+storage: field ManagerDescription.Disks []DiskDescription `json:"disks"`
 storage: field ObjectInfo.Key string `json:"key"`
 storage: field ObjectInfo.ModTime time.Time `json:"mod_time"`
 storage: field ObjectInfo.Size int64 `json:"size"`
+storage: field ObjectMeta.CacheControl string `json:"cache_control,omitempty"`
+storage: field ObjectMeta.ContentDisposition string `json:"content_disposition,omitempty"`
+storage: field ObjectMeta.ContentType string `json:"content_type,omitempty"`
+storage: field ObjectMeta.ETag string `json:"etag,omitempty"`
+storage: field ObjectMeta.Key string `json:"key"`
+storage: field ObjectMeta.Metadata map[string]string `json:"metadata,omitempty"`
+storage: field ObjectMeta.ModTime time.Time `json:"mod_time"`
+storage: field ObjectMeta.SHA256 string `json:"sha256,omitempty"`
+storage: field ObjectMeta.Size int64 `json:"size"`
+storage: field ObjectMeta.Visibility Visibility `json:"visibility,omitempty"`
 storage: field PresignedPost.Expires time.Time `json:"expires"`
 storage: field PresignedPost.Fields map[string]string `json:"fields"`
 storage: field PresignedPost.URL string `json:"url"`
@@ -474,14 +505,43 @@ storage: field PresignedUpload.Expires time.Time `json:"expires"`
 storage: field PresignedUpload.Headers map[string]string `json:"headers,omitempty"`
 storage: field PresignedUpload.Method string `json:"method"`
 storage: field PresignedUpload.URL string `json:"url"`
+storage: field PutOptions.CacheControl string
+storage: field PutOptions.ContentDisposition string
+storage: field PutOptions.ContentType string
+storage: field PutOptions.Metadata map[string]string
+storage: field PutOptions.Visibility Visibility
+storage: field SignedConfig.BaseURL string
+storage: field SignedConfig.DefaultTTL time.Duration
+storage: field SignedConfig.Now func() time.Time
+storage: field SignedConfig.Secret []byte
 storage: field UploadSignOptions.ContentType string
 storage: field UploadSignOptions.Expires time.Duration
 storage: field UploadSignOptions.MaxSize int64
 storage: field UploadSignOptions.MinSize int64
 storage: field UploadSignOptions.SSEKMSKeyID string
+storage: func Capabilities(Store) []string
+storage: func Copy(context.Context, Store, string, string) error
+storage: func DeleteMany(context.Context, Store, []string) error
+storage: func DeletePrefix(context.Context, Store, string) (int, error)
+storage: func DetectContentType(string, []byte) string
 storage: func Disk(string) Store
+storage: func ETagFor(string) string
+storage: func List(context.Context, Store, string, ListOptions) (ListPage, error)
 storage: func Memory() Store
+storage: func Move(context.Context, Store, string, string) error
+storage: func NewManager(string, Store) *Manager
+storage: func NewSignedDisk(Store, SignedConfig) (*SignedDisk, error)
+storage: func OpenRange(context.Context, Store, string, int64, int64) (io.ReadCloser, ObjectMeta, error)
+storage: func PutWithOptions(context.Context, Store, string, io.Reader, PutOptions) (ObjectMeta, error)
+storage: func ServeObject(net/http.ResponseWriter, *net/http.Request, Store, string)
+storage: func StatMeta(context.Context, Store, string) (ObjectMeta, error)
 storage: func ValidateKey(string) (string, error)
+storage: imethod BatchDeleter.DeleteMany(context.Context, []string) error
+storage: imethod Copier.Copy(context.Context, string, string) error
+storage: imethod Lister.List(context.Context, string, ListOptions) (ListPage, error)
+storage: imethod MetaStatter.StatMeta(context.Context, string) (ObjectMeta, error)
+storage: imethod OptionPutter.PutWithOptions(context.Context, string, io.Reader, PutOptions) (ObjectMeta, error)
+storage: imethod RangeReader.OpenRange(context.Context, string, int64, int64) (io.ReadCloser, ObjectMeta, error)
 storage: imethod Store.Delete(context.Context, string) error
 storage: imethod Store.Describe() Description
 storage: imethod Store.Open(context.Context, string) (io.ReadCloser, error)
@@ -490,15 +550,73 @@ storage: imethod Store.SignedURL(context.Context, string, time.Duration) (string
 storage: imethod Store.Stat(context.Context, string) (ObjectInfo, error)
 storage: imethod UploadSigner.PresignPost(context.Context, string, UploadSignOptions) (PresignedPost, error)
 storage: imethod UploadSigner.PresignPut(context.Context, string, UploadSignOptions) (PresignedUpload, error)
+storage: method (*Manager) Copy(context.Context, string, string) error
+storage: method (*Manager) Default() Store
+storage: method (*Manager) DefaultName() string
+storage: method (*Manager) Delete(context.Context, string) error
+storage: method (*Manager) DeleteMany(context.Context, []string) error
+storage: method (*Manager) Describe() Description
+storage: method (*Manager) DescribeManager() ManagerDescription
+storage: method (*Manager) Disk(string) (Store, error)
+storage: method (*Manager) List(context.Context, string, ListOptions) (ListPage, error)
+storage: method (*Manager) MustDisk(string) Store
+storage: method (*Manager) Names() []string
+storage: method (*Manager) Open(context.Context, string) (io.ReadCloser, error)
+storage: method (*Manager) OpenRange(context.Context, string, int64, int64) (io.ReadCloser, ObjectMeta, error)
+storage: method (*Manager) PresignPost(context.Context, string, UploadSignOptions) (PresignedPost, error)
+storage: method (*Manager) PresignPut(context.Context, string, UploadSignOptions) (PresignedUpload, error)
+storage: method (*Manager) Put(context.Context, string, io.Reader) error
+storage: method (*Manager) PutWithOptions(context.Context, string, io.Reader, PutOptions) (ObjectMeta, error)
+storage: method (*Manager) Register(string, Store) error
+storage: method (*Manager) SetDefault(string) error
+storage: method (*Manager) SignedURL(context.Context, string, time.Duration) (string, error)
+storage: method (*Manager) Stat(context.Context, string) (ObjectInfo, error)
+storage: method (*Manager) StatMeta(context.Context, string) (ObjectMeta, error)
+storage: method (*SignedDisk) Copy(context.Context, string, string) error
+storage: method (*SignedDisk) Delete(context.Context, string) error
+storage: method (*SignedDisk) DeleteMany(context.Context, []string) error
+storage: method (*SignedDisk) Describe() Description
+storage: method (*SignedDisk) DownloadHandler() net/http.Handler
+storage: method (*SignedDisk) Handler() net/http.Handler
+storage: method (*SignedDisk) Inner() Store
+storage: method (*SignedDisk) List(context.Context, string, ListOptions) (ListPage, error)
+storage: method (*SignedDisk) Open(context.Context, string) (io.ReadCloser, error)
+storage: method (*SignedDisk) OpenRange(context.Context, string, int64, int64) (io.ReadCloser, ObjectMeta, error)
+storage: method (*SignedDisk) PresignPost(context.Context, string, UploadSignOptions) (PresignedPost, error)
+storage: method (*SignedDisk) PresignPut(context.Context, string, UploadSignOptions) (PresignedUpload, error)
+storage: method (*SignedDisk) Put(context.Context, string, io.Reader) error
+storage: method (*SignedDisk) PutWithOptions(context.Context, string, io.Reader, PutOptions) (ObjectMeta, error)
+storage: method (*SignedDisk) SignedURL(context.Context, string, time.Duration) (string, error)
+storage: method (*SignedDisk) Stat(context.Context, string) (ObjectInfo, error)
+storage: method (*SignedDisk) StatMeta(context.Context, string) (ObjectMeta, error)
+storage: method (*SignedDisk) UploadHandler() net/http.Handler
+storage: type BatchDeleter interface
+storage: type Copier interface
 storage: type Description struct
+storage: type DiskDescription struct
+storage: type ListOptions struct
+storage: type ListPage struct
+storage: type Lister interface
+storage: type Manager struct
+storage: type ManagerDescription struct
+storage: type MetaStatter interface
 storage: type ObjectInfo struct
+storage: type ObjectMeta struct
+storage: type OptionPutter interface
 storage: type PresignedPost struct
 storage: type PresignedUpload struct
+storage: type PutOptions struct
+storage: type RangeReader interface
+storage: type SignedConfig struct
+storage: type SignedDisk struct
 storage: type Store interface
 storage: type UploadSignOptions struct
 storage: type UploadSigner interface
+storage: type Visibility string
 storage: var ErrInvalidKey error
+storage: var ErrInvalidRange error
 storage: var ErrNotFound error
+storage: var ErrUnknownDisk error
 storage: var ErrUnsupported error
 cache: const DefaultMaxBytes untyped int = 67108864
 cache: const Redacted untyped string = "[redacted]"

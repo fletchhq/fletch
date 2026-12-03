@@ -31,6 +31,8 @@ jobs:
           - ax
           - storage
           - storage/s3
+          - storage/blob
+          - storage/variants
           - cache
           - cache/redis
           - cache/sqlitecheck

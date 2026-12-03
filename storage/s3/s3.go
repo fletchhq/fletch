@@ -7,9 +7,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"net/url"
@@ -255,32 +258,73 @@ func drain(resp *http.Response) {
 // larger ones stream through an S3 multipart upload, holding at most one
 // part in memory. A failing reader aborts the upload and nothing is stored.
 func (s *Store) Put(ctx context.Context, key string, r io.Reader) error {
+	_, err := s.put(ctx, key, r, s.sseHeaders(), false)
+	return err
+}
+
+type putResult struct {
+	size int64
+	sha  string
+	etag string
+}
+
+// put uploads r with extra headers. With tagSHA, a single-request upload
+// also records the SHA-256 in x-amz-meta-fletch-sha256.
+func (s *Store) put(ctx context.Context, key string, r io.Reader, hdr http.Header, tagSHA bool) (putResult, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return putResult{}, err
 	}
 	key, err := storage.ValidateKey(key)
 	if err != nil {
-		return err
+		return putResult{}, err
 	}
-	br := bufio.NewReaderSize(&ctxReader{ctx: ctx, r: r}, 4096)
+	hr := &hashReader{r: &ctxReader{ctx: ctx, r: r}, h: sha256.New()}
+	br := bufio.NewReaderSize(hr, 4096)
 	first, last, err := readPart(br, s.partSize)
 	if err != nil {
-		return err
+		return putResult{}, err
 	}
 	full := s.objectKey(key)
 	if last {
-		resp, err := s.doHeaders(ctx, http.MethodPut, full, nil, first, s.sseHeaders())
+		if tagSHA {
+			hdr = hdr.Clone()
+			if hdr == nil {
+				hdr = http.Header{}
+			}
+			hdr.Set(metaSHA, hr.sum())
+		}
+		resp, err := s.doHeaders(ctx, http.MethodPut, full, nil, first, hdr)
 		if err != nil {
-			return err
+			return putResult{}, err
 		}
 		if resp.StatusCode/100 != 2 {
-			return readError(resp)
+			return putResult{}, readError(resp)
 		}
+		etag := resp.Header.Get("ETag")
 		drain(resp)
-		return nil
+		return putResult{size: hr.n, sha: hr.sum(), etag: etag}, nil
 	}
-	return s.multipart(ctx, full, br, first)
+	etag, err := s.multipart(ctx, full, br, first, hdr)
+	if err != nil {
+		return putResult{}, err
+	}
+	return putResult{size: hr.n, sha: hr.sum(), etag: etag}, nil
 }
+
+type hashReader struct {
+	r io.Reader
+	h hash.Hash
+	n int64
+}
+
+func (c *hashReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.h.Write(p[:n])
+	c.n += int64(n)
+	return n, err
+}
+
+func (c *hashReader) sum() string { return hex.EncodeToString(c.h.Sum(nil)) }
 
 // readPart reads up to size bytes. last reports that the stream ended with
 // this part, which is never nil.
@@ -307,13 +351,13 @@ type completePart struct {
 	ETag       string `xml:"ETag"`
 }
 
-func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, first []byte) (err error) {
-	resp, err := s.doHeaders(ctx, http.MethodPost, key, url.Values{"uploads": {""}}, []byte{}, s.sseHeaders())
+func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, first []byte, hdr http.Header) (etag string, err error) {
+	resp, err := s.doHeaders(ctx, http.MethodPost, key, url.Values{"uploads": {""}}, []byte{}, hdr)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if resp.StatusCode/100 != 2 {
-		return readError(resp)
+		return "", readError(resp)
 	}
 	var init struct {
 		UploadID string `xml:"UploadId"`
@@ -321,7 +365,7 @@ func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, fir
 	err = xml.NewDecoder(resp.Body).Decode(&init)
 	resp.Body.Close()
 	if err != nil || init.UploadID == "" {
-		return fmt.Errorf("s3: decode multipart upload id: %v", err)
+		return "", fmt.Errorf("s3: decode multipart upload id: %v", err)
 	}
 	defer func() {
 		if err != nil {
@@ -336,14 +380,14 @@ func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, fir
 	part, last := first, false
 	for n := 1; ; n++ {
 		if n > maxParts {
-			return fmt.Errorf("s3: object exceeds %d parts; raise PartSize", maxParts)
+			return "", fmt.Errorf("s3: object exceeds %d parts; raise PartSize", maxParts)
 		}
 		resp, err := s.do(ctx, http.MethodPut, key, url.Values{"partNumber": {itoa(n)}, "uploadId": {init.UploadID}}, part)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if resp.StatusCode/100 != 2 {
-			return readError(resp)
+			return "", readError(resp)
 		}
 		etag := resp.Header.Get("ETag")
 		drain(resp)
@@ -352,7 +396,7 @@ func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, fir
 			break
 		}
 		if part, last, err = readPart(br, s.partSize); err != nil {
-			return err
+			return "", err
 		}
 	}
 	body, err := xml.Marshal(struct {
@@ -360,14 +404,14 @@ func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, fir
 		Parts   []completePart `xml:"Part"`
 	}{Parts: parts})
 	if err != nil {
-		return err
+		return "", err
 	}
 	resp, err = s.do(ctx, http.MethodPost, key, url.Values{"uploadId": {init.UploadID}}, body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if resp.StatusCode/100 != 2 {
-		return readError(resp)
+		return "", readError(resp)
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	resp.Body.Close()
@@ -379,9 +423,13 @@ func (s *Store) multipart(ctx context.Context, key string, br *bufio.Reader, fir
 		}
 		_ = xml.Unmarshal(b, &x)
 		e.Code, e.Message = x.Code, x.Message
-		return e
+		return "", e
 	}
-	return nil
+	var done struct {
+		ETag string `xml:"ETag"`
+	}
+	_ = xml.Unmarshal(b, &done)
+	return done.ETag, nil
 }
 
 type ctxReader struct {
@@ -500,8 +548,9 @@ type listResult struct {
 	} `xml:"Contents"`
 }
 
-// List returns every object whose key starts with prefix, in key order.
-func (s *Store) List(ctx context.Context, prefix string) ([]storage.ObjectInfo, error) {
+// ListAll returns every object whose key starts with prefix, in key order,
+// following every page. Use List for one page at a time.
+func (s *Store) ListAll(ctx context.Context, prefix string) ([]storage.ObjectInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -93,7 +93,7 @@ func TestAPIFreezeDetectsChanges(t *testing.T) {
 	if !bytes.Contains(src, []byte(put)) {
 		t.Fatalf("storage.go no longer declares %q", put)
 	}
-	const lister = "\ntype Lister interface{ List(ctx context.Context) ([]string, error) }\n"
+	const lister = "\ntype ProbeLister interface{ List(ctx context.Context) ([]string, error) }\n"
 	cases := []struct {
 		name         string
 		base         func(string) string
@@ -124,7 +124,7 @@ func TestAPIFreezeDetectsChanges(t *testing.T) {
 			name: "interface embedded in a frozen interface",
 			base: func(s string) string { return s + lister },
 			edit: func(s string) string {
-				return strings.Replace(s, put, put+"\n\tLister", 1) + lister
+				return strings.Replace(s, put, put+"\n\tProbeLister", 1) + lister
 			},
 			wantBreaking: "storage: imethod Store.List(context.Context) ([]string, error)",
 		},
