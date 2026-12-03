@@ -80,6 +80,7 @@ type fieldBind struct {
 	name  string
 	index []int
 	rules []rule
+	trim  bool
 }
 
 type binder struct {
@@ -163,7 +164,7 @@ func newBinder(t reflect.Type, pathNames []string) (*binder, error) {
 			b.path = append(b.path, fieldBind{name: name, index: f.Index})
 		}
 		for _, src := range []string{"query", "form"} {
-			name, ok := f.Tag.Lookup(src)
+			tag, ok := f.Tag.Lookup(src)
 			if !ok {
 				continue
 			}
@@ -174,7 +175,20 @@ func newBinder(t reflect.Type, pathNames []string) (*binder, error) {
 			if !scalarKind(k) {
 				return nil, fmt.Errorf("field %s: unsupported %s type %s", f.Name, src, f.Type)
 			}
+			name, opts, _ := strings.Cut(tag, ",")
 			fb := fieldBind{name: name, index: f.Index}
+			for _, o := range strings.Split(opts, ",") {
+				switch o {
+				case "":
+				case "trim":
+					if k != reflect.String {
+						return nil, fmt.Errorf("field %s: trim needs a string field, got %s", f.Name, f.Type)
+					}
+					fb.trim = true
+				default:
+					return nil, fmt.Errorf("field %s: unknown %s tag option %q; supported: trim", f.Name, src, o)
+				}
+			}
 			if src == "query" {
 				b.query = append(b.query, fb)
 			} else {
@@ -267,7 +281,7 @@ func (b *binder) bind(c *Ctx, in any, v reflect.Value) error {
 		}
 	} else {
 		for _, f := range b.form {
-			if err := setValues(fieldAt(v, f.index), c.FormAll(f.name)); err != nil {
+			if err := setValues(fieldAt(v, f.index), c.FormAll(f.name), f.trim); err != nil {
 				if fail(&BindError{Field: f.name, Msg: err.Error()}) {
 					return first
 				}
@@ -282,7 +296,7 @@ func (b *binder) bind(c *Ctx, in any, v reflect.Value) error {
 		}
 	}
 	for _, f := range b.query {
-		if err := setValues(fieldAt(v, f.index), c.QueryAll(f.name)); err != nil {
+		if err := setValues(fieldAt(v, f.index), c.QueryAll(f.name), f.trim); err != nil {
 			if fail(&BindError{Field: f.name, Msg: err.Error()}) {
 				return first
 			}
@@ -305,22 +319,57 @@ func (b *binder) bind(c *Ctx, in any, v reflect.Value) error {
 }
 
 // setValues sets a scalar from the first value or a slice from all of them;
-// no values leaves the field unchanged.
-func setValues(field reflect.Value, vals []string) error {
+// no values leaves the field unchanged. HTML forms send "" for a blank input,
+// so a blank value leaves a non-string scalar unchanged and is skipped in a
+// non-string slice. A bool takes the last value, so a hidden "false" input
+// placed before a checkbox of the same name works as the unchecked default.
+func setValues(field reflect.Value, vals []string, trim bool) error {
 	if len(vals) == 0 {
 		return nil
 	}
 	if field.Kind() != reflect.Slice {
-		return setScalar(field, vals[0])
+		raw := vals[0]
+		if field.Kind() == reflect.Bool {
+			raw = vals[len(vals)-1]
+		}
+		if trim {
+			raw = strings.TrimSpace(raw)
+		}
+		if raw == "" && field.Kind() != reflect.String && field.Kind() != reflect.Bool {
+			return nil
+		}
+		return setScalar(field, raw)
 	}
-	s := reflect.MakeSlice(field.Type(), len(vals), len(vals))
-	for i, raw := range vals {
-		if err := setScalar(s.Index(i), raw); err != nil {
+	et := field.Type().Elem()
+	s := reflect.MakeSlice(field.Type(), 0, len(vals))
+	for _, raw := range vals {
+		if trim {
+			raw = strings.TrimSpace(raw)
+		}
+		if raw == "" && et.Kind() != reflect.String {
+			continue
+		}
+		e := reflect.New(et).Elem()
+		if err := setScalar(e, raw); err != nil {
 			return err
 		}
+		s = reflect.Append(s, e)
 	}
 	field.Set(s)
 	return nil
+}
+
+// ParseBool parses a form or query boolean, ignoring case: "1", "t", "true",
+// "on" and "yes" are true; "", "0", "f", "false", "off" and "no" are false.
+// "on" is what a checked checkbox without a value attribute sends.
+func ParseBool(s string) (bool, error) {
+	switch strings.ToLower(s) {
+	case "1", "t", "true", "on", "yes":
+		return true, nil
+	case "", "0", "f", "false", "off", "no":
+		return false, nil
+	}
+	return false, fmt.Errorf("must be true or false")
 }
 
 func check(v reflect.Value, rules []rule) string {
@@ -395,9 +444,9 @@ func setScalar(v reflect.Value, s string) error {
 	case reflect.String:
 		v.SetString(s)
 	case reflect.Bool:
-		x, err := strconv.ParseBool(s)
+		x, err := ParseBool(s)
 		if err != nil {
-			return fmt.Errorf("must be true or false")
+			return err
 		}
 		v.SetBool(x)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:

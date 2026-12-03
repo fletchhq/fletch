@@ -281,6 +281,12 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 			u.unregisteredElement(n)
 			return nil
 		}
+		if q, name, ok := strings.Cut(n.Tag, "."); ok && token.IsIdentifier(q) && token.IsIdentifier(name) {
+			if _, imported := u.pkg.importFor(q); imported {
+				u.report("W0308", plugin.SeverityError, u.at(n.Pos), fmt.Sprintf("<%s>: %s is not exported, so it is not a component; write <%s.%s>", n.Tag, name, q, exportedField(name)))
+				return nil
+			}
+		}
 		return u.lowerElement(n, sc)
 	}
 	return nil
@@ -289,11 +295,11 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 // isComponentTag reports whether tag names a Go type: Card, or ui.Card for
 // a type of an imported package.
 func isComponentTag(tag string) bool {
-	if tag != "" && unicode.IsUpper(rune(tag[0])) && !strings.Contains(tag, ":") {
-		return true
-	}
 	q, name, ok := strings.Cut(tag, ".")
-	return ok && token.IsIdentifier(q) && token.IsIdentifier(name) && goast.IsExported(name)
+	if !ok {
+		return tag != "" && unicode.IsUpper(rune(tag[0])) && !strings.Contains(tag, ":")
+	}
+	return token.IsIdentifier(q) && token.IsIdentifier(name) && goast.IsExported(name)
 }
 
 // builtinElements maps each built-in f: tag to the registration that

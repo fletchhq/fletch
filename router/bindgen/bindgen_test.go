@@ -171,3 +171,112 @@ func TestGenerateRejectsUnsupportedTypes(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+const formGo = `package forms
+
+import "github.com/fletchhq/fletch/router"
+
+type Settings struct {
+	router.Public
+	Notify  bool     ` + "`form:\"notify\"`" + `
+	Email   string   ` + "`form:\"email,trim\" validate:\"required\"`" + `
+	Age     int      ` + "`form:\"age\"`" + `
+	TagIDs  []int64  ` + "`form:\"tag_ids\"`" + `
+	Labels  []string ` + "`form:\"label,trim\"`" + `
+	Page    uint     ` + "`query:\"page\"`" + `
+	Verbose bool     ` + "`query:\"verbose\"`" + `
+	Q       string   ` + "`query:\"q,trim\"`" + `
+}
+
+type SettingsRef Settings
+
+func (in *SettingsRef) Bind(c *router.Ctx) error { return router.BindStruct(c, in) }
+`
+
+const formTest = `package forms
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/fletchhq/fletch/router"
+)
+
+func TestGeneratedMatchesBindStruct(t *testing.T) {
+	r := router.New()
+	router.PostJSON(r, "", "/gen", func(c *router.Ctx, in *Settings) (*Settings, error) { return in, nil })
+	router.PostJSON(r, "", "/ref", func(c *router.Ctx, in *SettingsRef) (*SettingsRef, error) { return in, nil })
+	for _, q := range []string{
+		"email=a@b.c",
+		"email=+a@b.c+&notify=on",
+		"email=a@b.c&notify=false&notify=true",
+		"email=a@b.c&notify=0",
+		"email=a@b.c&notify=YES&age=&tag_ids=&tag_ids=4&label=+x+&label=",
+		"email=+&notify=maybe",
+		"email=a@b.c&age=x",
+	} {
+		var bodies [2]string
+		for i, path := range []string{"/gen", "/ref"} {
+			req := httptest.NewRequest("POST", path+"?page=&verbose=on&q=+hi+", strings.NewReader(q))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			bodies[i] = rec.Body.String()
+		}
+		if bodies[0] != bodies[1] {
+			t.Errorf("%s:\ngenerated  %s\nBindStruct %s", q, bodies[0], bodies[1])
+		}
+	}
+	var s Settings
+	req := httptest.NewRequest("POST", "/gen?verbose=on&q=+hi+", strings.NewReader("email=+a@b.c+&notify=false&notify=on&tag_ids=&tag_ids=4"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	json.Unmarshal(rec.Body.Bytes(), &s)
+	if !s.Notify || !s.Verbose || s.Email != "a@b.c" || s.Q != "hi" || len(s.TagIDs) != 1 || s.TagIDs[0] != 4 {
+		t.Fatalf("generated bind: %s", rec.Body.String())
+	}
+}
+`
+
+func TestGeneratedFormBindingMatchesBindStruct(t *testing.T) {
+	routerDir, _ := filepath.Abs("..")
+	mod := t.TempDir()
+	for name, src := range map[string]string{
+		"go.mod":              "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/router v0.0.0\n\nreplace github.com/fletchhq/fletch/router => " + routerDir + "\n",
+		"forms/forms.go":      formGo,
+		"forms/forms_test.go": formTest,
+	} {
+		p := filepath.Join(mod, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wrote, err := Generate(filepath.Join(mod, "forms"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, _ := os.ReadFile(wrote[0])
+	cmd := exec.Command("go", "test", "-count=1", "./...")
+	cmd.Dir = mod
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, src)
+	}
+}
+
+func TestGenerateRejectsBadTagOptions(t *testing.T) {
+	for src, want := range map[string]string{
+		"package a\n\ntype X struct {\n\tPublic\n\tN int `form:\"n,trim\"`\n}\n":      "trim needs a string field",
+		"package a\n\ntype X struct {\n\tPublic\n\tS string `query:\"s,lower\"`\n}\n": `unknown query tag option "lower"`,
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o644)
+		if _, err := Files(dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+}

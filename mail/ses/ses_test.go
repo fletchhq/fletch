@@ -237,6 +237,33 @@ func TestAPIErrorIsNotSent(t *testing.T) {
 	}
 }
 
+func TestServerErrorAndTimeoutAreUncertain(t *testing.T) {
+	for _, status := range []int{408, 500, 502, 503, 504} {
+		f := newFake(t)
+		f.status = status
+		err := f.mailer().Send(context.Background(), mail.Message{From: "a@example.com", To: []string{"b@example.com"}, Text: "t"})
+		var de *mail.DeliveryError
+		if errors.Is(err, mail.ErrNotSent) || !errors.As(err, &de) || de.State != mail.DeliveryUncertain {
+			t.Errorf("status %d: %v", status, err)
+		}
+		var ae *APIError
+		if !errors.As(err, &ae) || ae.Status != status {
+			t.Errorf("status %d: APIError lost: %v", status, err)
+		}
+	}
+}
+
+func Test4xxIsNotSent(t *testing.T) {
+	for _, status := range []int{400, 403, 429} {
+		f := newFake(t)
+		f.status = status
+		err := f.mailer().Send(context.Background(), mail.Message{From: "a@example.com", To: []string{"b@example.com"}, Text: "t"})
+		if !errors.Is(err, mail.ErrNotSent) {
+			t.Errorf("status %d: %v", status, err)
+		}
+	}
+}
+
 func clearAWSEnv(t *testing.T) {
 	for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN",
 		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "AWS_EC2_METADATA_DISABLED", "AWS_REGION", "AWS_DEFAULT_REGION"} {

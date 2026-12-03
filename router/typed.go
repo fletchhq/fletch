@@ -36,8 +36,8 @@ type Renderer interface {
 }
 
 // StatusError carries the HTTP status a typed route should answer with. A
-// handler or Authorize returns it to pick the status; an error with
-// NotFound() true becomes 404 and any other 500 (403 from Authorize). Message is shown to the client; Err is the cause,
+// handler or Authorize returns it to pick the status; any other error becomes
+// 500 (403 from Authorize). Message is shown to the client; Err is the cause,
 // kept for errors.Is and logs.
 type StatusError struct {
 	Status  int
@@ -143,7 +143,11 @@ func GetHTML[In any, P interface {
 	add(r, http.MethodGet, name, pattern, "html", reflect.TypeFor[Renderer](), h, false, func(c *Ctx, in P) {
 		page, err := h(c, in)
 		if err != nil {
-			writeErr(c, err, http.StatusInternalServerError, "internal server error")
+			if c.st != nil && c.st.errorPage != nil {
+				writePageErr(c, err, http.StatusInternalServerError)
+			} else {
+				writeErr(c, err, http.StatusInternalServerError, "internal server error")
+			}
 			return
 		}
 		var b strings.Builder
@@ -265,26 +269,15 @@ type bindErrorBody struct {
 	Field string `json:"field,omitempty"`
 }
 
-// isNotFound reports whether err, or an error it wraps, has a NotFound
-// method that returns true, as nock.ErrNotFound does, so a missing row is a
-// 404 without router importing the database package.
-func isNotFound(err error) bool {
-	var nf interface{ NotFound() bool }
-	return errors.As(err, &nf) && nf.NotFound()
-}
-
-func writeErr(c *Ctx, err error, status int, msg string) {
-	var se *StatusError
-	if errors.As(err, &se) {
-		if se.Status >= 500 {
-			c.report(err)
-		}
-		c.Error(se.Status, se.Message)
-		return
-	}
-	if isNotFound(err) {
-		c.Error(http.StatusNotFound, "not found")
-		return
+// writeErr answers err as JSON. A StatusError shows its Message, a mapped
+// error its status text, and anything else msg.
+func writeErr(c *Ctx, err error, fallback int, msg string) {
+	status, se := c.errorStatus(err, fallback)
+	switch {
+	case se != nil:
+		msg = se.Message
+	case status != fallback:
+		msg = strings.ToLower(http.StatusText(status))
 	}
 	if status >= 500 {
 		c.report(err)

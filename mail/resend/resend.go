@@ -163,7 +163,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(b, &res)
-	return mail.NotSent(&APIError{Status: resp.StatusCode, Name: res.Name, Message: res.Message})
+	return apiFailure(resp.StatusCode, &APIError{Status: resp.StatusCode, Name: res.Name, Message: res.Message})
 }
 
 // Describe reports the configuration with the API key redacted.
@@ -182,4 +182,14 @@ func redactEndpoint(raw string) string {
 	}
 	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
 	return clean.String()
+}
+
+// apiFailure classifies an HTTP error response: a 5xx or 408 may follow
+// acceptance by the provider or a gateway, so it is uncertain; other
+// rejections are not sent.
+func apiFailure(status int, err error) error {
+	if status == http.StatusRequestTimeout || status >= 500 {
+		return mail.Uncertain(err)
+	}
+	return mail.NotSent(err)
 }

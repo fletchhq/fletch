@@ -363,3 +363,62 @@ func TestDeleteFormBindsTheBody(t *testing.T) {
 		t.Fatalf("malformed DELETE form: %d", rec.Code)
 	}
 }
+
+type validFieldIn struct {
+	Public
+	FormErrors
+	Valid string `form:"valid"`
+	Name  string `form:"name" validate:"required"`
+}
+
+func (in *validFieldIn) Bind(c *Ctx) error { return BindStruct(c, in) }
+
+func TestPostFormValidFieldDoesNotBreakFormErrors(t *testing.T) {
+	r := New()
+	ran := false
+	PostForm(r, "", "/v", func(c *Ctx, in *validFieldIn) (*PageResult, error) {
+		ran = true
+		return Page(html("name=" + in.FieldError("name"))), nil
+	})
+	rec := postForm(r, "/v", url.Values{"valid": {"yes"}})
+	if !ran || rec.Code != http.StatusUnprocessableEntity || rec.Body.String() != "name=is required" {
+		t.Fatalf("ran=%v %d %q", ran, rec.Code, rec.Body.String())
+	}
+}
+
+func TestPostFormInvalidOverridesMiddlewareCacheControl(t *testing.T) {
+	for _, tc := range []struct{ name, own, want string }{
+		{"default", "", "no-store"},
+		{"explicit", "private, max-age=0", "private, max-age=0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := New()
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					w.Header().Set("Cache-Control", "public, max-age=60")
+					next.ServeHTTP(w, req)
+				})
+			})
+			PostForm(r, "", "/f/{token}", func(c *Ctx, in *feedbackIn) (*PageResult, error) {
+				p := Page(html("again"))
+				if tc.own != "" {
+					p.WithHeader("Cache-Control", tc.own)
+				}
+				return p, nil
+			})
+			rec := postForm(r, "/f/t", url.Values{"rating": {"x"}})
+			if rec.Code != 422 || rec.Header().Get("Cache-Control") != tc.want {
+				t.Fatalf("%d %v", rec.Code, rec.Header())
+			}
+		})
+	}
+}
+
+func TestPostFormInvalidEmptyResultKeeps200(t *testing.T) {
+	r := New()
+	PostForm(r, "", "/f/{token}", func(c *Ctx, in *feedbackIn) (*PageResult, error) { return &PageResult{}, nil })
+	rec := postForm(r, "/f/t", url.Values{"rating": {"x"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%d", rec.Code)
+	}
+}
