@@ -50,17 +50,24 @@ const usage = `usage:
   fletch sites [--json]                    list the linked apps
   fletch proxy [--http-addr 127.0.0.1:80] [--https-addr 127.0.0.1:443] [--dns-addr 127.0.0.1:53535] [--tld test]
                                            local HTTPS proxy and DNS for the linked apps
-  fletch gen [dir...]                      Crest templates, router binders, and Bob models (dirs default to ./...)
+  fletch make module|handler|live|job|command|policy|migration|seeder <name...> [--json] [--force]
+                                           generate a module or one of its parts (fletch make for the list)
+  fletch gen [dir...]                      Crest templates, Nock schema_gen.go, router binders, and Bob models (dirs default to ./...)
+  fletch gen openapi [--out openapi.json]  an OpenAPI 3.1 document from the routes and their input and output types
+  fletch assets build [--src resources] [--out public/dist]
+                                           fingerprint, minify, and compress the assets, and write the manifest
   fletch check [--json] [--cold-plugins] [--go=false]
-                                           route, auth, template, and asset diagnostics
-  fletch db diff <name> [--env dev]        write a migration with Atlas
-  fletch db migrate [--dsn data/app.db] [--dir db/migrations] [--atlas --env <env>]
-                                           apply migrations
+                                           route, auth, template, asset, module, schema, and OpenAPI diagnostics
+  fletch db generate [name] [--dialect sqlite|postgres] [--rename table.old:new] [--dry-run] [--json]
+                                           diff modules/*/schema.go against the snapshot and write a migration
+  fletch db migrate|rollback|status|fresh|seed [--dsn <url|file>] [--json]
+                                           built-in migrator for SQLite and Postgres (DATABASE_URL, else storage/app.db)
+  fletch db diff <name> [--env dev]        write a migration with Atlas (apps with db/migrations)
   fletch inspect <tool> [--json] [--args '{...}']
                                            run one agent tool (fletch ax sync lists them)
   fletch inspect components --props [--json]
                                            every Crest component in source with its props
-  fletch ax inspect [section] [--json]     subsystems, assets, images, and elements; or one section
+  fletch ax inspect [section] [--json]     subsystems, assets, images, elements, modules, schema, or openapi
   fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
   fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all] [--write-manifest[=<file>]]
                                            classify each Live component on deploy: resume, rerender, or remount
@@ -103,6 +110,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return devCmd(ctx, args[1:], stdout, stderr)
 	case "db":
 		return dbCmd(ctx, args[1:], stdout, stderr)
+	case "make":
+		return makeCmd(ctx, args[1:], stdout, stderr)
+	case "assets":
+		return assetsCmd(ctx, args[1:], stdout, stderr)
 	case "inspect":
 		return inspectTool(ctx, args[1:], stdout, stderr)
 	case "mcp":
@@ -212,9 +223,21 @@ func axInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 2
 	}
 	section := fl.Arg(0)
-	if section != "" && section != "all" && !slices.Contains(inspectSections, section) {
+	if section != "" && section != "all" && !slices.Contains(inspectSections, section) && !isStaticSection(section) {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if isStaticSection(section) {
+		v, err := staticSection(ctx, section)
+		if err != nil {
+			fmt.Fprintln(stderr, "fletch ax inspect:", err)
+			return 1
+		}
+		if *asJSON || section == "openapi" {
+			return writeValue(stdout, stderr, v)
+		}
+		printStaticSection(stdout, section, v)
+		return 0
 	}
 	app, err := loadApp(ctx, stderr)
 	if err != nil {
@@ -301,10 +324,17 @@ const pluginsFile = "fletch.plugins.go"
 // built into .fletch/bin and rebuilt only when its inputs change; without
 // one they use the built-in elements.
 func gen(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
+	if len(dirs) > 0 && dirs[0] == "openapi" {
+		return genOpenAPICmd(dirs[1:], stdout, stderr)
+	}
 	if len(dirs) == 0 {
 		dirs = []string{"./..."}
 	}
 	if err := genCommands("."); err != nil {
+		fmt.Fprintln(stderr, "fletch gen:", err)
+		return 1
+	}
+	if err := genNock(".", stdout); err != nil {
 		fmt.Fprintln(stderr, "fletch gen:", err)
 		return 1
 	}

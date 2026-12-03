@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "tables": [
+    {
+      "name": "notes",
+      "module": "modules/home",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "bigint"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true,
+          "default": "CURRENT_TIMESTAMP"
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true,
+          "default": "CURRENT_TIMESTAMP"
+        }
+      ]
+    }
+  ]
+}

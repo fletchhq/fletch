@@ -1,0 +1,27 @@
+package tests
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/testkit"
+
+	"{{module}}/bootstrap"
+	"{{module}}/config"
+)
+
+func TestAppServesTheHomePage(t *testing.T) {
+	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
+		return bootstrap.New(config.Config{
+			Env:           "test",
+			DatabaseURL:   ":memory:",
+			AutoMigrate:   true,
+			MigrationsDir: "../database/migrations",
+		}, d.Options()...)
+	})
+	body := tk.Get("/").RequireStatus(200).Text()
+	if !strings.Contains(body, "Welcome to {{name}}") {
+		t.Fatalf("home page = %q", body)
+	}
+}

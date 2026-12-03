@@ -1,0 +1,295 @@
+package main
+
+var moduleTemplates = []scaffoldFile{
+	{"module.go", `// Package {{pkg}} is the {{pkg}} module.
+package {{pkg}}
+
+import (
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/nock"
+)
+
+var _ fletch.Module = (*Module)(nil)
+
+// Module is the {{pkg}} slice of the app.
+type Module struct {
+	svc *Service
+}
+
+// New returns the module. It reads and writes through db.
+func New(db nock.DB) *Module {
+	return &Module{svc: NewService(db)}
+}
+
+// Name implements fletch.Module.
+func (m *Module) Name() string { return "{{pkg}}" }
+
+// Service is the part of the module other modules may use.
+func (m *Module) Service() *Service { return m.svc }
+
+// Register implements fletch.Module.
+func (m *Module) Register(a *fletch.App) error {
+	m.routes(a)
+	m.jobs(a)
+	return nil
+}
+`},
+	{"routes.go", `package {{pkg}}
+
+import (
+	"net/http"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/router"
+)
+
+func (m *Module) routes(a *fletch.App) {
+	a.Router().Handle(http.MethodGet, "/{{pkg}}", http.HandlerFunc(m.index), router.WithName("{{pkg}}.index"))
+}
+`},
+	{"handlers.go", `package {{pkg}}
+
+import (
+	"net/http"
+	"strings"
+
+	"{{module}}/layouts"
+	"{{module}}/modules/{{pkg}}/views"
+)
+
+func (m *Module) index(w http.ResponseWriter, r *http.Request) {
+	page := layouts.App{
+		Title:    "{{Pkg}}",
+		Children: views.Index{Title: "{{Pkg}}"},
+	}
+	var b strings.Builder
+	if err := page.Render(r.Context(), &b); err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(b.String()))
+}
+`},
+	{"service.go", `package {{pkg}}
+
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/nock"
+)
+
+// Service is the module's public API: other modules import it, never the
+// module's tables.
+type Service struct {
+	store store
+}
+
+// NewService returns a Service that works through db.
+func NewService(db nock.DB) *Service {
+	return &Service{store: store{db: db}}
+}
+
+// Count returns how many rows the module holds, up to 100.
+func (s *Service) Count(ctx context.Context) (int, error) {
+	rows, err := s.store.list(ctx, 100)
+	return len(rows), err
+}
+`},
+	{"schema.go", `package {{pkg}}
+
+import "github.com/fletchhq/fletch/nock/schema"
+
+// Tables are the tables this module owns. fletch db generate diffs them
+// against database/migrations/snapshot.json, and fletch gen writes
+// schema_gen.go from them.
+var Tables = []*schema.TableDef{
+	schema.Table("{{pkg}}",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Timestamps(),
+	),
+}
+`},
+	{"store.go", `package {{pkg}}
+
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/nock"
+)
+
+// store is the module's data access. Only this package reads its tables.
+type store struct {
+	db nock.DB
+}
+
+func (s store) list(ctx context.Context, limit int) ([]{{Gen}}Row, error) {
+	return nock.All[{{Gen}}Row](ctx, s.db,
+		nock.Select({{Gen}}.AllColumns()...).From({{Gen}}).OrderBy({{Gen}}.ID.Desc()).Limit(limit))
+}
+`},
+	{"views/index.go", `// Package views holds the templates of the {{pkg}} module.
+package views
+
+// Index is the {{pkg}} page body. Its template is index.crest.
+type Index struct {
+	Title string
+}
+`},
+	{"views/index.crest", `<section>
+  <h1>{i.Title}</h1>
+</section>
+`},
+	{"jobs.go", `package {{pkg}}
+
+import (
+	"github.com/fletchhq/fletch"
+)
+
+// jobs registers the module's Quiver handlers. fletch make job adds to it.
+func (m *Module) jobs(a *fletch.App) {
+}
+`},
+	{"events.go", `package {{pkg}}
+
+// Created is published when a {{pkg}} row is created. Other modules may
+// subscribe to it; it carries ids, not rows.
+type Created struct {
+	ID int64
+}
+`},
+	{"policy.go", `package {{pkg}}
+
+// Policy decides who may act on {{pkg}}.
+type Policy struct{}
+
+// Allow reports whether the actor may perform action. It denies everything
+// until you decide otherwise.
+func (Policy) Allow(actorID int64, action string) bool { return false }
+`},
+	{"module_test.go", `package {{pkg}}_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/nock/sqlite"
+	"github.com/fletchhq/fletch/testkit"
+
+	"{{module}}/modules/{{pkg}}"
+)
+
+func TestIndexPage(t *testing.T) {
+	m := {{pkg}}.New(sqlite.Memory(t))
+	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
+		app := fletch.New(d.Options()...)
+		return app, app.Mount(m)
+	})
+	if body := tk.Get("/{{pkg}}").RequireStatus(200).Text(); !strings.Contains(body, "{{Pkg}}") {
+		t.Fatalf("page = %q", body)
+	}
+}
+`},
+}
+
+const handlerTemplate = `package {{pkg}}
+
+import "net/http"
+
+func (m *Module) {{camel}}(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("{{name}}\n"))
+}
+`
+
+const liveGoTemplate = `package {{pkg}}
+
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/live"
+)
+
+// {{Name}} is a Live page. Its template is {{name}}.crest.
+type {{Name}} struct {
+	Count int
+}
+
+// Mount runs when a session starts.
+func (c *{{Name}}) Mount(ctx *live.Ctx) error { return nil }
+
+// Inc is an action the template calls with on:click.
+func (c *{{Name}}) Inc(ctx context.Context) error {
+	c.Count++
+	return nil
+}
+`
+
+const liveCrestTemplate = `<section>
+  <p>Count: {c.Count}</p>
+  <button on:click={c.Inc}>+</button>
+</section>
+`
+
+const jobTemplate = `package {{pkg}}
+
+import "context"
+
+// {{Name}}Args is the payload of the {{pkg}}.{{name}} job.
+type {{Name}}Args struct{}
+
+// Kind names the job type.
+func ({{Name}}Args) Kind() string { return "{{pkg}}.{{name}}" }
+
+func (m *Module) run{{Name}}(ctx context.Context, args {{Name}}Args) error {
+	return nil
+}
+`
+
+const commandTemplate = `package commands
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/fletchhq/fletch/cli"
+)
+
+// {{Name}} is the {{name}} command.
+func {{Name}}() cli.Command {
+	return cli.Command{
+		Name:    "{{name}}",
+		Summary: "Describe what {{name}} does",
+		Usage:   "{{name}}",
+		Run: func(ctx context.Context, c *cli.Context) error {
+			_, err := fmt.Fprintln(c.Stdout, "{{name}}")
+			return err
+		},
+	}
+}
+`
+
+const policyType = `// {{Name}}Policy decides who may act on a {{name}}.
+type {{Name}}Policy struct{}
+
+// Allow reports whether the actor may perform action. It denies everything
+// until you decide otherwise.
+func ({{Name}}Policy) Allow(actorID int64, action string) bool { return false }
+`
+
+const seederTemplate = `package seeders
+
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/nock/migrate"
+)
+
+func init() { Register(migrate.SeederFunc(seed{{Name}})) }
+
+func seed{{Name}}(ctx context.Context, tx nock.Executor) error {
+	return nil
+}
+`

@@ -1,0 +1,10 @@
+-- +fletch up
+CREATE TABLE "notes" (
+  "id" INTEGER PRIMARY KEY,
+  "body" TEXT NOT NULL,
+  "created_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- +fletch down
+DROP TABLE "notes";

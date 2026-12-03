@@ -293,7 +293,7 @@ func (s *devServer) changed(ctx context.Context, paths []string) {
 	rebuild := false
 	for _, p := range paths {
 		switch {
-		case strings.HasPrefix(p, "assets/"):
+		case strings.HasPrefix(p, "assets/"), strings.HasPrefix(p, "resources/"):
 			assetPaths = append(assetPaths, p)
 		case strings.HasSuffix(p, ".crest"):
 			assetPaths = append(assetPaths, p)
@@ -611,8 +611,9 @@ func (s *devServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, devScript)
 		return
 	case s.assetsProxy != nil && strings.HasPrefix(r.URL.Path, "/assets/"):
-		s.assetsProxy.ServeHTTP(w, r)
-		return
+		if s.serveDevAsset(w, r) {
+			return
+		}
 	case strings.HasPrefix(path.Clean("/"+r.URL.Path)+"/", "/_fletch/ax/"):
 		// Runtime tools go through the dev socket only; a page must not reach
 		// the app's query tool through the proxy.
@@ -626,6 +627,55 @@ func (s *devServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer p.release()
 	p.proxy.ServeHTTP(w, r)
+}
+
+// serveDevAsset answers from the dev asset pipeline and reports whether it
+// did. A 404 from the pipeline is not an answer: the app may serve the
+// path itself, such as a fingerprinted file under public/dist, so the
+// request falls through to the app.
+func (s *devServer) serveDevAsset(w http.ResponseWriter, r *http.Request) bool {
+	orig := w.Header().Clone()
+	mw := &missWriter{ResponseWriter: w}
+	s.assetsProxy.ServeHTTP(mw, r)
+	if !mw.missed {
+		return true
+	}
+	h := w.Header()
+	for k := range h {
+		delete(h, k)
+	}
+	for k, v := range orig {
+		h[k] = v
+	}
+	return false
+}
+
+// missWriter drops a 404 and its body so the caller can try another
+// handler.
+type missWriter struct {
+	http.ResponseWriter
+	missed bool
+}
+
+func (m *missWriter) WriteHeader(code int) {
+	if code == http.StatusNotFound {
+		m.missed = true
+		return
+	}
+	m.ResponseWriter.WriteHeader(code)
+}
+
+func (m *missWriter) Write(b []byte) (int, error) {
+	if m.missed {
+		return len(b), nil
+	}
+	return m.ResponseWriter.Write(b)
+}
+
+func (m *missWriter) Flush() {
+	if f, ok := m.ResponseWriter.(http.Flusher); ok && !m.missed {
+		f.Flush()
+	}
 }
 
 // events is the server-sent event stream browsers listen to.

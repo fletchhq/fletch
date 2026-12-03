@@ -40,9 +40,9 @@ func watchedFile(rel string) bool {
 	switch {
 	case rel == "go.mod", rel == "go.sum":
 		return true
-	case strings.HasPrefix(rel, "assets/gen/"):
+	case strings.HasPrefix(rel, "assets/gen/"), strings.HasPrefix(rel, "resources/gen/"):
 		return false
-	case strings.HasPrefix(rel, "assets/"):
+	case strings.HasPrefix(rel, "assets/"), strings.HasPrefix(rel, "resources/"):
 		return true
 	case strings.HasSuffix(rel, ".crest"):
 		return true

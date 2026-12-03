@@ -16,9 +16,6 @@ import (
 	"github.com/fletchhq/fletch/router/bindgen"
 )
 
-// toolRunner runs Atlas and Bob; tests replace it.
-var toolRunner = migrate.Runner{}
-
 // packageDirs expands dir arguments ("x" or "x/...") to the directories
 // that hold non-test Go files.
 func packageDirs(args []string) ([]string, error) {
@@ -103,57 +100,51 @@ func genModels(ctx context.Context, stdout, stderr io.Writer) error {
 	return toolRunner.BobGenSQLite(ctx, bobConfig, o)
 }
 
-func dbCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
+func dbLegacyDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	o := migrate.Options{Dir: ".", Stdout: stdout, Stderr: stderr}
+	fl := newFlags("db diff", stderr)
+	env := fl.String("env", "dev", "Atlas env in atlas.hcl")
+	if err := fl.Parse(interspersed(args)); err != nil || fl.NArg() != 1 {
+		fmt.Fprintln(stderr, dbUsage)
 		return 2
 	}
+	if err := toolRunner.AtlasDiff(ctx, fl.Arg(0), *env, o); err != nil {
+		fmt.Fprintln(stderr, "fletch db diff:", err)
+		return 1
+	}
+	return 0
+}
+
+func dbLegacyMigrate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	o := migrate.Options{Dir: ".", Stdout: stdout, Stderr: stderr}
-	switch args[0] {
-	case "diff":
-		fl := newFlags("db diff", stderr)
-		env := fl.String("env", "dev", "Atlas env in atlas.hcl")
-		if err := fl.Parse(interspersed(args[1:])); err != nil || fl.NArg() != 1 {
-			fmt.Fprintln(stderr, usage)
-			return 2
-		}
-		if err := toolRunner.AtlasDiff(ctx, fl.Arg(0), *env, o); err != nil {
-			fmt.Fprintln(stderr, "fletch db diff:", err)
-			return 1
-		}
-		return 0
-	case "migrate":
-		fl := newFlags("db migrate", stderr)
-		dsn := fl.String("dsn", filepath.Join("data", "app.db"), "SQLite database file")
-		dir := fl.String("dir", filepath.Join("db", "migrations"), "directory of *.sql migrations")
-		atlas := fl.Bool("atlas", false, "apply with `atlas migrate apply` instead")
-		env := fl.String("env", "dev", "Atlas env, with --atlas")
-		if err := fl.Parse(args[1:]); err != nil || fl.NArg() > 0 {
-			fmt.Fprintln(stderr, usage)
-			return 2
-		}
-		if *atlas {
-			if err := toolRunner.AtlasApply(ctx, *env, o); err != nil {
-				fmt.Fprintln(stderr, "fletch db migrate:", err)
-				return 1
-			}
-			return 0
-		}
-		applied, err := migrateSQLite(ctx, *dsn, *dir)
-		if err != nil {
+	fl := newFlags("db migrate", stderr)
+	dsn := fl.String("dsn", filepath.Join("data", "app.db"), "SQLite database file")
+	dir := fl.String("dir", filepath.Join("db", "migrations"), "directory of *.sql migrations")
+	atlas := fl.Bool("atlas", false, "apply with `atlas migrate apply` instead")
+	env := fl.String("env", "dev", "Atlas env, with --atlas")
+	if err := fl.Parse(args); err != nil || fl.NArg() > 0 {
+		fmt.Fprintln(stderr, dbUsage)
+		return 2
+	}
+	if *atlas {
+		if err := toolRunner.AtlasApply(ctx, *env, o); err != nil {
 			fmt.Fprintln(stderr, "fletch db migrate:", err)
 			return 1
 		}
-		if len(applied) == 0 {
-			fmt.Fprintln(stdout, "up to date")
-		}
-		for _, v := range applied {
-			fmt.Fprintln(stdout, "applied", v)
-		}
 		return 0
 	}
-	fmt.Fprintln(stderr, usage)
-	return 2
+	applied, err := migrateSQLite(ctx, *dsn, *dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "fletch db migrate:", err)
+		return 1
+	}
+	if len(applied) == 0 {
+		fmt.Fprintln(stdout, "up to date")
+	}
+	for _, v := range applied {
+		fmt.Fprintln(stdout, "applied", v)
+	}
+	return 0
 }
 
 // migrateSQLite applies dir's migrations to a SQLite file with no external

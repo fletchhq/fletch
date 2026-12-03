@@ -45,7 +45,7 @@ var canonicalTools = []Tool{
 		Summary: "One Live session: fields (redacted), signals, seq, fingerprint"},
 	{ReadOnly: true, Name: "schema", Needs: Static,
 		Input:   json.RawMessage(`{"type":"object","properties":{"table":{"type":"string"}}}`),
-		Summary: "Tables, columns, foreign keys, and indexes from db/schema.sql, or from db/migrations"},
+		Summary: "Tables, columns, foreign keys, and indexes from modules/*/schema.go and database/schema.go (with the migration snapshot status), or from db/schema.sql or db/migrations"},
 	{ReadOnly: true, Name: "query", Needs: Runtime,
 		Input:   json.RawMessage(`{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`),
 		Summary: "Run SQL in a read-only transaction against the dev database (200 rows max)"},
@@ -67,8 +67,8 @@ var canonicalTools = []Tool{
 		Input:   json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`),
 		Summary: "Search the bundled docs for this Fletch version"},
 	{ReadOnly: true, Name: "ax_inspect", Needs: Static,
-		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements","commands"]}}}`),
-		Summary: "Active subsystem providers, asset pipeline, image presets, Crest elements, and app commands"},
+		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements","commands","modules","schema","openapi"]}}}`),
+		Summary: "Active subsystem providers, asset pipeline, image presets, Crest elements, app commands, the modules, the declared schema, and the OpenAPI document"},
 }
 
 // Tools lists the canonical tools in a fixed order.

@@ -1,0 +1,96 @@
+// Package config reads the app's settings from the environment and opens its
+// database.
+package config
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/nock/migrate"
+	"github.com/fletchhq/fletch/nock/postgres"
+	"github.com/fletchhq/fletch/nock/sqlite"
+)
+
+// Config is the app's settings.
+type Config struct {
+	// Env is APP_ENV: development, test, or production.
+	Env string
+	// DatabaseURL is DATABASE_URL: a postgres:// URL, or a SQLite file.
+	DatabaseURL string
+	// AutoMigrate applies pending migrations at startup. It is on outside
+	// production; set DATABASE_AUTO_MIGRATE to override.
+	AutoMigrate bool
+	// MigrationsDir holds the *.sql migrations.
+	MigrationsDir string
+}
+
+// Load reads the configuration from the environment.
+func Load() Config {
+	c := Config{
+		Env:           env("APP_ENV", "development"),
+		DatabaseURL:   env("DATABASE_URL", "storage/app.db"),
+		MigrationsDir: env("MIGRATIONS_DIR", "database/migrations"),
+	}
+	c.AutoMigrate = c.Env != "production"
+	if v := os.Getenv("DATABASE_AUTO_MIGRATE"); v != "" {
+		c.AutoMigrate = v == "1" || strings.EqualFold(v, "true")
+	}
+	return c
+}
+
+// Production reports whether the app runs in production.
+func (c Config) Production() bool { return c.Env == "production" }
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// DB is the app's nock database.
+type DB struct {
+	*nock.Database
+	closeFn func() error
+}
+
+// Close closes the database.
+func (d *DB) Close() error { return d.closeFn() }
+
+// OpenDB opens Postgres for a postgres:// URL and SQLite for anything else,
+// creating the SQLite file's directory when it is missing.
+func OpenDB(ctx context.Context, c Config) (*DB, error) {
+	url := c.DatabaseURL
+	if strings.HasPrefix(url, "postgres://") || strings.HasPrefix(url, "postgresql://") {
+		db, err := postgres.Open(ctx, url)
+		if err != nil {
+			return nil, err
+		}
+		return &DB{Database: db.Database, closeFn: db.Close}, nil
+	}
+	for _, p := range []string{"sqlite3://", "sqlite://", "sqlite:"} {
+		url = strings.TrimPrefix(url, p)
+	}
+	if url != "" && url != ":memory:" && !strings.HasPrefix(url, "file:") {
+		if err := os.MkdirAll(filepath.Dir(url), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	db, err := sqlite.Open(url)
+	if err != nil {
+		return nil, err
+	}
+	return &DB{Database: db.Database, closeFn: db.Close}, nil
+}
+
+// Migrate applies the pending migrations in dir.
+func Migrate(ctx context.Context, db *DB, dir string) error {
+	if _, err := os.Stat(dir); err != nil {
+		return nil
+	}
+	_, err := migrate.New(db.Database, os.DirFS(dir)).Up(ctx)
+	return err
+}

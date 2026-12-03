@@ -83,6 +83,10 @@ func runCheck(ctx context.Context, stderr io.Writer, opts checkOptions) ([]ax.Di
 	diags = append(diags, checkRoutes(tree)...)
 	diags = append(diags, checkAuth(tree)...)
 	diags = append(diags, checkAssets(tree)...)
+	diags = append(diags, checkCardFields(tree)...)
+	diags = append(diags, checkModules(".")...)
+	diags = append(diags, checkSchemaDrift(".")...)
+	diags = append(diags, checkOpenAPI(".")...)
 	islands, err := checkIslands(ctx, ".")
 	if err != nil {
 		return nil, err
@@ -494,8 +498,8 @@ func checkAssets(t *sourceTree) []ax.Diagnostic {
 			}
 			line, col := lineCol(src, m[0])
 			diags = append(diags, diag("W0401", ax.SeverityError, path, line, col,
-				fmt.Sprintf("asset(%q) names no file under assets/", name),
-				"add assets/"+name+", or fix the name; names are relative to assets/"))
+				fmt.Sprintf("asset(%q) names no file under resources/ or assets/", name),
+				"add resources/"+name+", or fix the name; names are relative to resources/ (assets/ in older apps)"))
 		}
 	}
 	return diags
@@ -516,9 +520,11 @@ func assetExists(name string) bool {
 			candidates = append(candidates, base+ext)
 		}
 	}
-	for _, c := range candidates {
-		if st, err := os.Stat(filepath.Join("assets", filepath.FromSlash(c))); err == nil && !st.IsDir() {
-			return true
+	for _, root := range []string{"resources", "assets"} {
+		for _, c := range candidates {
+			if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(c))); err == nil && !st.IsDir() {
+				return true
+			}
 		}
 	}
 	return false
