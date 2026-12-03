@@ -71,15 +71,14 @@ func Coalesce(es ...any) Expr {
 }
 
 // CountQuery returns a statement that counts the rows q yields, ignoring
-// its ORDER BY, LIMIT, OFFSET, and row locks. A query with DISTINCT or GROUP
-// BY, or with an aggregate, Raw, or other computed column, is counted as a
-// subquery, so the result is the number of rows or
-// groups it returns.
+// its ORDER BY, LIMIT, OFFSET, and row locks. A query with DISTINCT, GROUP BY,
+// HAVING, or with an aggregate, Raw, or other computed column, is counted as a
+// subquery, so the result is the number of rows or groups it returns.
 func (q *SelectQuery) CountQuery() *SelectQuery {
 	inner := *q
 	inner.orderBy, inner.limit, inner.offset = nil, -1, 0
 	inner.forUpdate, inner.skipLocked = false, false
-	if !inner.distinct && len(inner.groupBy) == 0 && plainProjection(inner.cols) {
+	if !inner.distinct && len(inner.groupBy) == 0 && len(inner.having) == 0 && plainProjection(inner.cols) {
 		inner.cols = []Expr{CountAll()}
 		return &inner
 	}

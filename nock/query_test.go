@@ -204,3 +204,17 @@ func TestNewPageMetaDoesNotOverflow(t *testing.T) {
 		t.Fatalf("meta = %+v", m)
 	}
 }
+
+func TestCountQueryWrapsHaving(t *testing.T) {
+	id := nock.NewCol[int64]("items", "id")
+	q := nock.Select(id).From(nock.T("items")).Having(nock.Raw("COUNT(*) > 1"))
+	for _, d := range []nock.Dialect{nock.SQLite, nock.Postgres} {
+		got, _, err := q.CountQuery().ToSQL(d)
+		if err != nil {
+			t.Fatalf("%v: %v", d, err)
+		}
+		if !strings.Contains(got, `AS "nock_count"`) {
+			t.Fatalf("%v: CountQuery did not wrap HAVING query: %s", d, got)
+		}
+	}
+}
