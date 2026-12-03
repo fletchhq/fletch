@@ -1,7 +1,6 @@
 (() => {
   if (window.__fletchDev) return;
   window.__fletchDev = true;
-  const es = new EventSource("/_fletch/dev");
   const swapCSS = (paths) => {
     const stamp = Date.now();
     for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
@@ -27,8 +26,74 @@
       }
     }
   };
-  es.addEventListener("css", (e) => swapCSS(JSON.parse(e.data).paths));
-  es.addEventListener("statics", (e) => patchText(JSON.parse(e.data).patches));
-  es.addEventListener("reload", () => location.reload());
-  es.addEventListener("error", (e) => { if (e.data) location.reload(); });
+  const apply = (type, data) => {
+    if (type === "css") swapCSS(JSON.parse(data).paths);
+    else if (type === "statics") patchText(JSON.parse(data).patches);
+    else location.reload();
+  };
+
+  // HTTP/1.1 allows 6 sockets per origin across all tabs, and an event
+  // stream holds one for good. So one tab per origin, the holder of the
+  // lock, keeps the only stream and relays its events to the other tabs.
+  const shared = "BroadcastChannel" in window && "locks" in navigator;
+  const listen = (channel) => {
+    const es = new EventSource("/_fletch/dev");
+    for (const type of ["css", "statics", "reload", "error"]) {
+      es.addEventListener(type, (e) => {
+        if (e.data === undefined) return; // a connection error; EventSource retries
+        if (channel) channel.postMessage({ type, data: e.data });
+        apply(type, e.data);
+      });
+    }
+    return es;
+  };
+
+  let session = null;
+  let timer = 0;
+  const start = () => {
+    clearTimeout(timer);
+    if (session) return;
+    const s = (session = { es: null, channel: null, abort: null, release: null });
+    if (!shared) {
+      s.es = listen(null);
+      return;
+    }
+    s.channel = new BroadcastChannel("fletch-dev");
+    s.channel.onmessage = (e) => apply(e.data.type, e.data.data);
+    s.abort = new AbortController();
+    navigator.locks
+      .request("fletch-dev-sse", { signal: s.abort.signal }, () => {
+        if (session !== s) return;
+        s.es = listen(s.channel);
+        return new Promise((resolve) => (s.release = resolve));
+      })
+      .catch((err) => {
+        if (err.name !== "AbortError" && session === s && !s.es) s.es = listen(null);
+      });
+  };
+  const stop = () => {
+    clearTimeout(timer);
+    const s = session;
+    session = null;
+    if (!s) return;
+    if (s.abort) s.abort.abort();
+    if (s.es) s.es.close();
+    if (s.release) s.release();
+    if (s.channel) s.channel.close();
+  };
+  // Start after the page's own CSS, scripts, and images have their sockets.
+  const schedule = () => {
+    if (document.readyState === "complete") start();
+    else timer = setTimeout(start, 2000);
+  };
+
+  addEventListener("load", start);
+  addEventListener("pageshow", schedule);
+  addEventListener("pagehide", stop);
+  addEventListener("beforeunload", () => {
+    stop();
+    // Another handler may cancel the navigation and keep this page.
+    timer = setTimeout(start, 3000);
+  });
+  schedule();
 })();

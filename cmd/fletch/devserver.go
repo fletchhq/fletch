@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -98,6 +99,8 @@ type appProc struct {
 	cmd   *exec.Cmd
 	addr  string
 	proxy *httputil.ReverseProxy
+	// transport is the proxy's own, so stop can drop its idle connections.
+	transport *http.Transport
 	// dash proxies to the build's dev dashboard; nil when it is off.
 	dash *httputil.ReverseProxy
 	done chan struct{}
@@ -454,7 +457,12 @@ func (s *devServer) start(ctx context.Context, l launch) (*appProc, error) {
 		s.exited(p, err)
 	}()
 	target := &url.URL{Scheme: "http", Host: addr}
+	p.transport = http.DefaultTransport.(*http.Transport).Clone()
+	// A page loads many images at once; with the default of 2 idle
+	// connections the rest are closed and redialed on every burst.
+	p.transport.MaxIdleConnsPerHost = 16
 	p.proxy = &httputil.ReverseProxy{
+		Transport: p.transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = r.In.Host
@@ -469,6 +477,11 @@ func (s *devServer) start(ctx context.Context, l launch) (*appProc, error) {
 			return injectDevScript(resp, p.currentRewrites())
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// The browser left, as on a fast Back: there is no one to show
+			// an overlay to.
+			if r.Context().Err() != nil || errors.Is(err, context.Canceled) {
+				return
+			}
 			s.overlay(w, r, http.StatusBadGateway, []ax.Diagnostic{devDiag("W5000", "the app did not answer: "+err.Error(), "see the app log above")})
 		},
 	}
@@ -536,6 +549,7 @@ func (s *devServer) swap(p *appProc) {
 
 // stop asks a process to exit, then kills it after stopTimeout.
 func (s *devServer) stop(p *appProc) {
+	defer p.transport.CloseIdleConnections()
 	if p.exited() {
 		return
 	}
@@ -629,6 +643,9 @@ func (s *devServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p, diags := s.acquire(r.Context())
 	if p == nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		s.overlay(w, r, http.StatusInternalServerError, diags)
 		return
 	}
@@ -696,22 +713,27 @@ func (s *devServer) events(w http.ResponseWriter, r *http.Request) {
 	defer s.hub.unsubscribe(ch)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
-	io.WriteString(w, ": fletch dev\n\n")
+	if _, err := io.WriteString(w, ": fletch dev\n\n"); err != nil {
+		return
+	}
 	flusher.Flush()
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()
 	for {
+		var err error
 		select {
 		case e := <-ch:
 			b, _ := json.Marshal(e)
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, b)
-			flusher.Flush()
+			_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, b)
 		case <-ping.C:
-			io.WriteString(w, ": ping\n\n")
-			flusher.Flush()
+			_, err = io.WriteString(w, ": ping\n\n")
 		case <-r.Context().Done():
 			return
 		}
+		if err != nil {
+			return
+		}
+		flusher.Flush()
 	}
 }
 
@@ -742,9 +764,7 @@ func injectDevScript(resp *http.Response, rewrites []htmlPatch) error {
 	}
 	resp.Body.Close()
 	out := addScript(applyHTMLPatches(body, rewrites))
-	resp.Body = io.NopCloser(bytes.NewReader(out))
-	resp.ContentLength = int64(len(out))
-	resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
+	setBody(resp, out)
 	return nil
 }
 
@@ -822,10 +842,19 @@ func (s *devServer) liveErrorOverlay(resp *http.Response) error {
 	resp.Header.Del(liveErrorHeader)
 	resp.Header.Set("Content-Type", ct)
 	resp.Header.Set("Cache-Control", "no-store")
-	resp.Header.Set("Content-Length", strconv.Itoa(out.Len()))
-	resp.ContentLength = int64(out.Len())
-	resp.Body = io.NopCloser(&out)
+	setBody(resp, out.Bytes())
 	return nil
+}
+
+// setBody replaces a fully read upstream body with b. The upstream's
+// chunked framing and trailers belong to the old body: the new one is sent
+// with a Content-Length and no trailers.
+func setBody(resp *http.Response, b []byte) {
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	resp.ContentLength = int64(len(b))
+	resp.TransferEncoding = nil
+	resp.Trailer = nil
+	resp.Header.Set("Content-Length", strconv.Itoa(len(b)))
 }
 
 // prefixWriter writes each line of output to w with a prefix.

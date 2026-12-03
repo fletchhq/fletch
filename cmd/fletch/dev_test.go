@@ -727,3 +727,134 @@ func TestWatchedFileCoversResources(t *testing.T) {
 		}
 	}
 }
+
+func (h *eventHub) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs)
+}
+
+// failingStream is an event-stream ResponseWriter whose client went away
+// without the request context noticing: writes fail after ok of them.
+type failingStream struct {
+	header http.Header
+	mu     sync.Mutex
+	ok     int
+}
+
+func (f *failingStream) Header() http.Header { return f.header }
+func (f *failingStream) WriteHeader(int)     {}
+func (f *failingStream) Flush()              {}
+func (f *failingStream) Write(b []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ok == 0 {
+		return 0, errors.New("broken pipe")
+	}
+	f.ok--
+	return len(b), nil
+}
+
+// TestDevEventsStopOnWriteError: a stream whose writes fail returns and
+// unsubscribes at once instead of holding its subscription until the
+// request context ends.
+func TestDevEventsStopOnWriteError(t *testing.T) {
+	for _, ok := range []int{0, 1} {
+		t.Run(strconv.Itoa(ok), func(t *testing.T) {
+			s := newDevServer(testLog{t}, (&fakeBuild{}).build, nil)
+			req := httptest.NewRequest(http.MethodGet, "/_fletch/dev", nil).WithContext(context.Background())
+			done := make(chan struct{})
+			go func() {
+				s.events(&failingStream{header: http.Header{}, ok: ok}, req)
+				close(done)
+			}()
+			waitFor(t, "the stream to subscribe or exit", func() bool {
+				select {
+				case <-done:
+					return true
+				default:
+					return s.hub.count() == 1
+				}
+			})
+			s.hub.broadcast(devEvent{Type: "reload"})
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("events kept running after a failed write")
+			}
+			if n := s.hub.count(); n != 0 {
+				t.Fatalf("%d subscriptions left after the stream ended", n)
+			}
+		})
+	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+// TestDevCanceledRequestsLeaveNothingBehind is a fast Back and Forward in a
+// browser: requests canceled before the app answers and in the middle of a
+// body. None may get an error overlay, hold the app's active count, or
+// leave goroutines behind.
+func TestDevCanceledRequestsLeaveNothingBehind(t *testing.T) {
+	s, ts := newTestDev(t, &fakeBuild{}, nil)
+	s.rebuild(t.Context())
+	p := current(s)
+	client := &http.Client{Transport: &http.Transport{}}
+	if code, _ := get(t, ts.URL+"/", ""); code != http.StatusOK {
+		t.Fatalf("warm-up = %d", code)
+	}
+	settle := func() int {
+		client.CloseIdleConnections()
+		p.transport.CloseIdleConnections()
+		http.DefaultClient.CloseIdleConnections()
+		time.Sleep(50 * time.Millisecond)
+		return runtime.NumGoroutine()
+	}
+	base := settle()
+
+	for _, path := range []string{"/slow", "/slow-image"} {
+		rec := httptest.NewRecorder()
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
+		req.Header.Set("Accept", "text/html")
+		s.ServeHTTP(rec, req)
+		cancel()
+		if rec.Code == http.StatusBadGateway || strings.Contains(rec.Body.String(), "W5000") {
+			t.Fatalf("canceled %s got an overlay: %d %q", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	var wg sync.WaitGroup
+	for i := range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			path := []string{"/slow", "/slow-image", "/"}[i%3]
+			ctx, cancel := context.WithTimeout(t.Context(), time.Duration(10+i*5)*time.Millisecond)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+path, nil)
+			if resp, err := client.Do(req); err == nil {
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+
+	waitFor(t, "no active requests on the app", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.active == 0
+	})
+	waitFor(t, "goroutines to settle", func() bool { return settle() <= base+2 })
+	if code, body := get(t, ts.URL+"/", ""); code != http.StatusOK || !strings.Contains(body, "v=1") {
+		t.Fatalf("after canceled requests: %d %q", code, body)
+	}
+}

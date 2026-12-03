@@ -34,6 +34,13 @@ func main() {
 		time.Sleep(150 * time.Millisecond)
 		fmt.Fprintf(w, "v=%s", ver)
 	})
+	mux.HandleFunc("GET /slow-image", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(make([]byte, 1024))
+		w.(http.Flusher).Flush()
+		time.Sleep(300 * time.Millisecond)
+		w.Write(make([]byte, 1024))
+	})
 	mux.HandleFunc("POST /_fletch/ax/query", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"columns":["n"],"rows":[[1]],"read_only":true}`)
