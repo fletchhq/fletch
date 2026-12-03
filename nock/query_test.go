@@ -2,6 +2,7 @@ package nock_test
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -194,5 +195,12 @@ func TestNockTimeScanners(t *testing.T) {
 	}
 	if v, _ := n.Value(); !reflect.DeepEqual(v, n.Time) {
 		t.Fatalf("NullTime.Value = %v", v)
+	}
+}
+
+func TestNewPageMetaDoesNotOverflow(t *testing.T) {
+	m := nock.NewPageMeta(1, 2, math.MaxInt64)
+	if m.TotalPages <= 0 || !m.HasNext {
+		t.Fatalf("meta = %+v", m)
 	}
 }

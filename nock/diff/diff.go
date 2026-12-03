@@ -139,6 +139,7 @@ type planned struct {
 	warnings   []string
 	candidates []Rename
 	rebuild    bool
+	preDropped map[string]bool
 }
 
 func (p *planned) add(stmt string) { p.stmts = append(p.stmts, stmt) }
@@ -185,6 +186,27 @@ func plan(prev, next *Schema, renames []Rename, d Dialect) (*planned, error) {
 			renameMap[r.Table] = map[string]string{}
 		}
 		renameMap[r.Table][r.From] = r.To
+	}
+
+	// An index whose name moves to another table must be dropped before
+	// any CREATE INDEX that reuses the name.
+	nextIdxTable := map[string]string{}
+	for _, t := range next.Tables {
+		for _, ix := range t.Indexes {
+			nextIdxTable[ix.Name] = t.Name
+		}
+	}
+	for _, t := range prevSorted {
+		for _, ix := range t.Indexes {
+			if nt, ok := nextIdxTable[ix.Name]; ok && nt != t.Name {
+				if p.preDropped == nil {
+					p.preDropped = map[string]bool{}
+				}
+				p.preDropped[ix.Name] = true
+				p.add("DROP INDEX IF EXISTS " + q(ix.Name) + ";")
+				p.changes = append(p.changes, Change{Kind: DropIndex, Table: t.Name, Index: ix.Name})
+			}
+		}
 	}
 
 	for _, t := range nextSorted {
@@ -468,6 +490,15 @@ func (p *planned) alterTable(d Dialect, old, next schema.TableSpec, renameMap ma
 		}
 	}
 
+	if len(p.preDropped) > 0 {
+		kept := dropIdx[:0:0]
+		for _, ix := range dropIdx {
+			if !p.preDropped[ix.Name] {
+				kept = append(kept, ix)
+			}
+		}
+		dropIdx = kept
+	}
 	for _, ix := range dropIdx {
 		p.changes = append(p.changes, Change{Kind: DropIndex, Table: next.Name, Index: ix.Name})
 	}

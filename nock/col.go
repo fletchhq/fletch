@@ -39,6 +39,8 @@ func (c Col[T]) TableName() string { return c.table }
 // ColumnName returns the column's name.
 func (c Col[T]) ColumnName() string { return c.name }
 
+func (Col[T]) plainCol() {}
+
 func (c Col[T]) build(b *builder) {
 	if !b.bare && c.table != "" {
 		b.ident(c.table)

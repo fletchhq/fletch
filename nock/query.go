@@ -2,6 +2,7 @@ package nock
 
 import (
 	"context"
+	"math"
 	"strings"
 )
 
@@ -71,13 +72,14 @@ func Coalesce(es ...any) Expr {
 
 // CountQuery returns a statement that counts the rows q yields, ignoring
 // its ORDER BY, LIMIT, OFFSET, and row locks. A query with DISTINCT or GROUP
-// BY is counted as a subquery, so the result is the number of rows or
+// BY, or with an aggregate, Raw, or other computed column, is counted as a
+// subquery, so the result is the number of rows or
 // groups it returns.
 func (q *SelectQuery) CountQuery() *SelectQuery {
 	inner := *q
 	inner.orderBy, inner.limit, inner.offset = nil, -1, 0
 	inner.forUpdate, inner.skipLocked = false, false
-	if !inner.distinct && len(inner.groupBy) == 0 {
+	if !inner.distinct && len(inner.groupBy) == 0 && plainProjection(inner.cols) {
 		inner.cols = []Expr{CountAll()}
 		return &inner
 	}
@@ -85,6 +87,19 @@ func (q *SelectQuery) CountQuery() *SelectQuery {
 	out := Select(CountAll()).From(subquery{q: &inner, name: "nock_count"})
 	out.ctes = q.ctes
 	return out
+}
+
+type plainCol interface{ plainCol() }
+
+// plainProjection reports whether cols are all bare columns (or *), so
+// replacing them with COUNT(*) cannot change the number of rows.
+func plainProjection(cols []Expr) bool {
+	for _, c := range cols {
+		if _, ok := c.(plainCol); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 type subquery struct {
@@ -204,7 +219,11 @@ func ClampPage(page, perPage int) (int, int) {
 // ClampPage. Give the query an ORDER BY, or pages may overlap.
 func (q *SelectQuery) Page(page, perPage int) *SelectQuery {
 	page, perPage = ClampPage(page, perPage)
-	return q.Limit(perPage).Offset((page - 1) * perPage)
+	offset := math.MaxInt
+	if page-1 <= math.MaxInt/perPage {
+		offset = (page - 1) * perPage
+	}
+	return q.Limit(perPage).Offset(offset)
 }
 
 // PageMeta describes one page of a result.
@@ -220,14 +239,18 @@ type PageMeta struct {
 // NewPageMeta computes the metadata of page (after ClampPage) of total rows.
 func NewPageMeta(page, perPage int, total int64) PageMeta {
 	page, perPage = ClampPage(page, perPage)
-	pages := int((total + int64(perPage) - 1) / int64(perPage))
+	pages64 := total / int64(perPage)
+	if total%int64(perPage) != 0 {
+		pages64++
+	}
+	pages := int(pages64)
 	return PageMeta{
 		Page:       page,
 		PerPage:    perPage,
 		Total:      total,
 		TotalPages: pages,
 		HasPrev:    page > 1,
-		HasNext:    page < pages,
+		HasNext:    int64(page) < pages64,
 	}
 }
 
@@ -247,6 +270,9 @@ func Paginate[T any](ctx context.Context, ex Executor, q *SelectQuery, page, per
 		return PageResult[T]{}, err
 	}
 	meta := NewPageMeta(page, perPage, total)
+	if total == 0 || int64(meta.Page) > int64(meta.TotalPages) {
+		return PageResult[T]{Items: []T{}, PageMeta: meta}, nil
+	}
 	paged := *q
 	items, err := All[T](ctx, ex, paged.Page(meta.Page, meta.PerPage))
 	if err != nil {

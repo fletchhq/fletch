@@ -3,8 +3,10 @@ package sqlite_test
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,5 +250,83 @@ func TestUniquePartialIndexAndWrapTxOnSQLite(t *testing.T) {
 	}
 	if n := must(nock.Count(ctx, db, nock.Select().From(posts).Where(posts.Slug.Eq("slug-a")))); n != 1 {
 		t.Fatalf("count after rollback = %d", n)
+	}
+}
+
+func TestUngroupedAggregateCountAndOverflowOnSQLite(t *testing.T) {
+	ctx := context.Background()
+	db := postsDB(t, time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC))
+	three := posts.ID.Lte(3)
+
+	agg := nock.Select(nock.Sum(posts.ID)).From(posts).Where(three)
+	if n := must(nock.Count(ctx, db, agg)); n != 1 {
+		t.Fatalf("Count(Sum) = %d, want 1", n)
+	}
+	raw := nock.Select(nock.Raw("MAX(id)")).From(posts).Where(three)
+	if n := must(nock.Count(ctx, db, raw)); n != 1 {
+		t.Fatalf("Count(Raw aggregate) = %d, want 1", n)
+	}
+	if n := must(nock.Count(ctx, db, nock.Select(posts.ID).From(posts).Where(three))); n != 3 {
+		t.Fatalf("Count(plain) = %d, want 3", n)
+	}
+	page := must(nock.Paginate[int64](ctx, db, agg, 1, 10))
+	if page.Total != 1 || len(page.Items) != 1 {
+		t.Fatalf("Paginate(Sum) = %+v", page)
+	}
+
+	plain := nock.Select(posts.ID, posts.Title).From(posts).Where(three).OrderBy(posts.ID.Asc())
+	huge := must(nock.Paginate[post](ctx, db, plain, math.MaxInt, 2))
+	if huge.Items == nil || len(huge.Items) != 0 || huge.Total != 3 {
+		t.Fatalf("Paginate(MaxInt) = %+v", huge)
+	}
+}
+
+func TestMovedNamedIndexMigratesUpAndDownOnSQLite(t *testing.T) {
+	ctx := context.Background()
+	tables := func(onZebra bool) *diff.Schema {
+		apple := schema.Table("apple", schema.Col("id").BigInt().PrimaryKey(), schema.Col("active").Bool().NotNull())
+		zebra := schema.Table("zebra", schema.Col("id").BigInt().PrimaryKey(), schema.Col("active").Bool().NotNull())
+		if onZebra {
+			zebra.UniqueNamed("active_idx", "active")
+		} else {
+			apple.UniqueNamed("active_idx", "active")
+		}
+		s := &diff.Schema{Tables: []schema.TableSpec{apple.Spec(), zebra.Spec()}}
+		if err := s.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before, after := tables(true), tables(false)
+	dir := filepath.Join(t.TempDir(), "migrations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	writeMigration(t, dir, "init", day, nil, before)
+	mv := writeMigration(t, dir, "move_idx", day.Add(time.Minute), before, after)
+	if i, j := strings.Index(mv.Up, `DROP INDEX`), strings.Index(mv.Up, `CREATE UNIQUE INDEX`); i < 0 || j < 0 || i > j {
+		t.Fatalf("up must drop before create:\n%s", mv.Up)
+	}
+	if i, j := strings.Index(mv.Down, `DROP INDEX`), strings.Index(mv.Down, `CREATE UNIQUE INDEX`); i < 0 || j < 0 || i > j {
+		t.Fatalf("down must drop before create:\n%s", mv.Down)
+	}
+
+	db := sqlite.Memory(t)
+	m := db.Migrator(os.DirFS(dir))
+	if applied := must(m.Up(ctx)); len(applied) != 2 {
+		t.Fatalf("applied = %+v", applied)
+	}
+	onTable := func() string {
+		return must(nock.Scalar[string](ctx, db, nock.Raw(`SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = 'active_idx'`)))
+	}
+	if got := onTable(); got != "apple" {
+		t.Fatalf("after up, active_idx on %q", got)
+	}
+	if _, err := m.Down(ctx, 1); err != nil {
+		t.Fatalf("Down: %v", err)
+	}
+	if got := onTable(); got != "zebra" {
+		t.Fatalf("after down, active_idx on %q", got)
 	}
 }
