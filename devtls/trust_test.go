@@ -66,12 +66,16 @@ func trustList(records ...string) string {
 // record is one certificate's record. With no settings it has no
 // trustSettings key, as add-trusted-cert -r trustRoot leaves it.
 func record(fp string, settings ...string) string {
-	body := "<key>issuerName</key><data>AA==</data><key>serialNumber</key><data>AQ==</data>"
+	body := identity
 	if settings != nil {
 		body += "<key>trustSettings</key><array>" + strings.Join(settings, "") + "</array>"
 	}
 	return rawRecord(fp, "<dict>"+body+"</dict>")
 }
+
+// identity is a synthetic issuerName, serialNumber, and modDate, which
+// every admin trust record must carry.
+const identity = "<key>issuerName</key><data>qqqqqg==</data><key>serialNumber</key><data>AQ==</data><key>modDate</key><date>2026-01-01T00:00:00Z</date>"
 
 func rawRecord(fp, value string) string {
 	return "\t\t<key>" + fp + "</key>\n\t\t" + value + "\n"
@@ -260,7 +264,7 @@ func TestDarwinTrustStatus(t *testing.T) {
 		cmds    []string
 	}{
 		{name: "unconditional trustRoot, no trustSettings key", out: inSystem(), trusted: true},
-		{name: "unconditional trustRoot, empty trustSettings", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>trustSettings</key><array/></dict>"))}, trusted: true},
+		{name: "unconditional trustRoot, empty trustSettings", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict>"+identity+"<key>trustSettings</key><array/></dict>"))}, trusted: true},
 		{name: "a lower-case hash key matches", out: map[string]string{findSystem: mine, exportCmd: trustList(record(strings.ToLower(fp)))}, trusted: true},
 		{
 			name:   "admin trust only for an older CA of the same name in the login keychain",
@@ -289,7 +293,13 @@ func TestDarwinTrustStatus(t *testing.T) {
 		{name: "an unknown result", out: inSystem(ssl("kSecTrustSettingsResult", integer(9))), detail: "do not trust it as a root for SSL"},
 		{name: "one application only", out: inSystem(ssl("kSecTrustSettingsApplication", data(1, 2))), detail: "do not trust it as a root for SSL"},
 		{name: "one host name only", out: inSystem(ssl("kSecTrustSettingsPolicyString", "<string>shop.localhost</string>")), detail: "do not trust it as a root for SSL"},
-		{name: "trustSettings not an array", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>trustSettings</key><dict/></dict>"))}, detail: "malformed (trustSettings is not an array)"},
+		{name: "trustSettings not an array", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict>"+identity+"<key>trustSettings</key><dict/></dict>"))}, detail: "malformed (trustSettings is not an array)"},
+		{name: "an empty record dict", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict/>"))}, detail: "malformed (issuerName is missing)"},
+		{name: "a record with no serialNumber", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>issuerName</key><data>qqqqqg==</data><key>modDate</key><date>2026-01-01T00:00:00Z</date></dict>"))}, detail: "malformed (serialNumber is missing)"},
+		{name: "a record with no modDate", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>issuerName</key><data>qqqqqg==</data><key>serialNumber</key><data>AQ==</data></dict>"))}, detail: "malformed (modDate is missing)"},
+		{name: "a record with empty issuerName data", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>issuerName</key><data></data><key>serialNumber</key><data>AQ==</data><key>modDate</key><date>2026-01-01T00:00:00Z</date></dict>"))}, detail: "malformed (issuerName is not non-empty data)"},
+		{name: "a record with a string serialNumber", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>issuerName</key><data>qqqqqg==</data><key>serialNumber</key><string>01</string><key>modDate</key><date>2026-01-01T00:00:00Z</date></dict>"))}, detail: "malformed (serialNumber is not non-empty data)"},
+		{name: "a record with a string modDate", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>issuerName</key><data>qqqqqg==</data><key>serialNumber</key><data>AQ==</data><key>modDate</key><string>2026-01-01T00:00:00Z</string></dict>"))}, detail: "malformed (modDate is not a date)"},
 		{name: "a record that is not a dict", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<string>x</string>"))}, detail: "malformed (the record is not a dict)"},
 		{name: "a setting that is not a dict", out: inSystem("<string>x</string>"), detail: "malformed (a trust setting is not a dict)"},
 		{name: "a result that is not an integer", out: inSystem(ssl("kSecTrustSettingsResult", "<string>1</string>")), detail: "malformed (trust setting 0: kSecTrustSettingsResult"},
@@ -547,29 +557,27 @@ func TestUntrustWithoutACA(t *testing.T) {
 	}
 }
 
-// macExport is security trust-settings-export -d output from macOS 26: a
-// Fletch CA added with add-trusted-cert -d -r trustRoot, which leaves no
-// trustSettings key.
+// macExport has the shape of security trust-settings-export -d output from
+// macOS 26 for a CA added with add-trusted-cert -d -r trustRoot, which
+// leaves no trustSettings key. Every value in it is synthetic.
 const macExport = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>trustList</key>
 	<dict>
-		<key>D0F9B8C1D4850FBF85D75678F45B589C7C2B4ABF</key>
+		<key>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</key>
 		<dict>
 			<key>issuerName</key>
 			<data>
-			MIGQMR4wHAYDVQQKExVGbGV0Y2ggZGV2ZWxvcG1lbnQgQ0ExLjAs
-			BgNVBAsMJXdhdHpvbkBDaHJpc3RvcGhlcnMtTWFjQm9vay1Qcm8u
-			bG9jYWwxPjA8BgNVBAMMNUZsZXRjaCBsb2NhbCBDQSB3YXR6b25A
-			Q2hyaXN0b3BoZXJzLU1hY0Jvb2stUHJvLmxvY2Fs
+			qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+			qqqqqqqq
 			</data>
 			<key>modDate</key>
-			<date>2026-12-03T09:45:00Z</date>
+			<date>2026-01-01T00:00:00Z</date>
 			<key>serialNumber</key>
 			<data>
-			bBkKWSYhMAATi5I1b8tbpQ==
+			AQIDBAUGBwgJCgsMDQ4PEA==
 			</data>
 		</dict>
 	</dict>
@@ -584,7 +592,7 @@ func TestParseAdminTrustMacExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, ok := entries["D0F9B8C1D4850FBF85D75678F45B589C7C2B4ABF"]
+	e, ok := entries["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
 	if len(entries) != 1 || !ok {
 		t.Fatalf("entries = %v", entries)
 	}
@@ -606,6 +614,7 @@ func TestParsePlistRejectsMalformed(t *testing.T) {
 		"an unknown element":     `<plist><dict><key>a</key><blob/></dict></plist>`,
 		"a bad integer":          `<plist><integer>x</integer></plist>`,
 		"bad base64":             `<plist><data>!!</data></plist>`,
+		"a bad date":             `<plist><date>yesterday</date></plist>`,
 		"text between values":    `<plist><array>x<true/></array></plist>`,
 		"an unclosed array":      `<plist><array><true/>`,
 		"mismatched closing tag": `<plist><array></dict></plist>`,

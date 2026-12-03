@@ -68,7 +68,7 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 // adminTrustPlist is a trust-settings-export plist that trusts fp
 // unconditionally, as add-trusted-cert -d -r trustRoot leaves it.
 func adminTrustPlist(fp string) string {
-	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>trustList</key><dict><key>` + fp + `</key><dict><key>issuerName</key><data>AA==</data></dict></dict><key>trustVersion</key><integer>1</integer></dict></plist>`
+	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>trustList</key><dict><key>` + fp + `</key><dict><key>issuerName</key><data>qqqqqg==</data><key>serialNumber</key><data>AQ==</data><key>modDate</key><date>2026-01-01T00:00:00Z</date></dict></dict><key>trustVersion</key><integer>1</integer></dict></plist>`
 }
 
 type tlsSandbox struct {

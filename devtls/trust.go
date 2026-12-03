@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // CommandRunner runs one OS command and returns its combined output.
@@ -436,6 +437,10 @@ func parseAdminTrust(b []byte) (map[string]adminTrust, error) {
 			entries[fp] = adminTrust{err: errors.New("the record is not a dict")}
 			continue
 		}
+		if err := checkRecordIdentity(d); err != nil {
+			entries[fp] = adminTrust{err: err}
+			continue
+		}
 		raw, present := d["trustSettings"]
 		if !present {
 			entries[fp] = adminTrust{}
@@ -458,6 +463,29 @@ func parseAdminTrust(b []byte) (map[string]adminTrust, error) {
 		entries[fp] = e
 	}
 	return entries, nil
+}
+
+// checkRecordIdentity requires the issuerName, serialNumber, and modDate
+// that Apple writes on every trust record, so a bare <dict/> under the
+// right hash does not read as an unconditional trustRoot.
+func checkRecordIdentity(d map[string]any) error {
+	for _, k := range []string{"issuerName", "serialNumber"} {
+		v, present := d[k]
+		if !present {
+			return fmt.Errorf("%s is missing", k)
+		}
+		if b, ok := v.([]byte); !ok || len(b) == 0 {
+			return fmt.Errorf("%s is not non-empty data", k)
+		}
+	}
+	v, present := d["modDate"]
+	if !present {
+		return errors.New("modDate is missing")
+	}
+	if t, ok := v.(time.Time); !ok || t.IsZero() {
+		return errors.New("modDate is not a date")
+	}
+	return nil
 }
 
 // The kSecTrustSettingsResult values of Apple's SecTrustSettings.h.

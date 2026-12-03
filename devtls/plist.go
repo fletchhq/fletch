@@ -9,10 +9,11 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // parsePlist decodes an XML property list into map[string]any, []any,
-// string, int64, float64, bool, and []byte values. A date stays a string.
+// string, int64, float64, bool, []byte, and time.Time values.
 func parsePlist(b []byte) (any, error) {
 	d := xml.NewDecoder(bytes.NewReader(b))
 	var root any
@@ -86,8 +87,14 @@ func plistValue(d *xml.Decoder, start xml.StartElement) (any, error) {
 		return nil, fmt.Errorf("plist: %w", err)
 	}
 	switch start.Name.Local {
-	case "string", "date":
+	case "string":
 		return text, nil
+	case "date":
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(text))
+		if err != nil {
+			return nil, fmt.Errorf("plist: date %q", text)
+		}
+		return t, nil
 	case "integer":
 		s := strings.TrimSpace(text)
 		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
