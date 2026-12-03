@@ -175,6 +175,36 @@ func TestPurgeKeepsPendingUploadWithValidCredential(t *testing.T) {
 	}
 }
 
+func TestPurgeKeepsConfirmedUploadWithValidCredential(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	up, err := e.svc.CreateDirectUpload(ctx, blob.DirectUploadRequest{Disk: "uploads", Filename: "r.txt", ContentType: "text/plain", ByteSize: 5, Expires: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := doPut(t, e.srv.URL+up.URL, map[string]any{"Content-Type": "text/plain"}, "hello"); c != 201 {
+		t.Fatalf("PUT = %d", c)
+	}
+	b, err := e.svc.ConfirmDirectUpload(ctx, up.Blob.ID)
+	if err != nil || b.Status != blob.StatusReady {
+		t.Fatalf("confirm = %+v %v", b, err)
+	}
+	*e.now = e.now.Add(time.Minute)
+	if n, err := e.svc.PurgeUnattached(ctx, 0); err != nil || n != 0 {
+		t.Fatalf("purged %d, %v; the upload URL is still valid", n, err)
+	}
+	if _, err := e.svc.FindBlob(ctx, b.ID); err != nil {
+		t.Fatalf("confirmed blob purged early: %v", err)
+	}
+	*e.now = e.now.Add(time.Hour)
+	if n, err := e.svc.PurgeUnattached(ctx, 0); err != nil || n != 1 {
+		t.Fatalf("purged %d, %v after expiry", n, err)
+	}
+	if _, err := e.svc.FindBlob(ctx, b.ID); !errors.Is(err, blob.ErrNotFound) {
+		t.Fatalf("FindBlob after purge = %v", err)
+	}
+}
+
 // flakyStore fails Delete while broken is set.
 type flakyStore struct {
 	storage.Store

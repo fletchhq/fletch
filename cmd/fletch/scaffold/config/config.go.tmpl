@@ -68,7 +68,7 @@ type DiskConfig struct {
 	// Root is the directory of a local disk.
 	Root string `yaml:"root"`
 	// URL is where the app serves the local disk's signed URLs, a path such
-	// as /_fletch/storage.
+	// as /_fletch/storage/local.
 	URL string `yaml:"url"`
 	// SigningSecret keys the HMAC of the local disk's signed URLs. A disk
 	// without one cannot sign.

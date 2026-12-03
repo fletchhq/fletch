@@ -64,7 +64,7 @@ func newDisks(cfg config.Config) (*disks, error) {
 			}
 			base := dc.URL
 			if base == "" {
-				base = signedPath(name, def)
+				base = signedPath(name)
 			}
 			sd, err := storage.NewSignedDisk(inner, storage.SignedConfig{Secret: []byte(dc.SigningSecret.Expose()), BaseURL: base})
 			if err != nil {
@@ -75,10 +75,12 @@ func newDisks(cfg config.Config) (*disks, error) {
 				return nil, fmt.Errorf("disk %q: %w", name, err)
 			}
 			path := strings.TrimRight(u.Path, "/") + "/"
-			if other, ok := mounts[path]; ok {
-				return nil, fmt.Errorf("disks %q and %q both mount at %s; give each signed disk its own url", other, name, path)
+			for other, p := range mounts {
+				if strings.HasPrefix(path, p) || strings.HasPrefix(p, path) {
+					return nil, fmt.Errorf("disks %q and %q have overlapping mounts %s and %s; give each signed disk its own url", other, name, p, path)
+				}
 			}
-			mounts[path] = name
+			mounts[name] = path
 			d.signed[name] = sd
 			if err := d.Register(name, sd); err != nil {
 				return nil, err
@@ -91,18 +93,16 @@ func newDisks(cfg config.Config) (*disks, error) {
 			return nil, fmt.Errorf("disk %q has driver %q; bootstrap/storage.go supports local and memory", name, dc.Driver)
 		}
 	}
-	if err := d.SetDefault(cfg.Storage.Default); err != nil {
+	if err := d.SetDefault(def); err != nil {
 		return nil, err
 	}
 	return d, nil
 }
 
-// signedPath is a signed local disk's URL path when its config has no url:
-// the default disk is at /_fletch/storage, others under it by name.
-func signedPath(name, def string) string {
-	if name == def {
-		return "/_fletch/storage"
-	}
+// signedPath is a signed local disk's URL path when its config has no url.
+// Every disk gets its own name segment, so no disk's mount is nested under
+// another's and no key can be shadowed.
+func signedPath(name string) string {
 	return "/_fletch/storage/" + url.PathEscape(name)
 }
 

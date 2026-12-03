@@ -16,18 +16,10 @@ import (
 	"github.com/fletchhq/fletch/storage/s3"
 )
 
-// defaultSignedPath is where a scaffolded app mounts its default signed
-// local disk.
-const defaultSignedPath = "/_fletch/storage"
-
 // signedPathFor matches signedPath in the scaffold's bootstrap/storage.go:
-// the default disk at defaultSignedPath, other signed disks under it by
-// name.
-func signedPathFor(name, def string) string {
-	if name == def {
-		return defaultSignedPath
-	}
-	return defaultSignedPath + "/" + url.PathEscape(name)
+// every signed local disk without a url at /_fletch/storage/<name>.
+func signedPathFor(name string) string {
+	return "/_fletch/storage/" + url.PathEscape(name)
 }
 
 // storageDiskConfig is one disk of the storage section of config/storage.yaml
@@ -149,7 +141,7 @@ func loadStorage(env string, warn io.Writer) (*storageSet, error) {
 		return nil, fmt.Errorf("storage.default %q is not one of the configured disks: %s", set.Default, strings.Join(set.Names, ", "))
 	}
 	for _, name := range set.Names {
-		st, err := buildDisk(disks[name], cfg.App.URL, signedPathFor(name, set.Default))
+		st, err := buildDisk(disks[name], cfg.App.URL, signedPathFor(name))
 		if err != nil {
 			set.Errors[name] = err.Error()
 			continue

@@ -63,7 +63,7 @@ func reservedKey(key string) bool {
 		return true
 	}
 	for _, seg := range strings.Split(key, "/") {
-		if strings.HasPrefix(seg, tempPrefix) {
+		if strings.HasPrefix(strings.ToLower(seg), tempPrefix) {
 			return true
 		}
 	}
@@ -128,12 +128,12 @@ func isTempName(name string) bool {
 
 // stageTemp writes r to a synced temp file next to name and returns the
 // temp file's name. The caller renames or removes it.
-func stageTemp(root *os.Root, name string, r io.Reader) (tmpName string, err error) {
+func stageTemp(root *os.Root, name string, r io.Reader) (string, error) {
 	dir := path.Dir(name)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	tmpName, err = tempName(dir)
+	tmpName, err := tempName(dir)
 	if err != nil {
 		return "", err
 	}
@@ -141,22 +141,23 @@ func stageTemp(root *os.Root, name string, r io.Reader) (tmpName string, err err
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			root.Remove(tmpName)
-		}
-	}()
-	if _, err = io.Copy(tmp, r); err != nil {
+	fail := func(err error) (string, error) {
+		tmp.Close()
+		root.Remove(tmpName)
 		return "", err
 	}
-	if err = tmp.Sync(); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		root.Remove(tmpName)
 		return "", err
 	}
-	if err = tmp.Close(); err != nil {
-		return "", err
-	}
-	if err = root.Chmod(tmpName, 0o644); err != nil {
+	if err := root.Chmod(tmpName, 0o644); err != nil {
+		root.Remove(tmpName)
 		return "", err
 	}
 	return tmpName, nil

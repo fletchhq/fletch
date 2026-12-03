@@ -94,7 +94,8 @@ type Repository interface {
 	// name lists all of them.
 	FindAttachments(ctx context.Context, recordType, recordID, name string) ([]Attachment, error)
 	// PurgeCandidates lists unattached blobs, oldest first: purging ones,
-	// and ones created before cutoff unless they are pending with an
-	// ExpiresAt not yet before now.
+	// and ones created before cutoff unless their ExpiresAt is not yet
+	// before now. A ready blob keeps its ExpiresAt, so it is not purged
+	// while its upload credential could still recreate the staging object.
 	PurgeCandidates(ctx context.Context, cutoff, now time.Time, limit int) ([]Blob, error)
 }

@@ -69,3 +69,20 @@ func TestSingleAxisOutputIsBounded(t *testing.T) {
 		t.Fatalf("limit = %v", b)
 	}
 }
+
+func TestOutputPixelsAreBounded(t *testing.T) {
+	e := newEnv(t, func(c *variants.Config) { c.MaxInputPixels = 1000; c.MaxOutputDimension = 4096 })
+	ctx := context.Background()
+	e.put(t, "small.png", pngOf(t, 10, 10))
+	for _, tr := range []variants.Transform{
+		{Mode: variants.ResizeToFill, Width: 100, Height: 100},
+		{Mode: variants.ResizeToFit, Width: 100, Height: 100},
+	} {
+		if _, err := e.svc.Process(ctx, "photos", "small.png", tr); !errors.Is(err, variants.ErrInvalidTransform) {
+			t.Errorf("%v = %v, want ErrInvalidTransform", tr, err)
+		}
+	}
+	if _, err := e.svc.Process(ctx, "photos", "small.png", variants.Transform{Mode: variants.ResizeToFill, Width: 25, Height: 40}); err != nil {
+		t.Errorf("1000-pixel output rejected: %v", err)
+	}
+}

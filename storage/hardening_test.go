@@ -22,7 +22,7 @@ func TestDiskRejectsReservedKeys(t *testing.T) {
 	if err := s.Put(ctx, "ok.txt", strings.NewReader("ok")); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{".FLETCH-META/x", ".Fletch-Meta/ab/cd.json", ".fletch-tmp-0123456789abcdef", "a/.fletch-tmp-x"} {
+	for _, key := range []string{".FLETCH-META/x", ".Fletch-Meta/ab/cd.json", ".fletch-tmp-0123456789abcdef", "a/.fletch-tmp-x", ".FLETCH-TMP-x", "a/.Fletch-Tmp-y"} {
 		if err := s.Put(ctx, key, strings.NewReader("evil")); !errors.Is(err, storage.ErrInvalidKey) {
 			t.Errorf("Put(%q) = %v", key, err)
 		}
@@ -165,6 +165,41 @@ func TestDiskFailedCommitLeavesNoSidecar(t *testing.T) {
 	}
 }
 
+type failingReader struct{ n int }
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if r.n <= 0 {
+		return 0, errors.New("boom")
+	}
+	n := min(len(p), r.n)
+	for i := range p[:n] {
+		p[i] = 'x'
+	}
+	r.n -= n
+	return n, nil
+}
+
+func TestDiskFailedUploadRemovesTemp(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	s := storage.Disk(root)
+	if err := s.Put(ctx, "x.bin", &failingReader{n: 64 << 10}); err == nil {
+		t.Fatal("Put with a failing reader succeeded")
+	}
+	if _, err := storage.PutWithOptions(ctx, s, "y.bin", &failingReader{n: 64 << 10}, storage.PutOptions{}); err == nil {
+		t.Fatal("PutWithOptions with a failing reader succeeded")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".fletch-tmp-") {
+			t.Fatalf("temp file left after a failed upload: %s", e.Name())
+		}
+	}
+}
+
 const testSecret = "0123456789abcdef0123456789abcdef"
 
 func TestSignedDiskConfigHardening(t *testing.T) {
@@ -185,6 +220,20 @@ func TestSignedDiskConfigHardening(t *testing.T) {
 	for _, base := range []string{"/s", "/_fletch/storage/", "http://app.test/s", "https://app.test:8443/s"} {
 		if _, err := storage.NewSignedDisk(storage.Memory(), storage.SignedConfig{Secret: []byte(testSecret), BaseURL: base}); err != nil {
 			t.Errorf("rejected BaseURL %q: %v", base, err)
+		}
+	}
+}
+
+func TestSignedDiskBaseURLErrorHidesCredentials(t *testing.T) {
+	for _, base := range []string{"https://admin:hunter2-secret@app.test/s", "http://tok3n-secret@app.test/s", "https://u:hunter2-secret@app.test/s?x=1", "https://u:hunter2-secret@[bad/s"} {
+		_, err := storage.NewSignedDisk(storage.Memory(), storage.SignedConfig{Secret: []byte(testSecret), BaseURL: base})
+		if err == nil {
+			t.Fatalf("accepted BaseURL %q", base)
+		}
+		for _, leak := range []string{"hunter2", "tok3n", "admin", "app.test"} {
+			if strings.Contains(err.Error(), leak) {
+				t.Errorf("error %q leaks %q", err, leak)
+			}
 		}
 	}
 }

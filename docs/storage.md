@@ -157,7 +157,7 @@ disks:
   local:
     driver: local            # local (alias disk), memory, s3, r2, minio, spaces
     root: storage/uploads
-    url: /_fletch/storage
+    url: /_fletch/storage/local
     signing_secret: ${STORAGE_SIGNING_KEY:-dev-local-storage-secret}
 ```
 

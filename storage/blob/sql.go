@@ -430,7 +430,7 @@ func (r *SQLRepository) findAttachments(ctx context.Context, q execer, recordTyp
 }
 
 func (r *SQLRepository) PurgeCandidates(ctx context.Context, cutoff, now time.Time, limit int) ([]Blob, error) {
-	rows, err := r.db.QueryContext(ctx, r.Rebind(`SELECT `+blobCols+` FROM fletch_storage_blobs b WHERE NOT EXISTS (SELECT 1 FROM fletch_storage_attachments a WHERE a.blob_id = b.id) AND (b.status = 'purging' OR (b.created_at < ? AND (b.status = 'ready' OR b.expires_at IS NULL OR b.expires_at < ?))) ORDER BY b.created_at, b.id LIMIT ?`),
+	rows, err := r.db.QueryContext(ctx, r.Rebind(`SELECT `+blobCols+` FROM fletch_storage_blobs b WHERE NOT EXISTS (SELECT 1 FROM fletch_storage_attachments a WHERE a.blob_id = b.id) AND (b.status = 'purging' OR (b.created_at < ? AND (b.expires_at IS NULL OR b.expires_at < ?))) ORDER BY b.created_at, b.id LIMIT ?`),
 		r.timeArg(cutoff), r.timeArg(now), limit)
 	if err != nil {
 		return nil, err

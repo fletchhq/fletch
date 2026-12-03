@@ -301,7 +301,7 @@ func (s *Service) Process(ctx context.Context, disk, sourceKey string, t Transfo
 		return Result{}, err
 	}
 	out := outputFormat(t, srcFormat)
-	dst, err := resize(img, t, s.cfg.MaxOutputDimension)
+	dst, err := resize(img, t, s.cfg.MaxOutputDimension, s.cfg.MaxInputPixels)
 	if err != nil {
 		return Result{}, err
 	}
@@ -391,11 +391,14 @@ func fillCrop(b image.Rectangle, tw, th int) image.Rectangle {
 }
 
 // resize scales src for t into a new image no larger than maxDim on either
-// side. The output size is checked before anything is allocated; a fill
-// crops the source first and scales only the kept part.
-func resize(src image.Image, t Transform, maxDim int) (image.Image, error) {
+// side and maxPixels in area. The output size is checked before anything is
+// allocated; a fill crops the source first and scales only the kept part.
+func resize(src image.Image, t Transform, maxDim int, maxPixels int64) (image.Image, error) {
 	b := src.Bounds()
 	if t.Mode == ResizeToFill {
+		if err := checkOutputPixels(t.Width, t.Height, maxPixels); err != nil {
+			return nil, err
+		}
 		dst := image.NewRGBA(image.Rect(0, 0, t.Width, t.Height))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), src, fillCrop(b, t.Width, t.Height), draw.Src, nil)
 		return dst, nil
@@ -407,9 +410,19 @@ func resize(src image.Image, t Transform, maxDim int) (image.Image, error) {
 	if tw == b.Dx() && th == b.Dy() {
 		return src, nil
 	}
+	if err := checkOutputPixels(tw, th, maxPixels); err != nil {
+		return nil, err
+	}
 	dst := image.NewRGBA(image.Rect(0, 0, tw, th))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
 	return dst, nil
+}
+
+func checkOutputPixels(w, h int, maxPixels int64) error {
+	if int64(w)*int64(h) > maxPixels {
+		return fmt.Errorf("%w: output %dx%d pixels, limit %d", ErrInvalidTransform, w, h, maxPixels)
+	}
+	return nil
 }
 
 func (s *Service) sign(disk, key, transform, exp string) string {

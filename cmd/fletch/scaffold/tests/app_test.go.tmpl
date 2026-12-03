@@ -32,7 +32,7 @@ func TestSignedStorageRoundTrip(t *testing.T) {
 		cfg := config.Config{Env: "test"}
 		cfg.Database = config.DatabaseConfig{URL: ":memory:", AutoMigrate: true, MigrationsDir: "../database/migrations"}
 		cfg.Storage = config.StorageConfig{Default: "local", Disks: map[string]config.DiskConfig{
-			"local": {Driver: "local", Root: root, URL: "/_fletch/storage", SigningSecret: fconfig.NewSecret("test-signing-secret")},
+			"local": {Driver: "local", Root: root, URL: "/_fletch/storage/local", SigningSecret: fconfig.NewSecret("test-signing-secret")},
 		}}
 		return bootstrap.New(cfg, d.Options()...)
 	})
@@ -47,5 +47,5 @@ func TestSignedStorageRoundTrip(t *testing.T) {
 	if body := tk.Get(u).RequireStatus(200).Text(); body != "hello" {
 		t.Fatalf("signed download = %q", body)
 	}
-	tk.Get("/_fletch/storage/notes/a.txt?exp=1&sig=00").RequireStatus(403)
+	tk.Get("/_fletch/storage/local/notes/a.txt?exp=1&sig=00").RequireStatus(403)
 }

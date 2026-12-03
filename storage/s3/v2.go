@@ -2,6 +2,7 @@ package s3
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/base64"
@@ -422,8 +423,8 @@ func (s *Store) Copy(ctx context.Context, srcKey, dstKey string) error {
 }
 
 // copyResult reads a 2xx CopyObject response. S3 may send 200 and then an
-// <Error> body, or fail mid-body, so only a complete <CopyObjectResult>
-// with an ETag or LastModified counts as copied; storage.Move deletes the
+// <Error> body, or fail mid-body, so only a single well-formed
+// <CopyObjectResult> with an ETag counts as copied; storage.Move deletes the
 // source on success.
 func copyResult(resp *http.Response) error {
 	defer resp.Body.Close()
@@ -435,21 +436,33 @@ func copyResult(resp *http.Response) error {
 		return errors.New("s3: copy result too large")
 	}
 	var x struct {
-		XMLName      xml.Name
-		Code         string `xml:"Code"`
-		Message      string `xml:"Message"`
-		ETag         string `xml:"ETag"`
-		LastModified string `xml:"LastModified"`
+		XMLName xml.Name
+		Code    string `xml:"Code"`
+		Message string `xml:"Message"`
+		ETag    string `xml:"ETag"`
 	}
-	if err := xml.Unmarshal(b, &x); err != nil {
+	dec := xml.NewDecoder(bytes.NewReader(b))
+	if err := dec.Decode(&x); err != nil {
 		return fmt.Errorf("s3: decode copy result: %w", err)
+	}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("s3: decode copy result: %w", err)
+		}
+		if cd, ok := tok.(xml.CharData); !ok || len(bytes.TrimSpace(cd)) != 0 {
+			return errors.New("s3: trailing data after copy result")
+		}
 	}
 	switch {
 	case x.XMLName.Local == "Error":
 		return &apiError{Status: resp.StatusCode, Code: x.Code, Message: x.Message}
 	case x.XMLName.Local != "CopyObjectResult":
 		return fmt.Errorf("s3: unexpected copy result <%s>", x.XMLName.Local)
-	case strings.TrimSpace(x.ETag) == "" && strings.TrimSpace(x.LastModified) == "":
+	case strings.Trim(strings.TrimSpace(x.ETag), `"`) == "":
 		return errors.New("s3: copy result has no ETag")
 	}
 	return nil

@@ -86,7 +86,7 @@ func NewSignedDisk(inner Store, cfg SignedConfig) (*SignedDisk, error) {
 	}
 	u, err := parseBaseURL(base)
 	if err != nil {
-		return nil, fmt.Errorf("storage: SignedDisk BaseURL %q must be an absolute path or an http(s) URL without credentials, query, or fragment", cfg.BaseURL)
+		return nil, err
 	}
 	ttl := cfg.DefaultTTL
 	if ttl <= 0 {
@@ -104,7 +104,10 @@ const minSecretLen = 16
 func parseBaseURL(base string) (*url.URL, error) {
 	u, err := url.Parse(base)
 	if err != nil {
-		return nil, err
+		return nil, errBadBaseURL
+	}
+	if u.User != nil {
+		return nil, errors.New("storage: signed disk base URL must not contain credentials")
 	}
 	bad := u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || u.Opaque != "" || u.User != nil || strings.ContainsAny(base, "\\ \t\r\n")
 	switch {
@@ -114,8 +117,11 @@ func parseBaseURL(base string) (*url.URL, error) {
 	case (u.Scheme == "http" || u.Scheme == "https") && u.Host != "":
 		return u, nil
 	}
-	return nil, errors.New("bad base URL")
+	return nil, errBadBaseURL
 }
+
+// errBadBaseURL leaves the URL out: a rejected one may carry a secret.
+var errBadBaseURL = errors.New("storage: signed disk base URL must be an absolute path or an http(s) URL without query or fragment")
 
 // Inner returns the wrapped store.
 func (s *SignedDisk) Inner() Store { return s.inner }

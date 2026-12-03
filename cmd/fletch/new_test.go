@@ -160,7 +160,7 @@ func exerciseScaffoldStorage(t *testing.T) {
 	if out, errOut, code := runCLI(t, "storage", "ls", "greetings/", "--json"); code != 0 || !strings.Contains(out, "greetings/hello.txt") {
 		t.Fatalf("storage ls: exit %d %s %s", code, out, errOut)
 	}
-	if out, errOut, code := runCLI(t, "storage", "sign", "greetings/hello.txt"); code != 0 || !strings.HasPrefix(out, "http://localhost:3000/_fletch/storage/greetings/hello.txt?") {
+	if out, errOut, code := runCLI(t, "storage", "sign", "greetings/hello.txt"); code != 0 || !strings.HasPrefix(out, "http://localhost:3000/_fletch/storage/local/greetings/hello.txt?") {
 		t.Fatalf("storage sign: exit %d %s %s", code, out, errOut)
 	}
 	if _, errOut, code := runCLI(t, "storage", "rm", "greetings/hello.txt"); code != 0 {

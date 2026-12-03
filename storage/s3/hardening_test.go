@@ -17,13 +17,18 @@ func TestCopyRequiresCopyObjectResult(t *testing.T) {
 		length int
 		ok     bool
 	}{
-		"valid":          {body: `<CopyObjectResult><ETag>"abc"</ETag><LastModified>2026-01-02T03:04:05Z</LastModified></CopyObjectResult>`, ok: true},
-		"truncated":      {body: `<CopyObjectResult><ETag>"ab`, length: 500},
-		"malformed":      {body: `<CopyObjectResult><ETag>"abc"</ETag>`},
-		"embedded error": {body: `<?xml version="1.0"?><Error><Code>InternalError</Code><Message>late failure</Message></Error>`},
-		"empty body":     {body: ``},
-		"no etag":        {body: `<CopyObjectResult></CopyObjectResult>`},
-		"other document": {body: `<Something><ETag>"abc"</ETag></Something>`},
+		"valid":              {body: `<CopyObjectResult><ETag>"abc"</ETag><LastModified>2026-01-02T03:04:05Z</LastModified></CopyObjectResult>`, ok: true},
+		"truncated":          {body: `<CopyObjectResult><ETag>"ab`, length: 500},
+		"malformed":          {body: `<CopyObjectResult><ETag>"abc"</ETag>`},
+		"embedded error":     {body: `<?xml version="1.0"?><Error><Code>InternalError</Code><Message>late failure</Message></Error>`},
+		"empty body":         {body: ``},
+		"no etag":            {body: `<CopyObjectResult></CopyObjectResult>`},
+		"other document":     {body: `<Something><ETag>"abc"</ETag></Something>`},
+		"trailing broken":    {body: `<CopyObjectResult><ETag>"abc"</ETag></CopyObjectResult><broken`},
+		"trailing element":   {body: `<CopyObjectResult><ETag>"abc"</ETag></CopyObjectResult><Error/>`},
+		"last modified only": {body: `<CopyObjectResult><LastModified>not-a-date</LastModified></CopyObjectResult>`},
+		"empty etag":         {body: `<CopyObjectResult><ETag>""</ETag></CopyObjectResult>`},
+		"trailing space":     {body: "<?xml version=\"1.0\"?>\n<CopyObjectResult><ETag>\"abc\"</ETag></CopyObjectResult>\n", ok: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var deletes int

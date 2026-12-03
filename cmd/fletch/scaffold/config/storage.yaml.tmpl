@@ -10,7 +10,7 @@ disks:
   local:
     driver: local
     root: storage/uploads
-    url: /_fletch/storage
+    url: /_fletch/storage/local
     signing_secret: ${STORAGE_SIGNING_KEY:-dev-local-storage-secret}
 
   # Amazon S3. Credentials come from the AWS chain (environment, container

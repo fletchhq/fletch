@@ -26,7 +26,7 @@ storage:
     local:
       driver: local
       root: storage/uploads
-      url: /_fletch/storage
+      url: /_fletch/storage/local
       signing_secret: ${STORAGE_SIGNING_KEY:-dev-local-storage-secret}
     # S3-compatible disks (drivers s3, r2, minio, spaces) need the adapter
     # in bootstrap/storage.go: go get github.com/fletchhq/fletch/storage/s3

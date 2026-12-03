@@ -301,7 +301,7 @@ func TestStorageSplitConfigFile(t *testing.T) {
 	if _, err := os.Stat("files/a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if out := mustCLI(t, "storage", "sign", "a.txt"); !strings.HasPrefix(out, "/_fletch/storage/a.txt?") {
+	if out := mustCLI(t, "storage", "sign", "a.txt"); !strings.HasPrefix(out, "/_fletch/storage/main/a.txt?") {
 		t.Fatalf("relative base without app.url = %q", out)
 	}
 }
