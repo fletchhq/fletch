@@ -76,7 +76,10 @@ const usage = `usage:
                                            change the encrypted credentials ($EDITOR, or non-interactively)
   fletch credentials show [--env <name>] [--redacted] [--get key.path]
                                            print the decrypted credentials
-  fletch ax inspect [section] [--json]     subsystems, assets, images, elements, config, modules, schema, or openapi
+  fletch storage ls|stat|put|get|rm|sign ... [--disk <name>] [--json]
+                                           browse and manage the configured storage disks (config/storage.yaml);
+                                           fletch storage prints each subcommand's usage
+  fletch ax inspect [section] [--json]     subsystems, assets, images, elements, config, storage, modules, schema, or openapi
   fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
   fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all] [--write-manifest[=<file>]]
                                            classify each Live component on deploy: resume, rerender, or remount
@@ -123,6 +126,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return configCmd(ctx, args[1:], stdout, stderr)
 	case "credentials":
 		return credentialsCmd(args[1:], stdout, stderr)
+	case "storage":
+		return storageCmd(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "make":
 		return makeCmd(ctx, args[1:], stdout, stderr)
 	case "assets":
@@ -252,6 +257,18 @@ func axInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		printStaticSection(stdout, section, v)
 		return 0
 	}
+	if section == "storage" {
+		v, err := storageSection(ctx, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, "fletch ax inspect:", err)
+			return 1
+		}
+		if *asJSON {
+			return writeValue(stdout, stderr, v)
+		}
+		printStorage(stdout, v)
+		return 0
+	}
 	app, err := loadApp(ctx, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch ax inspect:", err)
@@ -259,6 +276,20 @@ func axInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if app.report.Config == nil && (section == "" || section == "all" || section == "config") {
 		app.report.Config = fallbackConfigInspect()
+	}
+	if !app.fromApp && (section == "" || section == "all" || section == "subsystems") {
+		if st, err := staticStorageSection(io.Discard); err == nil {
+			si := app.report.Subsystems["storage"]
+			si.Default, si.Disks = st.Default, st.Disks
+			if d := st.Disks; len(d) > 0 {
+				for _, x := range d {
+					if x.Default && x.Provider != "" {
+						si.Provider, si.Settings = x.Provider, x.Settings
+					}
+				}
+			}
+			app.report.Subsystems["storage"] = si
+		}
 	}
 	v, _ := inspectSection(app.report, section)
 	if *asJSON {
@@ -297,6 +328,10 @@ func printInspect(w io.Writer, rep ax.InspectReport) {
 	slices.Sort(names)
 	for _, name := range names {
 		fmt.Fprintf(w, "  %-9s %s\n", name, rep.Subsystems[name].Provider)
+	}
+	if si := rep.Subsystems["storage"]; len(si.Disks) > 0 {
+		fmt.Fprintln(w, "\nstorage disks:")
+		printDisks(w, si.Default, si.Disks)
 	}
 	if rep.Config != nil {
 		secrets := 0
@@ -525,4 +560,26 @@ func modulePath() (string, error) {
 		}
 	}
 	return "", errors.New("go.mod has no module directive")
+}
+
+func printDisks(w io.Writer, def string, disks []ax.DiskInspect) {
+	for _, d := range disks {
+		mark := " "
+		if d.Name == def {
+			mark = "*"
+		}
+		if d.Error != "" {
+			fmt.Fprintf(w, "  %s %-12s ERROR %s\n", mark, d.Name, d.Error)
+			continue
+		}
+		fmt.Fprintf(w, "  %s %-12s %-16s %s\n", mark, d.Name, d.Provider, strings.Join(d.Capabilities, ","))
+		for _, k := range sortedKeys(d.Settings) {
+			fmt.Fprintf(w, "      %s=%s\n", k, d.Settings[k])
+		}
+	}
+}
+
+func printStorage(w io.Writer, s ax.StorageInspect) {
+	fmt.Fprintf(w, "storage from %s, default disk %s\n\n", s.Source, s.Default)
+	printDisks(w, s.Default, s.Disks)
 }

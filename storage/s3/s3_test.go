@@ -3,7 +3,9 @@ package s3
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -30,6 +32,7 @@ const (
 type object struct {
 	data []byte
 	mod  time.Time
+	hdr  http.Header
 }
 
 type fakeS3 struct {
@@ -43,6 +46,12 @@ type fakeS3 struct {
 	region  string
 	base    string
 	paths   []string
+
+	deleteBatches []int
+	deleteFail    map[string]bool
+	copyBodyError bool
+	ignoreRange   bool
+	headers       []http.Header
 }
 
 func newFake(t *testing.T, bucket string, vhost bool, region string) *fakeS3 {
@@ -171,12 +180,44 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimPrefix(rest, "/")
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.headers = append(f.headers, r.Header.Clone())
+	_, isDelete := r.URL.Query()["delete"]
 	switch {
 	case r.Method == http.MethodGet && key == "" && r.URL.Query().Get("list-type") == "2":
 		f.list(w, r)
+	case r.Method == http.MethodPost && key == "" && isDelete:
+		f.deleteMany(w, r)
+	case r.Method == http.MethodPut && r.Header.Get("X-Amz-Copy-Source") != "":
+		src, err := url.PathUnescape(r.Header.Get("X-Amz-Copy-Source"))
+		if err != nil || !strings.HasPrefix(src, f.bucket+"/") {
+			writeErr(w, 400, "InvalidArgument", "copy source")
+			return
+		}
+		o, ok := f.objects[strings.TrimPrefix(src, f.bucket+"/")]
+		if !ok {
+			writeErr(w, 404, "NoSuchKey", "missing")
+			return
+		}
+		if f.copyBodyError {
+			fmt.Fprint(w, "<Error><Code>InternalError</Code><Message>copy failed late</Message></Error>")
+			return
+		}
+		hdr := o.hdr.Clone()
+		if acl := r.Header.Get("X-Amz-Acl"); acl != "" {
+			hdr.Set("X-Amz-Acl", acl)
+		}
+		f.objects[key] = object{data: o.data, mod: time.Now(), hdr: hdr}
+		fmt.Fprint(w, "<CopyObjectResult><ETag>\"x\"</ETag></CopyObjectResult>")
 	case r.Method == http.MethodPut:
 		b, _ := io.ReadAll(r.Body)
-		f.objects[key] = object{data: b, mod: time.Now()}
+		hdr := http.Header{}
+		for k, v := range r.Header {
+			if k == "Content-Type" || k == "Cache-Control" || k == "Content-Disposition" || k == "X-Amz-Acl" || strings.HasPrefix(k, "X-Amz-Meta-") {
+				hdr[k] = v
+			}
+		}
+		f.objects[key] = object{data: b, mod: time.Now(), hdr: hdr}
+		w.Header().Set("ETag", etagOf(b))
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 		o, ok := f.objects[key]
 		if !ok {
@@ -187,10 +228,29 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		for k, v := range o.hdr {
+			if k != "X-Amz-Acl" {
+				w.Header()[k] = v
+			}
+		}
+		w.Header().Set("ETag", etagOf(o.data))
 		w.Header().Set("Last-Modified", o.mod.UTC().Format(http.TimeFormat))
-		w.Header().Set("Content-Length", fmt.Sprint(len(o.data)))
+		data := o.data
+		if rng := r.Header.Get("Range"); rng != "" && !f.ignoreRange {
+			start, end, ok := parseRange(rng, int64(len(data)))
+			if !ok {
+				writeErr(w, 416, "InvalidRange", "range")
+				return
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
+			w.Header().Set("Content-Length", fmt.Sprint(end-start+1))
+			w.WriteHeader(206)
+			w.Write(data[start : end+1])
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 		if r.Method == http.MethodGet {
-			w.Write(o.data)
+			w.Write(data)
 		}
 	case r.Method == http.MethodDelete:
 		delete(f.objects, key)
@@ -200,36 +260,118 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func etagOf(b []byte) string {
+	h := sha256.Sum256(b)
+	return `"` + hex.EncodeToString(h[:16]) + `"`
+}
+
+func parseRange(v string, size int64) (start, end int64, ok bool) {
+	spec, found := strings.CutPrefix(v, "bytes=")
+	a, b, found2 := strings.Cut(spec, "-")
+	if !found || !found2 {
+		return 0, 0, false
+	}
+	if _, err := fmt.Sscan(a, &start); err != nil || start >= size {
+		return 0, 0, false
+	}
+	end = size - 1
+	if b != "" {
+		if _, err := fmt.Sscan(b, &end); err != nil || end < start {
+			return 0, 0, false
+		}
+		end = min(end, size-1)
+	}
+	return start, end, true
+}
+
+func (f *fakeS3) deleteMany(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	sum := md5.Sum(body)
+	if r.Header.Get("Content-Md5") != base64.StdEncoding.EncodeToString(sum[:]) {
+		writeErr(w, 400, "BadDigest", "content-md5")
+		return
+	}
+	var req struct {
+		Quiet   bool `xml:"Quiet"`
+		Objects []struct {
+			Key string `xml:"Key"`
+		} `xml:"Object"`
+	}
+	if err := xml.Unmarshal(body, &req); err != nil || len(req.Objects) > 1000 {
+		writeErr(w, 400, "MalformedXML", "delete")
+		return
+	}
+	f.deleteBatches = append(f.deleteBatches, len(req.Objects))
+	var out strings.Builder
+	out.WriteString("<DeleteResult>")
+	for _, o := range req.Objects {
+		if f.deleteFail[o.Key] {
+			fmt.Fprintf(&out, "<Error><Key>%s</Key><Code>AccessDenied</Code><Message>denied</Message></Error>", o.Key)
+			continue
+		}
+		delete(f.objects, o.Key)
+	}
+	out.WriteString("</DeleteResult>")
+	fmt.Fprint(w, out.String())
+}
+
 func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
-	prefix := r.URL.Query().Get("prefix")
-	after := r.URL.Query().Get("continuation-token")
+	q := r.URL.Query()
+	prefix, delim := q.Get("prefix"), q.Get("delimiter")
+	after := q.Get("continuation-token")
+	page := 2
+	if mk := q.Get("max-keys"); mk != "" {
+		fmt.Sscan(mk, &page)
+		page = min(page, 2)
+	}
 	var keys []string
 	for k := range f.objects {
-		if strings.HasPrefix(k, prefix) && k > after {
+		if strings.HasPrefix(k, prefix) {
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
-	const page = 2
 	type content struct {
 		Key          string
 		Size         int
 		LastModified string
+	}
+	type common struct{ Prefix string }
+	enc := func(k string) string { return k }
+	if r.URL.Query().Get("encoding-type") == "url" {
+		enc = url.QueryEscape
 	}
 	res := struct {
 		XMLName               xml.Name `xml:"ListBucketResult"`
 		IsTruncated           bool
 		NextContinuationToken string `xml:",omitempty"`
 		Contents              []content
+		CommonPrefixes        []common
 	}{}
-	if len(keys) > page {
-		keys = keys[:page]
-		res.IsTruncated = true
-		res.NextContinuationToken = keys[page-1]
-	}
+	last, n := "", 0
 	for _, k := range keys {
-		o := f.objects[k]
-		res.Contents = append(res.Contents, content{k, len(o.data), o.mod.UTC().Format(time.RFC3339)})
+		entry, isPrefix := k, false
+		if delim != "" {
+			if i := strings.Index(k[len(prefix):], delim); i >= 0 {
+				entry, isPrefix = k[:len(prefix)+i+len(delim)], true
+			}
+		}
+		if (after != "" && entry <= after) || (isPrefix && entry == last) {
+			continue
+		}
+		if n == page {
+			res.IsTruncated = true
+			res.NextContinuationToken = last
+			break
+		}
+		if isPrefix {
+			res.CommonPrefixes = append(res.CommonPrefixes, common{enc(entry)})
+		} else {
+			o := f.objects[k]
+			res.Contents = append(res.Contents, content{enc(k), len(o.data), o.mod.UTC().Format(time.RFC3339)})
+		}
+		last = entry
+		n++
 	}
 	xml.NewEncoder(w).Encode(res)
 }
@@ -289,7 +431,7 @@ func TestPrefixListAndSignedURL(t *testing.T) {
 	if _, ok := f.objects["p/a/one file.txt"]; !ok {
 		t.Fatalf("prefix or key escaping not applied: %v", f.objects)
 	}
-	got, err := s.List(ctx, "a/")
+	got, err := s.ListAll(ctx, "a/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +517,7 @@ func TestEndpointBasePath(t *testing.T) {
 	if _, err := s.Stat(ctx, "a b.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.List(ctx, ""); err != nil || len(got) != 1 {
+	if got, err := s.ListAll(ctx, ""); err != nil || len(got) != 1 {
 		t.Fatalf("List = %v, %v", got, err)
 	}
 	if err := s.Delete(ctx, "a b.txt"); err != nil {
@@ -399,7 +541,7 @@ func TestEndpointQueryOrFragmentRejected(t *testing.T) {
 		if err := s.Put(ctx, "k", strings.NewReader("x")); err == nil || !strings.Contains(err.Error(), "query string or fragment") {
 			t.Errorf("%s: Put err = %v", ep, err)
 		}
-		if _, err := s.List(ctx, ""); err == nil || !strings.Contains(err.Error(), "query string or fragment") {
+		if _, err := s.ListAll(ctx, ""); err == nil || !strings.Contains(err.Error(), "query string or fragment") {
 			t.Errorf("%s: List err = %v", ep, err)
 		}
 		if _, err := s.SignedURL(ctx, "k", time.Minute); err == nil {

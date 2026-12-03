@@ -56,5 +56,7 @@ use (
 	./router/ratelimit/redis
 	./storage
 	./storage/s3
+	./storage/blob
+	./storage/variants
 	./testkit
 )

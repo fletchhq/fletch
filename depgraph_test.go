@@ -216,6 +216,8 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		stdlibOnly bool
 	}{
 		{"storage/s3", []string{"storage"}, true},
+		{"storage/blob", []string{"storage", "quiver"}, false},
+		{"storage/variants", []string{"storage"}, false},
 		{"mail/postmark", []string{"mail"}, true},
 		{"mail/resend", []string{"mail"}, true},
 		{"mail/ses", []string{"mail"}, true},

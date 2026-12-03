@@ -233,7 +233,7 @@ var singleConfigYAML string
 
 // splitConfigFiles are the per-section files that the single-config layout
 // folds into config/app.yaml.
-var splitConfigFiles = []string{"config/database.yaml", "config/mail.yaml"}
+var splitConfigFiles = []string{"config/database.yaml", "config/mail.yaml", "config/storage.yaml"}
 
 // scaffoldTemplatesFor is scaffoldTemplates, or with single set the
 // one-file config layout.

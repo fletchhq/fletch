@@ -1,10 +1,13 @@
 package tests
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fletchhq/fletch"
+	fconfig "github.com/fletchhq/fletch/config"
 	"github.com/fletchhq/fletch/testkit"
 
 	"{{module}}/bootstrap"
@@ -21,4 +24,28 @@ func TestAppServesTheHomePage(t *testing.T) {
 	if !strings.Contains(body, "Welcome to {{name}}") {
 		t.Fatalf("home page = %q", body)
 	}
+}
+
+func TestSignedStorageRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
+		cfg := config.Config{Env: "test"}
+		cfg.Database = config.DatabaseConfig{URL: ":memory:", AutoMigrate: true, MigrationsDir: "../database/migrations"}
+		cfg.Storage = config.StorageConfig{Default: "local", Disks: map[string]config.DiskConfig{
+			"local": {Driver: "local", Root: root, URL: "/_fletch/storage/local", SigningSecret: fconfig.NewSecret("test-signing-secret")},
+		}}
+		return bootstrap.New(cfg, d.Options()...)
+	})
+	disk := tk.App.StorageManager().MustDisk("local")
+	if err := disk.Put(context.Background(), "notes/a.txt", strings.NewReader("hello")); err != nil {
+		t.Fatal(err)
+	}
+	u, err := disk.SignedURL(context.Background(), "notes/a.txt", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := tk.Get(u).RequireStatus(200).Text(); body != "hello" {
+		t.Fatalf("signed download = %q", body)
+	}
+	tk.Get("/_fletch/storage/local/notes/a.txt?exp=1&sig=00").RequireStatus(403)
 }

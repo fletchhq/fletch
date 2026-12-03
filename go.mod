@@ -28,6 +28,7 @@ require (
 	github.com/fletchhq/fletch/quiver/sqlite v0.0.0
 	github.com/fletchhq/fletch/router v0.0.0
 	github.com/fletchhq/fletch/storage v0.0.0
+	github.com/fletchhq/fletch/storage/s3 v0.0.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -79,4 +80,5 @@ replace (
 	github.com/fletchhq/fletch/quiver/sqlite => ./quiver/sqlite
 	github.com/fletchhq/fletch/router => ./router
 	github.com/fletchhq/fletch/storage => ./storage
+	github.com/fletchhq/fletch/storage/s3 => ./storage/s3
 )

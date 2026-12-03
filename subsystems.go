@@ -44,6 +44,25 @@ func describeStorage(s storage.Store) ax.SubsystemInfo {
 	return info(d.Provider, d.Settings)
 }
 
+// describeStorageDisks reports the upload store plus every named disk. An
+// app without a manager has one disk, "default".
+func describeStorageDisks(upload storage.Store, m *storage.Manager) ax.SubsystemInfo {
+	si := describeStorage(upload)
+	if m == nil {
+		m = storage.NewManager("default", upload)
+	}
+	dm := m.DescribeManager()
+	si.Default = dm.Default
+	si.Disks = make([]ax.DiskInspect, 0, len(dm.Disks))
+	for _, d := range dm.Disks {
+		si.Disks = append(si.Disks, ax.DiskInspect{
+			Name: d.Name, Default: d.Default, Provider: d.Description.Provider,
+			Capabilities: d.Capabilities, Settings: redactSettings(d.Description.Settings),
+		})
+	}
+	return si
+}
+
 func describeCache(c cache.Cache) ax.SubsystemInfo {
 	d := c.Describe()
 	return info(d.Provider, d.Settings)

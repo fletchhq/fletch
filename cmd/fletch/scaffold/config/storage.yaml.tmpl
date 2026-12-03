@@ -1,0 +1,47 @@
+# Storage disks. Mounted under "storage"; fletch storage ls|put|get|rm|sign
+# and the dev dashboard's Storage tab read this file too.
+default: local
+
+disks:
+  # Files on this machine, with signed download and upload URLs served by the
+  # app at url. Keep the signing secret out of git: set STORAGE_SIGNING_KEY
+  # (32 random bytes, hex) or put it in encrypted credentials
+  # (fletch credentials edit --set storage.disks.local.signing_secret=...).
+  local:
+    driver: local
+    root: storage/uploads
+    url: /_fletch/storage/local
+    signing_secret: ${STORAGE_SIGNING_KEY:-dev-local-storage-secret}
+
+  # Amazon S3. Credentials come from the AWS chain (environment, container
+  # role, instance profile) unless you set access_key_id and secret_access_key
+  # through credentials or the environment. Add the s3 adapter in
+  # bootstrap/storage.go:
+  #   go get github.com/fletchhq/fletch/storage/s3
+  # s3:
+  #   driver: s3
+  #   bucket: ${S3_BUCKET:?set S3_BUCKET}
+  #   region: us-east-1
+  #   prefix: uploads
+
+  # Cloudflare R2.
+  # r2:
+  #   driver: r2
+  #   account_id: ${R2_ACCOUNT_ID}
+  #   bucket: ${R2_BUCKET}
+  #   access_key_id: ${R2_ACCESS_KEY_ID}
+  #   secret_access_key: ${R2_SECRET_ACCESS_KEY}
+
+  # MinIO, or any S3-compatible server.
+  # minio:
+  #   driver: minio
+  #   endpoint: http://localhost:9000
+  #   bucket: uploads
+  #   access_key_id: minioadmin
+  #   secret_access_key: minioadmin
+
+  # DigitalOcean Spaces.
+  # spaces:
+  #   driver: spaces
+  #   region: nyc3
+  #   bucket: ${SPACES_BUCKET}

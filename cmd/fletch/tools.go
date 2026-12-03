@@ -65,6 +65,9 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 		if name == "ax_inspect" && isStaticSection(a.Section) {
 			return staticSection(ctx, a.Section)
 		}
+		if name == "ax_inspect" && a.Section == "storage" {
+			return storageSection(ctx, e.stderr)
+		}
 		app, err := loadApp(ctx, e.stderr)
 		if err != nil {
 			return nil, err
