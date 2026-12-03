@@ -467,6 +467,18 @@ storage: field Description.Settings map[string]string `json:"settings,omitempty"
 storage: field ObjectInfo.Key string `json:"key"`
 storage: field ObjectInfo.ModTime time.Time `json:"mod_time"`
 storage: field ObjectInfo.Size int64 `json:"size"`
+storage: field PresignedPost.Expires time.Time `json:"expires"`
+storage: field PresignedPost.Fields map[string]string `json:"fields"`
+storage: field PresignedPost.URL string `json:"url"`
+storage: field PresignedUpload.Expires time.Time `json:"expires"`
+storage: field PresignedUpload.Headers map[string]string `json:"headers,omitempty"`
+storage: field PresignedUpload.Method string `json:"method"`
+storage: field PresignedUpload.URL string `json:"url"`
+storage: field UploadSignOptions.ContentType string
+storage: field UploadSignOptions.Expires time.Duration
+storage: field UploadSignOptions.MaxSize int64
+storage: field UploadSignOptions.MinSize int64
+storage: field UploadSignOptions.SSEKMSKeyID string
 storage: func Disk(string) Store
 storage: func Memory() Store
 storage: func ValidateKey(string) (string, error)
@@ -476,9 +488,15 @@ storage: imethod Store.Open(context.Context, string) (io.ReadCloser, error)
 storage: imethod Store.Put(context.Context, string, io.Reader) error
 storage: imethod Store.SignedURL(context.Context, string, time.Duration) (string, error)
 storage: imethod Store.Stat(context.Context, string) (ObjectInfo, error)
+storage: imethod UploadSigner.PresignPost(context.Context, string, UploadSignOptions) (PresignedPost, error)
+storage: imethod UploadSigner.PresignPut(context.Context, string, UploadSignOptions) (PresignedUpload, error)
 storage: type Description struct
 storage: type ObjectInfo struct
+storage: type PresignedPost struct
+storage: type PresignedUpload struct
 storage: type Store interface
+storage: type UploadSignOptions struct
+storage: type UploadSigner interface
 storage: var ErrInvalidKey error
 storage: var ErrNotFound error
 storage: var ErrUnsupported error
