@@ -14,9 +14,13 @@ import (
 	"github.com/fletchhq/fletch/data/sqlite"
 )
 
-// loadSchema answers the schema tool: db/schema.sql when it exists, else the
+// loadSchema answers the schema tool: the tables declared in modules/*/schema.go
+// and database/schema.go when there are any, else db/schema.sql when it exists, else the
 // result of applying the app's migrations to a scratch in-memory database.
 func loadSchema(ctx context.Context, only string) (schemaResult, error) {
+	if hasNockSchema(".") {
+		return nockSchema(".", only)
+	}
 	file := filepath.Join("db", "schema.sql")
 	if _, err := os.Stat(file); err == nil {
 		return readSchema(file, only)

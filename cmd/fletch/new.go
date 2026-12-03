@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -69,7 +71,7 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	if *fletchPath == "" {
 		fmt.Fprintf(stdout, "next: cd %s && go get github.com/fletchhq/fletch@latest && go mod tidy\n", filepath.ToSlash(*dir))
 	} else {
-		fmt.Fprintf(stdout, "next: cd %s && go test ./... && go run ./cmd/%s\n", filepath.ToSlash(*dir), name)
+		fmt.Fprintf(stdout, "next: cd %s && go test ./... && go run .\n", filepath.ToSlash(*dir))
 	}
 	return 0
 }
@@ -113,32 +115,27 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 	if moduleAt(root) != "github.com/fletchhq/fletch" {
 		return "", "", fmt.Errorf("--fletch-path %s holds module %q, not github.com/fletchhq/fletch", fletchPath, moduleAt(root))
 	}
-	var requires, replaces []string
-	section := ""
-	for line := range strings.Lines(string(rootMod)) {
-		line = strings.TrimSpace(line)
-		switch {
-		case line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "module ") || strings.HasPrefix(line, "go "):
-		case line == ")":
-			section = ""
-		case line == "require (":
-			section = "require"
-		case line == "replace (":
-			section = "replace"
-		case strings.HasPrefix(line, "require "):
-			requires = append(requires, strings.TrimPrefix(line, "require "))
-		case strings.HasPrefix(line, "replace "):
-			replaces = append(replaces, strings.TrimPrefix(line, "replace "))
-		case section == "require":
-			requires = append(requires, line)
-		case section == "replace":
-			replaces = append(replaces, line)
+	requires, replaces := goModDirectives(string(rootMod))
+	// testkit is a module of its own, so its requirements and replacements
+	// join the app's.
+	if tkMod, err := os.ReadFile(filepath.Join(root, "testkit", "go.mod")); err == nil {
+		tkReq, tkRep := goModDirectives(string(tkMod))
+		requires = append(requires, tkReq...)
+		for _, r := range tkRep {
+			f := strings.Fields(r)
+			if len(f) == 3 && f[1] == "=>" && (strings.HasPrefix(f[2], "./") || strings.HasPrefix(f[2], "../")) {
+				r = f[0] + " => " + filepath.ToSlash(filepath.Join(root, "testkit", filepath.FromSlash(f[2])))
+			}
+			replaces = append(replaces, r)
 		}
 	}
 	have := map[string]bool{}
-	for _, r := range requires {
-		have[strings.Fields(r)[0]] = true
-	}
+	requires = slices.DeleteFunc(requires, func(r string) bool {
+		name := strings.Fields(r)[0]
+		dup := have[name]
+		have[name] = true
+		return dup
+	})
 	for _, m := range []string{"github.com/fletchhq/fletch", "github.com/fletchhq/fletch/testkit"} {
 		if !have[m] {
 			requires = append(requires, m+" v0.0.0")
@@ -153,7 +150,7 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 	seen := map[string]bool{"github.com/fletchhq/fletch": true}
 	for _, r := range replaces {
 		f := strings.Fields(r)
-		if len(f) != 3 || f[1] != "=>" {
+		if len(f) != 3 || f[1] != "=>" || seen[f[0]] {
 			continue
 		}
 		target := f[2]
@@ -173,244 +170,73 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", "", err
 	}
+	if tkSum, err := os.ReadFile(filepath.Join(root, "testkit", "go.sum")); err == nil {
+		have := map[string]bool{}
+		for l := range strings.Lines(string(sum)) {
+			have[l] = true
+		}
+		for l := range strings.Lines(string(tkSum)) {
+			if !have[l] {
+				sum = append(sum, l...)
+			}
+		}
+	}
 	return b.String(), string(sum), nil
+}
+
+// goModDirectives lists the require and replace lines of a go.mod, without
+// the keyword.
+func goModDirectives(mod string) (requires, replaces []string) {
+	section := ""
+	for line := range strings.Lines(mod) {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "module ") || strings.HasPrefix(line, "go "):
+		case line == ")":
+			section = ""
+		case line == "require (":
+			section = "require"
+		case line == "replace (":
+			section = "replace"
+		case strings.HasPrefix(line, "require "):
+			requires = append(requires, strings.TrimPrefix(line, "require "))
+		case strings.HasPrefix(line, "replace "):
+			replaces = append(replaces, strings.TrimPrefix(line, "replace "))
+		case section == "require":
+			requires = append(requires, line)
+		case section == "replace":
+			replaces = append(replaces, line)
+		}
+	}
+	return requires, replaces
 }
 
 const scaffoldGoVersion = "1.27"
 
-var scaffoldTemplates = []scaffoldFile{
-	{".gitignore", `.fletch/bin/
-.fletch/cache/
-.crest/bin/
-.crest/cache/
-*.db
-*.db-shm
-*.db-wal
-data/uploads/
-`},
-	{"fletch.plugins.go", `//go:build fletchbuild
+//go:embed all:scaffold
+var scaffoldFS embed.FS
 
-package main
+// scaffoldTemplates are the files fletch new writes: every file under
+// scaffold/, minus its .tmpl suffix, with {{name}} and {{module}} filled in
+// when written.
+var scaffoldTemplates = loadScaffoldTemplates()
 
-import (
-	"github.com/fletchhq/fletch/cmd/fletchbuild"
-	"github.com/fletchhq/fletch/elements/icon"
-)
-
-func main() {
-	fletchbuild.Main(fletchbuild.Elements(icon.Element()))
-}
-`},
-	{"cmd/{{name}}/main.go", `// Command {{name}} runs the app: serve (the default), migrate, work,
-// routes, and the commands in app/commands. Run it with help for a list.
-package main
-
-import (
-	"context"
-
-	"{{module}}/app"
-)
-
-func main() { app.New().Main(context.Background()) }
-`},
-	{"app/app.go", `// Package app wires the {{name}} app.
-package app
-
-import (
-	"net/http"
-
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/router"
-
-	"{{module}}/app/commands"
-	"{{module}}/app/pages"
-)
-
-// New builds the app. Options come after the app's own, so a test or main can
-// replace a provider.
-func New(opts ...fletch.Option) *fletch.App {
-	return fletch.New(append([]fletch.Option{
-		fletch.WithRoutes(Routes),
-		fletch.WithCommands(commands.All()...),
-	}, opts...)...)
-}
-
-// Routes registers the app's routes.
-func Routes(r *router.Router) {
-	r.Handle(http.MethodGet, "/", http.HandlerFunc(home))
-}
-
-func home(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := (&pages.Home{Name: "{{name}}"}).Render(r.Context(), w); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-`},
-	{"app/app_test.go", `package app_test
-
-import (
-	"strings"
-	"testing"
-
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/testkit"
-
-	"{{module}}/app"
-)
-
-func TestHome(t *testing.T) {
-	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
-		return app.New(d.Options()...), nil
-	})
-	body := tk.Get("/").RequireStatus(200).Text()
-	if !strings.Contains(body, "Welcome to {{name}}") {
-		t.Fatalf("home page = %q", body)
-	}
-}
-`},
-	{"app/commands/hello.go", `// Package commands holds the app's commands. fletch gen lists every
-// exported func returning cli.Command in commands_gen.go.
-package commands
-
-import (
-	"context"
-	"flag"
-	"fmt"
-
-	"github.com/fletchhq/fletch/cli"
-)
-
-// Hello is an example command: fletch hello --name Ada.
-func Hello() cli.Command {
-	return cli.Command{
-		Name:    "hello",
-		Summary: "Print a greeting",
-		Usage:   "hello [--name <name>]",
-		Flags:   func(fs *flag.FlagSet) { fs.String("name", "world", "who to greet") },
-		Run: func(ctx context.Context, c *cli.Context) error {
-			_, err := fmt.Fprintf(c.Stdout, "Hello, %s!\n", c.String("name"))
+func loadScaffoldTemplates() []scaffoldFile {
+	var out []scaffoldFile
+	err := fs.WalkDir(scaffoldFS, "scaffold", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
 			return err
-		},
+		}
+		b, err := scaffoldFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimSuffix(strings.TrimPrefix(p, "scaffold/"), ".tmpl")
+		out = append(out, scaffoldFile{rel, string(b)})
+		return nil
+	})
+	if err != nil {
+		panic(err)
 	}
+	return out
 }
-`},
-	{"app/commands/commands_gen.go", scaffoldCommandsGen},
-	{"app/pages/home.go", `package pages
-
-// Home is the landing page. Its template is home.crest.
-type Home struct {
-	Name string
-}
-`},
-	{"app/pages/home.crest", scaffoldHomeCrest},
-	{"app/pages/home_crest.go", scaffoldHomeCrestGo},
-	{"db/migrations/0001_init.sql", `CREATE TABLE notes (
-  id INTEGER PRIMARY KEY,
-  body TEXT NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-`},
-	{"assets/css/app.css", `:root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-}
-
-body {
-  margin: 0;
-}
-
-.home {
-  max-width: 40rem;
-  margin: 4rem auto;
-  padding: 0 1rem;
-}
-`},
-}
-
-const scaffoldCommandsGen = `// Code generated by fletch gen; DO NOT EDIT.
-
-package commands
-
-import (
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/cli"
-)
-
-// All returns every command declared in this package.
-func All() []cli.Command {
-	return []cli.Command{
-		Hello(),
-	}
-}
-
-// Register adds every command in this package to a.
-func Register(a *fletch.App) { a.Command(All()...) }
-`
-
-const scaffoldHomeCrest = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>{h.Name}</title>
-</head>
-<body>
-  <main class="home">
-    <h1>Welcome to {h.Name}</h1>
-    <p>Edit app/pages/home.crest, then run fletch gen.</p>
-  </main>
-</body>
-</html>
-`
-
-const scaffoldHomeCrestGo = `// Code generated by crest from home.crest. DO NOT EDIT.
-
-// Template receiver: h, the lower-case initial of Home, which has no
-// methods with a named receiver; a method would lend its receiver name.
-// Put {receiver name} at the top of home.crest to choose the name.
-
-package pages
-
-import (
-	"context"
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/crest/slot"
-	"io"
-)
-
-var crestTplHome0 = slot.Template{
-	Fingerprint: "6e76304023f3e429",
-	Statics: []string{
-		"<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title><!--f0-->",
-		"<!--/f0--></title>\n</head>\n<body>\n  <main class=\"home\">\n    <h1>Welcome to <!--f1-->",
-		"<!--/f1--></h1>\n    <p>Edit app/pages/home.crest, then run fletch gen.</p>\n  </main>\n</body>\n</html>\n",
-	},
-	Kinds: []slot.SlotKind{slot.Text, slot.Text},
-	Names: []string{"", ""},
-}
-
-func (h Home) Render(ctx context.Context, crestW io.Writer) error {
-	crestCW := crest.NewWriter(crestW)
-	crestCW.Raw("<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>")
-	crestCW.TextString(h.Name)
-	crestCW.Raw("</title>\n</head>\n<body>\n  <main class=\"home\">\n    <h1>Welcome to ")
-	crestCW.TextString(h.Name)
-	crestCW.Raw("</h1>\n    <p>Edit app/pages/home.crest, then run fletch gen.</p>\n  </main>\n</body>\n</html>\n")
-	return crestCW.Err()
-}
-
-func (h Home) RenderSlots(crestTrack *slot.Track) slot.Rendered {
-	ctx := crestTrack.Context()
-	_ = ctx
-	crestD0 := map[int]any{}
-	crestP0 := crestTrack.Prefix()
-	_ = crestP0
-	if crestTrack.Dirty("Name") {
-		crestD0[0] = h.Name
-	}
-	if crestTrack.Dirty("Name") {
-		crestD0[1] = h.Name
-	}
-	return slot.Rendered{Template: crestTplHome0, Dynamic: crestD0, Signals: nil, Handlers: nil}
-}
-`

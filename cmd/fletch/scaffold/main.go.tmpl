@@ -1,0 +1,11 @@
+// Command {{name}} runs the app: serve (the default), work, routes, and the
+// commands in commands/. Run it with help for a list.
+package main
+
+import (
+	"context"
+
+	"{{module}}/bootstrap"
+)
+
+func main() { bootstrap.App().Main(context.Background()) }

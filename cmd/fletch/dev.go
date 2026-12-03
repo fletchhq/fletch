@@ -52,8 +52,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 
-	st, err := os.Stat("assets")
-	assets := selectAssetPipeline(appAssets(ctx, stderr), err == nil && st.IsDir(), pipeline.ViteDevLog(stderr))
+	assets := selectAssetPipelineAt(appAssets(ctx, stderr), assetSourceRoot(), pipeline.ViteDevLog(stderr))
 	stopAssets, err := startAssets(ctx, assets)
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch dev:", err)
@@ -202,6 +201,28 @@ func startAssets(ctx context.Context, p pipeline.Pipeline) (func(), error) {
 // default pipeline over assets/ when that directory exists. viteOpts apply
 // to the Vite pipeline only.
 func selectAssetPipeline(info ax.SubsystemInfo, hasAssetsDir bool, viteOpts ...pipeline.ViteOption) pipeline.Pipeline {
+	root := ""
+	if hasAssetsDir {
+		root = "assets"
+	}
+	return selectAssetPipelineAt(info, root, viteOpts...)
+}
+
+// assetSourceRoot is the directory holding the app's asset sources:
+// resources/ in the modular layout, assets/ in the older one, or "" when
+// neither exists.
+func assetSourceRoot() string {
+	for _, d := range []string{"resources", "assets"} {
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			return d
+		}
+	}
+	return ""
+}
+
+// selectAssetPipelineAt is selectAssetPipeline with the source directory
+// named; "" means the app has none.
+func selectAssetPipelineAt(info ax.SubsystemInfo, srcRoot string, viteOpts ...pipeline.ViteOption) pipeline.Pipeline {
 	if info.Provider == "vite" {
 		opts := slices.Clone(viteOpts)
 		if ds := info.Settings["dev_server"]; ds != "" && ds != "[redacted]" {
@@ -213,22 +234,24 @@ func selectAssetPipeline(info ax.SubsystemInfo, hasAssetsDir bool, viteOpts ...p
 		}
 		return pipeline.NewVite(root, opts...)
 	}
-	if hasAssetsDir {
-		return pipeline.New("assets")
+	if srcRoot != "" {
+		return pipeline.New(srcRoot)
 	}
 	return nil
 }
 
-// stylesheets lists the .css sources under assets/, so the first build
+// stylesheets lists the .css sources under resources/ and assets/, so the first build
 // fetches and verifies Tailwind before any page asks for CSS.
 func stylesheets() []string {
 	var out []string
-	filepath.WalkDir("assets", func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".css") && !strings.HasPrefix(filepath.ToSlash(p), "assets/gen/") {
-			out = append(out, filepath.ToSlash(p))
-		}
-		return nil
-	})
+	for _, root := range []string{"resources", "assets"} {
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".css") && !strings.HasPrefix(filepath.ToSlash(p), root+"/gen/") {
+				out = append(out, filepath.ToSlash(p))
+			}
+			return nil
+		})
+	}
 	return out
 }
 
