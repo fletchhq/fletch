@@ -1199,8 +1199,10 @@ mail: func DevHandler(*OutboxMailer) net/http.Handler
 mail: func HTTPError(error) error
 mail: func NotSent(error) error
 mail: func Outbox() *OutboxMailer
+mail: func RenderHTML(context.Context, Component) (string, error)
 mail: func SMTP(SMTPConfig) Mailer
 mail: func Uncertain(error) error
+mail: imethod Component.Render(context.Context, io.Writer) error
 mail: imethod Mailer.Describe() Description
 mail: imethod Mailer.Send(context.Context, Message) error
 mail: method (*DeliveryError) Error() string
@@ -1220,6 +1222,7 @@ mail: method (DeliveryState) String() string
 mail: method (Message) Validate() error
 mail: method (OutboxEntry) Raw() ([]byte, error)
 mail: type Attachment struct
+mail: type Component interface
 mail: type DeliveryError struct
 mail: type DeliveryState int
 mail: type Description struct

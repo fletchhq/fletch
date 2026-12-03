@@ -215,3 +215,102 @@ func TestMakeJSONErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestMakeEmail(t *testing.T) {
+	newScaffoldApp(t)
+
+	r := mustMake(t, "email", "welcome")
+	for _, want := range []string{"ui/emails/layout.go", "ui/emails/layout.crest", "ui/emails/welcome.go", "ui/emails/welcome.crest"} {
+		if !contains(r.Files, want) {
+			t.Errorf("make email did not write %s: %v", want, r.Files)
+		}
+	}
+	for _, generated := range []string{"ui/emails/layout_crest.go", "ui/emails/welcome_crest.go"} {
+		if !fileExists(generated) {
+			t.Errorf("make email did not generate %s", generated)
+		}
+	}
+	if h := strings.Join(r.Hints, "\n"); !strings.Contains(h, "fletch gen") || !strings.Contains(h, "mail.RenderHTML(ctx, emails.Welcome{...})") {
+		t.Errorf("hints = %v", r.Hints)
+	}
+
+	layout, _ := os.ReadFile("ui/emails/layout.crest")
+	if err := os.WriteFile("ui/emails/layout.crest", append(layout, []byte("<!-- mine -->\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = mustMake(t, "email", "PasswordReset")
+	if len(r.Files) != 2 || !contains(r.Files, "ui/emails/password_reset.go") || !contains(r.Files, "ui/emails/password_reset.crest") {
+		t.Errorf("second make email = %v", r.Files)
+	}
+	if b, _ := os.ReadFile("ui/emails/layout.crest"); !strings.Contains(string(b), "<!-- mine -->") {
+		t.Error("second make email overwrote layout.crest")
+	}
+	if b, _ := os.ReadFile("ui/emails/password_reset.go"); !strings.Contains(string(b), "type PasswordReset struct") {
+		t.Errorf("password_reset.go:\n%s", b)
+	}
+	if r := mustMake(t, "email", "order-shipped"); !contains(r.Files, "ui/emails/order_shipped.go") {
+		t.Errorf("kebab-case name: %v", r.Files)
+	}
+
+	out, _, code := runCLI(t, "make", "email", "welcome", "--json")
+	if code == 0 || !strings.Contains(out, `"file_exists"`) {
+		t.Errorf("repeat without --force: exit %d %s", code, out)
+	}
+	if out, _, code := runCLI(t, "make", "email", "layout", "--json"); code == 0 || !strings.Contains(out, `"invalid_name"`) {
+		t.Errorf("email layout: exit %d %s", code, out)
+	}
+	r = mustMake(t, "email", "welcome", "--force")
+	if !contains(r.Files, "ui/emails/layout.crest") {
+		t.Errorf("--force did not rewrite the layout: %v", r.Files)
+	}
+	if b, _ := os.ReadFile("ui/emails/layout.crest"); strings.Contains(string(b), "<!-- mine -->") {
+		t.Error("--force kept the edited layout")
+	}
+}
+
+func TestMakeEmailRendersAndChecks(t *testing.T) {
+	dir := newScaffoldApp(t)
+	mustMake(t, "email", "welcome")
+	if out, errOut, code := runCLI(t, "gen"); code != 0 {
+		t.Fatalf("gen: exit %d %s %s", code, out, errOut)
+	}
+	if err := os.MkdirAll("mailer", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package mailer
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"example.com/demo/ui/emails"
+	"github.com/fletchhq/fletch/mail"
+)
+
+func TestWelcome(t *testing.T) {
+	html, err := mail.RenderHTML(context.Background(), emails.Welcome{Subject: "Hi there", Name: "Ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"max-width:600px", "<h1", "Hi there", "Hello, Ada."} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html lacks %q:\n%s", want, html)
+		}
+	}
+	m := mail.Message{From: "a@example.com", To: []string{"b@example.com"}, HTML: html}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+`
+	if err := os.WriteFile("mailer/mailer_test.go", []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := goIn(t, dir, "test", "-count=1", "./mailer/..."); !strings.Contains(out, "ok  \texample.com/demo/mailer") {
+		t.Fatalf("mailer test did not pass:\n%s", out)
+	}
+	if out, errOut, code := runCLI(t, "check", "--json"); code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("check: exit %d %s %s", code, out, errOut)
+	}
+}

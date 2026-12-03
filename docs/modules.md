@@ -14,6 +14,7 @@ modules/<domain>/      module.go  routes.go  handlers.go  service.go
 ui/layouts/            shared page layouts
 ui/components/         shared Crest UI primitives
 ui/partials/           shared app fragments: nav, header, flash
+ui/emails/             Crest email templates, rendered with mail.RenderHTML
 commands/              app commands; commands_gen.go is generated
 resources/             CSS and JS sources
 public/                static files and built assets
@@ -30,6 +31,20 @@ Everything shared between modules lives under `ui/`, one Go package per director
 - `ui/layouts/`: page shells. The scaffold's `layouts.App` renders the page in its `<slot />`; a page adds tags to `<head>` with `<slot:head>` and scripts after the app's own with `<slot:scripts>`.
 - `ui/components/`: small Crest primitives such as `components.Badge`.
 - `ui/partials/`: app fragments that layouts and pages share, such as `partials.Nav`.
+- `ui/emails/`: Crest email templates and their table-based `emails.Layout`. `fletch make email <name>` writes `ui/emails/<name>.{go,crest}` and, when they are missing, `layout.{go,crest}`; it never overwrites an existing layout unless you pass `--force`. A `PascalCase` or `kebab-case` name is turned into snake_case.
+
+Render an email into `mail.Message.HTML` with `mail.RenderHTML`, which takes any value with `Render(context.Context, io.Writer) error` (every Crest component), so `mail` stays standard-library only:
+
+```go
+// mailer/mailer.go
+html, err := mail.RenderHTML(ctx, emails.Welcome{Subject: "Welcome", Name: user.Name})
+if err != nil {
+	return err
+}
+return m.Send(ctx, mail.Message{From: from, To: []string{user.Email}, Subject: "Welcome", HTML: html, Text: "Welcome, " + user.Name})
+```
+
+Email templates compile with `fletch gen` like any other `.crest` file, and `ui/emails/` may be imported by `mailer/` and every module.
 
 A view uses them as qualified tags. Its package imports them in a `.go` file (a blank import is enough), and the generated file imports them for real:
 
