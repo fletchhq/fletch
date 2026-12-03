@@ -3,6 +3,7 @@ package devtls
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -17,8 +18,9 @@ type CommandRunner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
-// ExecRunner runs commands with os/exec, wired to the terminal so sudo and
-// trust prompts can ask for a password.
+// ExecRunner runs commands with os/exec. Stdin is the terminal's, and sudo
+// writes its password prompt to /dev/tty rather than stderr, so capturing
+// the output for error messages does not hide the prompt.
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -31,11 +33,13 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 }
 
 // Step is one command of a plan. Sudo marks a command that needs root and
-// is prefixed with sudo when the process is not root.
+// is prefixed with sudo when the process is not root. A failed Optional
+// step does not stop the plan.
 type Step struct {
-	Name string   `json:"name"`
-	Args []string `json:"args"`
-	Sudo bool     `json:"sudo,omitempty"`
+	Name     string   `json:"name"`
+	Args     []string `json:"args"`
+	Sudo     bool     `json:"sudo,omitempty"`
+	Optional bool     `json:"optional,omitempty"`
 }
 
 // String is the step as a shell command line.
@@ -106,6 +110,12 @@ func (t *Truster) exists(p string) bool {
 	return err == nil
 }
 
+// SystemKeychain is the macOS keychain Fletch installs its CA in. Chromium
+// reads local roots only from the admin and user trust-settings domains, so
+// the certificate has to sit next to its admin trust settings here.
+const SystemKeychain = "/Library/Keychains/System.keychain"
+
+// loginKeychain is where Fletch before this version put the CA on macOS.
 func (t *Truster) loginKeychain() (string, error) {
 	home := t.Home
 	if home == "" {
@@ -151,11 +161,7 @@ func (t *Truster) TrustPlan() ([]Step, error) {
 	ca := t.Store.CAFile()
 	switch t.goos() {
 	case "darwin":
-		kc, err := t.loginKeychain()
-		if err != nil {
-			return nil, err
-		}
-		return []Step{{Name: "security", Args: []string{"add-trusted-cert", "-d", "-r", "trustRoot", "-k", kc, ca}}}, nil
+		return []Step{{Name: "security", Args: []string{"add-trusted-cert", "-d", "-r", "trustRoot", "-k", SystemKeychain, ca}, Sudo: true}}, nil
 	case "linux":
 		a, err := t.linuxAnchor()
 		if err != nil {
@@ -180,9 +186,11 @@ func (t *Truster) UntrustPlan() ([]Step, error) {
 		if err != nil {
 			return nil, err
 		}
+		fp := CAFingerprint(ca)
 		return []Step{
-			{Name: "security", Args: []string{"remove-trusted-cert", "-d", t.Store.CAFile()}},
-			{Name: "security", Args: []string{"delete-certificate", "-Z", CAFingerprint(ca), kc}},
+			{Name: "security", Args: []string{"remove-trusted-cert", "-d", t.Store.CAFile()}, Sudo: true},
+			{Name: "security", Args: []string{"delete-certificate", "-Z", fp, kc}, Optional: true},
+			{Name: "security", Args: []string{"delete-certificate", "-Z", fp, SystemKeychain}, Sudo: true},
 		}, nil
 	case "linux":
 		a, err := t.linuxAnchor()
@@ -220,7 +228,7 @@ func (t *Truster) run(ctx context.Context, plan []Step) ([]Step, error) {
 	out := make([]Step, len(plan))
 	for i, s := range plan {
 		if s.Sudo && !t.root() {
-			s = Step{Name: "sudo", Args: append([]string{s.Name}, s.Args...), Sudo: true}
+			s = Step{Name: "sudo", Args: append([]string{s.Name}, s.Args...), Sudo: true, Optional: s.Optional}
 		}
 		out[i] = s
 	}
@@ -228,7 +236,7 @@ func (t *Truster) run(ctx context.Context, plan []Step) ([]Step, error) {
 		return out, nil
 	}
 	for _, s := range out {
-		if b, err := t.runner().Run(ctx, s.Name, s.Args...); err != nil {
+		if b, err := t.runner().Run(ctx, s.Name, s.Args...); err != nil && !s.Optional {
 			return out, fmt.Errorf("devtls: %s: %w\n%s", s, err, bytes.TrimSpace(b))
 		}
 	}
@@ -243,14 +251,7 @@ func (t *Truster) Status(ctx context.Context) (TrustStatus, error) {
 	}
 	switch t.goos() {
 	case "darwin":
-		kc, err := t.loginKeychain()
-		if err != nil {
-			return TrustStatus{}, err
-		}
-		st := TrustStatus{Store: kc}
-		out, err := t.runner().Run(ctx, "security", "find-certificate", "-a", "-Z", "-c", ca.Subject.CommonName, kc)
-		st.Trusted = err == nil && bytes.Contains(out, []byte(CAFingerprint(ca)))
-		return st, nil
+		return t.darwinStatus(ctx, ca)
 	case "linux":
 		a, err := t.linuxAnchor()
 		if err != nil {
@@ -265,4 +266,44 @@ func (t *Truster) Status(ctx context.Context) (TrustStatus, error) {
 		return TrustStatus{Store: `CurrentUser\Root`, Trusted: err == nil}, nil
 	}
 	return TrustStatus{Detail: "no trust store support for " + t.goos()}, nil
+}
+
+func (t *Truster) darwinStatus(ctx context.Context, ca *x509.Certificate) (TrustStatus, error) {
+	st := TrustStatus{Store: SystemKeychain}
+	cn := ca.Subject.CommonName
+	inKeychain := func(kc string) bool {
+		out, err := t.runner().Run(ctx, "security", "find-certificate", "-a", "-Z", "-c", cn, kc)
+		return err == nil && bytes.Contains(out, []byte(CAFingerprint(ca)))
+	}
+	if inKeychain(SystemKeychain) {
+		out, err := t.runner().Run(ctx, "security", "dump-trust-settings", "-d")
+		if err == nil && hasTrustSettings(out, cn) {
+			st.Trusted = true
+			return st, nil
+		}
+		st.Detail = "the CA is in " + SystemKeychain + " but has no admin trust settings; run fletch tls trust"
+		return st, nil
+	}
+	kc, err := t.loginKeychain()
+	if err != nil {
+		return TrustStatus{}, err
+	}
+	if inKeychain(kc) {
+		st.Detail = "the CA is only in " + kc + " (from an older Fletch), where Chrome and other Chromium browsers do not trust it; run fletch tls trust to install it in " + SystemKeychain
+		return st, nil
+	}
+	st.Detail = "the CA is not in " + SystemKeychain + "; run fletch tls trust"
+	return st, nil
+}
+
+// hasTrustSettings reports whether security dump-trust-settings output lists
+// a certificate named cn, as a "Cert N: <cn>" line.
+func hasTrustSettings(out []byte, cn string) bool {
+	for _, line := range strings.Split(string(out), "\n") {
+		head, name, ok := strings.Cut(strings.TrimSpace(line), ": ")
+		if ok && strings.HasPrefix(head, "Cert ") && name == cn {
+			return true
+		}
+	}
+	return false
 }

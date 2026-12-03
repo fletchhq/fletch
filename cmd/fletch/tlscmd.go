@@ -229,7 +229,7 @@ func tlsStatusCmd(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		}
 		rows = append(rows,
 			[]string{st.Dim("subject"), s.Subject},
-			[]string{st.Dim("sha256"), s.Fingerprint},
+			[]string{st.Dim("sha1"), s.Fingerprint},
 			[]string{st.Dim("expires"), expiry},
 			[]string{st.Dim("trusted"), yesNo(s.Trusted, "yes ("+s.TrustStore+")", "no: run fletch tls trust")},
 		)

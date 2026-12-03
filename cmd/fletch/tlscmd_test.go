@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -25,12 +26,23 @@ type fakeRunner struct {
 	mu    sync.Mutex
 	calls []string
 	out   string
+	// byLine, when set, answers each command line with its entry and an
+	// unknown one with an error.
+	byLine map[string]string
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	line := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	if f.byLine != nil {
+		out, ok := f.byLine[line]
+		if !ok {
+			return nil, errors.New("exit status 44")
+		}
+		return []byte(out), nil
+	}
 	return []byte(f.out), nil
 }
 
@@ -88,7 +100,7 @@ func TestTLSStatusJSONBeforeAndAfterTheCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp := devtls.CAFingerprint(ca)
-	sb.runner.out = "SHA-256 hash: " + fp + "\n"
+	sb.runner.out = "SHA-1 hash: " + fp + "\nCert 0: " + ca.Subject.CommonName + "\n"
 	out, _, code = runCLI(t, "tls", "status", "--json", "--store-dir", sb.dir)
 	if code != 0 {
 		t.Fatalf("exit %d", code)
@@ -99,17 +111,48 @@ func TestTLSStatusJSONBeforeAndAfterTheCA(t *testing.T) {
 		t.Errorf("status = %+v", st)
 	}
 
+	if st.TrustStore != devtls.SystemKeychain || strings.Join(sb.runner.calls[len(sb.runner.calls)-2:], "\n") != "security find-certificate -a -Z -c "+ca.Subject.CommonName+" /Library/Keychains/System.keychain\nsecurity dump-trust-settings -d" {
+		t.Errorf("trust store %q, calls %v", st.TrustStore, sb.runner.calls)
+	}
+
 	text, _, _ := runCLI(t, "tls", "status")
-	for _, want := range []string{"present", fp, "yes ("} {
+	for _, want := range []string{"present", "sha1", fp, "yes (/Library/Keychains/System.keychain)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("status text lacks %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "sha256") {
+		t.Errorf("status labels the SHA-1 fingerprint sha256:\n%s", text)
+	}
+}
+
+func TestTLSStatusFlagsALegacyLoginKeychainCA(t *testing.T) {
+	sb := sandbox(t, "darwin")
+	ca, err := devtls.NewStore(sb.dir).EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := filepath.Join(sb.home, "Library", "Keychains", "login.keychain-db")
+	sb.runner.byLine = map[string]string{
+		"security find-certificate -a -Z -c " + ca.Subject.CommonName + " " + login: "SHA-1 hash: " + devtls.CAFingerprint(ca) + "\n",
+	}
+	out, _, code := runCLI(t, "tls", "status", "--json")
+	var st tlsStatus
+	if err := json.Unmarshal([]byte(out), &st); code != 0 || err != nil {
+		t.Fatalf("exit %d, %v: %s", code, err, out)
+	}
+	if st.Trusted || !strings.Contains(st.Detail, login) || !strings.Contains(st.Detail, "fletch tls trust") {
+		t.Errorf("status = %+v", st)
+	}
+	text, _, _ := runCLI(t, "tls", "status")
+	if !strings.Contains(text, "no: run fletch tls trust") || !strings.Contains(text, "login.keychain-db") {
+		t.Errorf("status text:\n%s", text)
 	}
 }
 
 func TestTLSTrustDryRunChangesNothing(t *testing.T) {
 	for goos, want := range map[string]string{
-		"darwin":  "security add-trusted-cert -d -r trustRoot -k " + "login.keychain-db",
+		"darwin":  "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain",
 		"linux":   "update-ca-certificates",
 		"windows": "certutil -user -addstore Root",
 	} {
@@ -152,10 +195,10 @@ func TestTLSTrustRunsTheCommands(t *testing.T) {
 	if _, errOut, code := runCLI(t, "tls", "trust"); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if len(sb.runner.calls) != 1 || !strings.Contains(sb.runner.calls[0], filepath.Join(sb.home, "Library", "Keychains", "login.keychain-db")) {
+	if len(sb.runner.calls) != 1 || !strings.HasPrefix(sb.runner.calls[0], "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ") {
 		t.Errorf("calls = %v", sb.runner.calls)
 	}
-	if _, _, code := runCLI(t, "tls", "untrust"); code != 0 || len(sb.runner.calls) != 3 {
+	if _, _, code := runCLI(t, "tls", "untrust"); code != 0 || len(sb.runner.calls) != 4 {
 		t.Errorf("untrust code %d calls %v", code, sb.runner.calls)
 	}
 }
