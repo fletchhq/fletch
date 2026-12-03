@@ -81,7 +81,7 @@ func requiredModules(t *testing.T, dir string) []string {
 // nothing outside the standard library and import no other Fletch module,
 // tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "billing/stripe", "pdf"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {
@@ -218,9 +218,17 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"storage/s3", []string{"storage"}, true},
 		{"mail/postmark", []string{"mail"}, true},
 		{"mail/resend", []string{"mail"}, true},
+		{"mail/ses", []string{"mail"}, true},
+		{"nock/sqlite", []string{"nock"}, false},
+		{"nock/postgres", []string{"nock"}, false},
+		{"audit/postgres", []string{"audit"}, false},
+		{"auth/oauth", []string{"auth"}, false},
 		{"auth/oidc", []string{"auth"}, false},
 		{"auth/redis", []string{"auth"}, false},
+		{"cache/postgres", []string{"cache"}, false},
 		{"cache/redis", []string{"cache"}, false},
+		{"router/ratelimit/postgres", []string{"router"}, false},
+		{"router/ratelimit/redis", []string{"router"}, false},
 		{"images/prewarm", []string{"images", "quiver"}, false},
 		{"images/vips", []string{"images"}, false},
 		{"pubsub/nats", []string{"pubsub"}, false},
