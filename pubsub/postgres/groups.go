@@ -54,9 +54,17 @@ func (b *Broker) SubscribeGroup(ctx context.Context, topic, group string, fn pub
 	// Every row that commits after this has a higher seq than any row it can
 	// see, because inserts hold the publish lock until commit; so the group
 	// gets every message committed after it exists, even one whose
-	// transaction was already open.
-	if _, err := b.pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (group_name, topic, last_seq) VALUES ($1, $2, (SELECT COALESCE(MAX(seq), 0) FROM %s)) ON CONFLICT DO NOTHING`,
-		b.groupsSQL(), b.eventsSQL()), group, topic); err != nil {
+	// transaction was already open. The group lock keeps Prune from deleting
+	// such a message before the group row commits.
+	err := pgx.BeginFunc(ctx, b.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, b.groupLockKey()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (group_name, topic, last_seq) VALUES ($1, $2, (SELECT COALESCE(MAX(seq), 0) FROM %s)) ON CONFLICT DO NOTHING`,
+			b.groupsSQL(), b.eventsSQL()), group, topic)
+		return err
+	})
+	if err != nil {
 		return nil, fmt.Errorf("postgres: register group: %w", err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)

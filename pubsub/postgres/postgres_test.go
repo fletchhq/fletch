@@ -431,6 +431,85 @@ func TestPruneKeepsMessagesAGroupHasNotHandled(t *testing.T) {
 	}
 }
 
+// A group registering takes the group lock, chooses its cursor, and has not
+// committed its row when an aged message past that cursor commits. Prune
+// must wait for the row and keep the message.
+func TestPruneWaitsForGroupRegistration(t *testing.T) {
+	b := newBroker(t)
+	ctx := context.Background()
+	reg, err := b.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Rollback(ctx)
+	if _, err := reg.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, b.groupLockKey()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (group_name, topic, last_seq) VALUES ('g', 'reg', (SELECT COALESCE(MAX(seq), 0) FROM %s))`,
+		b.groupsSQL(), b.eventsSQL())); err != nil {
+		t.Fatal(err)
+	}
+	if err := pubsub.PublishRaw(ctx, b, "reg", []byte("after cursor")); err != nil {
+		t.Fatal(err)
+	}
+
+	subscribed := make(chan error, 1)
+	go func() {
+		c, err := pubsub.SubscribeRaw(ctx, b, "reg", func(context.Context, *pubsub.RawMessage) error { return nil }, pubsub.WithGroup("other"))
+		if c != nil {
+			c()
+		}
+		subscribed <- err
+	}()
+	type result struct {
+		n   int64
+		err error
+	}
+	pruned := make(chan result, 1)
+	go func() {
+		n, err := b.Prune(ctx, -time.Hour)
+		pruned <- result{n, err}
+	}()
+	select {
+	case r := <-pruned:
+		t.Fatalf("Prune ran during a group registration: pruned %d, %v", r.n, r.err)
+	case err := <-subscribed:
+		t.Fatalf("SubscribeGroup registered without the group lock: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := reg.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-subscribed; err != nil {
+		t.Fatal(err)
+	}
+	r := <-pruned
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	var left int
+	if err := b.pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE topic = 'reg'`, b.eventsSQL())).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 1 {
+		t.Fatalf("Prune deleted the message the registering group needs (pruned %d)", r.n)
+	}
+	got := make(chan string, 1)
+	c, err := pubsub.SubscribeRaw(ctx, b, "reg", func(_ context.Context, m *pubsub.RawMessage) error { got <- string(m.Payload); return nil }, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c()
+	select {
+	case p := <-got:
+		if p != "after cursor" {
+			t.Fatal(p)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("group did not get the message")
+	}
+}
+
 func TestUpgradesAPgnotifyTable(t *testing.T) {
 	d := dsn(t)
 	name := "t_" + pubsub.NewID()[:12]
@@ -562,6 +641,68 @@ func TestOutboxFirstUseFromConcurrentTransactions(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"one", "two"}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// PublishTx on a pool of one connection, which the caller's tx holds, must
+// not ask the pool for another, whether or not the table exists yet.
+func TestOutboxFirstUseOnSingleConnectionPool(t *testing.T) {
+	for _, precreate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("precreated=%v", precreate), func(t *testing.T) {
+			d := dsn(t)
+			ctx := context.Background()
+			admin, err := pgx.ConnectConfig(ctx, mustConnConfig(t, d))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer admin.Close(ctx)
+			name := "t_" + strings.ToLower(pubsub.NewID()[:12])
+			if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+				t.Fatal(err)
+			}
+			cfg := mustConnConfig(t, d)
+			cfg.Database = name
+			db := stdlib.OpenDB(*cfg)
+			db.SetMaxOpenConns(1)
+			t.Cleanup(func() {
+				db.Close()
+				_, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+			})
+			if precreate {
+				if _, err := db.ExecContext(ctx, pubsub.OutboxSchemaSQL("postgres")); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			broker := pubsub.Memory()
+			ch := make(chan string, 1)
+			c, _ := pubsub.SubscribeRaw(ctx, broker, "ob", func(_ context.Context, m *pubsub.RawMessage) error { ch <- string(m.Payload); return nil })
+			defer c()
+			bus := pubsub.NewBus(broker, pubsub.WithOutbox(db, pubsub.WithOutboxInterval(20*time.Millisecond)))
+			defer bus.Close()
+
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if err := pubsub.PublishRawTx(tctx, bus, tx, "ob", []byte("single")); err != nil {
+				t.Fatalf("PublishTx on a one-connection pool: %v", err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-ch:
+				if got != "single" {
+					t.Fatal(got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("outbox row was not relayed")
+			}
+		})
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/fletchhq/fletch/pubsub"
 )
@@ -479,5 +480,19 @@ func TestDevDashAppJSNeverParsesHTML(t *testing.T) {
 	idx, _ := devDashFiles.ReadFile("devdash/index.html")
 	if !strings.Contains(string(idx), `id="i-events"`) {
 		t.Error("index.html has no events icon")
+	}
+}
+
+func TestCapStringDoesNotKeepTheInputAlive(t *testing.T) {
+	in := strings.Repeat("é", 4<<10)
+	out := capString(in, pubsubFieldLimit+1)
+	if len(out) != pubsubFieldLimit || !utf8.ValidString(out) {
+		t.Fatalf("cut to %d bytes, valid %v", len(out), utf8.ValidString(out))
+	}
+	if unsafe.StringData(out) == unsafe.StringData(in) {
+		t.Fatal("cut string shares the input's backing array")
+	}
+	if short := "short"; capString(short, pubsubFieldLimit) != short {
+		t.Fatal("short string changed")
 	}
 }

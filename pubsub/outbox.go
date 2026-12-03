@@ -61,7 +61,6 @@ type outbox struct {
 	sqlite   bool
 	interval time.Duration
 	ready    atomic.Bool
-	ddlMu    sync.Mutex
 	// mu keeps relays of one Bus from publishing the same rows twice on
 	// SQLite, which has no row locks.
 	mu sync.Mutex
@@ -94,12 +93,13 @@ func (o *outbox) arg(n int) string {
 // outbox table across processes.
 const outboxLockKey = 0x666c6f62 // "flob"
 
-// ensure creates the outbox table. On SQLite it runs in the caller's
-// transaction: DDL is transactional and the database write lock
-// serializes it, and a second connection would wait on that lock. On
-// Postgres it runs on its own connection under an advisory lock, because a
+// ensure creates the outbox table in the caller's transaction, so it needs
+// no second connection from a pool that may have only the one tx holds.
+// On SQLite the database write lock serializes the DDL. On Postgres a
 // CREATE TABLE IF NOT EXISTS racing another transaction's fails with a
-// unique violation on pg_type and would abort the caller's transaction.
+// unique violation on pg_type, so creators take an advisory lock that
+// holds until their transaction ends; a table that already exists takes
+// no lock.
 func (o *outbox) ensure(ctx context.Context, tx *sql.Tx) error {
 	if o.ready.Load() {
 		return nil
@@ -108,27 +108,19 @@ func (o *outbox) ensure(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, OutboxSchemaSQL("sqlite"))
 		return err
 	}
-	o.ddlMu.Lock()
-	defer o.ddlMu.Unlock()
-	if o.ready.Load() {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, outboxTable).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		o.ready.Store(true)
 		return nil
 	}
-	ddl, err := o.db.BeginTx(ctx, nil)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(outboxLockKey)); err != nil {
 		return err
 	}
-	defer ddl.Rollback()
-	if _, err := ddl.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(outboxLockKey)); err != nil {
-		return err
-	}
-	if _, err := ddl.ExecContext(ctx, OutboxSchemaSQL("postgres")); err != nil {
-		return err
-	}
-	if err := ddl.Commit(); err != nil {
-		return err
-	}
-	o.ready.Store(true)
-	return nil
+	_, err := tx.ExecContext(ctx, OutboxSchemaSQL("postgres"))
+	return err
 }
 
 func (o *outbox) insert(ctx context.Context, tx *sql.Tx, msg *RawMessage) error {

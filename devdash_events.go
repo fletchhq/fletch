@@ -31,6 +31,7 @@ const (
 )
 
 // capString cuts s to at most n bytes without splitting a UTF-8 sequence.
+// A cut string is a copy, so the ring does not keep s's memory alive.
 func capString(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -38,7 +39,7 @@ func capString(s string, n int) string {
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return s[:n]
+	return strings.Clone(s[:n])
 }
 
 // capMeta copies at most pubsubMetaEntries entries of meta, the first in

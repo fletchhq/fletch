@@ -230,6 +230,15 @@ func (b *Broker) lockKey() int64 {
 	return int64(h.Sum64())
 }
 
+// groupLockKey serializes registering a consumer group with Prune, so Prune
+// cannot delete a message between a new group choosing its cursor and
+// committing its row.
+func (b *Broker) groupLockKey() int64 {
+	h := fnv.New64a()
+	h.Write([]byte(b.table + ":groups"))
+	return int64(h.Sum64())
+}
+
 // Start connects, creates the tables if needed and begins listening. ctx
 // bounds setup only; the listener runs until Close. Start is idempotent.
 func (b *Broker) Start(ctx context.Context) error {
@@ -680,17 +689,25 @@ func (b *Broker) Prune(ctx context.Context, olderThan time.Duration) (int64, err
 		return 0, err
 	}
 	cutoff := time.Now().Add(-olderThan)
-	if _, err := b.pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE failed_at IS NOT NULL AND failed_at < $1`, b.deliveriesSQL()), cutoff); err != nil {
-		return 0, fmt.Errorf("postgres: prune: %w", err)
-	}
-	tag, err := b.pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s e WHERE e.created_at < $1
+	var n int64
+	err := pgx.BeginFunc(ctx, b.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, b.groupLockKey()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE failed_at IS NOT NULL AND failed_at < $1`, b.deliveriesSQL()), cutoff); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s e WHERE e.created_at < $1
 		AND NOT EXISTS (SELECT 1 FROM %s d WHERE d.seq = e.seq)
 		AND NOT EXISTS (SELECT 1 FROM %s g WHERE g.topic = e.topic AND g.last_seq < e.seq)`,
-		b.eventsSQL(), b.deliveriesSQL(), b.groupsSQL()), cutoff)
+			b.eventsSQL(), b.deliveriesSQL(), b.groupsSQL()), cutoff)
+		n = tag.RowsAffected()
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("postgres: prune: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // DeleteGroup removes consumer group group on topic and every delivery it

@@ -231,6 +231,76 @@ func runRetrySkippedAfterAnotherMemberAcks(t *testing.T, newB func(*testing.T) *
 	}
 }
 
+func TestRetryDoesNotStealFromMemberHoldingIt(t *testing.T) {
+	runRetryDoesNotSteal(t, func(t *testing.T) *Broker {
+		b, _ := newBroker(t, WithAckWait(time.Minute), WithRetryDelay(300*time.Millisecond))
+		return b
+	})
+}
+
+func TestRetryDoesNotStealFromMemberHoldingItRealRedis(t *testing.T) {
+	url := os.Getenv("FLETCH_TEST_REDIS_URL")
+	if url == "" {
+		t.Skip("FLETCH_TEST_REDIS_URL not set")
+	}
+	runRetryDoesNotSteal(t, func(t *testing.T) *Broker {
+		b := New(url, WithPrefix(fmt.Sprintf("fletchtest:%d:", time.Now().UnixNano())), WithAckWait(time.Minute), WithRetryDelay(300*time.Millisecond))
+		t.Cleanup(func() { b.Close() })
+		return b
+	})
+}
+
+// runRetryDoesNotSteal has member A fail a message, then member B claim it
+// and hold it unacknowledged past A's retry delay. A must drop its retry
+// and leave B the owner.
+func runRetryDoesNotSteal(t *testing.T, newB func(*testing.T) *Broker) {
+	b := newB(t)
+	ctx := context.Background()
+	key := b.stream("held")
+	owner := func() string {
+		t.Helper()
+		p, err := b.client.XPendingExt(ctx, &goredis.XPendingExtArgs{Stream: key, Group: "g", Start: "-", End: "+", Count: 10}).Result()
+		if err != nil || len(p) != 1 {
+			t.Fatalf("pending %v, %v", p, err)
+		}
+		return p[0].Consumer
+	}
+	var aCalls atomic.Int32
+	failed := make(chan struct{})
+	ca, err := pubsub.SubscribeRaw(ctx, b, "held", func(context.Context, *pubsub.RawMessage) error {
+		if aCalls.Add(1) == 1 {
+			close(failed)
+		}
+		return errors.New("a fails")
+	}, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ca()
+	if err := pubsub.PublishRaw(ctx, b, "held", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	recv(t, failed)
+	time.Sleep(50 * time.Millisecond)
+	if owner() == "member-b" {
+		t.Fatal("setup: B owns the entry before claiming it")
+	}
+	ids, err := b.client.XPendingExt(ctx, &goredis.XPendingExtArgs{Stream: key, Group: "g", Start: "-", End: "+", Count: 1}).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: key, Group: "g", Consumer: "member-b", Messages: []string{ids[0].ID}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if n := aCalls.Load(); n != 1 {
+		t.Fatalf("member A ran %d times after B claimed the entry; want 1", n)
+	}
+	if got := owner(); got != "member-b" {
+		t.Fatalf("owner is %s, want member-b", got)
+	}
+}
+
 func TestPatternsAreExact(t *testing.T) {
 	b, _ := newBroker(t)
 	got := make(chan string, 8)

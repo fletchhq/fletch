@@ -15,8 +15,6 @@ type pending struct {
 	raw      *pubsub.RawMessage
 	attempts int
 	due      time.Time
-	// touched is when this member last reset the entry's idle time.
-	touched time.Time
 }
 
 type groupSub struct {
@@ -146,6 +144,7 @@ func (g *groupSub) handle(id string, raw *pubsub.RawMessage, attempt int) {
 	if g.ctx.Err() != nil {
 		return
 	}
+	start := time.Now()
 	err := g.fn(g.ctx, raw.Clone())
 	if err == nil {
 		delete(g.retries, id)
@@ -161,28 +160,31 @@ func (g *groupSub) handle(id string, raw *pubsub.RawMessage, attempt int) {
 	slog.Warn("pubsub.redis: handler error, will retry", "topic", raw.Topic, "id", raw.ID, "group", g.group, "attempt", attempt, "error", err)
 	ctx, cancel := g.bg()
 	defer cancel()
-	// Resets the entry's idle time so other members do not claim a message this member is retrying.
-	_ = g.b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: g.key, Group: g.group, Consumer: g.consumer, MinIdle: 0, Messages: []string{id}}).Err()
-	now := time.Now()
-	g.retries[id] = &pending{raw: raw, attempts: attempt, due: now.Add(backoff(g.b.retryDelay, attempt)), touched: now}
+	// Resets the entry's idle time so other members do not claim a message
+	// this member is retrying. The entry has been idle at least as long as
+	// the handler ran unless another member claimed it meanwhile; MinIdle
+	// keeps this from taking it back from that member.
+	ids, cerr := g.b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: g.key, Group: g.group, Consumer: g.consumer, MinIdle: time.Since(start).Truncate(time.Millisecond), Messages: []string{id}}).Result()
+	if cerr == nil && len(ids) == 0 {
+		delete(g.retries, id)
+		return
+	}
+	g.retries[id] = &pending{raw: raw, attempts: attempt, due: time.Now().Add(backoff(g.b.retryDelay, attempt))}
 }
 
-// stillOwned re-claims a retry's entry before it runs again, and reports
-// false when another member has claimed or acknowledged it meanwhile.
-// Another member can claim only after the ack wait of idle time, and its
-// claim resets the idle time, so an entry idle for less than ours minus
-// half the ack wait has been touched by someone else; an acknowledged
-// entry is not pending and XCLAIM skips it.
-func (g *groupSub) stillOwned(id string, p *pending) (owned, ok bool) {
+// stillOwned reports whether this member still owns a retry's entry: false
+// when another member has claimed or acknowledged it meanwhile. It only
+// reads the owner, so it never takes an entry back from a member that is
+// running it.
+func (g *groupSub) stillOwned(id string) (owned, ok bool) {
 	ctx, cancel := g.bg()
 	defer cancel()
-	minIdle := max(time.Since(p.touched)-g.b.ackWait/2, 0)
-	ids, err := g.b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: g.key, Group: g.group, Consumer: g.consumer, MinIdle: minIdle, Messages: []string{id}}).Result()
+	res, err := g.b.client.XPendingExt(ctx, &goredis.XPendingExtArgs{Stream: g.key, Group: g.group, Start: id, End: id, Count: 1}).Result()
 	if err != nil {
-		slog.Warn("pubsub.redis: reclaim before retry", "stream", g.key, "id", id, "error", err)
+		slog.Warn("pubsub.redis: check owner before retry", "stream", g.key, "id", id, "error", err)
 		return false, false
 	}
-	return len(ids) == 1, true
+	return len(res) == 1 && res[0].Consumer == g.consumer, true
 }
 
 func (g *groupSub) runRetries() {
@@ -194,7 +196,7 @@ func (g *groupSub) runRetries() {
 		if p.due.After(now) {
 			continue
 		}
-		owned, ok := g.stillOwned(id, p)
+		owned, ok := g.stillOwned(id)
 		if !ok {
 			continue
 		}
