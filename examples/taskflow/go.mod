@@ -33,10 +33,17 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/fletchhq/fletch/audit v0.0.0 // indirect
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
 	github.com/fletchhq/fletch/cli v0.0.0 // indirect
 	github.com/fletchhq/fletch/crest/tools v0.0.0 // indirect
+	github.com/fletchhq/fletch/data/postgres v0.0.0 // indirect
+	github.com/fletchhq/fletch/nock v0.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/jackc/pgpassfile v1.0.0 // indirect
+	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
+	github.com/jackc/pgx/v5 v5.13.0 // indirect
+	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/redis/go-redis/v9 v9.24.1 // indirect
@@ -45,7 +52,9 @@ require (
 	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
@@ -55,6 +64,8 @@ require (
 replace (
 	github.com/fletchhq/fletch => ../..
 	github.com/fletchhq/fletch/assets => ../../assets
+	github.com/fletchhq/fletch/assets/pipeline => ../../assets/pipeline
+	github.com/fletchhq/fletch/audit => ../../audit
 	github.com/fletchhq/fletch/auth => ../../auth
 	github.com/fletchhq/fletch/auth/oidc => ../../auth/oidc
 	github.com/fletchhq/fletch/auth/redis => ../../auth/redis
@@ -65,6 +76,7 @@ replace (
 	github.com/fletchhq/fletch/crest => ../../crest
 	github.com/fletchhq/fletch/crest/tools => ../../crest/tools
 	github.com/fletchhq/fletch/data => ../../data
+	github.com/fletchhq/fletch/data/postgres => ../../data/postgres
 	github.com/fletchhq/fletch/data/sqlite => ../../data/sqlite
 	github.com/fletchhq/fletch/images => ../../images
 	github.com/fletchhq/fletch/images/prewarm => ../../images/prewarm
@@ -72,6 +84,9 @@ replace (
 	github.com/fletchhq/fletch/live/wasm => ../../live/wasm
 	github.com/fletchhq/fletch/mail => ../../mail
 	github.com/fletchhq/fletch/mail/postmark => ../../mail/postmark
+	github.com/fletchhq/fletch/nock => ../../nock
+	github.com/fletchhq/fletch/nock/postgres => ../../nock/postgres
+	github.com/fletchhq/fletch/nock/sqlite => ../../nock/sqlite
 	github.com/fletchhq/fletch/pubsub => ../../pubsub
 	github.com/fletchhq/fletch/quiver => ../../quiver
 	github.com/fletchhq/fletch/quiver/goqite => ../../quiver/goqite

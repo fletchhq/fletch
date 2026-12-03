@@ -36,7 +36,7 @@ func TestCheckModuleBoundariesOwnershipAndMounting(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFiles(t, map[string]string{
 		"go.mod":                       "module example.com/app\n\ngo 1.27\n",
-		"bootstrap/app.go":             "package bootstrap\n\nimport (\n\t_ \"example.com/app/modules/alpha\"\n\t_ \"example.com/app/modules/beta\"\n)\n",
+		"bootstrap/app.go":             "package bootstrap\n\nimport (\n\t\"example.com/app/modules/alpha\"\n\t\"example.com/app/modules/beta\"\n)\n\nfunc mount(app interface{ Mount(...any) error }) error {\n\tb := beta.New()\n\treturn app.Mount(alpha.NewService(), b)\n}\n",
 		"modules/alpha/module.go":      "package alpha\n\ntype Service struct{}\n\nfunc NewService() *Service { return &Service{} }\n",
 		"modules/alpha/schema.go":      tableSchema("alpha", "alphas"),
 		"modules/alpha/store.go":       "package alpha\n\ntype Store struct{}\n\nfunc OpenStore() Store { return Store{} }\n",
@@ -160,5 +160,50 @@ func TestCheckFlagsCardFieldsInTemplatesEndToEnd(t *testing.T) {
 	out, _, code := runCLI(t, "check", "--json", "--go=false")
 	if code != 0 || !strings.Contains(out, codeCardField) || !strings.Contains(out, "pages/pay.crest") {
 		t.Fatalf("check: exit %d\n%s", code, out)
+	}
+}
+
+func TestCheckImportedButUnmountedModule(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFiles(t, map[string]string{
+		"go.mod": "module example.com/app\n\ngo 1.27\n",
+		"bootstrap/app.go": `package bootstrap
+
+import (
+	"example.com/app/modules/home"
+	"example.com/app/modules/listings"
+	"example.com/app/modules/search"
+)
+
+var _ = listings.New
+
+func mount(app interface{ Mount(...any) error }, db any) error {
+	mods := []any{home.New(db)}
+	mods = append(mods, search.New(db))
+	return app.Mount(mods...)
+}
+`,
+		"modules/home/module.go":     "package home\n\nfunc New(db any) any { return nil }\n",
+		"modules/listings/module.go": "package listings\n\nfunc New(db any) any { return nil }\n",
+		"modules/search/module.go":   "package search\n\nfunc New(db any) any { return nil }\n",
+	})
+	un := codes(checkDiags(t), codeUnmounted)
+	if len(un) != 1 || un[0].File != "modules/listings/module.go" {
+		t.Errorf("unmounted = %+v", un)
+	}
+	out, errOut, code := runCLI(t, "ax", "inspect", "modules", "--json")
+	if code != 0 {
+		t.Fatalf("ax inspect modules: exit %d %s", code, errOut)
+	}
+	var mods []moduleReport
+	if err := json.Unmarshal([]byte(out), &mods); err != nil {
+		t.Fatal(err)
+	}
+	mounted := map[string]bool{}
+	for _, m := range mods {
+		mounted[m.Name] = m.Mounted
+	}
+	if len(mods) != 3 || !mounted["home"] || mounted["listings"] || !mounted["search"] {
+		t.Errorf("mounted = %v", mounted)
 	}
 }

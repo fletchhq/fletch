@@ -316,8 +316,18 @@ func (m *Migrator) apply(ctx context.Context, conn *sql.Conn, mg Migration, up b
 	}
 	if mg.NoTransaction {
 		if body != "" {
+			var kept []sqliteIndex
+			if m.db.Dialect() == nock.SQLite {
+				var err error
+				if kept, err = sqliteIndexes(ctx, conn); err != nil {
+					return false, err
+				}
+			}
 			if _, err := conn.ExecContext(ctx, body); err != nil {
 				conn.Raw(func(any) error { return driver.ErrBadConn })
+				return false, err
+			}
+			if err := restoreSQLiteIndexes(ctx, conn, kept, body); err != nil {
 				return false, err
 			}
 		}
@@ -365,11 +375,119 @@ func (m *Migrator) sqliteStep(ctx context.Context, conn *sql.Conn, mg Migration,
 		return false, nil
 	}
 	if body != "" {
+		kept, err := sqliteIndexes(ctx, conn)
+		if err != nil {
+			return false, err
+		}
 		if _, err := conn.ExecContext(ctx, body); err != nil {
+			return false, err
+		}
+		if err := restoreSQLiteIndexes(ctx, conn, kept, body); err != nil {
 			return false, err
 		}
 	}
 	return true, record(ctx, conn)
+}
+
+type sqliteIndex struct {
+	name, table, sql string
+	columns          []string
+}
+
+// sqliteIndexes lists the explicitly created indexes, with the columns each
+// names. Expression parts of an index have no column name and are left out.
+func sqliteIndexes(ctx context.Context, conn *sql.Conn) ([]sqliteIndex, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	var out []sqliteIndex
+	for rows.Next() {
+		var ix sqliteIndex
+		if err := rows.Scan(&ix.name, &ix.table, &ix.sql); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, ix)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		cols, err := strings1(ctx, conn, `SELECT name FROM pragma_index_info(?) WHERE name IS NOT NULL`, out[i].name)
+		if err != nil {
+			return nil, err
+		}
+		out[i].columns = cols
+	}
+	return out, nil
+}
+
+var dropIndexRe = regexp.MustCompile(`(?i)\bDROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\.)?("(?:[^"]|"")+"|` + "`[^`]+`" + `|\[[^\]]+\]|\w+)`)
+
+func droppedIndexes(body string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range dropIndexRe.FindAllStringSubmatch(body, -1) {
+		name := m[1]
+		switch name[0] {
+		case '"':
+			name = strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+		case '`', '[':
+			name = name[1 : len(name)-1]
+		}
+		out[strings.ToLower(name)] = true
+	}
+	return out
+}
+
+// restoreSQLiteIndexes recreates indexes that a SQLite table rebuild (DROP
+// TABLE, then renaming a copy into its place) removed as a side effect. An
+// index the migration dropped by name, or whose table or columns are gone,
+// stays gone.
+func restoreSQLiteIndexes(ctx context.Context, conn *sql.Conn, before []sqliteIndex, body string) error {
+	if len(before) == 0 {
+		return nil
+	}
+	after, err := sqliteIndexes(ctx, conn)
+	if err != nil {
+		return err
+	}
+	exists := map[string]bool{}
+	for _, ix := range after {
+		exists[strings.ToLower(ix.name)] = true
+	}
+	dropped := droppedIndexes(body)
+	for _, ix := range before {
+		key := strings.ToLower(ix.name)
+		if exists[key] || dropped[key] {
+			continue
+		}
+		cols, err := strings1(ctx, conn, `SELECT name FROM pragma_table_info(?)`, ix.table)
+		if err != nil {
+			return err
+		}
+		if len(cols) == 0 || !hasColumns(cols, ix.columns) {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, ix.sql); err != nil {
+			return fmt.Errorf("restore index %s on %s: %w", ix.name, ix.table, err)
+		}
+	}
+	return nil
+}
+
+func hasColumns(have, want []string) bool {
+	set := map[string]bool{}
+	for _, c := range have {
+		set[strings.ToLower(c)] = true
+	}
+	for _, c := range want {
+		if !set[strings.ToLower(c)] {
+			return false
+		}
+	}
+	return true
 }
 
 // Down rolls back the newest steps applied migrations, newest first, and
@@ -543,8 +661,8 @@ func (m *Migrator) dropAll(ctx context.Context, conn *sql.Conn) error {
 	return nil
 }
 
-func strings1(ctx context.Context, conn *sql.Conn, query string) ([]string, error) {
-	rows, err := conn.QueryContext(ctx, query)
+func strings1(ctx context.Context, conn *sql.Conn, query string, args ...any) ([]string, error) {
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

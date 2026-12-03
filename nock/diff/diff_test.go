@@ -338,6 +338,24 @@ func TestSQLiteRebuildAndSimpleAdd(t *testing.T) {
 	}
 }
 
+// The migrator restores indexes a rebuild drops as a side effect, so an
+// index removed from the schema must be dropped by name.
+func TestSQLiteRebuildDropsRemovedIndexByName(t *testing.T) {
+	prev := &diff.Schema{Tables: []schema.TableSpec{schema.Table("t", schema.Col("id").Int().PrimaryKey(), schema.Col("a").Text()).PartialIndex("t_a_idx", "a IS NOT NULL", "a").Spec()}}
+	next := &diff.Schema{Tables: []schema.TableSpec{schema.Table("t", schema.Col("id").Int().PrimaryKey(), schema.Col("a").Text().NotNull()).Spec()}}
+	res, err := diff.Generate(prev, next, diff.Options{Dialect: diff.SQLite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drop, rebuild := strings.Index(res.Up, `DROP INDEX IF EXISTS "t_a_idx";`), strings.Index(res.Up, "__nock_new_t")
+	if drop < 0 || rebuild < 0 || drop > rebuild {
+		t.Fatalf("rebuild should drop t_a_idx by name first:\n%s", res.Up)
+	}
+	if strings.Contains(res.Down, "DROP INDEX") || !strings.Contains(res.Down, `INDEX "t_a_idx"`) {
+		t.Fatalf("down should recreate t_a_idx:\n%s", res.Down)
+	}
+}
+
 func TestSnapshotRoundTripAndWriteMigration(t *testing.T) {
 	s := parse(t, map[string]string{"modules/agents/schema.go": agentsSrc, "modules/listings/schema.go": listingsSrc})
 	b, err := diff.MarshalSnapshot(s)

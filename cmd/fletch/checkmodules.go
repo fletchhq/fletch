@@ -130,25 +130,114 @@ func moduleOf(root string) (string, error) {
 	return "", fmt.Errorf("go.mod has no module directive")
 }
 
-// mountedModules is the set of modules that bootstrap imports.
+// bootstrapExpr is an expression in a bootstrap file, with the file's
+// import names (local name to module name) to read it by.
+type bootstrapExpr struct {
+	expr    goast.Expr
+	imports map[string]string
+}
+
+// mountedModules is the set of modules that bootstrap passes to a Mount
+// call. An argument counts when it refers to the module's package, directly
+// (listings.New(db)) or through a variable whose value does (m :=
+// listings.New(db); app.Mount(m), or a slice spread with mods...). Importing
+// the package is not enough.
 func mountedModules(root, modPath string) map[string]bool {
-	mounted := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join(root, "bootstrap", "*.go"))
 	fset := token.NewFileSet()
+	vars := map[string][]bootstrapExpr{}
+	var args []bootstrapExpr
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		af, err := parser.ParseFile(fset, f, nil, parser.ImportsOnly)
+		af, err := parser.ParseFile(fset, f, nil, parser.SkipObjectResolution)
 		if err != nil {
 			continue
 		}
+		imports := map[string]string{}
 		for _, imp := range af.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
-			if rest, ok := strings.CutPrefix(p, modPath+"/modules/"); ok {
-				mounted[strings.SplitN(rest, "/", 2)[0]] = true
+			rest, ok := strings.CutPrefix(p, modPath+"/modules/")
+			if !ok || strings.Contains(rest, "/") {
+				continue
+			}
+			name := rest
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			if name != "_" && name != "." {
+				imports[name] = rest
 			}
 		}
+		goast.Inspect(af, func(n goast.Node) bool {
+			switch n := n.(type) {
+			case *goast.AssignStmt:
+				if len(n.Lhs) == len(n.Rhs) {
+					for i, l := range n.Lhs {
+						if id, ok := l.(*goast.Ident); ok {
+							vars[id.Name] = append(vars[id.Name], bootstrapExpr{n.Rhs[i], imports})
+						}
+					}
+				}
+			case *goast.ValueSpec:
+				if len(n.Names) == len(n.Values) {
+					for i, id := range n.Names {
+						vars[id.Name] = append(vars[id.Name], bootstrapExpr{n.Values[i], imports})
+					}
+				}
+			case *goast.CallExpr:
+				var fn string
+				switch f := n.Fun.(type) {
+				case *goast.SelectorExpr:
+					fn = f.Sel.Name
+				case *goast.Ident:
+					fn = f.Name
+				}
+				if fn == "Mount" {
+					for _, a := range n.Args {
+						args = append(args, bootstrapExpr{a, imports})
+					}
+				}
+				if fn == "append" && len(n.Args) > 1 {
+					if id, ok := n.Args[0].(*goast.Ident); ok {
+						for _, a := range n.Args[1:] {
+							vars[id.Name] = append(vars[id.Name], bootstrapExpr{a, imports})
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	mounted := map[string]bool{}
+	seen := map[string]bool{}
+	var walk func(e bootstrapExpr)
+	walk = func(e bootstrapExpr) {
+		goast.Inspect(e.expr, func(n goast.Node) bool {
+			switch n := n.(type) {
+			case *goast.SelectorExpr:
+				if id, ok := n.X.(*goast.Ident); ok {
+					if mod, ok := e.imports[id.Name]; ok {
+						mounted[mod] = true
+						return false
+					}
+				}
+				walk(bootstrapExpr{n.X, e.imports})
+				return false
+			case *goast.Ident:
+				if !seen[n.Name] {
+					seen[n.Name] = true
+					for _, v := range vars[n.Name] {
+						walk(v)
+					}
+				}
+			}
+			return true
+		})
+	}
+	for _, a := range args {
+		walk(a)
 	}
 	return mounted
 }
@@ -159,7 +248,7 @@ func checkUnmounted(root, modPath string, mods []moduleInfo) []ax.Diagnostic {
 	for _, m := range mods {
 		if !mounted[m.Name] {
 			diags = append(diags, diag(codeUnmounted, ax.SeverityWarning, m.Dir+"/module.go", 1, 1,
-				fmt.Sprintf("module %q is never mounted: bootstrap does not import %s/%s", m.Name, modPath, m.Dir),
+				fmt.Sprintf("module %q is never mounted: no Mount(...) call in bootstrap passes %s/%s", m.Name, modPath, m.Dir),
 				"import it in bootstrap/app.go and pass it to app.Mount(...)"))
 		}
 	}

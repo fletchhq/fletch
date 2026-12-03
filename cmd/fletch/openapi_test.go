@@ -240,3 +240,53 @@ func TestGenOpenAPIWritesFileAndCheckNoticesStaleness(t *testing.T) {
 		t.Fatalf("extra arg: exit %d %s", code, errOut)
 	}
 }
+
+func TestGenOpenAPIOperationIDsAreUnique(t *testing.T) {
+	for _, tc := range []struct {
+		name, opt string
+		want      map[string]string
+	}{
+		{"unnamed", "", map[string]string{"/": "getRoot", "/root": "getRoot2", "/root/": "getRoot3"}},
+		{"named", `, router.WithName("listings.root")`, map[string]string{"/": "getRoot", "/root": "listings.root", "/root/": "getRoot2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			src := `package api
+
+import (
+	"net/http"
+
+	"github.com/fletchhq/fletch/router"
+)
+
+func routes(r *router.Router) {
+	r.Handle(http.MethodGet, "/", http.HandlerFunc(search))
+	r.Handle(http.MethodGet, "/root", http.HandlerFunc(search)` + tc.opt + `)
+	r.Handle(http.MethodGet, "/root/", http.HandlerFunc(search))
+}
+
+func search(w http.ResponseWriter, r *http.Request) {}
+`
+			writeFiles(t, map[string]string{"go.mod": "module example.com/listings\n\ngo 1.27\n", "api/routes.go": src})
+			out, errOut, code := runCLI(t, "gen", "openapi", "--out", "-")
+			if code != 0 {
+				t.Fatalf("exit %d %s", code, errOut)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(out), &doc); err != nil {
+				t.Fatal(err)
+			}
+			seen := map[string]string{}
+			for p, want := range tc.want {
+				got := jget(t, doc, "paths", p, "get", "operationId").(string)
+				if got != want {
+					t.Errorf("GET %s operationId = %q, want %q", p, got, want)
+				}
+				if other, dup := seen[got]; dup {
+					t.Errorf("GET %s and GET %s share operationId %q", p, other, got)
+				}
+				seen[got] = p
+			}
+		})
+	}
+}

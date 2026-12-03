@@ -58,13 +58,16 @@ func buildOpenAPI(root string, o openapiOptions) ([]byte, error) {
 		Info:    map[string]string{"title": o.Title, "version": o.Version},
 		Paths:   map[string]map[string]any{},
 	}
+	usedOpIDs := map[string]int{}
 	for _, r := range a.routes() {
 		item := doc.Paths[r.path]
 		if item == nil {
 			item = map[string]any{}
 			doc.Paths[r.path] = item
 		}
-		item[strings.ToLower(r.method)] = a.operation(r)
+		op := a.operation(r)
+		op["operationId"] = uniqueOperationID(usedOpIDs, op["operationId"].(string))
+		item[strings.ToLower(r.method)] = op
 	}
 	schemas := map[string]any{"Problem": problemSchema()}
 	for k, v := range a.components {
@@ -329,12 +332,51 @@ func (a *oaProject) scanCall(of *oaFile, c *ast.CallExpr, base func(ast.Expr) st
 		if method == "" || !ok {
 			return
 		}
-		a.found = append(a.found, oaRoute{method: method, path: openapiPath(base(sel.X) + pat), kind: "handler", file: of})
+		a.found = append(a.found, oaRoute{method: method, path: openapiPath(base(sel.X) + pat), kind: "handler", file: of, name: routeNameOption(c.Args[2:])})
 		return
 	}
 	if m, ok := methodNames[name]; ok && len(c.Args) >= 2 {
 		if pat, ok := strLit(c.Args[0]); ok && strings.HasPrefix(pat, "/") {
-			a.found = append(a.found, oaRoute{method: m, path: openapiPath(base(sel.X) + pat), kind: "handler", file: of})
+			a.found = append(a.found, oaRoute{method: m, path: openapiPath(base(sel.X) + pat), kind: "handler", file: of, name: routeNameOption(c.Args[1:])})
+		}
+	}
+}
+
+// routeNameOption finds a WithName("...") route option among args.
+func routeNameOption(args []ast.Expr) string {
+	for _, arg := range args {
+		c, ok := arg.(*ast.CallExpr)
+		if !ok || len(c.Args) != 1 {
+			continue
+		}
+		var fn string
+		switch f := c.Fun.(type) {
+		case *ast.SelectorExpr:
+			fn = f.Sel.Name
+		case *ast.Ident:
+			fn = f.Name
+		}
+		if fn == "WithName" {
+			if name, ok := strLit(c.Args[0]); ok {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// uniqueOperationID returns id, or id2, id3... when an earlier operation
+// already took it. OpenAPI requires operationId to be unique in a document.
+func uniqueOperationID(used map[string]int, id string) string {
+	used[id]++
+	if used[id] == 1 {
+		return id
+	}
+	for n := used[id]; ; n++ {
+		cand := id + strconv.Itoa(n)
+		if used[cand] == 0 {
+			used[cand] = 1
+			return cand
 		}
 	}
 }

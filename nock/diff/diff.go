@@ -504,6 +504,9 @@ func (p *planned) alterTable(d Dialect, old, next schema.TableSpec, renameMap ma
 			}
 		}
 		if rebuild {
+			for _, ix := range dropIdx {
+				p.add("DROP INDEX IF EXISTS " + q(ix.Name) + ";")
+			}
 			p.rebuildSQLite(old, next, renamed)
 			return
 		}

@@ -73,7 +73,7 @@ func TestGenSkipsNockWithoutSchemaAndReportsBadSchema(t *testing.T) {
 func TestAxInspectModulesSchemaAndOpenAPI(t *testing.T) {
 	nockProject(t)
 	writeFiles(t, map[string]string{
-		"bootstrap/app.go":          "package bootstrap\n\nimport _ \"example.com/app/modules/billing\"\n",
+		"bootstrap/app.go":          "package bootstrap\n\nimport \"example.com/app/modules/billing\"\n\nfunc mount(app interface{ Mount(...any) error }) error { return app.Mount(billing.New()) }\n",
 		"modules/billing/module.go": "package billing\n",
 		"modules/billing/routes.go": "package billing\n\nimport (\n\t\"net/http\"\n\t\"github.com/fletchhq/fletch/router\"\n)\n\nfunc routes(r *router.Router) {\n\tr.Handle(http.MethodGet, \"/invoices\", nil, router.WithName(\"invoices\"))\n}\n",
 		"modules/users/module.go":   "package users\n",
