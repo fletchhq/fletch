@@ -260,11 +260,58 @@ func TestMakeEmail(t *testing.T) {
 		t.Errorf("email layout: exit %d %s", code, out)
 	}
 	r = mustMake(t, "email", "welcome", "--force")
-	if !contains(r.Files, "ui/emails/layout.crest") {
-		t.Errorf("--force did not rewrite the layout: %v", r.Files)
+	if contains(r.Files, "ui/emails/layout.crest") || contains(r.Files, "ui/emails/layout.go") {
+		t.Errorf("--force rewrote the layout: %v", r.Files)
 	}
-	if b, _ := os.ReadFile("ui/emails/layout.crest"); strings.Contains(string(b), "<!-- mine -->") {
-		t.Error("--force kept the edited layout")
+	if b, _ := os.ReadFile("ui/emails/layout.crest"); !strings.Contains(string(b), "<!-- mine -->") {
+		t.Error("--force overwrote the edited layout")
+	}
+}
+
+func TestMakeEmailForceKeepsLayout(t *testing.T) {
+	newScaffoldApp(t)
+	mustMake(t, "email", "welcome_email")
+	for f, c := range map[string]string{"ui/emails/layout.go": "", "ui/emails/layout.crest": "<!-- mine -->\n", "ui/emails/welcome_email.crest": "<!-- edited -->\n"} {
+		b, _ := os.ReadFile(f)
+		if err := os.WriteFile(f, append(b, []byte(c)...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goBefore, _ := os.ReadFile("ui/emails/layout.go")
+	mustMake(t, "email", "welcome_email", "--force")
+	if b, _ := os.ReadFile("ui/emails/layout.crest"); !strings.Contains(string(b), "<!-- mine -->") {
+		t.Error("layout.crest overwritten")
+	}
+	if b, _ := os.ReadFile("ui/emails/layout.go"); string(b) != string(goBefore) {
+		t.Error("layout.go overwritten")
+	}
+	if b, _ := os.ReadFile("ui/emails/welcome_email.crest"); strings.Contains(string(b), "<!-- edited -->") {
+		t.Error("--force did not overwrite welcome_email.crest")
+	}
+}
+
+func TestMakeEmailRejectsBadNames(t *testing.T) {
+	newScaffoldApp(t)
+	for _, name := range []string{"layout_", "Layout", "notice_linux", "notice_arm64", "security_test", "welcome_crest"} {
+		out, _, code := runCLI(t, "make", "email", name, "--json")
+		if code == 0 || !strings.Contains(out, `"invalid_name"`) {
+			t.Errorf("%s: exit %d %s", name, code, out)
+		}
+	}
+	if fileExists("ui/emails") {
+		entries, _ := os.ReadDir("ui/emails")
+		t.Errorf("rejected names left files: %v", entries)
+	}
+	mustMake(t, "email", "welcome_email")
+	out, _, code := runCLI(t, "make", "email", "welcome__email", "--json")
+	if code == 0 || !strings.Contains(out, `"file_exists"`) {
+		t.Errorf("welcome__email: exit %d %s", code, out)
+	}
+	entries, _ := os.ReadDir("ui/emails")
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "__") {
+			t.Errorf("stray file %s", e.Name())
+		}
 	}
 }
 

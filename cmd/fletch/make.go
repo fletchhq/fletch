@@ -66,6 +66,8 @@ type maker struct {
 	method string
 	path   string
 	res    makeResult
+
+	preexisting []string
 }
 
 // edit runs fn, which may change file, and lists file as updated when it
@@ -235,8 +237,10 @@ func toSnake(s string) string {
 	rs := []rune(s)
 	for i, r := range rs {
 		switch {
-		case r == '-' || r == ' ':
-			b.WriteByte('_')
+		case r == '-' || r == ' ' || r == '_':
+			if b.Len() > 0 && !strings.HasSuffix(b.String(), "_") {
+				b.WriteByte('_')
+			}
 		case unicode.IsUpper(r):
 			if i > 0 && rs[i-1] != '-' && rs[i-1] != '_' && (unicode.IsLower(rs[i-1]) || unicode.IsDigit(rs[i-1]) || (i+1 < len(rs) && unicode.IsLower(rs[i+1]))) {
 				b.WriteByte('_')
@@ -246,7 +250,7 @@ func toSnake(s string) string {
 			b.WriteRune(r)
 		}
 	}
-	return b.String()
+	return strings.TrimRight(b.String(), "_")
 }
 
 // camel is pascal with a lower-case first letter, for unexported names.
@@ -578,9 +582,38 @@ func (m *maker) seeder(name string) error {
 	return nil
 }
 
+var goFileSuffixes = []string{
+	"linux", "darwin", "windows", "freebsd", "openbsd", "netbsd", "dragonfly", "solaris", "aix", "android", "ios", "js", "wasip1", "plan9", "illumos", "hurd",
+	"386", "amd64", "arm", "arm64", "ppc64", "ppc64le", "mips", "mipsle", "mips64", "mips64le", "riscv64", "s390x", "wasm", "loong64",
+}
+
+func checkEmailName(name string) error {
+	bad := func(msg, hint string) error {
+		return &makeError{Code: "invalid_name", Message: msg, Hint: hint}
+	}
+	if name == "" || !identRE.MatchString(name) {
+		return bad(fmt.Sprintf("%q is not an email name", name), "use lower-case letters, digits, and '_', starting with a letter")
+	}
+	if name == "layout" || pascal(name) == "Layout" {
+		return bad(`"layout" is the shared email shell`, "pick another name for the email")
+	}
+	if strings.HasSuffix(name, "_test") {
+		return bad(fmt.Sprintf("%q ends in _test, so Go treats %s.go as a test-only file", name, name), "pick a name that does not end in _test")
+	}
+	if strings.HasSuffix(name, "_crest") {
+		return bad(fmt.Sprintf("%q ends in _crest, which collides with the generated %s.go", name, name), "pick a name that does not end in _crest")
+	}
+	for _, sfx := range goFileSuffixes {
+		if strings.HasSuffix(name, "_"+sfx) {
+			return bad(fmt.Sprintf("%q ends in _%s, a GOOS/GOARCH suffix: Go would exclude %s.go from most builds", name, sfx, name), "pick a name that does not end in a GOOS or GOARCH name")
+		}
+	}
+	return nil
+}
+
 func (m *maker) email(ctx context.Context, name string, stderr io.Writer) error {
-	if name == "layout" {
-		return &makeError{Code: "invalid_name", Message: `"layout" is the shared email shell`, Hint: "pick another name for the email"}
+	if err := checkEmailName(name); err != nil {
+		return err
 	}
 	dir := filepath.Join("ui", "emails")
 	file := filepath.Join(dir, name)
@@ -590,22 +623,48 @@ func (m *maker) email(ctx context.Context, name string, stderr io.Writer) error 
 		}
 	}
 	layout := filepath.Join(dir, "layout")
+	var fresh []string
+	for _, p := range []string{layout + "_crest.go", file + "_crest.go"} {
+		if _, err := os.Stat(p); err != nil {
+			fresh = append(fresh, p)
+		}
+	}
+	cleanup := func() {
+		for _, f := range m.res.Files {
+			if !slices.Contains(m.preexisting, f) {
+				os.Remove(filepath.FromSlash(f))
+			}
+		}
+		for _, p := range fresh {
+			os.Remove(p)
+		}
+		m.res.Files = []string{}
+	}
+	for _, p := range []string{layout + ".go", layout + ".crest", file + ".go", file + ".crest"} {
+		if _, err := os.Stat(p); err == nil {
+			m.preexisting = append(m.preexisting, filepath.ToSlash(p))
+		}
+	}
 	for _, f := range []struct{ ext, content string }{{".go", emailLayoutGoTemplate}, {".crest", emailLayoutCrestTemplate}} {
-		if _, err := os.Stat(layout + f.ext); err == nil && !m.force {
+		if _, err := os.Stat(layout + f.ext); err == nil {
 			continue
 		}
 		if err := m.write(layout+f.ext, f.content); err != nil {
+			cleanup()
 			return err
 		}
 	}
 	vars := []string{"{{name}}", name, "{{Name}}", pascal(name), "{{recv}}", strings.ToLower(pascal(name)[:1])}
 	if err := m.write(file+".go", m.fill(emailGoTemplate, vars...)); err != nil {
+		cleanup()
 		return err
 	}
 	if err := m.write(file+".crest", m.fill(emailCrestTemplate, vars...)); err != nil {
+		cleanup()
 		return err
 	}
 	if err := genViews(ctx, "./ui/emails", stderr); err != nil {
+		cleanup()
 		return err
 	}
 	m.hint("fletch gen after editing the template; render it with mail.RenderHTML(ctx, emails.%s{...}) into mail.Message.HTML", pascal(name))

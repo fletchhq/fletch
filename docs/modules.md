@@ -31,7 +31,7 @@ Everything shared between modules lives under `ui/`, one Go package per director
 - `ui/layouts/`: page shells. The scaffold's `layouts.App` renders the page in its `<slot />`; a page adds tags to `<head>` with `<slot:head>` and scripts after the app's own with `<slot:scripts>`.
 - `ui/components/`: small Crest primitives such as `components.Badge`.
 - `ui/partials/`: app fragments that layouts and pages share, such as `partials.Nav`.
-- `ui/emails/`: Crest email templates and their table-based `emails.Layout`. `fletch make email <name>` writes `ui/emails/<name>.{go,crest}` and, when they are missing, `layout.{go,crest}`; it never overwrites an existing layout unless you pass `--force`. A `PascalCase` or `kebab-case` name is turned into snake_case.
+- `ui/emails/`: Crest email templates and their table-based `emails.Layout`. `fletch make email <name>` writes `ui/emails/<name>.{go,crest}` and, when they are missing, `layout.{go,crest}`; it never overwrites an existing layout, even with `--force`. A `PascalCase` or `kebab-case` name is turned into snake_case; `layout` and names ending in `_test`, `_crest`, or a GOOS/GOARCH suffix (`_linux`, `_arm64`, ...) are rejected because Go would skip or collide with the file.
 
 Render an email into `mail.Message.HTML` with `mail.RenderHTML`, which takes any value with `Render(context.Context, io.Writer) error` (every Crest component), so `mail` stays standard-library only:
 
