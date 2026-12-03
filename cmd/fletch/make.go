@@ -28,6 +28,7 @@ const makeUsage = `usage:
   fletch make policy <module> <name>        a policy type in modules/<module>/policy.go
   fletch make migration <name> [--sql]      a blank database/migrations/<timestamp>_<name>.sql
   fletch make seeder <name>                 database/seeders/<name>.go
+  fletch make email <name>                  ui/emails/<name>.{go,crest}, and ui/emails/layout.{go,crest} when missing
   flags: --json  print what was written as JSON (failures too, as {"error":{"code","message","hint"}});
          --force  overwrite existing files`
 
@@ -127,13 +128,13 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	wantJSON := slices.Contains(args, "--json") || slices.Contains(args, "-json")
 	if err := fl.Parse(interspersed(args, "json", "force", "sql")); err != nil || fl.NArg() < 2 {
 		if wantJSON {
-			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder <name...>"})
+			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder|email <name...>"})
 		}
 		fmt.Fprintln(stderr, makeUsage)
 		return 2
 	}
 	kind, rest := fl.Arg(0), fl.Args()[1:]
-	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "handler": 2, "live": 2, "job": 2, "policy": 2}
+	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "email": 1, "handler": 2, "live": 2, "job": 2, "policy": 2}
 	n, ok := want[kind]
 	if !ok || len(rest) != n {
 		if *asJSON {
@@ -141,6 +142,9 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, makeUsage)
 		return 2
+	}
+	if kind == "email" {
+		rest[0] = toSnake(rest[0])
 	}
 	for _, a := range rest {
 		if !identRE.MatchString(a) {
@@ -178,6 +182,8 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = mk.migration(rest[0])
 	case "seeder":
 		err = mk.seeder(rest[0])
+	case "email":
+		err = mk.email(ctx, rest[0], stderr)
 	}
 	if err != nil {
 		me := asMakeError(err)
@@ -221,6 +227,28 @@ func pascal(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// toSnake turns PascalCase, camelCase, and kebab-case names into snake_case.
+func toSnake(s string) string {
+	var b strings.Builder
+	rs := []rune(s)
+	for i, r := range rs {
+		switch {
+		case r == '-' || r == ' ' || r == '_':
+			if b.Len() > 0 && !strings.HasSuffix(b.String(), "_") {
+				b.WriteByte('_')
+			}
+		case unicode.IsUpper(r):
+			if i > 0 && rs[i-1] != '-' && rs[i-1] != '_' && (unicode.IsLower(rs[i-1]) || unicode.IsDigit(rs[i-1]) || (i+1 < len(rs) && unicode.IsLower(rs[i+1]))) {
+				b.WriteByte('_')
+			}
+			b.WriteRune(unicode.ToLower(r))
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimRight(b.String(), "_")
 }
 
 // camel is pascal with a lower-case first letter, for unexported names.
@@ -549,5 +577,99 @@ func (m *maker) seeder(name string) error {
 		return err
 	}
 	m.hint("fletch db seed runs it with the other seeders, in file order")
+	return nil
+}
+
+var goFileSuffixes = []string{
+	"linux", "darwin", "windows", "freebsd", "openbsd", "netbsd", "dragonfly", "solaris", "aix", "android", "ios", "js", "wasip1", "plan9", "illumos", "hurd",
+	"386", "amd64", "arm", "arm64", "ppc64", "ppc64le", "mips", "mipsle", "mips64", "mips64le", "riscv64", "s390x", "wasm", "loong64",
+}
+
+func checkEmailName(name string) error {
+	bad := func(msg, hint string) error {
+		return &makeError{Code: "invalid_name", Message: msg, Hint: hint}
+	}
+	if name == "" || !identRE.MatchString(name) {
+		return bad(fmt.Sprintf("%q is not an email name", name), "use lower-case letters, digits, and '_', starting with a letter")
+	}
+	if name == "layout" || pascal(name) == "Layout" {
+		return bad(`"layout" is the shared email shell`, "pick another name for the email")
+	}
+	if strings.HasSuffix(name, "_test") {
+		return bad(fmt.Sprintf("%q ends in _test, so Go treats %s.go as a test-only file", name, name), "pick a name that does not end in _test")
+	}
+	if strings.HasSuffix(name, "_crest") {
+		return bad(fmt.Sprintf("%q ends in _crest, which collides with the generated %s.go", name, name), "pick a name that does not end in _crest")
+	}
+	for _, sfx := range goFileSuffixes {
+		if strings.HasSuffix(name, "_"+sfx) {
+			return bad(fmt.Sprintf("%q ends in _%s, a GOOS/GOARCH suffix: Go would exclude %s.go from most builds", name, sfx, name), "pick a name that does not end in a GOOS or GOARCH name")
+		}
+	}
+	return nil
+}
+
+func (m *maker) email(ctx context.Context, name string, stderr io.Writer) error {
+	if err := checkEmailName(name); err != nil {
+		return err
+	}
+	dir := filepath.Join("ui", "emails")
+	file := filepath.Join(dir, name)
+	for _, ext := range []string{".go", ".crest"} {
+		if _, err := os.Stat(file + ext); err == nil && !m.force {
+			return &makeError{Code: "file_exists", Message: fmt.Sprintf("%s exists; pass --force to overwrite it", filepath.ToSlash(file+ext)), Hint: "pass --force to overwrite it"}
+		}
+	}
+	layout := filepath.Join(dir, "layout")
+	var fresh []string
+	prev := map[string][]byte{}
+	for _, p := range []string{layout + ".go", layout + ".crest", file + ".go", file + ".crest", layout + "_crest.go", file + "_crest.go"} {
+		if b, err := os.ReadFile(p); err == nil {
+			prev[filepath.ToSlash(p)] = b
+		} else if strings.HasSuffix(p, "_crest.go") {
+			fresh = append(fresh, p)
+		}
+	}
+	cleanup := func() {
+		for _, f := range m.res.Files {
+			if b, ok := prev[f]; ok {
+				_ = os.WriteFile(filepath.FromSlash(f), b, 0o644)
+			} else {
+				_ = os.Remove(filepath.FromSlash(f))
+			}
+		}
+		for _, p := range []string{layout + "_crest.go", file + "_crest.go"} {
+			if b, ok := prev[filepath.ToSlash(p)]; ok {
+				_ = os.WriteFile(p, b, 0o644)
+			}
+		}
+		for _, p := range fresh {
+			_ = os.Remove(p)
+		}
+		m.res.Files = []string{}
+	}
+	for _, f := range []struct{ ext, content string }{{".go", emailLayoutGoTemplate}, {".crest", emailLayoutCrestTemplate}} {
+		if _, err := os.Stat(layout + f.ext); err == nil {
+			continue
+		}
+		if err := m.write(layout+f.ext, f.content); err != nil {
+			cleanup()
+			return err
+		}
+	}
+	vars := []string{"{{name}}", name, "{{Name}}", pascal(name), "{{recv}}", strings.ToLower(pascal(name)[:1])}
+	if err := m.write(file+".go", m.fill(emailGoTemplate, vars...)); err != nil {
+		cleanup()
+		return err
+	}
+	if err := m.write(file+".crest", m.fill(emailCrestTemplate, vars...)); err != nil {
+		cleanup()
+		return err
+	}
+	if err := genViews(ctx, "./ui/emails", stderr); err != nil {
+		cleanup()
+		return err
+	}
+	m.hint("fletch gen after editing the template; render it with mail.RenderHTML(ctx, emails.%s{...}) into mail.Message.HTML", pascal(name))
 	return nil
 }

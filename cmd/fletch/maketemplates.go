@@ -347,3 +347,57 @@ func seed{{Name}}(ctx context.Context, tx nock.Executor) error {
 	return nil
 }
 `
+
+const emailLayoutGoTemplate = `// Package emails holds the Crest email templates. Render one into
+// mail.Message.HTML with mail.RenderHTML.
+package emails
+
+import "github.com/fletchhq/fletch/crest"
+
+// Layout is the shell every email renders inside: a centered 600px table with
+// inline styles, which email clients need. Its template is layout.crest.
+type Layout struct {
+	Title    string
+	Children crest.Component
+}
+`
+
+const emailLayoutCrestTemplate = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{l.Title}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f5;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f4f5;">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#ffffff;border-radius:6px;">
+          <tr>
+            <td style="padding:32px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#18181b;">
+              <slot />
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+`
+
+const emailGoTemplate = `package emails
+
+// {{Name}} is the {{name}} email. Its template is {{name}}.crest.
+type {{Name}} struct {
+	Subject string
+	Name    string
+}
+`
+
+const emailCrestTemplate = `<Layout title={{{recv}}.Subject}>
+  <h1 style="margin:0 0 16px;font-size:22px;">{{{recv}}.Subject}</h1>
+  <p style="margin:0;">Hello, {{{recv}}.Name}.</p>
+</Layout>
+`

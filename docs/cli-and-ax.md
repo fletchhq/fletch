@@ -12,7 +12,7 @@
 
 ## fletch make
 
-`fletch make module|handler|live|job|command|policy|migration|seeder <name...> [--json] [--force]` generates a module or one of its parts and registers it. `make handler` takes `--method` and `--path`. The output lists the files created, the existing files it updated (such as `routes.go`), and the next steps; with `--json` a failure is `{"error":{"code","message","hint"}}`. See [modules.md](modules.md).
+`fletch make module|handler|live|job|command|policy|migration|seeder|email <name...> [--json] [--force]` generates a module or one of its parts and registers it. `make handler` takes `--method` and `--path`. The output lists the files created, the existing files it updated (such as `routes.go`), and the next steps; with `--json` a failure is `{"error":{"code","message","hint"}}`. `make email <name>` writes `ui/emails/<name>.{go,crest}` plus a table-based `ui/emails/layout.{go,crest}` the first time, and compiles them. See [modules.md](modules.md).
 
 ## fletch dev
 

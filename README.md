@@ -26,6 +26,7 @@ modules/<domain>/      module.go, routes.go, handlers.go, service.go, schema.go,
 ui/layouts/            shared page layouts (<slot:head>, <slot:scripts>)
 ui/components/         shared Crest UI primitives
 ui/partials/           shared app fragments: nav, header, flash
+ui/emails/             Crest email templates (fletch make email); rendered with mail.RenderHTML
 commands/              app commands (fletch make command)
 resources/  public/    CSS and JS sources; static files
 database/              migrations/ (SQL and snapshot.json), seeders/
