@@ -265,6 +265,9 @@ func checkDuplicateKeys(n *yaml.Node, path string) error {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
 			if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" {
+				if err := checkDuplicateKeys(v, path); err != nil {
+					return err
+				}
 				continue
 			}
 			p := k.Value
