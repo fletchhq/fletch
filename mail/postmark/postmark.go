@@ -181,7 +181,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	}
 	_ = json.Unmarshal(b, &res)
 	if resp.StatusCode/100 != 2 || res.ErrorCode != 0 {
-		return mail.NotSent(&APIError{Status: resp.StatusCode, Code: res.ErrorCode, Message: res.Message})
+		return apiFailure(resp.StatusCode, &APIError{Status: resp.StatusCode, Code: res.ErrorCode, Message: res.Message})
 	}
 	return nil
 }
@@ -205,4 +205,14 @@ func redactEndpoint(raw string) string {
 	}
 	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
 	return clean.String()
+}
+
+// apiFailure classifies an HTTP error response: a 5xx or 408 may follow
+// acceptance by the provider or a gateway, so it is uncertain; other
+// rejections are not sent.
+func apiFailure(status int, err error) error {
+	if status == http.StatusRequestTimeout || status >= 500 {
+		return mail.Uncertain(err)
+	}
+	return mail.NotSent(err)
 }

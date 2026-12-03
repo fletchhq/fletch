@@ -120,7 +120,7 @@ func (s *Sealer) SealBytes(purpose string, plaintext []byte, ttl time.Duration) 
 	if _, err := rand.Read(buf[1 : 1+nonceLen]); err != nil {
 		return "", err
 	}
-	binary.BigEndian.PutUint64(buf[1+nonceLen:], uint64(s.now().Add(ttl).Unix()))
+	binary.BigEndian.PutUint64(buf[1+nonceLen:], uint64(s.now().Add(ttl).UnixNano()))
 	buf = s.cur.Seal(buf, buf[1:1+nonceLen], plaintext, aad(buf[0], buf[1+nonceLen:headerLen], purpose))
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
@@ -159,7 +159,7 @@ func (s *Sealer) OpenBytes(purpose, token string) ([]byte, error) {
 	if !ok {
 		return nil, ErrInvalidToken
 	}
-	if s.now().Unix() >= int64(binary.BigEndian.Uint64(exp)) {
+	if s.now().UnixNano() >= int64(binary.BigEndian.Uint64(exp)) {
 		return nil, ErrExpired
 	}
 	return pt, nil

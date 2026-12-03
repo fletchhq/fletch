@@ -106,3 +106,39 @@ func TestBadKeysAndTTL(t *testing.T) {
 		t.Fatal("zero ttl accepted")
 	}
 }
+
+func TestSubSecondTTL(t *testing.T) {
+	t0 := time.Date(2020, 1, 1, 0, 0, 0, 250_000_000, time.UTC)
+	now := t0
+	s := clocked(t, key, &now)
+	tok, err := s.SealBytes("p", []byte("x"), 500*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OpenBytes("p", tok); err != nil {
+		t.Fatalf("at t0: %v", err)
+	}
+	now = t0.Add(499 * time.Millisecond)
+	if _, err := s.OpenBytes("p", tok); err != nil {
+		t.Fatalf("at +499ms: %v", err)
+	}
+	now = t0.Add(500*time.Millisecond + time.Nanosecond)
+	if _, err := s.OpenBytes("p", tok); !errors.Is(err, seal.ErrExpired) {
+		t.Fatalf("past ttl: %v", err)
+	}
+}
+
+func TestFractionalTTLKeepsFullDuration(t *testing.T) {
+	t0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := t0
+	s := clocked(t, key, &now)
+	tok, _ := s.SealBytes("p", []byte("x"), 1500*time.Millisecond)
+	now = t0.Add(800 * time.Millisecond)
+	if _, err := s.OpenBytes("p", tok); err != nil {
+		t.Fatalf("at +800ms: %v", err)
+	}
+	now = t0.Add(1501 * time.Millisecond)
+	if _, err := s.OpenBytes("p", tok); !errors.Is(err, seal.ErrExpired) {
+		t.Fatalf("past ttl: %v", err)
+	}
+}

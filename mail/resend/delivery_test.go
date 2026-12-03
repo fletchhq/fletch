@@ -25,7 +25,7 @@ func state(t *testing.T, err error) mail.DeliveryState {
 }
 
 func TestRejectionBeforeAcceptanceIsNotSent(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusInternalServerError} {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
 			w.Write([]byte(`{"name":"validation_error","message":"bad"}`))
@@ -84,5 +84,23 @@ func TestRedirectIsNotSent(t *testing.T) {
 	err := New(APIKey(testKey), Endpoint(srv.URL)).Send(context.Background(), deliveryMsg())
 	if !errors.Is(err, mail.ErrNotSent) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestServerErrorAndTimeoutAreUncertain(t *testing.T) {
+	for _, status := range []int{http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			w.Write([]byte(`{"name":"x","message":"x"}`))
+		}))
+		err := New(APIKey(testKey), Endpoint(srv.URL)).Send(context.Background(), deliveryMsg())
+		srv.Close()
+		if errors.Is(err, mail.ErrNotSent) || state(t, err) != mail.DeliveryUncertain {
+			t.Errorf("status %d: %v", status, err)
+		}
+		var api *APIError
+		if !errors.As(err, &api) || api.Status != status {
+			t.Errorf("status %d: APIError lost: %v", status, err)
+		}
 	}
 }
