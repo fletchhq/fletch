@@ -281,6 +281,12 @@ func (u *unit) lowerNode(n ast.Node, sc lowerScope) []irNode {
 			u.unregisteredElement(n)
 			return nil
 		}
+		if q, name, ok := strings.Cut(n.Tag, "."); ok && token.IsIdentifier(q) && token.IsIdentifier(name) {
+			if _, imported := u.pkg.importFor(q); imported {
+				u.report("W0308", plugin.SeverityError, u.at(n.Pos), fmt.Sprintf("<%s>: %s is not exported, so it is not a component; write <%s.%s>", n.Tag, name, q, exportedField(name)))
+				return nil
+			}
+		}
 		return u.lowerElement(n, sc)
 	}
 	return nil
