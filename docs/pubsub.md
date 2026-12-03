@@ -68,7 +68,7 @@ _ = pubsub.PublishTx(ctx, a.PubSub(), tx, Created, OrderCreated{ID: o.ID})
 _ = tx.Commit()
 ```
 
-`pubsub/postgres` writes the message in the transaction itself. For any other broker, give the Bus an outbox: `pubsub.NewBus(broker, pubsub.WithOutbox(db))`. `PublishTx` then stores the message in an outbox table inside the transaction, and a relay publishes it to the broker after commit, at least once. Create the table with `pubsub.OutboxSchemaSQL(dialect)` or let the Bus create it; on Postgres the Bus creates it on a separate connection from `db`, outside your transaction. The relay runs while the Bus is started (an App starts it in `Start`); `Bus.RelayOutbox(ctx)` runs one pass. `PublishTx` returns `pubsub.ErrNoTx` when neither path takes the transaction.
+`pubsub/postgres` writes the message in the transaction itself. For any other broker, give the Bus an outbox: `pubsub.NewBus(broker, pubsub.WithOutbox(db))`. `PublishTx` then stores the message in an outbox table inside the transaction, and a relay publishes it to the broker after commit, at least once. Create the table with `pubsub.OutboxSchemaSQL(dialect)` or let the Bus create it inside your transaction on first use (on Postgres under a transaction-scoped advisory lock, so concurrent first uses and a one-connection pool are safe; a rollback undoes it and the next `PublishTx` creates it again). The relay runs while the Bus is started (an App starts it in `Start`); `Bus.RelayOutbox(ctx)` runs one pass. `PublishTx` returns `pubsub.ErrNoTx` when neither path takes the transaction.
 
 ## Middleware, tracing, and decode errors
 

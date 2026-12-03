@@ -83,6 +83,57 @@ func TestConformanceThroughOutbox(t *testing.T) {
 	}))
 }
 
+// The second PublishTx of a transaction sees the table the first one
+// created; once that transaction rolls back the table is gone, and the next
+// transaction must create it again.
+func TestOutboxFirstUseRolledBackCreatesTableAgain(t *testing.T) {
+	db := openSQLite(t)
+	ctx := context.Background()
+	broker := pubsub.Memory()
+	ch := make(chan string, 4)
+	c, _ := pubsub.SubscribeRaw(ctx, broker, "ob", func(_ context.Context, m *pubsub.RawMessage) error { ch <- string(m.Payload); return nil })
+	defer c()
+	bus := pubsub.NewBus(broker, pubsub.WithOutbox(db, pubsub.WithOutboxInterval(20*time.Millisecond)))
+	defer bus.Close()
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"one", "two"} {
+		if err := pubsub.PublishRawTx(ctx, bus, tx, "ob", []byte(p)); err != nil {
+			t.Fatalf("PublishTx(%s): %v", p, err)
+		}
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := pubsub.PublishRawTx(ctx, bus, tx, "ob", []byte("three")); err != nil {
+		t.Fatalf("PublishTx after a rolled-back first use: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-ch:
+		if got != "three" {
+			t.Fatalf("relayed %q, want three", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("outbox row was not relayed")
+	}
+	select {
+	case got := <-ch:
+		t.Fatalf("relayed rolled-back message %q", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 func TestOutboxPublishTxEndToEnd(t *testing.T) {
 	e := newEnv(t)
 	db := openSQLite(t)

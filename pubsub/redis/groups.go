@@ -98,10 +98,19 @@ func (g *groupSub) run() {
 			}
 			continue
 		}
+		read := time.Now()
 		for _, st := range res {
 			for _, m := range st.Messages {
 				if g.ctx.Err() != nil {
 					return
+				}
+				// Another member may claim a later entry of the batch while
+				// earlier ones run; that takes an idle time of ackWait, so
+				// the owner check starts well before then.
+				if time.Since(read) >= g.b.ackWait/2 {
+					if owned, ok := g.stillOwned(m.ID); ok && !owned {
+						continue
+					}
 				}
 				g.deliver(m, 1)
 			}
@@ -144,7 +153,6 @@ func (g *groupSub) handle(id string, raw *pubsub.RawMessage, attempt int) {
 	if g.ctx.Err() != nil {
 		return
 	}
-	start := time.Now()
 	err := g.fn(g.ctx, raw.Clone())
 	if err == nil {
 		delete(g.retries, id)
@@ -158,17 +166,10 @@ func (g *groupSub) handle(id string, raw *pubsub.RawMessage, attempt int) {
 		return
 	}
 	slog.Warn("pubsub.redis: handler error, will retry", "topic", raw.Topic, "id", raw.ID, "group", g.group, "attempt", attempt, "error", err)
-	ctx, cancel := g.bg()
-	defer cancel()
-	// Resets the entry's idle time so other members do not claim a message
-	// this member is retrying. The entry has been idle at least as long as
-	// the handler ran unless another member claimed it meanwhile; MinIdle
-	// keeps this from taking it back from that member.
-	ids, cerr := g.b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: g.key, Group: g.group, Consumer: g.consumer, MinIdle: time.Since(start).Truncate(time.Millisecond), Messages: []string{id}}).Result()
-	if cerr == nil && len(ids) == 0 {
-		delete(g.retries, id)
-		return
-	}
+	// No XCLAIM here to reset the idle time: its MinIdle cannot tell this
+	// member's idle time from another member's that claimed the entry
+	// meanwhile, so it could take the entry back. runRetries checks the
+	// owner instead, and claimStale hands the entry over after the ack wait.
 	g.retries[id] = &pending{raw: raw, attempts: attempt, due: time.Now().Add(backoff(g.b.retryDelay, attempt))}
 }
 

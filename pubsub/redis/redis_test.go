@@ -301,6 +301,106 @@ func runRetryDoesNotSteal(t *testing.T, newB func(*testing.T) *Broker) {
 	}
 }
 
+func realRedis(t *testing.T, opts ...Option) *Broker {
+	t.Helper()
+	url := os.Getenv("FLETCH_TEST_REDIS_URL")
+	if url == "" {
+		t.Skip("FLETCH_TEST_REDIS_URL not set")
+	}
+	b := New(url, append([]Option{WithPrefix(fmt.Sprintf("fletchtest:%d:", time.Now().UnixNano()))}, opts...)...)
+	t.Cleanup(func() { b.Close() })
+	return b
+}
+
+func TestFailedBatchEntryDoesNotStealFromClaimer(t *testing.T) {
+	b, _ := newBroker(t, WithAckWait(time.Minute), WithRetryDelay(300*time.Millisecond))
+	runBatchSteal(t, b, 100*time.Millisecond, 1)
+}
+
+func TestFailedBatchEntryDoesNotStealFromClaimerRealRedis(t *testing.T) {
+	runBatchSteal(t, realRedis(t, WithAckWait(time.Minute), WithRetryDelay(300*time.Millisecond)), 100*time.Millisecond, 1)
+}
+
+func TestBatchEntryClaimedByAnotherMemberIsSkipped(t *testing.T) {
+	b, _ := newBroker(t, WithAckWait(time.Second), WithRetryDelay(300*time.Millisecond))
+	runBatchSteal(t, b, 600*time.Millisecond, 0)
+}
+
+func TestBatchEntryClaimedByAnotherMemberIsSkippedRealRedis(t *testing.T) {
+	runBatchSteal(t, realRedis(t, WithAckWait(time.Second), WithRetryDelay(300*time.Millisecond)), 600*time.Millisecond, 0)
+}
+
+// runBatchSteal has member A read two entries in one batch and block on the
+// first for hold, while member B claims the second. When A gets to the
+// second it fails at once; B must stay its owner. A runs the second
+// wantRuns times: once while the claim may be too new to look for, never
+// once A has held the batch for half the ack wait.
+func runBatchSteal(t *testing.T, b *Broker, hold time.Duration, wantRuns int32) {
+	ctx := context.Background()
+	key := b.stream("batch")
+	if err := b.client.XGroupCreateMkStream(ctx, key, "g", "$").Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"first", "second"} {
+		if err := pubsub.PublishRaw(ctx, b, "batch", []byte(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() []goredis.XPendingExt {
+		t.Helper()
+		p, err := b.client.XPendingExt(ctx, &goredis.XPendingExtArgs{Stream: key, Group: "g", Start: "-", End: "+", Count: 10}).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	firstDone := make(chan struct{})
+	var secondRuns atomic.Int32
+	ca, err := pubsub.SubscribeRaw(ctx, b, "batch", func(_ context.Context, m *pubsub.RawMessage) error {
+		if string(m.Payload) == "first" {
+			close(started)
+			<-release
+			close(firstDone)
+			return nil
+		}
+		secondRuns.Add(1)
+		return errors.New("a fails")
+	}, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ca()
+	recv(t, started)
+	p := pending()
+	if len(p) != 2 || p[0].Consumer != p[1].Consumer {
+		t.Fatalf("setup: A did not read both entries in one batch: %+v", p)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: key, Group: "g", Consumer: "member-b", Messages: []string{p[1].ID}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(hold - 50*time.Millisecond)
+	close(release)
+	recv(t, firstDone)
+	time.Sleep(100 * time.Millisecond)
+	check := func(when string) {
+		t.Helper()
+		p := pending()
+		if len(p) != 1 || p[0].Consumer != "member-b" {
+			t.Fatalf("%s: pending %+v, want only the second entry owned by member-b", when, p)
+		}
+		if n := secondRuns.Load(); n != wantRuns {
+			t.Fatalf("%s: A ran the claimed entry %d times, want %d", when, n, wantRuns)
+		}
+	}
+	check("after A handled the batch")
+	if wantRuns > 0 {
+		time.Sleep(500 * time.Millisecond)
+		check("after A's retry came due")
+	}
+}
+
 func TestPatternsAreExact(t *testing.T) {
 	b, _ := newBroker(t)
 	got := make(chan string, 8)

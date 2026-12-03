@@ -99,7 +99,8 @@ const outboxLockKey = 0x666c6f62 // "flob"
 // CREATE TABLE IF NOT EXISTS racing another transaction's fails with a
 // unique violation on pg_type, so creators take an advisory lock that
 // holds until their transaction ends; a table that already exists takes
-// no lock.
+// no lock. A table seen here may be the caller's own uncommitted DDL, so
+// only the relay, which looks through db, marks the outbox ready.
 func (o *outbox) ensure(ctx context.Context, tx *sql.Tx) error {
 	if o.ready.Load() {
 		return nil
@@ -113,7 +114,6 @@ func (o *outbox) ensure(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if exists {
-		o.ready.Store(true)
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(outboxLockKey)); err != nil {
