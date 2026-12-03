@@ -2,6 +2,7 @@ package devtls
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"strconv"
@@ -9,23 +10,92 @@ import (
 	"testing"
 )
 
-// recorder is a CommandRunner that records commands and runs none.
+// recorder is a CommandRunner that records commands and runs none. The
+// admin trust export is recorded as exportCmd, since its file name is a
+// fresh temp path; when it succeeds, its out entry is written to that file.
 type recorder struct {
 	cmds []string
 	out  map[string]string
 	err  map[string]error
 }
 
+const exportCmd = "security trust-settings-export -d <file>"
+
 func (r *recorder) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	line := strings.Join(append([]string{name}, args...), " ")
+	file := ""
+	if strings.HasPrefix(line, "security trust-settings-export -d ") {
+		file, line = args[len(args)-1], exportCmd
+	}
 	r.cmds = append(r.cmds, line)
 	for prefix, out := range r.out {
 		if strings.HasPrefix(line, prefix) {
+			if file != "" && r.err[prefix] == nil {
+				if err := os.WriteFile(file, []byte(out), 0o600); err != nil {
+					return nil, err
+				}
+				return []byte("...Trust Settings exported successfully.\n"), nil
+			}
 			return []byte(out), r.err[prefix]
 		}
 	}
 	return nil, r.err[line]
 }
+
+// notFound is what security find-certificate prints, with exit status 44,
+// when the search matches nothing.
+const notFound = "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n"
+
+// trustList builds the plist security trust-settings-export writes, around
+// the given records.
+func trustList(records ...string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>trustList</key>
+	<dict>
+` + strings.Join(records, "") + `	</dict>
+	<key>trustVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>
+`
+}
+
+// record is one certificate's record. With no settings it has no
+// trustSettings key, as add-trusted-cert -r trustRoot leaves it.
+func record(fp string, settings ...string) string {
+	body := "<key>issuerName</key><data>AA==</data><key>serialNumber</key><data>AQ==</data>"
+	if settings != nil {
+		body += "<key>trustSettings</key><array>" + strings.Join(settings, "") + "</array>"
+	}
+	return rawRecord(fp, "<dict>"+body+"</dict>")
+}
+
+func rawRecord(fp, value string) string {
+	return "\t\t<key>" + fp + "</key>\n\t\t" + value + "\n"
+}
+
+// ts is one trust setting dict from key and raw plist value pairs.
+func ts(kv ...string) string {
+	out := "<dict>"
+	for i := 0; i+1 < len(kv); i += 2 {
+		out += "<key>" + kv[i] + "</key>" + kv[i+1]
+	}
+	return out + "</dict>"
+}
+
+func integer(n int64) string { return "<integer>" + strconv.FormatInt(n, 10) + "</integer>" }
+
+func data(b ...byte) string { return "<data>" + base64.StdEncoding.EncodeToString(b) + "</data>" }
+
+// The DER content bytes of the Apple SSL (1.2.840.113635.100.1.3) and
+// S/MIME (1.2.840.113635.100.1.8) policy OIDs.
+var (
+	sslOID   = data(0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x01, 0x03)
+	smimeOID = data(0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x01, 0x08)
+)
 
 func TestTrustCommands(t *testing.T) {
 	s := NewStore(t.TempDir())
@@ -39,12 +109,12 @@ func TestTrustCommands(t *testing.T) {
 	probes := []string{
 		"security find-certificate -a -Z -c " + cn + " /Library/Keychains/System.keychain",
 		"security find-certificate -a -Z -c " + cn + " /Users/ada/Library/Keychains/login.keychain-db",
-		"security dump-trust-settings -d",
+		exportCmd,
 	}
 	installed := map[string]string{
 		probes[0]: "SHA-1 hash: " + fp + "\n",
 		probes[1]: "SHA-1 hash: " + fp + "\n",
-		probes[2]: "Number of trusted certs = 1\nCert 0: " + cn + "\n   Number of trust settings : 0\n",
+		probes[2]: trustList(record(fp)),
 	}
 	debian := func(p string) bool { return p == "/usr/local/share/ca-certificates" }
 	fedora := func(p string) bool { return p == "/etc/pki/ca-trust/source/anchors" }
@@ -165,39 +235,22 @@ func TestTrustStatus(t *testing.T) {
 	}
 }
 
-// section and setting build security dump-trust-settings output in the
-// layout of Apple's trusted_cert_dump.c.
-func section(cn string, settings ...string) string {
-	out := "Cert 0: " + cn + "\n   Number of trust settings : " + strconv.Itoa(len(settings)) + "\n"
-	for i, s := range settings {
-		out += "   Trust Setting " + strconv.Itoa(i) + ":\n" + s
-	}
-	return out
-}
-
-func setting(policy, result string) string {
-	var out string
-	if policy != "" {
-		out += "      Policy OID            : " + policy + "\n"
-	}
-	if result != "" {
-		out += "      Result Type           : " + result + "\n"
-	}
-	return out
-}
-
 func TestDarwinTrustStatus(t *testing.T) {
 	s := NewStore(t.TempDir())
 	ca, err := s.EnsureCA()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cn := ca.Subject.CommonName
+	cn, fp := ca.Subject.CommonName, CAFingerprint(ca)
+	const older = "0123456789ABCDEF0123456789ABCDEF01234567"
 	findSystem := "security find-certificate -a -Z -c " + cn + " /Library/Keychains/System.keychain"
 	findLogin := "security find-certificate -a -Z -c " + cn + " /Users/ada/Library/Keychains/login.keychain-db"
-	dump := "security dump-trust-settings -d"
-	mine := "SHA-256 hash: 00\nSHA-1 hash: " + CAFingerprint(ca) + "\n"
-	trusted := "Number of trusted certs = 2\nCert 0: portless Local CA\n   Number of trust settings : 0\nCert 1: " + cn + "\n   Number of trust settings : 0\n"
+	mine := "SHA-256 hash: 00\nSHA-1 hash: " + fp + "\n"
+	exitOne := map[string]error{exportCmd: errors.New("exit status 1")}
+	inSystem := func(settings ...string) map[string]string {
+		return map[string]string{findSystem: mine, exportCmd: trustList(record(older), record(fp, settings...))}
+	}
+	ssl := func(kv ...string) string { return ts(append([]string{"kSecTrustSettingsPolicy", sslOID}, kv...)...) }
 	for _, tc := range []struct {
 		name    string
 		out     map[string]string
@@ -206,165 +259,68 @@ func TestDarwinTrustStatus(t *testing.T) {
 		detail  string
 		cmds    []string
 	}{
+		{name: "unconditional trustRoot, no trustSettings key", out: inSystem(), trusted: true},
+		{name: "unconditional trustRoot, empty trustSettings", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>trustSettings</key><array/></dict>"))}, trusted: true},
+		{name: "a lower-case hash key matches", out: map[string]string{findSystem: mine, exportCmd: trustList(record(strings.ToLower(fp)))}, trusted: true},
 		{
-			name:    "in System.keychain with admin trust",
-			out:     map[string]string{findSystem: mine, dump: trusted},
-			trusted: true,
-			cmds:    []string{findSystem, dump},
+			name:   "admin trust only for an older CA of the same name in the login keychain",
+			out:    map[string]string{findSystem: mine, findLogin: "SHA-1 hash: " + older + "\n", exportCmd: trustList(record(older))},
+			detail: "no admin trust settings for SHA-1 " + fp,
 		},
-		{
-			name:   "in System.keychain without admin trust",
-			out:    map[string]string{findSystem: mine, dump: "Number of trusted certs = 1\nCert 0: portless Local CA\n"},
-			detail: "no admin trust settings",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "admin trust for a longer name only",
-			out:    map[string]string{findSystem: mine, dump: "Cert 0: " + cn + " (old)\n"},
-			detail: "no admin trust settings",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "no admin trust settings at all",
-			out:    map[string]string{findSystem: mine, dump: "SecTrustSettingsCopyCertificates: No Trust Settings were found."},
-			err:    map[string]error{dump: errors.New("exit status 1")},
-			detail: "no admin trust settings",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:    "trustRoot for SSL and unconstrained",
-			out:     map[string]string{findSystem: mine, dump: section(cn, setting("SSL", "kSecTrustSettingsResultTrustRoot"), setting("", "kSecTrustSettingsResultTrustRoot"))},
-			trusted: true,
-			cmds:    []string{findSystem, dump},
-		},
-		{
-			name:    "unconstrained trustRoot",
-			out:     map[string]string{findSystem: mine, dump: section(cn, setting("", "kSecTrustSettingsResultTrustRoot"))},
-			trusted: true,
-			cmds:    []string{findSystem, dump},
-		},
-		{
-			name:    "SSL with the default result",
-			out:     map[string]string{findSystem: mine, dump: section(cn, setting("SSL", ""))},
-			trusted: true,
-			cmds:    []string{findSystem, dump},
-		},
-		{
-			name:    "trustAsRoot for SSL",
-			out:     map[string]string{findSystem: mine, dump: section(cn, setting("SSL", "kSecTrustSettingsResultTrustAsRoot"))},
-			trusted: true,
-			cmds:    []string{findSystem, dump},
-		},
-		{
-			name:   "deny",
-			out:    map[string]string{findSystem: mine, dump: section(cn, setting("", "kSecTrustSettingsResultDeny"))},
-			detail: "deny SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "SSL deny wins over an unconstrained trustRoot",
-			out:    map[string]string{findSystem: mine, dump: section(cn, setting("", "kSecTrustSettingsResultTrustRoot"), setting("SSL", "kSecTrustSettingsResultDeny"))},
-			detail: "deny SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "a deny in a second section for the same name wins",
-			out:    map[string]string{findSystem: mine, dump: section(cn) + section(cn, setting("SSL", "kSecTrustSettingsResultDeny"))},
-			detail: "deny SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:    "an S/MIME deny does not touch SSL",
-			out:     map[string]string{findSystem: mine, dump: section(cn, setting("SMIME", "kSecTrustSettingsResultDeny"), setting("SSL", "kSecTrustSettingsResultTrustRoot"))},
-			trusted: true,
-			cmds:    []string{findSystem, dump},
-		},
-		{
-			name:   "S/MIME only",
-			out:    map[string]string{findSystem: mine, dump: section(cn, setting("SMIME", "kSecTrustSettingsResultTrustRoot"))},
-			detail: "do not trust it for SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "unspecified only",
-			out:    map[string]string{findSystem: mine, dump: section(cn, setting("SSL", "kSecTrustSettingsResultUnspecified"))},
-			detail: "do not trust it for SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "trustRoot for one application only",
-			out:    map[string]string{findSystem: mine, dump: section(cn, setting("SSL", "kSecTrustSettingsResultTrustRoot")+"      Application           : /Applications/Foo.app\n")},
-			detail: "do not trust it for SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "a count with no settings listed",
-			out:    map[string]string{findSystem: mine, dump: "Cert 0: " + cn + "\n   Number of trust settings : 2\n"},
-			detail: "do not trust it for SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "a header with no count",
-			out:    map[string]string{findSystem: mine, dump: "Cert 0: " + cn + "\n"},
-			detail: "do not trust it for SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "malformed header",
-			out:    map[string]string{findSystem: mine, dump: "Cert not-an-index: " + cn + "\n   Number of trust settings : 0\n"},
-			detail: "no admin trust settings",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "an empty index",
-			out:    map[string]string{findSystem: mine, dump: "Cert : " + cn + "\n   Number of trust settings : 0\n"},
-			detail: "no admin trust settings",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "another section's settings do not leak into this one",
-			out:    map[string]string{findSystem: mine, dump: "Cert 0: other\n   Number of trust settings : 0\nCert 1: " + cn + "\n   Number of trust settings : 1\n   Trust Setting 0:\n      Policy OID            : SMIME\n"},
-			detail: "do not trust it for SSL",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "an older CA of the same name in System.keychain",
-			out:    map[string]string{findSystem: "SHA-1 hash: 0000\n" + mine, dump: trusted},
-			detail: "2 certificates named",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:   "two trust sections for the name, one without SSL trust",
-			out:    map[string]string{findSystem: mine, dump: section(cn) + section(cn, setting("SMIME", ""))},
-			detail: "2 certificates named",
-			cmds:   []string{findSystem, dump},
-		},
-		{
-			name:    "two CAs of the name, both trusted",
-			out:     map[string]string{findSystem: "SHA-1 hash: 0000\n" + mine, dump: section(cn) + section(cn, setting("SSL", ""))},
-			trusted: true,
-			cmds:    []string{findSystem, dump},
-		},
+		{name: "no trust settings at all", out: map[string]string{findSystem: mine, exportCmd: "SecTrustSettingsCreateExternalRepresentation: No Trust Settings were found."}, err: exitOne, detail: "no admin trust settings"},
+		{name: "an empty trustList", out: map[string]string{findSystem: mine, exportCmd: trustList()}, detail: "no admin trust settings"},
+		{name: "SSL trustRoot", out: inSystem(ssl("kSecTrustSettingsResult", integer(1))), trusted: true},
+		{name: "SSL by name", out: inSystem(ts("kSecTrustSettingsPolicy", "<string>SSL</string>")), trusted: true},
+		{name: "SSL as a full DER OID", out: inSystem(ts("kSecTrustSettingsPolicy", data(0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x01, 0x03))), trusted: true},
+		{name: "SSL with the default result", out: inSystem(ssl()), trusted: true},
+		{name: "SSL trustAsRoot", out: inSystem(ssl("kSecTrustSettingsResult", integer(2))), trusted: true},
+		{name: "unconstrained trustRoot", out: inSystem(ts("kSecTrustSettingsResult", integer(1))), trusted: true},
+		{name: "key usage any", out: inSystem(ssl("kSecTrustSettingsKeyUsage", integer(-1))), trusted: true},
+		{name: "key usage any, unsigned", out: inSystem(ssl("kSecTrustSettingsKeyUsage", integer(0xffffffff))), trusted: true},
+		{name: "key usage sign cert", out: inSystem(ssl("kSecTrustSettingsKeyUsage", integer(0x04))), trusted: true},
+		{name: "key usage none", out: inSystem(ssl("kSecTrustSettingsKeyUsage", integer(0))), detail: "do not trust it as a root for SSL"},
+		{name: "key usage signature only", out: inSystem(ssl("kSecTrustSettingsKeyUsage", integer(0x01))), detail: "do not trust it as a root for SSL"},
+		{name: "deny", out: inSystem(ts("kSecTrustSettingsResult", integer(3))), detail: "deny SSL"},
+		{name: "SSL deny wins over an unconstrained trustRoot", out: inSystem(ts(), ssl("kSecTrustSettingsResult", integer(3))), detail: "deny SSL"},
+		{name: "an app-scoped SSL deny still denies", out: inSystem(ts(), ssl("kSecTrustSettingsResult", integer(3), "kSecTrustSettingsApplication", data(1))), detail: "deny SSL"},
+		{name: "an S/MIME deny does not touch SSL", out: inSystem(ts("kSecTrustSettingsPolicy", smimeOID, "kSecTrustSettingsResult", integer(3)), ssl()), trusted: true},
+		{name: "S/MIME only", out: inSystem(ts("kSecTrustSettingsPolicy", smimeOID)), detail: "do not trust it as a root for SSL"},
+		{name: "unspecified", out: inSystem(ssl("kSecTrustSettingsResult", integer(4))), detail: "do not trust it as a root for SSL"},
+		{name: "an unknown result", out: inSystem(ssl("kSecTrustSettingsResult", integer(9))), detail: "do not trust it as a root for SSL"},
+		{name: "one application only", out: inSystem(ssl("kSecTrustSettingsApplication", data(1, 2))), detail: "do not trust it as a root for SSL"},
+		{name: "one host name only", out: inSystem(ssl("kSecTrustSettingsPolicyString", "<string>shop.localhost</string>")), detail: "do not trust it as a root for SSL"},
+		{name: "trustSettings not an array", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<dict><key>trustSettings</key><dict/></dict>"))}, detail: "malformed (trustSettings is not an array)"},
+		{name: "a record that is not a dict", out: map[string]string{findSystem: mine, exportCmd: trustList(rawRecord(fp, "<string>x</string>"))}, detail: "malformed (the record is not a dict)"},
+		{name: "a setting that is not a dict", out: inSystem("<string>x</string>"), detail: "malformed (a trust setting is not a dict)"},
+		{name: "a result that is not an integer", out: inSystem(ssl("kSecTrustSettingsResult", "<string>1</string>")), detail: "malformed (trust setting 0: kSecTrustSettingsResult"},
+		{name: "a key usage that is not an integer", out: inSystem(ssl("kSecTrustSettingsKeyUsage", "<true/>")), detail: "malformed (trust setting 0: kSecTrustSettingsKeyUsage"},
+		{name: "a policy that is neither data nor a string", out: inSystem(ts("kSecTrustSettingsPolicy", integer(3))), detail: "malformed (trust setting 0: kSecTrustSettingsPolicy"},
+		{name: "a truncated policy OID", out: inSystem(ts("kSecTrustSettingsPolicy", data(0x2a, 0x86))), detail: "malformed (trust setting 0: kSecTrustSettingsPolicy is a truncated OID"},
 		{
 			name:   "only in the legacy login keychain",
-			out:    map[string]string{findSystem: "", findLogin: mine, dump: trusted},
+			out:    map[string]string{findSystem: "", findLogin: mine},
 			detail: "login.keychain-db",
 			cmds:   []string{findSystem, findLogin},
 		},
 		{
 			name:   "another CA with the same name in System.keychain",
-			out:    map[string]string{findSystem: "SHA-1 hash: 0000\n", findLogin: "", dump: trusted},
+			out:    map[string]string{findSystem: "SHA-1 hash: " + older + "\n", findLogin: notFound},
+			err:    map[string]error{findLogin: errors.New("exit status 44")},
 			detail: "not in /Library/Keychains/System.keychain",
 			cmds:   []string{findSystem, findLogin},
 		},
 		{
 			name:   "nowhere",
+			out:    map[string]string{findSystem: notFound, findLogin: notFound},
 			err:    map[string]error{findSystem: errors.New("exit status 44"), findLogin: errors.New("exit status 44")},
 			detail: "not in /Library/Keychains/System.keychain",
 			cmds:   []string{findSystem, findLogin},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.cmds == nil {
+				tc.cmds = []string{findSystem, exportCmd}
+			}
 			rec := &recorder{out: tc.out, err: tc.err}
 			st, err := (&Truster{Store: s, GOOS: "darwin", Home: "/Users/ada", Runner: rec}).Status(context.Background())
 			if err != nil {
@@ -383,6 +339,96 @@ func TestDarwinTrustStatus(t *testing.T) {
 	}
 }
 
+// darwinReadFailures are probe outputs that are failures, not "not found":
+// each must surface as an error from Status and from Untrust.
+func darwinReadFailures(cn, fp string) []struct {
+	name string
+	out  map[string]string
+	err  map[string]error
+	want string
+} {
+	findSystem := "security find-certificate -a -Z -c " + cn + " /Library/Keychains/System.keychain"
+	findLogin := "security find-certificate -a -Z -c " + cn + " /Users/ada/Library/Keychains/login.keychain-db"
+	denied := errors.New("exit status 1")
+	mine := "SHA-1 hash: " + fp + "\n"
+	return []struct {
+		name string
+		out  map[string]string
+		err  map[string]error
+		want string
+	}{
+		{name: "permission denied on every probe", out: map[string]string{findSystem: "permission denied", findLogin: "permission denied", exportCmd: "permission denied"}, err: map[string]error{findSystem: denied, findLogin: denied, exportCmd: denied}, want: "permission denied"},
+		{name: "permission denied on the login keychain", out: map[string]string{findSystem: "", findLogin: "permission denied", exportCmd: trustList()}, err: map[string]error{findLogin: denied}, want: "permission denied"},
+		{name: "a failure with no output", out: map[string]string{findSystem: ""}, err: map[string]error{findSystem: errors.New(`exec: "security": executable file not found in $PATH`)}, want: "executable file not found"},
+		{name: "permission denied on the trust export", out: map[string]string{findSystem: mine, findLogin: "", exportCmd: "Error (13) writing x."}, err: map[string]error{exportCmd: denied}, want: "Error (13)"},
+		{name: "export is not XML", out: map[string]string{findSystem: mine, findLogin: "", exportCmd: "not a plist"}, want: "plist"},
+		{name: "export is truncated", out: map[string]string{findSystem: mine, findLogin: "", exportCmd: strings.TrimSuffix(trustList(record(fp)), "</plist>\n")}, want: "plist"},
+		{name: "export has no trustList", out: map[string]string{findSystem: mine, findLogin: "", exportCmd: `<plist version="1.0"><dict><key>trustVersion</key><integer>1</integer></dict></plist>`}, want: "no trustList"},
+		{name: "export root is not a dict", out: map[string]string{findSystem: mine, findLogin: "", exportCmd: `<plist version="1.0"><array/></plist>`}, want: "not a dict"},
+	}
+}
+
+func TestDarwinStatusReportsReadFailures(t *testing.T) {
+	s := NewStore(t.TempDir())
+	ca, err := s.EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range darwinReadFailures(ca.Subject.CommonName, CAFingerprint(ca)) {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := (&Truster{Store: s, GOOS: "darwin", Home: "/Users/ada", Runner: &recorder{out: tc.out, err: tc.err}}).Status(context.Background())
+			if err == nil || !strings.Contains(err.Error(), tc.want) || st.Trusted {
+				t.Errorf("status = %+v, %v; want an error naming %q", st, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDarwinUntrustReportsReadFailures(t *testing.T) {
+	s := NewStore(t.TempDir())
+	ca, err := s.EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range darwinReadFailures(ca.Subject.CommonName, CAFingerprint(ca)) {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, dry := range []bool{true, false} {
+				rec := &recorder{out: tc.out, err: tc.err}
+				plan, err := (&Truster{Store: s, GOOS: "darwin", Home: "/Users/ada", Runner: rec, DryRun: dry, Root: func() bool { return false }}).Untrust(context.Background())
+				if err == nil || !strings.Contains(err.Error(), tc.want) || len(plan) != 0 {
+					t.Errorf("dry run %v: plan %v, %v; want an error naming %q", dry, plan, err, tc.want)
+				}
+				for _, c := range rec.cmds {
+					if !strings.HasPrefix(c, "security find-certificate ") && c != exportCmd {
+						t.Errorf("dry run %v: ran %q after a failed read", dry, c)
+					}
+				}
+			}
+		})
+	}
+}
+
+// exportNoFile is a runner whose trust export succeeds but writes nothing.
+type exportNoFile struct{ fp string }
+
+func (e exportNoFile) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	if args[0] == "find-certificate" {
+		return []byte("SHA-1 hash: " + e.fp + "\n"), nil
+	}
+	return nil, nil
+}
+
+func TestDarwinStatusExportWithoutAFile(t *testing.T) {
+	s := NewStore(t.TempDir())
+	ca, err := s.EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := (&Truster{Store: s, GOOS: "darwin", Home: "/Users/ada", Runner: exportNoFile{CAFingerprint(ca)}}).Status(context.Background()); err == nil || st.Trusted {
+		t.Errorf("status = %+v, %v; want an error", st, err)
+	}
+}
+
 func TestDarwinUntrustPlansWhatIsInstalled(t *testing.T) {
 	s := NewStore(t.TempDir())
 	ca, err := s.EnsureCA()
@@ -390,13 +436,14 @@ func TestDarwinUntrustPlansWhatIsInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp, cn := CAFingerprint(ca), ca.Subject.CommonName
+	const older = "0123456789ABCDEF0123456789ABCDEF01234567"
 	findSystem := "security find-certificate -a -Z -c " + cn + " /Library/Keychains/System.keychain"
 	findLogin := "security find-certificate -a -Z -c " + cn + " /Users/ada/Library/Keychains/login.keychain-db"
-	dump := "security dump-trust-settings -d"
 	removeTrust := "sudo security remove-trusted-cert -d " + s.CAFile()
 	deleteLogin := "security delete-certificate -Z " + fp + " /Users/ada/Library/Keychains/login.keychain-db"
 	deleteSystem := "sudo security delete-certificate -Z " + fp + " /Library/Keychains/System.keychain"
 	mine := "SHA-1 hash: " + fp + "\n"
+	notFoundErr := errors.New("exit status 44")
 	for _, tc := range []struct {
 		name string
 		out  map[string]string
@@ -406,38 +453,49 @@ func TestDarwinUntrustPlansWhatIsInstalled(t *testing.T) {
 	}{
 		{
 			name: "legacy login keychain only",
-			out:  map[string]string{findSystem: "", findLogin: mine, dump: section(cn)},
+			out:  map[string]string{findSystem: "", findLogin: mine, exportCmd: trustList(record(fp))},
 			plan: []string{removeTrust, deleteLogin},
 		},
 		{
 			name: "legacy login keychain only, without admin trust",
-			out:  map[string]string{findSystem: "", findLogin: mine, dump: "Number of trusted certs = 0\n"},
+			out:  map[string]string{findSystem: "", findLogin: mine, exportCmd: trustList()},
 			plan: []string{deleteLogin},
 		},
 		{
+			name: "admin trust for an older CA of the name only is left alone",
+			out:  map[string]string{findSystem: "", findLogin: mine, exportCmd: trustList(record(older))},
+			plan: []string{deleteLogin},
+		},
+		{
+			name: "a malformed admin record for this CA is still removed",
+			out:  map[string]string{findSystem: mine, findLogin: "", exportCmd: trustList(rawRecord(fp, "<string>x</string>"))},
+			plan: []string{removeTrust, deleteSystem},
+		},
+		{
 			name: "System.keychain only",
-			out:  map[string]string{findSystem: mine, findLogin: "", dump: section(cn)},
+			out:  map[string]string{findSystem: mine, findLogin: "", exportCmd: trustList(record(fp))},
 			plan: []string{removeTrust, deleteSystem},
 		},
 		{
 			name: "another CA of the name in System.keychain is left alone",
-			out:  map[string]string{findSystem: "SHA-1 hash: 0000\n", findLogin: mine, dump: section(cn)},
+			out:  map[string]string{findSystem: "SHA-1 hash: " + older + "\n", findLogin: mine, exportCmd: trustList(record(fp))},
 			plan: []string{removeTrust, deleteLogin},
 		},
 		{
 			name: "nowhere",
-			err:  map[string]error{findSystem: errors.New("exit status 44"), findLogin: errors.New("exit status 44"), dump: errors.New("exit status 1")},
+			out:  map[string]string{findSystem: notFound, findLogin: notFound, exportCmd: "SecTrustSettingsCreateExternalRepresentation: No Trust Settings were found."},
+			err:  map[string]error{findSystem: notFoundErr, findLogin: notFoundErr, exportCmd: errors.New("exit status 1")},
 		},
 		{
 			name: "a failed sudo is reported",
-			out:  map[string]string{findSystem: "", findLogin: mine, dump: section(cn), removeTrust: "sudo: a password is required"},
+			out:  map[string]string{findSystem: "", findLogin: mine, exportCmd: trustList(record(fp)), removeTrust: "sudo: a password is required"},
 			err:  map[string]error{removeTrust: errors.New("exit status 1")},
 			plan: []string{removeTrust, deleteLogin},
 			fail: "a password is required",
 		},
 		{
 			name: "a failed login keychain delete is reported",
-			out:  map[string]string{findSystem: "", findLogin: mine, dump: "", deleteLogin: "SecKeychainItemDelete: The user name or passphrase you entered is not correct."},
+			out:  map[string]string{findSystem: "", findLogin: mine, exportCmd: trustList(), deleteLogin: "SecKeychainItemDelete: The user name or passphrase you entered is not correct."},
 			err:  map[string]error{deleteLogin: errors.New("exit status 1")},
 			plan: []string{deleteLogin},
 			fail: "login.keychain-db",
@@ -464,7 +522,7 @@ func TestDarwinUntrustPlansWhatIsInstalled(t *testing.T) {
 			if tc.fail == "" && err != nil || tc.fail != "" && (err == nil || !strings.Contains(err.Error(), tc.fail)) {
 				t.Errorf("untrust error = %v, want %q", err, tc.fail)
 			}
-			want := append([]string{findSystem, findLogin, dump}, tc.plan...)
+			want := append([]string{findSystem, findLogin, exportCmd}, tc.plan...)
 			if tc.fail != "" {
 				want = want[:4]
 			}
@@ -485,6 +543,96 @@ func TestUntrustWithoutACA(t *testing.T) {
 		}
 		if _, err := os.Stat(s.CAFile()); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: untrust created the CA", goos)
+		}
+	}
+}
+
+// macExport is security trust-settings-export -d output from macOS 26: a
+// Fletch CA added with add-trusted-cert -d -r trustRoot, which leaves no
+// trustSettings key.
+const macExport = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>trustList</key>
+	<dict>
+		<key>D0F9B8C1D4850FBF85D75678F45B589C7C2B4ABF</key>
+		<dict>
+			<key>issuerName</key>
+			<data>
+			MIGQMR4wHAYDVQQKExVGbGV0Y2ggZGV2ZWxvcG1lbnQgQ0ExLjAs
+			BgNVBAsMJXdhdHpvbkBDaHJpc3RvcGhlcnMtTWFjQm9vay1Qcm8u
+			bG9jYWwxPjA8BgNVBAMMNUZsZXRjaCBsb2NhbCBDQSB3YXR6b25A
+			Q2hyaXN0b3BoZXJzLU1hY0Jvb2stUHJvLmxvY2Fs
+			</data>
+			<key>modDate</key>
+			<date>2026-12-03T09:45:00Z</date>
+			<key>serialNumber</key>
+			<data>
+			bBkKWSYhMAATi5I1b8tbpQ==
+			</data>
+		</dict>
+	</dict>
+	<key>trustVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>
+`
+
+func TestParseAdminTrustMacExport(t *testing.T) {
+	entries, err := parseAdminTrust([]byte(macExport))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := entries["D0F9B8C1D4850FBF85D75678F45B589C7C2B4ABF"]
+	if len(entries) != 1 || !ok {
+		t.Fatalf("entries = %v", entries)
+	}
+	if granted, denied, err := e.ssl(); !granted || denied || err != nil {
+		t.Errorf("ssl() = %v, %v, %v; want an unconditional trustRoot", granted, denied, err)
+	}
+}
+
+func TestParsePlistRejectsMalformed(t *testing.T) {
+	for name, doc := range map[string]string{
+		"empty":                  "",
+		"no plist element":       "<dict/>",
+		"two root values":        `<plist><dict/><dict/></plist>`,
+		"no root value":          `<plist></plist>`,
+		"text after the plist":   `<plist><dict/></plist>x`,
+		"a key with no value":    `<plist><dict><key>a</key></dict></plist>`,
+		"a value with no key":    `<plist><dict><string>a</string></dict></plist>`,
+		"a duplicate key":        `<plist><dict><key>a</key><true/><key>a</key><false/></dict></plist>`,
+		"an unknown element":     `<plist><dict><key>a</key><blob/></dict></plist>`,
+		"a bad integer":          `<plist><integer>x</integer></plist>`,
+		"bad base64":             `<plist><data>!!</data></plist>`,
+		"text between values":    `<plist><array>x<true/></array></plist>`,
+		"an unclosed array":      `<plist><array><true/>`,
+		"mismatched closing tag": `<plist><array></dict></plist>`,
+	} {
+		if v, err := parsePlist([]byte(doc)); err == nil {
+			t.Errorf("%s: parsed as %#v", name, v)
+		}
+	}
+}
+
+func TestPolicyName(t *testing.T) {
+	for _, tc := range []struct {
+		in   any
+		want string
+	}{
+		{[]byte{0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x01, 0x03}, "1.2.840.113635.100.1.3"},
+		{[]byte{0x06, 0x03, 0x55, 0x1d, 0x13}, "2.5.29.19"},
+		{[]byte{0x88, 0x37}, "2.999"},
+		{"SSL", "SSL"},
+	} {
+		if got, err := policyName(tc.in); got != tc.want || err != nil {
+			t.Errorf("policyName(%v) = %q, %v; want %q", tc.in, got, err, tc.want)
+		}
+	}
+	for _, bad := range []any{[]byte{}, []byte{0x2a, 0x86}, int64(3)} {
+		if got, err := policyName(bad); err == nil {
+			t.Errorf("policyName(%v) = %q; want an error", bad, got)
 		}
 	}
 }

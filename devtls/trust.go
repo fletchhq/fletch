@@ -213,10 +213,21 @@ func (t *Truster) UntrustPlan(ctx context.Context) ([]Step, error) {
 			return nil, err
 		}
 		fp := CAFingerprint(ca)
-		inSystem := len(t.keychainHashes(ctx, ca, SystemKeychain)[fp]) > 0
-		inLogin := len(t.keychainHashes(ctx, ca, kc)[fp]) > 0
+		system, err := t.keychainHashes(ctx, ca, SystemKeychain)
+		if err != nil {
+			return nil, err
+		}
+		login, err := t.keychainHashes(ctx, ca, kc)
+		if err != nil {
+			return nil, err
+		}
+		inSystem, inLogin := system[fp], login[fp]
+		admin, err := t.adminTrustSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
 		var plan []Step
-		if out, err := t.runner().Run(ctx, "security", "dump-trust-settings", "-d"); err == nil && len(adminTrustEntries(out, ca.Subject.CommonName)) > 0 {
+		if _, ok := admin[fp]; ok {
 			plan = append(plan, Step{Name: "security", Args: []string{"remove-trusted-cert", "-d", t.Store.CAFile()}, Sudo: true})
 		}
 		if inLogin {
@@ -301,164 +312,261 @@ func (t *Truster) Status(ctx context.Context) (TrustStatus, error) {
 
 func (t *Truster) darwinStatus(ctx context.Context, ca *x509.Certificate) (TrustStatus, error) {
 	st := TrustStatus{Store: SystemKeychain}
-	cn := ca.Subject.CommonName
 	fp := CAFingerprint(ca)
-	system := t.keychainHashes(ctx, ca, SystemKeychain)
-	if len(system[fp]) == 0 {
+	system, err := t.keychainHashes(ctx, ca, SystemKeychain)
+	if err != nil {
+		return TrustStatus{}, err
+	}
+	if !system[fp] {
 		kc, err := t.loginKeychain()
 		if err != nil {
 			return TrustStatus{}, err
 		}
-		if len(t.keychainHashes(ctx, ca, kc)[fp]) > 0 {
+		login, err := t.keychainHashes(ctx, ca, kc)
+		if err != nil {
+			return TrustStatus{}, err
+		}
+		if login[fp] {
 			st.Detail = "the CA is only in " + kc + " (from an older Fletch), where Chrome and other Chromium browsers do not trust it; run fletch tls trust to install it in " + SystemKeychain
 			return st, nil
 		}
 		st.Detail = "the CA is not in " + SystemKeychain + "; run fletch tls trust"
 		return st, nil
 	}
-	out, err := t.runner().Run(ctx, "security", "dump-trust-settings", "-d")
-	var entries []adminTrust
-	if err == nil {
-		entries = adminTrustEntries(out, cn)
+	admin, err := t.adminTrustSettings(ctx)
+	if err != nil {
+		return TrustStatus{}, err
 	}
-	granted, denied := 0, false
-	for _, e := range entries {
-		g, d := e.ssl()
-		denied = denied || d
-		if g && !d {
-			granted++
-		}
+	entry, ok := admin[fp]
+	if !ok {
+		st.Detail = "the CA is in " + SystemKeychain + " but has no admin trust settings for SHA-1 " + fp + "; run fletch tls trust"
+		return st, nil
 	}
+	granted, denied, err := entry.ssl()
 	switch {
-	case len(entries) == 0:
-		st.Detail = "the CA is in " + SystemKeychain + " but has no admin trust settings; run fletch tls trust"
+	case err != nil:
+		st.Detail = "the admin trust settings for SHA-1 " + fp + " are malformed (" + err.Error() + "); run fletch tls untrust, then fletch tls trust"
 	case denied:
-		st.Detail = "the admin trust settings for " + cn + " deny SSL; run fletch tls untrust, then fletch tls trust"
-	case granted == 0:
-		st.Detail = "the admin trust settings for " + cn + " do not trust it for SSL; run fletch tls trust"
-	case granted < len(entries) || granted < len(system):
-		// security dump-trust-settings names certificates but prints no
-		// hash, so with several certificates of this name it cannot tell
-		// which of them the trust settings belong to.
-		st.Detail = fmt.Sprintf("%d certificates named %s are in %s or have admin trust settings, and not all are trusted for SSL, so this CA's trust is unknown; delete the others with sudo security delete-certificate -Z <SHA-1> %s, then run fletch tls trust", max(len(entries), len(system)), cn, SystemKeychain, SystemKeychain)
+		st.Detail = "the admin trust settings for SHA-1 " + fp + " deny SSL; run fletch tls untrust, then fletch tls trust"
+	case !granted:
+		st.Detail = "the admin trust settings for SHA-1 " + fp + " do not trust it as a root for SSL; run fletch tls trust"
 	default:
 		st.Trusted = true
 	}
 	return st, nil
 }
 
-// keychainHashes is the SHA-1 hashes of the certificates in kc named like
-// ca, as security find-certificate -Z prints them. It only reads.
-func (t *Truster) keychainHashes(ctx context.Context, ca *x509.Certificate, kc string) map[string][]string {
+// keychainHashes is the set of SHA-1 hashes of the certificates in kc named
+// like ca, as security find-certificate -Z prints them. It only reads. A
+// search that finds nothing is an empty set; any other failure is an error,
+// so a keychain that cannot be read is not taken for one without the CA.
+func (t *Truster) keychainHashes(ctx context.Context, ca *x509.Certificate, kc string) (map[string]bool, error) {
 	out, err := t.runner().Run(ctx, "security", "find-certificate", "-a", "-Z", "-c", ca.Subject.CommonName, kc)
-	hashes := map[string][]string{}
+	hashes := map[string]bool{}
 	if err != nil {
-		return hashes
+		if bytes.Contains(out, []byte("could not be found")) {
+			return hashes, nil
+		}
+		return nil, fmt.Errorf("devtls: security find-certificate in %s: %w\n%s", kc, err, bytes.TrimSpace(out))
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		if h, ok := strings.CutPrefix(strings.TrimSpace(line), "SHA-1 hash: "); ok {
-			h = strings.ToUpper(strings.TrimSpace(h))
-			hashes[h] = append(hashes[h], kc)
+			hashes[strings.ToUpper(strings.TrimSpace(h))] = true
 		}
 	}
-	return hashes
+	return hashes, nil
 }
 
-// adminTrust is one "Cert N: <name>" section of security dump-trust-settings.
+// adminTrustSettings reads the admin trust-settings domain, keyed by each
+// certificate's SHA-1 in upper-case hex. It only reads: security
+// trust-settings-export -d needs no root, but writes only to a file
+// (/dev/stdout fails with EACCES), so it goes to a private temp directory
+// that is removed afterwards.
+func (t *Truster) adminTrustSettings(ctx context.Context) (map[string]adminTrust, error) {
+	dir, err := os.MkdirTemp("", "fletch-trust-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "admin.plist")
+	out, err := t.runner().Run(ctx, "security", "trust-settings-export", "-d", file)
+	if err != nil {
+		if bytes.Contains(out, []byte("No Trust Settings were found")) {
+			return map[string]adminTrust{}, nil
+		}
+		return nil, fmt.Errorf("devtls: security trust-settings-export -d: %w\n%s", err, bytes.TrimSpace(out))
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("devtls: security trust-settings-export -d wrote no file: %w", err)
+	}
+	return parseAdminTrust(b)
+}
+
+// adminTrust is one certificate's record in an exported trust-settings
+// plist. settings is nil when the record has no trustSettings array; err
+// is set when the record is not shaped as Apple writes it.
 type adminTrust struct {
-	// count is the "Number of trust settings" line; -1 when it is missing.
-	count    int
-	settings []map[string]string
+	settings []map[string]any
+	err      error
 }
 
-// sslPolicy is how security prints the SSL policy OID, and the OID itself
-// for a tool that prints it dotted.
-var sslPolicy = map[string]bool{"SSL": true, "1.2.840.113635.100.1.3": true}
-
-// ssl reports whether the section trusts its certificate as a root for SSL,
-// and whether it denies it. An empty trust settings array is an
-// unconditional trustRoot, which is what add-trusted-cert -d -r trustRoot
-// writes. A setting with no Policy OID applies to every policy, and one
-// with no Result Type means kSecTrustSettingsResultTrustRoot. A setting
-// scoped to one application or one host name grants nothing in general,
-// but its deny still counts.
-func (e adminTrust) ssl() (granted, denied bool) {
-	if e.count == 0 {
-		return true, false
+// parseAdminTrust parses the plist of security trust-settings-export. A
+// document that is not a plist with a trustList dict is an error; a single
+// malformed record is kept with its err set, so it reads as untrusted
+// without hiding the records around it.
+func parseAdminTrust(b []byte) (map[string]adminTrust, error) {
+	v, err := parsePlist(b)
+	if err != nil {
+		return nil, fmt.Errorf("devtls: admin trust settings: %w", err)
 	}
-	for _, s := range e.settings {
-		if p, ok := s["Policy OID"]; ok && !sslPolicy[p] {
+	root, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("devtls: admin trust settings: the plist is not a dict")
+	}
+	list, ok := root["trustList"].(map[string]any)
+	if !ok {
+		return nil, errors.New("devtls: admin trust settings: no trustList dict")
+	}
+	entries := make(map[string]adminTrust, len(list))
+	for key, rec := range list {
+		fp := strings.ToUpper(key)
+		d, ok := rec.(map[string]any)
+		if !ok {
+			entries[fp] = adminTrust{err: errors.New("the record is not a dict")}
 			continue
 		}
-		result, ok := s["Result Type"]
-		if !ok {
-			result = "kSecTrustSettingsResultTrustRoot"
+		raw, present := d["trustSettings"]
+		if !present {
+			entries[fp] = adminTrust{}
+			continue
 		}
+		arr, ok := raw.([]any)
+		if !ok {
+			entries[fp] = adminTrust{err: errors.New("trustSettings is not an array")}
+			continue
+		}
+		e := adminTrust{settings: []map[string]any{}}
+		for _, s := range arr {
+			m, ok := s.(map[string]any)
+			if !ok {
+				e.err = errors.New("a trust setting is not a dict")
+				break
+			}
+			e.settings = append(e.settings, m)
+		}
+		entries[fp] = e
+	}
+	return entries, nil
+}
+
+// The kSecTrustSettingsResult values of Apple's SecTrustSettings.h.
+const (
+	resultTrustRoot   = 1
+	resultTrustAsRoot = 2
+	resultDeny        = 3
+)
+
+// keyUseSignCert is kSecTrustSettingsKeyUseSignCert; kSecTrustSettingsKeyUseAny
+// (-1, or 0xffffffff unsigned) has it set too.
+const keyUseSignCert = 0x04
+
+// sslPolicy is the Apple SSL policy OID (kSecPolicyAppleSSL) and the names
+// a trust setting may carry for it.
+var sslPolicy = map[string]bool{"1.2.840.113635.100.1.3": true, "SSL": true, "apple-ssl": true}
+
+// ssl reports whether the record trusts its certificate as a root for SSL
+// in general, and whether it denies it for SSL. No trustSettings, or an
+// empty array, is an unconditional trustRoot, which is what
+// add-trusted-cert -d -r trustRoot writes. A setting applies to SSL when it
+// has no kSecTrustSettingsPolicy or names the SSL policy. It grants only
+// with a trustRoot or trustAsRoot result (none means trustRoot), a key
+// usage that allows signing certificates (none means any), and no
+// application or policy-string scope. A deny that applies to SSL counts
+// whatever its scope.
+func (e adminTrust) ssl() (granted, denied bool, err error) {
+	if e.err != nil {
+		return false, false, e.err
+	}
+	if len(e.settings) == 0 {
+		return true, false, nil
+	}
+	for i, s := range e.settings {
+		applies := true
+		if p, ok := s["kSecTrustSettingsPolicy"]; ok {
+			name, err := policyName(p)
+			if err != nil {
+				return false, false, fmt.Errorf("trust setting %d: %w", i, err)
+			}
+			applies = sslPolicy[name]
+		}
+		result := int64(resultTrustRoot)
+		if r, ok := s["kSecTrustSettingsResult"]; ok {
+			n, isInt := r.(int64)
+			if !isInt {
+				return false, false, fmt.Errorf("trust setting %d: kSecTrustSettingsResult is not an integer", i)
+			}
+			result = n
+		}
+		keyUsageOK := true
+		if k, ok := s["kSecTrustSettingsKeyUsage"]; ok {
+			n, isInt := k.(int64)
+			if !isInt {
+				return false, false, fmt.Errorf("trust setting %d: kSecTrustSettingsKeyUsage is not an integer", i)
+			}
+			keyUsageOK = n&keyUseSignCert != 0
+		}
+		if !applies {
+			continue
+		}
+		_, app := s["kSecTrustSettingsApplication"]
+		_, host := s["kSecTrustSettingsPolicyString"]
 		switch result {
-		case "kSecTrustSettingsResultDeny":
+		case resultDeny:
 			denied = true
-		case "kSecTrustSettingsResultTrustRoot", "kSecTrustSettingsResultTrustAsRoot":
-			_, app := s["Application"]
-			_, host := s["Policy String"]
-			granted = granted || !app && !host
+		case resultTrustRoot, resultTrustAsRoot:
+			granted = granted || keyUsageOK && !app && !host
 		}
 	}
-	return granted, denied
+	return granted, denied, nil
 }
 
-// adminTrustEntries parses security dump-trust-settings output and returns
-// the sections of the certificates named cn. A section runs from its
-// "Cert <digits>: <name>" line to the next one.
-func adminTrustEntries(out []byte, cn string) []adminTrust {
-	var entries []adminTrust
-	var cur *adminTrust
-	var setting map[string]string
-	for _, raw := range strings.Split(string(out), "\n") {
-		line := strings.TrimSpace(raw)
-		if head, name, ok := strings.Cut(line, ": "); ok && isIndexed(head, "Cert ") {
-			cur, setting = nil, nil
-			if name == cn {
-				entries = append(entries, adminTrust{count: -1})
-				cur = &entries[len(entries)-1]
+// policyName is a kSecTrustSettingsPolicy value as a dotted OID, or the
+// string it holds. Apple stores the policy as the OID's DER content bytes;
+// a full DER encoding, tag and length included, is accepted too.
+func policyName(v any) (string, error) {
+	switch p := v.(type) {
+	case string:
+		return p, nil
+	case []byte:
+		if len(p) >= 2 && p[0] == 0x06 && int(p[1]) == len(p)-2 {
+			p = p[2:]
+		}
+		if len(p) == 0 {
+			return "", errors.New("kSecTrustSettingsPolicy is empty")
+		}
+		var arcs []string
+		var n uint64
+		for i, b := range p {
+			if n > 1<<56 {
+				return "", errors.New("kSecTrustSettingsPolicy has an arc that is too large")
 			}
-			continue
-		}
-		if cur == nil {
-			continue
-		}
-		if head, ok := strings.CutSuffix(line, ":"); ok && isIndexed(head, "Trust Setting ") {
-			setting = map[string]string{}
-			cur.settings = append(cur.settings, setting)
-			continue
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if key == "Number of trust settings" && setting == nil {
-			if n, err := strconv.Atoi(value); err == nil {
-				cur.count = n
+			n = n<<7 | uint64(b&0x7f)
+			if b&0x80 != 0 {
+				if i == len(p)-1 {
+					return "", errors.New("kSecTrustSettingsPolicy is a truncated OID")
+				}
+				continue
 			}
-			continue
+			if arcs == nil {
+				first := min(n/40, 2)
+				arcs = append(arcs, strconv.FormatUint(first, 10), strconv.FormatUint(n-first*40, 10))
+			} else {
+				arcs = append(arcs, strconv.FormatUint(n, 10))
+			}
+			n = 0
 		}
-		if setting != nil {
-			setting[key] = value
-		}
+		return strings.Join(arcs, "."), nil
 	}
-	return entries
-}
-
-// isIndexed reports whether s is prefix followed by one or more digits.
-func isIndexed(s, prefix string) bool {
-	n, ok := strings.CutPrefix(s, prefix)
-	if !ok || n == "" {
-		return false
-	}
-	for _, r := range n {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
+	return "", errors.New("kSecTrustSettingsPolicy is neither data nor a string")
 }
