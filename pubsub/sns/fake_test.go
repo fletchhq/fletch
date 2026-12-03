@@ -57,26 +57,69 @@ var (
 	keyOnce sync.Once
 	sigKey  *rsa.PrivateKey
 	sigPEM  []byte
+	caPool  *x509.CertPool
+	caCert  *x509.Certificate
+	caKey   *rsa.PrivateKey
 )
 
-// signingCert returns a self-signed certificate standing in for AWS's.
+// newCert issues a certificate for key from parent (signed by parentKey),
+// or a self-signed one when parent is nil.
+func newCert(cn string, ca bool, key *rsa.PrivateKey, parent *x509.Certificate, parentKey *rsa.PrivateKey, aia ...string) *x509.Certificate {
+	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
+	tmpl := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IssuingCertificateURL: aia,
+	}
+	if ca {
+		tmpl.IsCA, tmpl.BasicConstraintsValid, tmpl.KeyUsage = true, true, x509.KeyUsageCertSign
+	} else {
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature
+	}
+	if parent == nil {
+		parent, parentKey = tmpl, key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	if err != nil {
+		panic(err)
+	}
+	c, _ := x509.ParseCertificate(der)
+	return c
+}
+
+func pemOf(certs ...*x509.Certificate) []byte {
+	var out []byte
+	for _, c := range certs {
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
+	}
+	return out
+}
+
+func mustKey() *rsa.PrivateKey {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
+// signingCert returns a certificate standing in for AWS's, issued by a
+// test root CA that rootPool trusts.
 func signingCert(t *testing.T) (*rsa.PrivateKey, []byte) {
 	keyOnce.Do(func() {
-		k, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			panic(err)
-		}
-		tmpl := &x509.Certificate{
-			SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "sns.amazonaws.com"},
-			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		}
-		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
-		if err != nil {
-			panic(err)
-		}
-		sigKey, sigPEM = k, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		caKey = mustKey()
+		caCert = newCert("Test Root CA", true, caKey, nil, nil)
+		caPool = x509.NewCertPool()
+		caPool.AddCert(caCert)
+		sigKey = mustKey()
+		sigPEM = pemOf(newCert("sns.amazonaws.com", false, sigKey, caCert, caKey))
 	})
 	return sigKey, sigPEM
+}
+
+func rootPool(t *testing.T) *x509.CertPool {
+	signingCert(t)
+	return caPool
 }
 
 // notification is an SNS HTTP/SQS message as JSON.
@@ -86,6 +129,10 @@ type notification map[string]any
 // order, RSA PKCS#1 v1.5 with SHA1 (version 1) or SHA256 (version 2).
 func sign(t *testing.T, n notification, version string) {
 	key, _ := signingCert(t)
+	signWith(t, key, n, version)
+}
+
+func signWith(t *testing.T, key *rsa.PrivateKey, n notification, version string) {
 	fields := []string{"Message", "MessageId", "Subject", "Timestamp", "TopicArn", "Type"}
 	if n["Type"] != "Notification" {
 		fields = []string{"Message", "MessageId", "SubscribeURL", "Timestamp", "Token", "TopicArn", "Type"}
@@ -244,6 +291,9 @@ func (f *fakeSNS) serve(w http.ResponseWriter, r *http.Request) {
 		"Type": "Notification", "MessageId": id, "TopicArn": arn, "Message": r.Form.Get("Message"),
 		"Timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "MessageAttributes": attrs,
 		"UnsubscribeURL": "https://sns.us-east-1.amazonaws.com/?Action=Unsubscribe",
+	}
+	if subject := r.Form.Get("Subject"); subject != "" {
+		n["Subject"] = subject
 	}
 	sign(f.t, n, "1")
 	body, _ := json.Marshal(n)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -287,6 +288,79 @@ func TestGroupsAcrossReplicasHandleEachMessageOnce(t *testing.T) {
 	}
 }
 
+func TestGroupGetsTxMessageCommittedAfterItJoined(t *testing.T) {
+	b := newBroker(t)
+	ctx := context.Background()
+	tx, err := b.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := pubsub.PublishRawTx(ctx, b, tx, "late", []byte("1")); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 4)
+	c, err := pubsub.SubscribeRaw(ctx, b, "late", func(_ context.Context, m *pubsub.RawMessage) error { got <- string(m.Payload); return nil }, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c()
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := pubsub.PublishRaw(ctx, b, "late", []byte("2")); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	for len(seen) < 2 {
+		select {
+		case p := <-got:
+			seen = append(seen, p)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("group got %v, want both 1 and 2", seen)
+		}
+	}
+	slices.Sort(seen)
+	if !slices.Equal(seen, []string{"1", "2"}) {
+		t.Fatalf("got %v", seen)
+	}
+	select {
+	case p := <-got:
+		t.Fatalf("delivered again: %q", p)
+	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
+func TestGroupDoesNotGetMessagesCommittedBeforeItJoined(t *testing.T) {
+	b := newBroker(t)
+	ctx := context.Background()
+	if err := pubsub.PublishRaw(ctx, b, "early", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 4)
+	c, err := pubsub.SubscribeRaw(ctx, b, "early", func(_ context.Context, m *pubsub.RawMessage) error { got <- string(m.Payload); return nil }, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c()
+	if err := pubsub.PublishRaw(ctx, b, "early", []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case p := <-got:
+		if p != "new" {
+			t.Fatalf("got %q", p)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("missed new")
+	}
+	select {
+	case p := <-got:
+		t.Fatalf("unexpected %q", p)
+	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
 func TestGroupDeliveryFailsForGoodAfterMaxAttempts(t *testing.T) {
 	b := newBroker(t, WithMaxAttempts(2), WithRetryDelay(10*time.Millisecond))
 	ctx := context.Background()
@@ -414,6 +488,80 @@ func TestOutboxOnPostgres(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("outbox row was not relayed")
+	}
+}
+
+func TestOutboxFirstUseFromConcurrentTransactions(t *testing.T) {
+	d := dsn(t)
+	ctx := context.Background()
+	admin, err := pgx.ConnectConfig(ctx, mustConnConfig(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	name := "t_" + strings.ToLower(pubsub.NewID()[:12])
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	cfg := mustConnConfig(t, d)
+	cfg.Database = name
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() {
+		db.Close()
+		_, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	})
+
+	broker := pubsub.Memory()
+	ch := make(chan string, 4)
+	c, _ := pubsub.SubscribeRaw(ctx, broker, "ob", func(_ context.Context, m *pubsub.RawMessage) error { ch <- string(m.Payload); return nil })
+	defer c()
+	bus1 := pubsub.NewBus(broker, pubsub.WithOutbox(db, pubsub.WithOutboxInterval(20*time.Millisecond)))
+	defer bus1.Close()
+	bus2 := pubsub.NewBus(broker, pubsub.WithOutbox(db, pubsub.WithOutboxInterval(20*time.Millisecond)))
+	defer bus2.Close()
+
+	tx1, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx1.Rollback()
+	tx2, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx2.Rollback()
+	if err := pubsub.PublishRawTx(ctx, bus1, tx1, "ob", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() { second <- pubsub.PublishRawTx(ctx, bus2, tx2, "ob", []byte("two")) }()
+	time.Sleep(200 * time.Millisecond)
+	if err := tx1.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatalf("second PublishTx: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("second PublishTx hung")
+	}
+	if err := tx2.Commit(); err != nil {
+		t.Fatalf("second commit: %v", err)
+	}
+	var got []string
+	for len(got) < 2 {
+		select {
+		case p := <-ch:
+			got = append(got, p)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("relayed %v, want one and two", got)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"one", "two"}) {
+		t.Fatalf("got %v", got)
 	}
 }
 

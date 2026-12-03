@@ -6,11 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +40,7 @@ func newEnv(t *testing.T, opts ...sns.Option) *env {
 		sns.WithTopicFromARN(topicOfARN),
 		sns.WithQueueResolver(func(topic, group string) (string, error) { return e.sns.queueFor(topic, group), nil }),
 		sns.WithHTTPClient(e.aws.client(t)),
+		sns.WithWebhookRoots(rootPool(t)),
 		sns.WithWaitTime(time.Second),
 		sns.WithRetryDelay(time.Second),
 	}, opts...)...)
@@ -290,8 +293,7 @@ func TestWebhookDeliversSignedNotifications(t *testing.T) {
 	arn, _ := arnOf("orders")
 	n := notification{
 		"Type": "Notification", "MessageId": "n-1", "TopicArn": arn, "Subject": "hello", "Message": `{"from":"elsewhere"}`,
-		"Timestamp":         "2026-12-02T12:00:00.000Z",
-		"MessageAttributes": map[string]any{"source": map[string]string{"Type": "String", "Value": "legacy"}},
+		"Timestamp": "2026-12-02T12:00:00.000Z",
 	}
 	sign(t, n, "2")
 	if res := postJSON(t, e.hook.URL, n); res.StatusCode != 200 {
@@ -300,7 +302,7 @@ func TestWebhookDeliversSignedNotifications(t *testing.T) {
 	select {
 	case m := <-got:
 		want := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-		if m.ID != "n-1" || m.Topic != "orders" || string(m.Payload) != `{"from":"elsewhere"}` || m.Meta["source"] != "legacy" || !m.PublishedAt.Equal(want) {
+		if m.ID != "n-1" || m.Topic != "orders" || string(m.Payload) != `{"from":"elsewhere"}` || !m.PublishedAt.Equal(want) {
 			t.Fatalf("got %+v", m)
 		}
 	case <-time.After(5 * time.Second):
@@ -431,5 +433,262 @@ func TestCertDomainsOptIn(t *testing.T) {
 	seen := e.aws.seen()
 	if len(seen) != 1 || seen[0] != "https://sns.cn-north-1.amazonaws.com.cn/cert.pem" {
 		t.Fatalf("an allowed China host was not fetched: %v", seen)
+	}
+}
+
+// TestWebhookIgnoresUnsignedAttributes: SNS does not sign message
+// attributes, so attributes added to a signed notification, envelope
+// included, must not reach Meta, Trace, or the ID.
+func TestWebhookIgnoresUnsignedAttributes(t *testing.T) {
+	e := newEnv(t)
+	got := make(chan *pubsub.RawMessage, 4)
+	cancel, _ := e.b.Subscribe(context.Background(), "orders", func(_ context.Context, m *pubsub.RawMessage) error { got <- m; return nil })
+	defer cancel()
+	arn, _ := arnOf("orders")
+	attrs := map[string]any{
+		"source":              map[string]string{"Type": "String", "Value": "injected"},
+		sns.EnvelopeAttribute: map[string]string{"Type": "String", "Value": `{"id":"forged","topic":"orders","trace":"00-forged-01","published_at":"2020-01-01T00:00:00Z","enc":"empty"}`},
+	}
+	for _, c := range []struct {
+		name    string
+		subject any
+	}{
+		{"no subject", nil},
+		{"plain subject", "hello"},
+		{"digest of other attributes", "fletch-attrs:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+	} {
+		n := notification{"Type": "Notification", "MessageId": "n-" + c.name, "TopicArn": arn, "Message": "body", "Timestamp": "2026-12-02T12:00:00.000Z", "MessageAttributes": attrs}
+		if c.subject != nil {
+			n["Subject"] = c.subject
+		}
+		sign(t, n, "2")
+		if res := postJSON(t, e.hook.URL, n); res.StatusCode != 200 {
+			t.Fatalf("%s: %s", c.name, res.Status)
+		}
+		m := recv(t, got)
+		if len(m.Meta) != 0 || m.Trace != "" || m.ID != "n-"+c.name || string(m.Payload) != "body" || m.PublishedAt.Year() != 2026 {
+			t.Fatalf("%s: unsigned attributes were trusted: %+v", c.name, m)
+		}
+	}
+
+	// Attributes this broker published are bound to the signed Subject and
+	// come through; changing one after signing drops them all.
+	if err := pubsub.PublishRaw(context.Background(), e.b, "orders", []byte("ok"), pubsub.WithMeta("tenant", "acme"), pubsub.WithTrace("tr-1"), pubsub.WithID("id-1")); err != nil {
+		t.Fatal(err)
+	}
+	if m := recv(t, got); m.Meta["tenant"] != "acme" || m.Trace != "tr-1" || m.ID != "id-1" {
+		t.Fatalf("bound attributes lost: %+v", m)
+	}
+	p := e.sns.publishes()[0]
+	n := notification{"Type": "Notification", "MessageId": "replay", "TopicArn": arn, "Message": "ok", "Timestamp": "2026-12-02T12:00:00.000Z", "Subject": p.Get("Subject"),
+		"MessageAttributes": map[string]any{"tenant": map[string]string{"Type": "String", "Value": "evil"}}}
+	sign(t, n, "2")
+	postJSON(t, e.hook.URL, n)
+	if m := recv(t, got); len(m.Meta) != 0 || m.ID != "replay" {
+		t.Fatalf("tampered attributes were trusted: %+v", m)
+	}
+}
+
+// hostile answers the webhook's AWS requests with whatever serve returns.
+func hostile(serve func(r *http.Request) (int, http.Header, []byte), seen *[]string, mu *sync.Mutex) *http.Client {
+	return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		*seen = append(*seen, r.URL.String())
+		mu.Unlock()
+		code, h, body := serve(r)
+		if h == nil {
+			h = http.Header{}
+		}
+		return &http.Response{StatusCode: code, Status: http.StatusText(code), Body: io.NopCloser(bytes.NewReader(body)), Header: h, Request: r}, nil
+	})}
+}
+
+func TestWebhookRefusesRedirects(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	_, certPEM := signingCert(t)
+	client := hostile(func(r *http.Request) (int, http.Header, []byte) {
+		if r.URL.Host == "evil.example.com" {
+			if strings.HasSuffix(r.URL.Path, ".pem") {
+				return 200, nil, certPEM
+			}
+			return 200, nil, nil
+		}
+		return http.StatusFound, http.Header{"Location": {"https://evil.example.com" + r.URL.Path}}, nil
+	}, &seen, &mu)
+	e := newEnv(t, sns.WithHTTPClient(client))
+	arn, _ := arnOf("orders")
+	n := notification{"Type": "Notification", "MessageId": "r", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z"}
+	sign(t, n, "2")
+	if res := postJSON(t, e.hook.URL, n); res.StatusCode != 403 {
+		t.Fatalf("cert redirect: %s", res.Status)
+	}
+	c := confirmation(subscribeURL)
+	sign(t, c, "2")
+	if res := postJSON(t, e.hook.URL, c); res.StatusCode != 403 && res.StatusCode != 502 {
+		t.Fatalf("subscribe redirect: %s", res.Status)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, u := range seen {
+		if strings.Contains(u, "evil.example.com") {
+			t.Fatalf("followed a redirect to %s", u)
+		}
+	}
+	if len(seen) == 0 {
+		t.Fatal("no request made")
+	}
+}
+
+func TestWebhookConfirmRefusesRedirect(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	_, certPEM := signingCert(t)
+	client := hostile(func(r *http.Request) (int, http.Header, []byte) {
+		if strings.HasSuffix(r.URL.Path, ".pem") {
+			return 200, nil, certPEM
+		}
+		if r.URL.Host == "evil.example.com" {
+			return 200, nil, nil
+		}
+		return http.StatusFound, http.Header{"Location": {"https://evil.example.com/"}}, nil
+	}, &seen, &mu)
+	e := newEnv(t, sns.WithHTTPClient(client))
+	c := confirmation(subscribeURL)
+	sign(t, c, "2")
+	if res := postJSON(t, e.hook.URL, c); res.StatusCode != 502 {
+		t.Fatalf("status %s, want 502", res.Status)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, u := range seen {
+		if strings.Contains(u, "evil.example.com") {
+			t.Fatalf("followed a redirect to %s", u)
+		}
+	}
+}
+
+func TestWebhookRejectsUntrustedCertificates(t *testing.T) {
+	selfKey := mustKey()
+	selfPEM := pemOf(newCert("sns.amazonaws.com", false, selfKey, nil, nil))
+	arn, _ := arnOf("orders")
+	for _, c := range []struct {
+		name string
+		opts []sns.Option
+	}{
+		{"self-signed, test roots", []sns.Option{sns.WithWebhookRoots(rootPool(t))}},
+		{"self-signed, system roots", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var seen []string
+			client := hostile(func(*http.Request) (int, http.Header, []byte) { return 200, nil, selfPEM }, &seen, &mu)
+			e := newEnv(t, append([]sns.Option{sns.WithHTTPClient(client)}, c.opts...)...)
+			if c.opts == nil {
+				e.b = sns.New(nil, sns.WithTopicResolver(arnOf), sns.WithTopicFromARN(topicOfARN), sns.WithHTTPClient(client))
+				t.Cleanup(func() { e.b.Close() })
+				e.hook.Config.Handler = e.b.WebhookHandler()
+			}
+			n := notification{"Type": "Notification", "MessageId": "u", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z"}
+			signWith(t, selfKey, n, "2")
+			if res := postJSON(t, e.hook.URL, n); res.StatusCode != 403 {
+				t.Fatalf("status %s, want 403", res.Status)
+			}
+		})
+	}
+}
+
+func TestWebhookChainsThroughIntermediates(t *testing.T) {
+	signingCert(t)
+	interKey := mustKey()
+	inter := newCert("Test Intermediate", true, interKey, caCert, caKey)
+	const aia = "http://crt.r2m01.amazontrust.com/r2m01.cer"
+	leafKey := mustKey()
+	leaf := newCert("sns.amazonaws.com", false, leafKey, inter, interKey, aia)
+	arn, _ := arnOf("orders")
+	for _, c := range []struct {
+		name    string
+		served  []byte
+		aiaBody []byte
+		want    int
+	}{
+		{"bundled intermediate", pemOf(leaf, inter), nil, 200},
+		{"issuer from AIA", pemOf(leaf), inter.Raw, 200},
+		{"no way to the root", pemOf(leaf), nil, 403},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var seen []string
+			client := hostile(func(r *http.Request) (int, http.Header, []byte) {
+				if r.URL.String() == aia {
+					if c.aiaBody == nil {
+						return 404, nil, nil
+					}
+					return 200, nil, c.aiaBody
+				}
+				return 200, nil, c.served
+			}, &seen, &mu)
+			e := newEnv(t, sns.WithHTTPClient(client))
+			got := make(chan struct{}, 1)
+			cancel, _ := e.b.Subscribe(context.Background(), "orders", func(context.Context, *pubsub.RawMessage) error { got <- struct{}{}; return nil })
+			defer cancel()
+			n := notification{"Type": "Notification", "MessageId": "i", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z"}
+			signWith(t, leafKey, n, "2")
+			if res := postJSON(t, e.hook.URL, n); res.StatusCode != c.want {
+				t.Fatalf("status %s, want %d", res.Status, c.want)
+			}
+			if c.want == 200 {
+				recv(t, got)
+			}
+		})
+	}
+}
+
+func TestWebhookRejectsBadURLs(t *testing.T) {
+	e := newEnv(t)
+	arn, _ := arnOf("orders")
+	for _, u := range []string{
+		"https://sns.us-east-1.amazonaws.com/../etc/cert.pem",
+		"https://sns.us-east-1.amazonaws.com/a/../cert.pem",
+		"https://sns.us-east-1.amazonaws.com/%2e%2e/cert.pem",
+		"https://sns.us-east-1.amazonaws.com/dir/cert.pem",
+		"https://sns.us-east-1.amazonaws.com/cert.pem?x=1",
+		"https://sns.us-east-1.amazonaws.com/cert.pem#frag",
+		"https://sns.us-east-1.amazonaws.com/cert.txt",
+		"https://sns.us-east-1.amazonaws.com/.pem/x",
+	} {
+		n := notification{"Type": "Notification", "MessageId": "b", "TopicArn": arn, "Message": "{}", "Timestamp": "2026-12-02T12:00:00.000Z", "SigningCertURL": u}
+		sign(t, n, "2")
+		if res := postJSON(t, e.hook.URL, n); res.StatusCode != 403 {
+			t.Fatalf("cert %s: %s", u, res.Status)
+		}
+	}
+	for _, u := range []string{
+		"https://sns.us-east-1.amazonaws.com/../?Action=ConfirmSubscription",
+		"https://sns.us-east-1.amazonaws.com/other?Action=ConfirmSubscription",
+		"https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription#x",
+		"http://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription",
+	} {
+		c := confirmation(u)
+		sign(t, c, "2")
+		if res := postJSON(t, e.hook.URL, c); res.StatusCode != 502 {
+			t.Fatalf("subscribe %s: %s", u, res.Status)
+		}
+	}
+	for _, r := range e.aws.seen() {
+		if r != certURL {
+			t.Fatalf("webhook requested %q", r)
+		}
+	}
+}
+
+func recv[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out")
+		panic("unreachable")
 	}
 }

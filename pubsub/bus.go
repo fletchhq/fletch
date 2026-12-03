@@ -98,7 +98,10 @@ func WithTraceExtractor(fn func(ctx context.Context, trace string) context.Conte
 // WithOutbox makes PublishTx work with any broker: when the broker cannot
 // publish in a *sql.Tx itself, the message is stored in an outbox table in
 // the transaction and a relay publishes it after commit, at least once.
-// db is the database the transactions belong to (SQLite or Postgres).
+// db is the database the transactions belong to (SQLite or Postgres). On
+// Postgres the first PublishTx creates the table on another connection
+// from db, so db needs a free connection then, or create the table ahead
+// with OutboxSchemaSQL.
 func WithOutbox(db *sql.DB, opts ...OutboxOption) BusOption {
 	return func(b *Bus) { b.outbox = newOutbox(db, opts) }
 }

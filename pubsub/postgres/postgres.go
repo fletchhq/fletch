@@ -5,8 +5,8 @@
 //
 // It implements every optional capability: consumer groups
 // (pubsub.GroupDriver) through a deliveries table claimed with FOR UPDATE
-// SKIP LOCKED, so each message is handled once per group across replicas
-// and retried when a handler fails; patterns (pubsub.PatternDriver); and
+// SKIP LOCKED, so each message is delivered at least once per group across
+// replicas, normally to one member, and retried when a handler fails; patterns (pubsub.PatternDriver); and
 // PublishTx (pubsub.TxDriver) inside a pgx.Tx, a *sql.Tx, or a value with
 // StdTx() *sql.Tx such as a *nock.Transaction.
 package postgres
@@ -207,6 +207,8 @@ CREATE TABLE IF NOT EXISTS %[2]s (
 	topic TEXT NOT NULL,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	PRIMARY KEY (topic, group_name));
+ALTER TABLE %[2]s ADD COLUMN IF NOT EXISTS last_seq BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS %[7]s ON %[1]s (topic, seq);
 CREATE TABLE IF NOT EXISTS %[3]s (
 	group_name TEXT NOT NULL,
 	topic TEXT NOT NULL,
@@ -219,7 +221,7 @@ CREATE TABLE IF NOT EXISTS %[3]s (
 	PRIMARY KEY (group_name, topic, seq));
 CREATE INDEX IF NOT EXISTS %[5]s ON %[3]s (group_name, topic, available_at) WHERE failed_at IS NULL;
 CREATE INDEX IF NOT EXISTS %[6]s ON %[3]s (seq);`,
-		ev, gr, dl, ident(b.table+"_created_idx"), ident(b.table+"_deliveries_ready_idx"), ident(b.table+"_deliveries_seq_idx"))
+		ev, gr, dl, ident(b.table+"_created_idx"), ident(b.table+"_deliveries_ready_idx"), ident(b.table+"_deliveries_seq_idx"), ident(b.table+"_topic_seq_idx"))
 }
 
 func (b *Broker) lockKey() int64 {
@@ -409,11 +411,13 @@ func metaArg(meta map[string]string) (any, error) {
 	return string(raw), err
 }
 
-// insert stores msg, queues it for every consumer group of its topic, and
-// notifies listeners at commit.
+// insert stores msg and notifies listeners at commit. Consumer group
+// deliveries are not queued here: a group registered while this transaction
+// is open would miss it. Members queue them from the table (see backfill).
 func (b *Broker) insert(ctx context.Context, ex executor, msg *pubsub.RawMessage) error {
 	// Serializing inserts makes sequence order equal commit order, so a
-	// listener's "seq > cursor" read can never skip a row that commits late.
+	// "seq > cursor" read, by a listener or a consumer group, can never skip
+	// a row that commits late.
 	if err := ex.exec(ctx, `SELECT pg_advisory_xact_lock($1)`, b.lockKey()); err != nil {
 		return err
 	}
@@ -433,10 +437,6 @@ func (b *Broker) insert(ctx context.Context, ex executor, msg *pubsub.RawMessage
 	err = ex.queryRow(ctx, fmt.Sprintf(`INSERT INTO %s (id, topic, payload, meta, trace, published_at) VALUES ($1, $2, $3, $4::jsonb, $5, $6) RETURNING seq`, b.eventsSQL()),
 		msg.ID, msg.Topic, payload, meta, msg.Trace, published).Scan(&seq)
 	if err != nil {
-		return err
-	}
-	if err := ex.exec(ctx, fmt.Sprintf(`INSERT INTO %s (group_name, topic, seq) SELECT group_name, topic, $1 FROM %s WHERE topic = $2`, b.deliveriesSQL(), b.groupsSQL()),
-		seq, msg.Topic); err != nil {
 		return err
 	}
 	return ex.exec(ctx, `SELECT pg_notify($1, $2)`, b.channel, notifyPayload(msg.Topic, msg.ID, seq))
@@ -683,8 +683,10 @@ func (b *Broker) Prune(ctx context.Context, olderThan time.Duration) (int64, err
 	if _, err := b.pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE failed_at IS NOT NULL AND failed_at < $1`, b.deliveriesSQL()), cutoff); err != nil {
 		return 0, fmt.Errorf("postgres: prune: %w", err)
 	}
-	tag, err := b.pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s e WHERE e.created_at < $1 AND NOT EXISTS (SELECT 1 FROM %s d WHERE d.seq = e.seq)`,
-		b.eventsSQL(), b.deliveriesSQL()), cutoff)
+	tag, err := b.pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s e WHERE e.created_at < $1
+		AND NOT EXISTS (SELECT 1 FROM %s d WHERE d.seq = e.seq)
+		AND NOT EXISTS (SELECT 1 FROM %s g WHERE g.topic = e.topic AND g.last_seq < e.seq)`,
+		b.eventsSQL(), b.deliveriesSQL(), b.groupsSQL()), cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("postgres: prune: %w", err)
 	}

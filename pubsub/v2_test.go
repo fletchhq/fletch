@@ -106,6 +106,42 @@ func TestMemoryGroupMemberLeavingHandsBackItsQueue(t *testing.T) {
 	}
 }
 
+func TestMemoryGroupPublishRacingLastMemberCancelDoesNotDeadlock(t *testing.T) {
+	ctx := context.Background()
+	for i := range 300 {
+		b := pubsub.Memory()
+		cancel, err := pubsub.SubscribeRaw(ctx, b, "t", func(context.Context, *pubsub.RawMessage) error { return nil }, pubsub.WithGroup("g"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 20 {
+					_ = pubsub.PublishRaw(ctx, b, "t", []byte("x"))
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cancel()
+		}()
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("iteration %d: Publish and cancel deadlocked", i)
+		}
+	}
+}
+
 func TestMemoryGroupRetryGivesUp(t *testing.T) {
 	ctx := context.Background()
 	b := pubsub.Memory(pubsub.WithGroupRetry(3, time.Millisecond))

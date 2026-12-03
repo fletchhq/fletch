@@ -15,6 +15,8 @@ type pending struct {
 	raw      *pubsub.RawMessage
 	attempts int
 	due      time.Time
+	// touched is when this member last reset the entry's idle time.
+	touched time.Time
 }
 
 type groupSub struct {
@@ -157,11 +159,30 @@ func (g *groupSub) handle(id string, raw *pubsub.RawMessage, attempt int) {
 		return
 	}
 	slog.Warn("pubsub.redis: handler error, will retry", "topic", raw.Topic, "id", raw.ID, "group", g.group, "attempt", attempt, "error", err)
-	g.retries[id] = &pending{raw: raw, attempts: attempt, due: time.Now().Add(backoff(g.b.retryDelay, attempt))}
 	ctx, cancel := g.bg()
 	defer cancel()
 	// Resets the entry's idle time so other members do not claim a message this member is retrying.
 	_ = g.b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: g.key, Group: g.group, Consumer: g.consumer, MinIdle: 0, Messages: []string{id}}).Err()
+	now := time.Now()
+	g.retries[id] = &pending{raw: raw, attempts: attempt, due: now.Add(backoff(g.b.retryDelay, attempt)), touched: now}
+}
+
+// stillOwned re-claims a retry's entry before it runs again, and reports
+// false when another member has claimed or acknowledged it meanwhile.
+// Another member can claim only after the ack wait of idle time, and its
+// claim resets the idle time, so an entry idle for less than ours minus
+// half the ack wait has been touched by someone else; an acknowledged
+// entry is not pending and XCLAIM skips it.
+func (g *groupSub) stillOwned(id string, p *pending) (owned, ok bool) {
+	ctx, cancel := g.bg()
+	defer cancel()
+	minIdle := max(time.Since(p.touched)-g.b.ackWait/2, 0)
+	ids, err := g.b.client.XClaimJustID(ctx, &goredis.XClaimArgs{Stream: g.key, Group: g.group, Consumer: g.consumer, MinIdle: minIdle, Messages: []string{id}}).Result()
+	if err != nil {
+		slog.Warn("pubsub.redis: reclaim before retry", "stream", g.key, "id", id, "error", err)
+		return false, false
+	}
+	return len(ids) == 1, true
 }
 
 func (g *groupSub) runRetries() {
@@ -171,6 +192,14 @@ func (g *groupSub) runRetries() {
 			return
 		}
 		if p.due.After(now) {
+			continue
+		}
+		owned, ok := g.stillOwned(id, p)
+		if !ok {
+			continue
+		}
+		if !owned {
+			delete(g.retries, id)
 			continue
 		}
 		g.handle(id, p.raw, p.attempts+1)

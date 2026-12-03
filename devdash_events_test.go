@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fletchhq/fletch/pubsub"
 )
@@ -231,6 +233,45 @@ func TestPubSubEventsRingIsBounded(t *testing.T) {
 	l := s.events("")
 	if l.Total != pubsubRingSize || len(l.Events) != pubsubRingSize || l.Events[0].ID != pubsubRingSize+25 {
 		t.Errorf("total %d, listed %d, newest id %d", l.Total, len(l.Events), l.Events[0].ID)
+	}
+}
+
+func TestPubSubEventsCapRetainedFields(t *testing.T) {
+	meta := map[string]string{}
+	for i := range 100 {
+		meta[fmt.Sprintf("%03d-%s", i, strings.Repeat("k", 300))] = strings.Repeat("v", 10<<10)
+	}
+	huge := strings.Repeat("é", 10<<10)
+	e := pubsubEvent(1, pubsub.EventRecord{
+		Kind: pubsub.EventDeliver, Topic: huge, Pattern: huge, Group: huge, ID: huge, Trace: huge,
+		Meta: meta, Err: errors.New(strings.Repeat("x", 1<<20)),
+	})
+	for name, v := range map[string]string{"topic": e.Topic, "pattern": e.Pattern, "group": e.Group, "id": e.MessageID, "trace": e.Trace} {
+		if len(v) > pubsubFieldLimit || !utf8.ValidString(v) || v == "" {
+			t.Errorf("%s kept %d bytes (valid UTF-8 %v)", name, len(v), utf8.ValidString(v))
+		}
+	}
+	if len(e.Error) != pubsubErrorLimit {
+		t.Errorf("error kept %d bytes", len(e.Error))
+	}
+	if len(e.Meta) != pubsubMetaEntries {
+		t.Errorf("meta kept %d entries", len(e.Meta))
+	}
+	for k, v := range e.Meta {
+		if len(k) > pubsubMetaKeyLimit || len(v) > pubsubMetaValueLimit {
+			t.Errorf("meta entry kept %d/%d bytes", len(k), len(v))
+		}
+	}
+	if len(e.Mode) > len("group:")+pubsubFieldLimit {
+		t.Errorf("mode kept %d bytes", len(e.Mode))
+	}
+	raw, _ := json.Marshal(e)
+	if len(raw) > 64<<10 {
+		t.Errorf("event is %d bytes of JSON", len(raw))
+	}
+	meta["000-x"] = "changed"
+	if e.Meta["000-x"] == "changed" {
+		t.Error("event shares the record's Meta map")
 	}
 }
 

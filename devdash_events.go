@@ -3,11 +3,13 @@ package fletch
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/fletchhq/fletch/pubsub"
 )
@@ -17,6 +19,44 @@ const pubsubRingSize = 500
 
 // pubsubPayloadLimit is how much of a payload the panel keeps.
 const pubsubPayloadLimit = 64 << 10
+
+// Limits on the other fields an event keeps, so the ring's size stays
+// bounded whatever the app publishes.
+const (
+	pubsubFieldLimit     = 512
+	pubsubErrorLimit     = 4 << 10
+	pubsubMetaEntries    = 32
+	pubsubMetaKeyLimit   = 128
+	pubsubMetaValueLimit = 512
+)
+
+// capString cuts s to at most n bytes without splitting a UTF-8 sequence.
+func capString(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// capMeta copies at most pubsubMetaEntries entries of meta, the first in
+// key order, with keys and values cut to their limits.
+func capMeta(meta map[string]string) map[string]string {
+	if len(meta) == 0 {
+		return nil
+	}
+	keys := slices.Sorted(maps.Keys(meta))
+	if len(keys) > pubsubMetaEntries {
+		keys = keys[:pubsubMetaEntries]
+	}
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		out[capString(k, pubsubMetaKeyLimit)] = capString(meta[k], pubsubMetaValueLimit)
+	}
+	return out
+}
 
 // devPubSubEvent is one record of the pub/sub Bus in the Events panel.
 // Payload is the message's JSON, or a JSON string of its text when it is
@@ -61,18 +101,20 @@ func (l *pubsubLog) record(rec pubsub.EventRecord) {
 
 func pubsubEvent(id int64, rec pubsub.EventRecord) devPubSubEvent {
 	e := devPubSubEvent{
-		ID: id, Kind: string(rec.Kind), Time: rec.Time, Topic: rec.Topic, Pattern: rec.Pattern, Group: rec.Group,
-		MessageID: rec.ID, Meta: rec.Meta, Trace: rec.Trace, DurationMS: float64(rec.Duration) / float64(time.Millisecond),
+		ID: id, Kind: string(rec.Kind), Time: rec.Time,
+		Topic: capString(rec.Topic, pubsubFieldLimit), Pattern: capString(rec.Pattern, pubsubFieldLimit), Group: capString(rec.Group, pubsubFieldLimit),
+		MessageID: capString(rec.ID, pubsubFieldLimit), Meta: capMeta(rec.Meta), Trace: capString(rec.Trace, pubsubFieldLimit),
+		DurationMS:  float64(rec.Duration) / float64(time.Millisecond),
 		Subscribers: rec.Subscribers, Tx: rec.Tx, PayloadSize: len(rec.Payload),
 	}
 	if rec.Kind != pubsub.EventPublish {
 		e.Mode = "broadcast"
-		if rec.Group != "" {
-			e.Mode = "group:" + rec.Group
+		if e.Group != "" {
+			e.Mode = "group:" + e.Group
 		}
 	}
 	if rec.Err != nil {
-		e.Error = rec.Err.Error()
+		e.Error = capString(rec.Err.Error(), pubsubErrorLimit)
 	}
 	if len(rec.Payload) > 0 {
 		p := rec.Payload

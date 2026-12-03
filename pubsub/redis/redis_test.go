@@ -175,6 +175,62 @@ func TestStaleEntryOfDeadMemberIsClaimed(t *testing.T) {
 	}
 }
 
+func TestRetryIsSkippedAfterAnotherMemberAcks(t *testing.T) {
+	runRetrySkippedAfterAnotherMemberAcks(t, func(t *testing.T) *Broker {
+		b, _ := newBroker(t, WithAckWait(200*time.Millisecond), WithRetryDelay(2*time.Second))
+		return b
+	})
+}
+
+func TestRetryIsSkippedAfterAnotherMemberAcksRealRedis(t *testing.T) {
+	url := os.Getenv("FLETCH_TEST_REDIS_URL")
+	if url == "" {
+		t.Skip("FLETCH_TEST_REDIS_URL not set")
+	}
+	runRetrySkippedAfterAnotherMemberAcks(t, func(t *testing.T) *Broker {
+		b := New(url, WithPrefix(fmt.Sprintf("fletchtest:%d:", time.Now().UnixNano())), WithAckWait(200*time.Millisecond), WithRetryDelay(2*time.Second))
+		t.Cleanup(func() { b.Close() })
+		return b
+	})
+}
+
+func runRetrySkippedAfterAnotherMemberAcks(t *testing.T, newB func(*testing.T) *Broker) {
+	b := newB(t)
+	ctx := context.Background()
+	var aCalls, bCalls atomic.Int32
+	failed := make(chan struct{})
+	ca, err := pubsub.SubscribeRaw(ctx, b, "handoff", func(context.Context, *pubsub.RawMessage) error {
+		if aCalls.Add(1) == 1 {
+			close(failed)
+		}
+		return errors.New("a fails")
+	}, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ca()
+	if err := pubsub.PublishRaw(ctx, b, "handoff", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	recv(t, failed)
+	acked := make(chan struct{})
+	cb, err := pubsub.SubscribeRaw(ctx, b, "handoff", func(context.Context, *pubsub.RawMessage) error {
+		if bCalls.Add(1) == 1 {
+			close(acked)
+		}
+		return nil
+	}, pubsub.WithGroup("g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cb()
+	recv(t, acked)
+	time.Sleep(3 * time.Second)
+	if a, bc := aCalls.Load(), bCalls.Load(); a != 1 || bc != 1 {
+		t.Fatalf("member A ran %d times, B %d; want 1 and 1", a, bc)
+	}
+}
+
 func TestPatternsAreExact(t *testing.T) {
 	b, _ := newBroker(t)
 	got := make(chan string, 8)

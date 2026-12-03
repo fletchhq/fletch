@@ -5,8 +5,8 @@
 // A broadcast subscriber gets its own ordered ephemeral consumer that starts
 // at the next published message. A consumer group (pubsub.GroupDriver) is a
 // durable consumer with explicit acks shared by its members, so each
-// message is handled once per group and a handler error naks it for
-// redelivery after a backoff. The envelope (ID, metadata, trace, publish
+// message is delivered at least once per group, to one member at a time,
+// and a handler error naks it for redelivery after a backoff. The envelope (ID, metadata, trace, publish
 // time) travels in message headers.
 package nats
 

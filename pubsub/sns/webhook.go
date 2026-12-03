@@ -5,7 +5,8 @@ import (
 	"crypto"
 	"crypto/rsa"
 	_ "crypto/sha1"
-	_ "crypto/sha256"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -16,10 +17,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fletchhq/fletch/pubsub"
 )
 
 const (
@@ -31,14 +35,28 @@ type webhookConfig struct {
 	client      *http.Client
 	domains     []string
 	autoConfirm bool
+	// roots verifies signing certificates; nil means the system roots.
+	roots *x509.CertPool
 
 	mu    sync.Mutex
 	certs map[string]*rsa.PublicKey
 }
 
+func errNoRedirects(*http.Request, []*http.Request) error {
+	return errors.New("sns: redirects are not allowed")
+}
+
+// noRedirects returns a copy of c that refuses redirects, so a response
+// can never send the webhook to a host the URL checks did not approve.
+func noRedirects(c *http.Client) *http.Client {
+	cp := *c
+	cp.CheckRedirect = errNoRedirects
+	return &cp
+}
+
 func defaultWebhookConfig() webhookConfig {
 	return webhookConfig{
-		client:      &http.Client{Timeout: 10 * time.Second},
+		client:      noRedirects(&http.Client{Timeout: 10 * time.Second}),
 		domains:     []string{"amazonaws.com"},
 		autoConfirm: true,
 		certs:       map[string]*rsa.PublicKey{},
@@ -47,12 +65,19 @@ func defaultWebhookConfig() webhookConfig {
 
 // WithHTTPClient sets the client the webhook fetches signing certificates
 // and confirms subscriptions with. Default: a client with a 10s timeout.
+// The webhook uses a copy of c that refuses redirects.
 func WithHTTPClient(c *http.Client) Option {
 	return func(b *Broker) {
 		if c != nil {
-			b.hook.client = c
+			b.hook.client = noRedirects(c)
 		}
 	}
+}
+
+// WithWebhookRoots sets the certificate authorities a signing certificate
+// must chain to. Default: the system roots, which hold the Amazon roots.
+func WithWebhookRoots(pool *x509.CertPool) Option {
+	return func(b *Broker) { b.hook.roots = pool }
 }
 
 // WithCertDomains adds domains whose sns.<region>.<domain> hosts may serve
@@ -120,7 +145,7 @@ func (b *Broker) serveWebhook(w http.ResponseWriter, r *http.Request) {
 	case "UnsubscribeConfirmation":
 		slog.Default().Info("pubsub/sns: subscription removed", "topic_arn", n.TopicArn)
 	case "Notification":
-		msg, err := b.decodeMessage(n.Message, n.stringAttrs(), n.MessageId, n.TopicArn, n.Timestamp)
+		msg, err := b.decodeWebhook(&n)
 		if err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
@@ -176,11 +201,8 @@ func (b *Broker) verify(ctx context.Context, n *snsNotification) error {
 	if err != nil {
 		return errors.New("signature is not base64")
 	}
-	if err := b.checkAWSURL(n.SigningCertURL); err != nil {
+	if err := b.checkCertURL(n.SigningCertURL); err != nil {
 		return fmt.Errorf("SigningCertURL: %w", err)
-	}
-	if u, _ := url.Parse(n.SigningCertURL); !strings.HasSuffix(u.Path, ".pem") {
-		return errors.New("SigningCertURL: not a .pem file")
 	}
 	key, err := b.signingKey(ctx, n.SigningCertURL)
 	if err != nil {
@@ -204,6 +226,9 @@ func (b *Broker) checkAWSURL(raw string) error {
 	if u.Scheme != "https" || u.User != nil || u.Opaque != "" || (u.Port() != "" && u.Port() != "443") {
 		return fmt.Errorf("%q is not a plain https URL", u.Redacted())
 	}
+	if u.Fragment != "" || u.RawPath != "" || strings.Contains(u.Path, "..") || (u.Path != "" && path.Clean(u.Path) != u.Path) {
+		return fmt.Errorf("%q has an unclean path", u.Redacted())
+	}
 	host := strings.ToLower(u.Hostname())
 	for _, d := range b.hook.domains {
 		re := `^sns\.[a-z0-9-]+\.` + regexp.QuoteMeta(strings.ToLower(d)) + `$`
@@ -214,6 +239,110 @@ func (b *Broker) checkAWSURL(raw string) error {
 	return fmt.Errorf("host %q is not an SNS endpoint", host)
 }
 
+var certPathRE = regexp.MustCompile(`^/[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.pem$`)
+
+// checkCertURL accepts an SNS host URL naming one .pem file at the root,
+// with no query.
+func (b *Broker) checkCertURL(raw string) error {
+	if err := b.checkAWSURL(raw); err != nil {
+		return err
+	}
+	u, _ := url.Parse(raw)
+	if u.RawQuery != "" || u.ForceQuery || !certPathRE.MatchString(u.Path) {
+		return errors.New("not a .pem file at the root of the host")
+	}
+	return nil
+}
+
+func (b *Broker) get(ctx context.Context, u string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := b.hook.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, errors.New(res.Status)
+	}
+	return io.ReadAll(io.LimitReader(res.Body, limit))
+}
+
+// issuerHostRE limits the issuer certificates the webhook downloads (the
+// leaf's Authority Information Access URL) to Amazon Trust Services.
+var issuerHostRE = regexp.MustCompile(`^([a-z0-9-]+\.)*amazontrust\.com$`)
+
+// parseCerts reads every certificate in PEM text, or one DER certificate.
+func parseCerts(raw []byte) ([]*x509.Certificate, error) {
+	var out []*x509.Certificate
+	rest := raw
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			return nil, errors.New("not a PEM certificate")
+		}
+		c, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		c, err := x509.ParseCertificate(raw)
+		if err != nil {
+			return nil, errors.New("not a certificate")
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// verifyChain checks that leaf chains to the trusted roots, through the
+// intermediates sent with it, or else through its issuer fetched from an
+// Amazon Trust Services AIA URL.
+func (b *Broker) verifyChain(ctx context.Context, leaf *x509.Certificate, extra []*x509.Certificate) error {
+	inter := x509.NewCertPool()
+	for _, c := range extra {
+		inter.AddCert(c)
+	}
+	opts := x509.VerifyOptions{Roots: b.hook.roots, Intermediates: inter, CurrentTime: time.Now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}
+	_, err := leaf.Verify(opts)
+	if err == nil {
+		return nil
+	}
+	var unknown x509.UnknownAuthorityError
+	if !errors.As(err, &unknown) {
+		return err
+	}
+	for _, aia := range leaf.IssuingCertificateURL {
+		u, perr := url.Parse(aia)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || !issuerHostRE.MatchString(strings.ToLower(u.Hostname())) {
+			continue
+		}
+		raw, ferr := b.get(ctx, aia, maxCertBody)
+		if ferr != nil {
+			continue
+		}
+		certs, perr := parseCerts(raw)
+		if perr != nil {
+			continue
+		}
+		for _, c := range certs {
+			inter.AddCert(c)
+		}
+		if _, err = leaf.Verify(opts); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
 func (b *Broker) signingKey(ctx context.Context, certURL string) (*rsa.PublicKey, error) {
 	b.hook.mu.Lock()
 	key, ok := b.hook.certs[certURL]
@@ -221,32 +350,23 @@ func (b *Broker) signingKey(ctx context.Context, certURL string) (*rsa.PublicKey
 	if ok {
 		return key, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, certURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	res, err := b.hook.client.Do(req)
+	raw, err := b.get(ctx, certURL, maxCertBody)
 	if err != nil {
 		return nil, fmt.Errorf("fetching signing certificate: %w", err)
 	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching signing certificate: %s", res.Status)
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxCertBody))
-	if err != nil {
-		return nil, fmt.Errorf("fetching signing certificate: %w", err)
-	}
-	block, _ := pem.Decode(raw)
-	if block == nil || block.Type != "CERTIFICATE" {
+	if block, _ := pem.Decode(raw); block == nil {
 		return nil, errors.New("signing certificate is not a PEM certificate")
 	}
-	cert, err := x509.ParseCertificate(block.Bytes)
+	certs, err := parseCerts(raw)
 	if err != nil {
 		return nil, fmt.Errorf("signing certificate: %w", err)
 	}
+	cert := certs[0]
 	if now := time.Now(); now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
 		return nil, errors.New("signing certificate is not valid now")
+	}
+	if err := b.verifyChain(ctx, cert, certs[1:]); err != nil {
+		return nil, fmt.Errorf("signing certificate is not trusted: %w", err)
 	}
 	key, ok = cert.PublicKey.(*rsa.PublicKey)
 	if !ok {
@@ -262,21 +382,36 @@ func (b *Broker) confirm(ctx context.Context, subscribeURL string) error {
 	if err := b.checkAWSURL(subscribeURL); err != nil {
 		return fmt.Errorf("SubscribeURL: %w", err)
 	}
-	if u, _ := url.Parse(subscribeURL); u.Query().Get("Action") != "ConfirmSubscription" {
+	if u, _ := url.Parse(subscribeURL); (u.Path != "" && u.Path != "/") || u.Query().Get("Action") != "ConfirmSubscription" {
 		return errors.New("SubscribeURL is not a ConfirmSubscription request")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, subscribeURL, nil)
-	if err != nil {
-		return err
-	}
-	res, err := b.hook.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxCertBody))
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("ConfirmSubscription: %s", res.Status)
+	if _, err := b.get(ctx, subscribeURL, maxCertBody); err != nil {
+		return fmt.Errorf("ConfirmSubscription: %w", err)
 	}
 	return nil
+}
+
+// attrsSubjectPrefix starts the Subject Publish sets: the SHA-256 of the
+// message attributes. SNS signs Subject but not MessageAttributes, so the
+// webhook trusts the attributes only when they match a signed digest.
+const attrsSubjectPrefix = "fletch-attrs:"
+
+func attrsDigest(attrs map[string]string) string {
+	raw, _ := json.Marshal(attrs)
+	sum := sha256.Sum256(raw)
+	return attrsSubjectPrefix + base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// decodeWebhook builds a message from a verified notification. Message
+// attributes are unsigned, so anyone who can replay a signed notification
+// could change them; they are used, envelope included, only when the
+// signed Subject holds their digest, as this broker's Publish sets it.
+// Otherwise the message has only signed fields: no Meta or Trace, the SNS
+// MessageId and Timestamp, and the body as sent.
+func (b *Broker) decodeWebhook(n *snsNotification) (*pubsub.RawMessage, error) {
+	attrs := n.stringAttrs()
+	if n.Subject != nil && len(n.MessageAttributes) == len(attrs) && subtle.ConstantTimeCompare([]byte(*n.Subject), []byte(attrsDigest(attrs))) == 1 {
+		return b.decodeMessage(n.Message, attrs, n.MessageId, n.TopicArn, n.Timestamp)
+	}
+	return b.decodeMessage(n.Message, nil, n.MessageId, n.TopicArn, n.Timestamp)
 }

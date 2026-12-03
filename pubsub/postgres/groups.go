@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fletchhq/fletch/pubsub"
+	"github.com/jackc/pgx/v5"
 )
 
 // member is one consumer group subscription: a goroutine that claims the
@@ -33,7 +34,8 @@ func (m *member) stop() { m.cancel() }
 
 // SubscribeGroup joins consumer group group on topic. The group exists
 // from its first subscription by any replica and gets every message
-// published on topic after that; each message is handled by one member.
+// committed on topic after that; each message goes to one member at a
+// time and is delivered at least once.
 // A handler error retries the delivery after a backoff, up to the maximum
 // attempts.
 func (b *Broker) SubscribeGroup(ctx context.Context, topic, group string, fn pubsub.Handler) (func(), error) {
@@ -49,7 +51,12 @@ func (b *Broker) SubscribeGroup(ctx context.Context, topic, group string, fn pub
 	if err := b.ensureStarted(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := b.pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (group_name, topic) VALUES ($1, $2) ON CONFLICT DO NOTHING`, b.groupsSQL()), group, topic); err != nil {
+	// Every row that commits after this has a higher seq than any row it can
+	// see, because inserts hold the publish lock until commit; so the group
+	// gets every message committed after it exists, even one whose
+	// transaction was already open.
+	if _, err := b.pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (group_name, topic, last_seq) VALUES ($1, $2, (SELECT COALESCE(MAX(seq), 0) FROM %s)) ON CONFLICT DO NOTHING`,
+		b.groupsSQL(), b.eventsSQL()), group, topic); err != nil {
 		return nil, fmt.Errorf("postgres: register group: %w", err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -142,8 +149,36 @@ FROM c JOIN %[2]s e ON e.seq = c.seq ORDER BY e.seq`, b.deliveriesSQL(), b.event
 	return out, rows.Err()
 }
 
+const backfillBatch = 1000
+
+// backfill queues a delivery for each message on the topic past the
+// group's cursor and moves the cursor. The group row lock keeps two members
+// from queueing a message again after one has handled and deleted it; the
+// insert reads after taking it, so it sees the cursor the other one left.
+func (m *member) backfill() error {
+	b := m.b
+	return pgx.BeginFunc(m.ctx, b.pool, func(tx pgx.Tx) error {
+		var last int64
+		err := tx.QueryRow(m.ctx, fmt.Sprintf(`SELECT last_seq FROM %s WHERE topic = $1 AND group_name = $2 FOR UPDATE`, b.groupsSQL()), m.topic, m.group).Scan(&last)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(m.ctx, fmt.Sprintf(`WITH ev AS (SELECT seq FROM %[1]s WHERE topic = $1 AND seq > $3 ORDER BY seq LIMIT %[4]d),
+	ins AS (INSERT INTO %[2]s (group_name, topic, seq) SELECT $2, $1, seq FROM ev ON CONFLICT DO NOTHING)
+UPDATE %[3]s SET last_seq = (SELECT MAX(seq) FROM ev)
+WHERE topic = $1 AND group_name = $2 AND EXISTS (SELECT 1 FROM ev)`, b.eventsSQL(), b.deliveriesSQL(), b.groupsSQL(), backfillBatch), m.topic, m.group, last)
+		return err
+	})
+}
+
 // claimAndRun handles one batch and returns its size.
 func (m *member) claimAndRun() (int, error) {
+	if err := m.backfill(); err != nil {
+		return 0, err
+	}
 	batch, err := m.claim()
 	if err != nil {
 		return 0, err

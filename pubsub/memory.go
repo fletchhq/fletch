@@ -103,11 +103,12 @@ type memGroup struct {
 // member joins. Callers hold the broker's lock.
 func (g *memGroup) dispatch(d delivery) {
 	for len(g.members) > 0 {
-		m := g.members[g.next%len(g.members)]
-		g.next++
-		if m.push(d) {
+		i := g.next % len(g.members)
+		if g.members[i].push(d) {
+			g.next++
 			return
 		}
+		g.members = append(g.members[:i], g.members[i+1:]...)
 	}
 	g.backlog = append(g.backlog, d)
 }
@@ -249,7 +250,6 @@ func (b *memoryBroker) SubscribeGroup(ctx context.Context, topic, group string, 
 		g.dispatch(d)
 	}
 	return cancelOnce(ctx, func() {
-		left := m.close()
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		for i, x := range g.members {
@@ -258,6 +258,7 @@ func (b *memoryBroker) SubscribeGroup(ctx context.Context, topic, group string, 
 				break
 			}
 		}
+		left := m.close()
 		for _, d := range left {
 			g.dispatch(d)
 		}

@@ -61,6 +61,7 @@ type outbox struct {
 	sqlite   bool
 	interval time.Duration
 	ready    atomic.Bool
+	ddlMu    sync.Mutex
 	// mu keeps relays of one Bus from publishing the same rows twice on
 	// SQLite, which has no row locks.
 	mu sync.Mutex
@@ -89,16 +90,45 @@ func (o *outbox) arg(n int) string {
 	return fmt.Sprintf("$%d", n)
 }
 
-type execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
+// outboxLockKey is the Postgres advisory lock that serializes creating the
+// outbox table across processes.
+const outboxLockKey = 0x666c6f62 // "flob"
 
-func (o *outbox) ensure(ctx context.Context, ex execer) error {
+// ensure creates the outbox table. On SQLite it runs in the caller's
+// transaction: DDL is transactional and the database write lock
+// serializes it, and a second connection would wait on that lock. On
+// Postgres it runs on its own connection under an advisory lock, because a
+// CREATE TABLE IF NOT EXISTS racing another transaction's fails with a
+// unique violation on pg_type and would abort the caller's transaction.
+func (o *outbox) ensure(ctx context.Context, tx *sql.Tx) error {
 	if o.ready.Load() {
 		return nil
 	}
-	_, err := ex.ExecContext(ctx, OutboxSchemaSQL(o.dialect()))
-	return err
+	if o.sqlite {
+		_, err := tx.ExecContext(ctx, OutboxSchemaSQL("sqlite"))
+		return err
+	}
+	o.ddlMu.Lock()
+	defer o.ddlMu.Unlock()
+	if o.ready.Load() {
+		return nil
+	}
+	ddl, err := o.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer ddl.Rollback()
+	if _, err := ddl.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(outboxLockKey)); err != nil {
+		return err
+	}
+	if _, err := ddl.ExecContext(ctx, OutboxSchemaSQL("postgres")); err != nil {
+		return err
+	}
+	if err := ddl.Commit(); err != nil {
+		return err
+	}
+	o.ready.Store(true)
+	return nil
 }
 
 func (o *outbox) insert(ctx context.Context, tx *sql.Tx, msg *RawMessage) error {

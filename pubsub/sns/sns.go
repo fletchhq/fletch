@@ -3,9 +3,11 @@
 // Publish calls sns:Publish on the topic's ARN. The message body is the
 // payload and the envelope (ID, topic, trace, publish time) rides in one
 // "fletch" message attribute, so the metadata entries become plain string
-// attributes that SNS filter policies can match. FIFO topics get
-// MessageGroupId and MessageDeduplicationId from pubsub.WithGroupID and
-// pubsub.WithDedupID.
+// attributes that SNS filter policies can match. Subject carries the
+// SHA-256 of those attributes: SNS signs Subject but not attributes, so
+// WebhookHandler trusts the attributes only when they match it. FIFO
+// topics get MessageGroupId and MessageDeduplicationId from
+// pubsub.WithGroupID and pubsub.WithDedupID.
 //
 // Messages come back two ways:
 //
@@ -255,6 +257,7 @@ func (b *Broker) Publish(ctx context.Context, msg *pubsub.RawMessage) error {
 	attrs := map[string]snstypes.MessageAttributeValue{
 		EnvelopeAttribute: {DataType: aws.String("String"), StringValue: aws.String(string(raw))},
 	}
+	signed := map[string]string{EnvelopeAttribute: string(raw)}
 	for k, v := range msg.Meta {
 		if k == EnvelopeAttribute || !attrNameRE.MatchString(k) {
 			return fmt.Errorf("sns: metadata key %q is not a valid message attribute name", k)
@@ -263,8 +266,9 @@ func (b *Broker) Publish(ctx context.Context, msg *pubsub.RawMessage) error {
 			return fmt.Errorf("sns: metadata %q is empty; SNS attributes need a value", k)
 		}
 		attrs[k] = snstypes.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(v)}
+		signed[k] = v
 	}
-	in := &awssns.PublishInput{TopicArn: aws.String(arn), Message: aws.String(body), MessageAttributes: attrs}
+	in := &awssns.PublishInput{TopicArn: aws.String(arn), Message: aws.String(body), MessageAttributes: attrs, Subject: aws.String(attrsDigest(signed))}
 	if msg.MessageGroupID != "" {
 		in.MessageGroupId = aws.String(msg.MessageGroupID)
 	}

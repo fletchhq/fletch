@@ -39,14 +39,14 @@ Publish options: `WithMeta`, `WithID`, `WithTrace`, `WithGroupID` and `WithDedup
 
 A **broadcast** subscription sees every message published after it starts, on every replica. Use it for Live pages and cache invalidation. A handler error is reported, not retried.
 
-A **consumer group** shares the messages among its members, so one member of each group handles each message, wherever it runs. Use it for domain events such as "send the receipt". A handler that returns an error has the message redelivered after a backoff; returning nil acknowledges it.
+A **consumer group** shares the messages among its members, so each message goes to one member of each group at a time, wherever it runs. Use it for domain events such as "send the receipt". A handler that returns an error has the message redelivered after a backoff; returning nil acknowledges it.
 
 ```go
 pubsub.Subscribe(ctx, a.PubSub(), Created, sendReceipt, pubsub.WithGroup("billing"))
 pubsub.Subscribe(ctx, a.PubSub(), Created, indexOrder, pubsub.WithGroup("search"))
 ```
 
-Each group sees every message once; two members named `billing` split them. A group exists from its first subscription and receives messages published after that. Groups need a broker with the `groups` capability; otherwise `Subscribe` returns `pubsub.ErrUnsupported`. Handlers must be idempotent: delivery is at least once.
+Each group gets every message at least once; two members named `billing` split them. A message can reach a group more than once, for example after a member crashes before acknowledging it or a handler outlives the visibility timeout, so handlers must be idempotent. A group exists from its first subscription and receives messages committed after that, including ones from a transaction that was already open. Groups need a broker with the `groups` capability; otherwise `Subscribe` returns `pubsub.ErrUnsupported`.
 
 ## Wildcard patterns
 
@@ -68,7 +68,7 @@ _ = pubsub.PublishTx(ctx, a.PubSub(), tx, Created, OrderCreated{ID: o.ID})
 _ = tx.Commit()
 ```
 
-`pubsub/postgres` writes the message in the transaction itself. For any other broker, give the Bus an outbox: `pubsub.NewBus(broker, pubsub.WithOutbox(db))`. `PublishTx` then stores the message in an outbox table inside the transaction, and a relay publishes it to the broker after commit, at least once. Create the table with `pubsub.OutboxSchemaSQL(dialect)` or let the Bus create it. The relay runs while the Bus is started (an App starts it in `Start`); `Bus.RelayOutbox(ctx)` runs one pass. `PublishTx` returns `pubsub.ErrNoTx` when neither path takes the transaction.
+`pubsub/postgres` writes the message in the transaction itself. For any other broker, give the Bus an outbox: `pubsub.NewBus(broker, pubsub.WithOutbox(db))`. `PublishTx` then stores the message in an outbox table inside the transaction, and a relay publishes it to the broker after commit, at least once. Create the table with `pubsub.OutboxSchemaSQL(dialect)` or let the Bus create it; on Postgres the Bus creates it on a separate connection from `db`, outside your transaction. The relay runs while the Bus is started (an App starts it in `Start`); `Bus.RelayOutbox(ctx)` runs one pass. `PublishTx` returns `pubsub.ErrNoTx` when neither path takes the transaction.
 
 ## Middleware, tracing, and decode errors
 
@@ -123,10 +123,10 @@ b := sns.New(snsClient,
 	sns.WithGroupQueues(map[string]string{"billing": billingQueueURL}))
 ```
 
-Publish calls `sns:Publish` with the envelope in one `fletch` message attribute and the metadata as string attributes, so SNS filter policies can match them. FIFO topics take `WithGroupID` and `WithDedupID`. Messages come back two ways:
+Publish calls `sns:Publish` with the envelope in one `fletch` message attribute and the metadata as string attributes, so SNS filter policies can match them. It sets `Subject` to a SHA-256 digest of those attributes (`fletch-attrs:...`). FIFO topics take `WithGroupID` and `WithDedupID`. Messages come back two ways:
 
 - **SNS to SQS fan-out** for consumer groups: one queue per group (`WithGroupQueues`, or `WithQueueResolver`), subscribed to the topic. Members long-poll, delete a message when the handler succeeds, and otherwise let it reappear after a backoff, so the queue's redrive policy moves poison messages to its dead-letter queue.
-- **HTTPS webhook** for broadcast subscriptions: mount `b.WebhookHandler()` on a route SNS can reach. It verifies the AWS X.509 signature of every request (certificates only from AWS domains; see `WithCertDomains`) and confirms subscriptions itself unless `WithAutoConfirm(false)`.
+- **HTTPS webhook** for broadcast subscriptions: mount `b.WebhookHandler()` on a route SNS can reach. It verifies the AWS signature of every request and confirms subscriptions itself unless `WithAutoConfirm(false)`. The signing certificate must come from `https://sns.<region>.amazonaws.com/<name>.pem` (other domains with `WithCertDomains`) and chain to a trusted root (the system roots, or `WithWebhookRoots`); the subscription URL must be a `ConfirmSubscription` call on the same kind of host, and no request follows redirects. SNS does not sign message attributes, so the webhook uses them, envelope included, only when they match the digest in the signed `Subject`, as on messages this broker published. Otherwise the message has only signed fields: an empty `Meta`, no `Trace`, the SNS `MessageId` and `Timestamp`, and the body as sent.
 
 SNS has no transactions: wrap the broker in a Bus with `WithOutbox`.
 
