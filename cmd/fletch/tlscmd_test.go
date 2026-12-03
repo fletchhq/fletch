@@ -100,7 +100,7 @@ func TestTLSStatusJSONBeforeAndAfterTheCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp := devtls.CAFingerprint(ca)
-	sb.runner.out = "SHA-1 hash: " + fp + "\nCert 0: " + ca.Subject.CommonName + "\n"
+	sb.runner.out = "SHA-1 hash: " + fp + "\nCert 0: " + ca.Subject.CommonName + "\n   Number of trust settings : 0\n"
 	out, _, code = runCLI(t, "tls", "status", "--json", "--store-dir", sb.dir)
 	if code != 0 {
 		t.Fatalf("exit %d", code)
@@ -190,6 +190,33 @@ func TestTLSTrustDryRunChangesNothing(t *testing.T) {
 	}
 }
 
+func TestTLSUntrustDryRunOnlyReads(t *testing.T) {
+	sb := sandbox(t, "darwin")
+	ca, err := devtls.NewStore(sb.dir).EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, cn := devtls.CAFingerprint(ca), ca.Subject.CommonName
+	login := filepath.Join(sb.home, "Library", "Keychains", "login.keychain-db")
+	sb.runner.byLine = map[string]string{
+		"security find-certificate -a -Z -c " + cn + " " + devtls.SystemKeychain: "",
+		"security find-certificate -a -Z -c " + cn + " " + login:                 "SHA-1 hash: " + fp + "\n",
+		"security dump-trust-settings -d":                                        "Cert 0: " + cn + "\n   Number of trust settings : 0\n",
+	}
+	out, errOut, code := runCLI(t, "tls", "untrust", "--dry-run")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "dry run") || !strings.Contains(out, "remove-trusted-cert -d") || !strings.Contains(out, login) || strings.Contains(out, "delete-certificate -Z "+fp+" "+devtls.SystemKeychain) {
+		t.Errorf("legacy-only untrust plan = %q", out)
+	}
+	for _, c := range sb.runner.calls {
+		if !strings.HasPrefix(c, "security find-certificate ") && c != "security dump-trust-settings -d" {
+			t.Errorf("dry run ran %q", c)
+		}
+	}
+}
+
 func TestTLSTrustRunsTheCommands(t *testing.T) {
 	sb := sandbox(t, "darwin")
 	if _, errOut, code := runCLI(t, "tls", "trust"); code != 0 {
@@ -198,8 +225,22 @@ func TestTLSTrustRunsTheCommands(t *testing.T) {
 	if len(sb.runner.calls) != 1 || !strings.HasPrefix(sb.runner.calls[0], "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ") {
 		t.Errorf("calls = %v", sb.runner.calls)
 	}
-	if _, _, code := runCLI(t, "tls", "untrust"); code != 0 || len(sb.runner.calls) != 4 {
-		t.Errorf("untrust code %d calls %v", code, sb.runner.calls)
+	ca, err := devtls.NewStore(sb.dir).EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, cn := devtls.CAFingerprint(ca), ca.Subject.CommonName
+	remove := "sudo security remove-trusted-cert -d " + filepath.Join(sb.dir, "ca", "rootCA.pem")
+	del := "sudo security delete-certificate -Z " + fp + " " + devtls.SystemKeychain
+	sb.runner.calls = nil
+	sb.runner.byLine = map[string]string{
+		"security find-certificate -a -Z -c " + cn + " " + devtls.SystemKeychain: "SHA-1 hash: " + fp + "\n",
+		"security dump-trust-settings -d":                                        "Cert 0: " + cn + "\n   Number of trust settings : 0\n",
+		remove:                                                                   "",
+		del:                                                                      "",
+	}
+	if _, errOut, code := runCLI(t, "tls", "untrust"); code != 0 || len(sb.runner.calls) != 5 || sb.runner.calls[3] != remove || sb.runner.calls[4] != del {
+		t.Errorf("untrust code %d calls %v: %s", code, sb.runner.calls, errOut)
 	}
 }
 

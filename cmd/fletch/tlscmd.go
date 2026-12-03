@@ -114,6 +114,14 @@ func tlsTrustCmd(ctx context.Context, verb string, args []string, stdout, stderr
 		return 0
 	}
 	st := cli.StyleFor(stdout)
+	if len(steps) == 0 {
+		if *dry {
+			fmt.Fprintf(stdout, "%s would run nothing: the Fletch development CA is not in the trust store.\n", st.Bold("fletch tls "+verb+" (dry run)"))
+		} else {
+			fmt.Fprintf(stdout, "%s The Fletch development CA is not in the trust store; nothing to remove.\n", st.Green("ok"))
+		}
+		return 0
+	}
 	if *dry {
 		fmt.Fprintf(stdout, "%s would run:\n", st.Bold("fletch tls "+verb+" (dry run)"))
 		for _, c := range cmds {
