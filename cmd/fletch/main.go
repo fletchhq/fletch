@@ -57,7 +57,7 @@ const usage = `usage:
                                            local HTTPS proxy and DNS for the linked apps
   fletch make module|handler|live|job|command|policy|migration|seeder <name...> [--json] [--force]
                                            generate a module or one of its parts (fletch make for the list)
-  fletch gen [dir...]                      Crest templates, Nock schema_gen.go, router binders, and Bob models (dirs default to ./...)
+  fletch gen [dir...]                      Crest templates, Nock schema_gen.go, router binders, and command wiring (dirs default to ./...)
   fletch gen openapi [--out openapi.json]  an OpenAPI 3.1 document from the routes and their input and output types
   fletch assets build [--src resources] [--out public/dist]
                                            fingerprint, minify, and compress the assets, and write the manifest
@@ -67,7 +67,6 @@ const usage = `usage:
                                            diff modules/*/schema.go against the snapshot and write a migration
   fletch db migrate|rollback|status|fresh|seed [--dsn <url|file>] [--json]
                                            built-in migrator for SQLite and Postgres (DATABASE_URL, else storage/app.db)
-  fletch db diff <name> [--env dev]        write a migration with Atlas (apps with db/migrations)
   fletch inspect <tool> [--json] [--args '{...}']
                                            run one agent tool (fletch ax sync lists them)
   fletch inspect components --props [--json]
@@ -86,19 +85,25 @@ const usage = `usage:
                                            fletch storage prints each subcommand's usage
   fletch ax inspect [section] [--json]     subsystems, assets, images, elements, config, storage, modules, schema, or openapi
   fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
+  fletch jobs list|stats|retry|cancel|pause|resume ...
+                                           manage the job queue (an app command: run it in the app's root)
   fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all] [--write-manifest[=<file>]]
                                            classify each Live component on deploy: resume, rerender, or remount
   fletch mcp                               serve the agent tools over stdio MCP
   fletch lsp [--gopls path] [--no-gopls] [--compiler path] [--log file]
                                            Crest language server on stdio (wraps gopls)
   fletch island gen|build ...              generate island codecs or build a TinyGo island
+  fletch docs [list] [--json]              list the doc topics bundled with this Fletch version
+  fletch docs show <topic> [--json]        print one doc topic (a name from fletch docs list)
   fletch docs path                         the docs directory of this app's Fletch version
   fletch docs search <query> [--json]      search the bundled docs
+  fletch version                           print the Fletch version (also --version, -v)
   fletch app <command> [args...]           run the app's own command line (also: fletch run), even when a
                                            command shares a name with a fletch command
   fletch <app command> [args...]           any other command runs as an app command: serve, migrate, work, jobs,
-                                           routes, and the commands in app/commands
-  fletch help                              this help, plus the app's commands when run in an app`
+                                           routes, and the commands in commands/
+  fletch help                              this help, plus the app's commands when run in an app
+  fletch <command> --help                  usage of one command`
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -114,7 +119,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		printUsage(stderr)
 		return 2
 	}
+	if wantsHelp(args) {
+		return commandHelp(args[0], stdout)
+	}
 	switch args[0] {
+	case "version", "--version", "-v", "-version":
+		fmt.Fprintf(stdout, "fletch %s\n", fletch.Version)
+		return 0
 	case "new":
 		return newCmd(args[1:], stdout, stderr)
 	case "upgrade":
@@ -173,7 +184,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(args) > 1 {
 			switch args[1] {
 			case "inspect":
-				return axInspect(ctx, args[2:], stdout, stderr)
+				return runAxInspect(ctx, args[2:], stdout, stderr)
 			case "sync":
 				return axSync(ctx, args[2:], stdout, stderr)
 			}
@@ -185,8 +196,61 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	fmt.Fprintln(stderr, usage)
+	if slices.Contains(fletchCommands, args[0]) {
+		fmt.Fprintln(stderr, commandUsage(args[0]))
+		return 2
+	}
+	fmt.Fprintf(stderr, "fletch: unknown command %q\n%s\n", args[0], unknownHint)
 	return 2
+}
+
+const unknownHint = "run 'fletch --help' to see available commands"
+
+func isHelpFlag(a string) bool { return a == "-h" || a == "-help" || a == "--help" }
+
+// wantsHelp reports whether args ask for the help of a fletch command, as
+// in `fletch gen --help`.
+func wantsHelp(args []string) bool {
+	if len(args) < 2 || !slices.Contains(fletchCommands, args[0]) || slices.Contains([]string{"app", "run", "help"}, args[0]) {
+		return false
+	}
+	for _, a := range args[1:] {
+		if a == "--" {
+			return false
+		}
+		if isHelpFlag(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// commandUsage is the usage text of one command: every line of usage that
+// starts a "fletch <name>" entry, with the lines that continue it.
+func commandUsage(name string) string {
+	var b strings.Builder
+	b.WriteString("usage:\n")
+	in := false
+	for line := range strings.Lines(usage) {
+		line = strings.TrimSuffix(line, "\n")
+		if strings.HasPrefix(line, "  fletch ") {
+			rest := strings.TrimPrefix(line, "  fletch ")
+			in = rest == name || strings.HasPrefix(rest, name+" ")
+		}
+		if in {
+			b.WriteString(line + "\n")
+		}
+	}
+	if b.Len() == len("usage:\n") {
+		return usage
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// commandHelp prints one command's usage to stdout and exits 0.
+func commandHelp(name string, stdout io.Writer) int {
+	fmt.Fprintln(stdout, commandUsage(name))
+	return 0
 }
 
 var usageCommandRE = regexp.MustCompile(`^(  )(fletch (?:<app command>|[a-z]+(?: [a-z|]+)?))`)
@@ -242,74 +306,6 @@ func interspersed(args []string, boolFlags ...string) []string {
 	return append(flags, rest...)
 }
 
-func axInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fl := newFlags("ax inspect", stderr)
-	asJSON := fl.Bool("json", false, "print JSON")
-	if err := fl.Parse(interspersed(args, "json")); err != nil || fl.NArg() > 1 {
-		fmt.Fprintln(stderr, usage)
-		return 2
-	}
-	section := fl.Arg(0)
-	if section != "" && section != "all" && !slices.Contains(inspectSections, section) && !isStaticSection(section) {
-		fmt.Fprintln(stderr, usage)
-		return 2
-	}
-	if isStaticSection(section) {
-		v, err := staticSection(ctx, section)
-		if err != nil {
-			fmt.Fprintln(stderr, "fletch ax inspect:", err)
-			return 1
-		}
-		if *asJSON || section == "openapi" {
-			return writeValue(stdout, stderr, v)
-		}
-		printStaticSection(stdout, section, v)
-		return 0
-	}
-	if section == "storage" {
-		v, err := storageSection(ctx, stderr)
-		if err != nil {
-			fmt.Fprintln(stderr, "fletch ax inspect:", err)
-			return 1
-		}
-		if *asJSON {
-			return writeValue(stdout, stderr, v)
-		}
-		printStorage(stdout, v)
-		return 0
-	}
-	app, err := loadApp(ctx, stderr)
-	if err != nil {
-		fmt.Fprintln(stderr, "fletch ax inspect:", err)
-		return 1
-	}
-	if app.report.Config == nil && (section == "" || section == "all" || section == "config") {
-		app.report.Config = fallbackConfigInspect()
-	}
-	if !app.fromApp && (section == "" || section == "all" || section == "subsystems") {
-		if st, err := staticStorageSection(io.Discard); err == nil {
-			si := app.report.Subsystems["storage"]
-			si.Default, si.Disks = st.Default, st.Disks
-			if d := st.Disks; len(d) > 0 {
-				for _, x := range d {
-					if x.Default && x.Provider != "" {
-						si.Provider, si.Settings = x.Provider, x.Settings
-					}
-				}
-			}
-			app.report.Subsystems["storage"] = si
-		}
-	}
-	v, _ := inspectSection(app.report, section)
-	if *asJSON {
-		return writeValue(stdout, stderr, v)
-	}
-	if section == "" || section == "all" {
-		printInspect(stdout, app.report)
-		return 0
-	}
-	return writeValue(stdout, stderr, v)
-}
 
 func writeValue(stdout, stderr io.Writer, v any) int {
 	return write(stdout, stderr, func() ([]byte, error) {
@@ -328,54 +324,6 @@ func write(stdout, stderr io.Writer, render func() ([]byte, error)) int {
 	return 0
 }
 
-func printInspect(w io.Writer, rep ax.InspectReport) {
-	fmt.Fprintf(w, "fletch %s\n\nsubsystems:\n", rep.Fletch)
-	names := make([]string, 0, len(rep.Subsystems))
-	for name := range rep.Subsystems {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		fmt.Fprintf(w, "  %-9s %s\n", name, rep.Subsystems[name].Provider)
-	}
-	if si := rep.Subsystems["storage"]; len(si.Disks) > 0 {
-		fmt.Fprintln(w, "\nstorage disks:")
-		printDisks(w, si.Default, si.Disks)
-	}
-	if rep.Config != nil {
-		secrets := 0
-		for _, e := range rep.Config.Entries {
-			if e.Secret {
-				secrets++
-			}
-		}
-		fmt.Fprintf(w, "\nconfig: env %s, %d entries (%d secret), %d files\n", rep.Config.Env, len(rep.Config.Entries), secrets, len(rep.Config.LoadedFiles))
-	}
-	if rep.Assets != nil {
-		fmt.Fprintf(w, "\nassets: %d manifest entries\n", rep.Assets.Manifest.Entries)
-	}
-	if rep.Images != nil {
-		presets := make([]string, 0, len(rep.Images.Presets))
-		for _, p := range rep.Images.Presets {
-			presets = append(presets, p.Name)
-		}
-		fmt.Fprintf(w, "images: formats %s; presets %s\n", strings.Join(rep.Images.Formats, ", "), orNone(presets))
-	}
-	fmt.Fprintln(w, "\nelements:")
-	for _, e := range rep.Elements {
-		fmt.Fprintf(w, "  <%s> %s (%s)\n", e.Tag, e.Mode, e.Source)
-	}
-	if len(rep.Commands) > 0 {
-		fmt.Fprintln(w, "\ncommands:")
-		for _, c := range rep.Commands {
-			kind := "app"
-			if c.BuiltIn {
-				kind = "built-in"
-			}
-			fmt.Fprintf(w, "  %-12s %s (%s)\n", c.Name, c.Summary, kind)
-		}
-	}
-}
 
 func orNone(s []string) string {
 	if len(s) == 0 {

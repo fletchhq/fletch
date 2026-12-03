@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -477,4 +478,21 @@ func (b *devBuilder) goBuildDiags(ctx context.Context, out []byte) ([]ax.Diagnos
 		return []ax.Diagnostic{diag("GO001", ax.SeverityError, "", 0, 0, "go build failed:\n"+strings.TrimSpace(string(out)), "fix the build error above; fletch dev retries on the next save")}, nil
 	}
 	return diags, nil
+}
+
+// devAppName is the name the dev build reports as its program: the last
+// element of the module path, else the directory, so the dashboard and
+// banner show "app1" and not the build's file name "app-1".
+func devAppName() string {
+	if mod, err := modulePath(); err == nil && mod != "" {
+		base := path.Base(mod)
+		if len(base) > 1 && base[0] == 'v' && strings.Trim(base[1:], "0123456789") == "" && path.Dir(mod) != "." {
+			base = path.Base(path.Dir(mod))
+		}
+		return base
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return filepath.Base(wd)
+	}
+	return ""
 }

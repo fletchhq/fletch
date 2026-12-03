@@ -266,7 +266,7 @@ func (s *devServer) rebuild(ctx context.Context) {
 		return
 	}
 	s.swap(p)
-	s.logf("ready in %s", time.Since(start).Round(time.Millisecond))
+	s.logf("built in %d ms", time.Since(start).Milliseconds())
 }
 
 func devDiag(code, msg, hint string) ax.Diagnostic {
@@ -424,6 +424,9 @@ func (s *devServer) start(ctx context.Context, l launch) (*appProc, error) {
 	seq := s.seq
 	s.mu.Unlock()
 	cmd := exec.Command(l.path, l.args...)
+	if name := devAppName(); name != "" {
+		cmd.Args[0] = name
+	}
 	cmd.Env = append(append(os.Environ(), l.env...), "PORT="+port, "FLETCH_ADDR="+addr, "FLETCH_DEV=1", "FLETCH_HTTPS=0")
 	if s.publicURL != "" {
 		cmd.Env = append(cmd.Env, "FLETCH_DEV_PROXY="+s.publicURL)

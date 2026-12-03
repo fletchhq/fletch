@@ -45,7 +45,7 @@ var canonicalTools = []Tool{
 		Summary: "One Live session: fields (redacted), signals, seq, fingerprint"},
 	{ReadOnly: true, Name: "schema", Needs: Static,
 		Input:   json.RawMessage(`{"type":"object","properties":{"table":{"type":"string"}}}`),
-		Summary: "Tables, columns, foreign keys, and indexes from modules/*/schema.go and database/schema.go (with the migration snapshot status), or from db/schema.sql or db/migrations"},
+		Summary: "Tables, columns, foreign keys, and indexes declared in modules/*/schema.go and database/schema.go, with whether database/migrations/snapshot.json is in sync"},
 	{ReadOnly: true, Name: "query", Needs: Runtime,
 		Input:   json.RawMessage(`{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`),
 		Summary: "Run SQL in a read-only transaction against the dev database (200 rows max)"},
@@ -59,7 +59,7 @@ var canonicalTools = []Tool{
 		Summary: "The last build or runtime error as a diagnostic"},
 	{ReadOnly: true, Name: "check", Needs: Static,
 		Input:   json.RawMessage(`{"type":"object","properties":{"cold_plugins":{"type":"boolean"}}}`),
-		Summary: "fletch check: route, auth, template, and asset diagnostics"},
+		Summary: "fletch check: route, auth, template, asset, module boundary, schema drift, OpenAPI, and config diagnostics"},
 	{ReadOnly: true, Name: "state_plan", Needs: Static,
 		Input:   json.RawMessage(`{"type":"object","properties":{"baseline":{"type":"string"},"all":{"type":"boolean"}}}`),
 		Summary: "Per Live component: resume, rerender, or remount on deploy, against the state manifest"},
@@ -67,8 +67,8 @@ var canonicalTools = []Tool{
 		Input:   json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`),
 		Summary: "Search the bundled docs for this Fletch version"},
 	{ReadOnly: true, Name: "ax_inspect", Needs: Static,
-		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","assets","images","elements","commands","storage","modules","schema","openapi"]}}}`),
-		Summary: "Active subsystem providers, asset pipeline, image presets, Crest elements, app commands, storage disks, the modules, the declared schema, and the OpenAPI document"},
+		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","routes","live","components","jobs","pubsub","storage","config","assets","images","elements","commands","modules","schema","openapi"]}}}`),
+		Summary: "One section of fletch ax inspect, or all of them: subsystem providers, routes, Live pages, job kinds and schedules, pub/sub topics, storage disks, redacted config, asset pipeline, image presets, Crest elements, app commands, modules with their tables, routes, jobs, topics, and policies, the declared schema, and the OpenAPI document"},
 }
 
 // Tools lists the canonical tools in a fixed order.

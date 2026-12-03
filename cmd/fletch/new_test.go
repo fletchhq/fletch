@@ -297,8 +297,8 @@ func exerciseScaffoldConfig(t *testing.T, single bool) {
 	if code != 0 || strings.Contains(out, rawSecrets) || !strings.Contains(out, "credentials:config/credentials.yaml.enc") {
 		t.Fatalf("config show with credentials: exit %d %s\n%s", code, errOut, out)
 	}
-	if out, errOut, code := runCLI(t, "ax", "inspect", "config"); code != 0 || strings.Contains(out, rawSecrets) || !strings.Contains(out, `"mail.password"`) {
-		t.Fatalf("ax inspect config: exit %d %s\n%s", code, errOut, out)
+	if out, errOut, code := runCLI(t, "ax", "inspect", "config", "--json"); code != 0 || strings.Contains(out, rawSecrets) || !strings.Contains(out, `"mail.password"`) {
+		t.Fatalf("ax inspect config --json: exit %d %s\n%s", code, errOut, out)
 	}
 	if out, _, code := runCLI(t, "ax", "inspect", "--json"); code != 0 || strings.Contains(out, rawSecrets) {
 		t.Fatalf("ax inspect --json leaks or fails: exit %d", code)
@@ -362,12 +362,34 @@ func TestNewDefaultsAndRefusals(t *testing.T) {
 	if _, errOut, code := runCLI(t, "new", "blog"); code != 1 || !strings.Contains(errOut, "not empty") {
 		t.Fatalf("existing dir: exit %d %s", code, errOut)
 	}
-	for _, bad := range []string{"Blog", "../x", "my app", "1app"} {
+	for _, bad := range []string{"Blog", "./Blog", "my app", "1app"} {
 		if _, _, code := runCLI(t, "new", bad); code != 2 {
 			t.Errorf("name %q: exit %d, want 2", bad, code)
 		}
 	}
 	if _, errOut, code := runCLI(t, "new", "x", "--fletch-path", t.TempDir()); code != 1 || !strings.Contains(errOut, "not a Fletch checkout") {
 		t.Fatalf("bad --fletch-path: exit %d %s", code, errOut)
+	}
+}
+
+func TestNewInfersTheNameFromAPath(t *testing.T) {
+	root := scaffoldRoot(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "my-app")
+	out, errOut, code := runCLI(t, "new", path, "--fletch-path", root)
+	if code != 0 || !strings.Contains(out, "next: cd "+filepath.ToSlash(path)+" && fletch dev") || !strings.Contains(out, "go test ./...") {
+		t.Fatalf("new %s: exit %d %q %q", path, code, out, errOut)
+	}
+	for _, f := range []string{"go.mod", "AGENTS.md", ".mcp.json"} {
+		if _, err := os.Stat(filepath.Join(path, f)); err != nil {
+			t.Errorf("fletch new did not write %s", f)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(path, "go.mod")); !strings.HasPrefix(string(b), "module my-app\n") {
+		t.Errorf("go.mod = %q", b)
+	}
+	_, errOut, code = runCLI(t, "new", filepath.Join(dir, "Bad_Name"))
+	if code != 2 || !strings.Contains(errOut, "--dir") {
+		t.Errorf("bad path name: exit %d %q", code, errOut)
 	}
 }

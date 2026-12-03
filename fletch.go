@@ -21,6 +21,7 @@ import (
 	"os"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -743,7 +744,7 @@ func dbMiddleware(db *sql.DB) func(http.Handler) http.Handler {
 }
 
 // inspectSections are the sections --fletch-inspect can print.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "routes", "components", "commands", "config", "storage"}
+var inspectSections = []string{"assets", "commands", "components", "config", "elements", "images", "jobs", "live", "pubsub", "routes", "storage", "subsystems"}
 
 // HandleInspectFlag answers --fletch-inspect [section] (or
 // --fletch-inspect=section) in args by writing the inspect document as JSON
@@ -767,42 +768,50 @@ func (a *App) HandleInspectFlag(args []string, w io.Writer) bool {
 		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		reg := a.Registry()
-		rep := reg.Report()
-		switch section {
-		case "":
-			enc.Encode(rep)
-		case "subsystems":
-			enc.Encode(rep.Subsystems)
-		case "assets":
-			enc.Encode(rep.Assets)
-		case "images":
-			enc.Encode(rep.Images)
-		case "elements":
-			enc.Encode(rep.Elements)
-		case "routes":
-			enc.Encode(reg.Routes())
-		case "components":
-			enc.Encode(reg.Components())
-		case "commands":
-			enc.Encode(reg.Commands())
-		case "config":
-			if rep.Config == nil {
-				rep.Config = &ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}}
-			}
-			enc.Encode(rep.Config)
-		case "storage":
-			si := rep.Subsystems["storage"]
-			if si.Disks == nil {
-				si.Disks = []ax.DiskInspect{}
-			}
-			enc.Encode(ax.StorageInspect{Source: "app", Default: si.Default, Disks: si.Disks})
-		default:
+		if v, ok := a.inspectSection(section); ok {
+			enc.Encode(v)
+		} else {
 			enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
 		}
 		return true
 	}
 	return false
+}
+
+// inspectSection returns one section of Inspect, or all of it for "".
+func (a *App) inspectSection(section string) (any, bool) {
+	reg := a.Registry()
+	rep := a.inspect(reg)
+	switch section {
+	case "":
+		return rep, true
+	case "subsystems":
+		return rep.Subsystems, true
+	case "assets":
+		return rep.Assets, true
+	case "images":
+		return rep.Images, true
+	case "elements":
+		return rep.Elements, true
+	case "routes":
+		return rep.Routes, true
+	case "components", "live":
+		return rep.Live, true
+	case "commands":
+		return reg.Commands(), true
+	case "config":
+		if rep.Config == nil {
+			return &ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}}, true
+		}
+		return rep.Config, true
+	case "storage":
+		return rep.Storage, true
+	case "jobs":
+		return rep.Jobs, true
+	case "pubsub":
+		return rep.PubSub, true
+	}
+	return nil, false
 }
 
 // Registry collects the app's routes, subsystems, assets, images, and
@@ -853,6 +862,15 @@ func (a *App) Registry() *ax.Registry {
 	for _, c := range a.Commands() {
 		reg.AddCommand(commandInspect(c))
 	}
+	for _, r := range a.router.RouteTable() {
+		if r.Kind == "live" && r.Method == http.MethodGet {
+			name := r.Name
+			if name == "" {
+				name = r.Path
+			}
+			reg.AddComponent(ax.ComponentInfo{Name: name, Kind: "live", Path: r.Path})
+		}
+	}
 	return reg
 }
 
@@ -877,7 +895,46 @@ func (a *App) describeQueue() ax.SubsystemInfo {
 }
 
 // Inspect returns the fletch ax inspect document.
-func (a *App) Inspect() ax.InspectReport { return a.Registry().Report() }
+func (a *App) Inspect() ax.InspectReport { return a.inspect(a.Registry()) }
+
+// inspect is reg's report with the routes, Live pages, jobs, pub/sub, and
+// storage sections, every list non-nil and sorted.
+func (a *App) inspect(reg *ax.Registry) ax.InspectReport {
+	rep := reg.Report()
+	rep.Routes = orEmpty(reg.Routes())
+	rep.Live = orEmpty(reg.Components())
+
+	si := rep.Subsystems["storage"]
+	rep.Storage = &ax.StorageInspect{Source: "app", Default: si.Default, Disks: orEmpty(si.Disks)}
+
+	qi := rep.Subsystems["quiver"]
+	jobs := &ax.JobsInspect{
+		Provider: qi.Provider, Settings: qi.Settings,
+		Capabilities: sortedCopy(a.queue.Describe().Capabilities),
+		Kinds:        []string{}, Schedules: []ax.ScheduleInspect{},
+	}
+	if in, ok := a.queue.(quiver.Inspector); ok {
+		jobs.Kinds = sortedCopy(in.Kinds())
+		for _, s := range in.Schedules() {
+			jobs.Schedules = append(jobs.Schedules, ax.ScheduleInspect{Name: s.Name, Spec: s.Spec, Kind: s.Kind})
+		}
+		slices.SortFunc(jobs.Schedules, func(x, y ax.ScheduleInspect) int { return strings.Compare(x.Name, y.Name) })
+	}
+	rep.Jobs = jobs
+
+	pi := rep.Subsystems["pubsub"]
+	rep.PubSub = &ax.PubSubInspect{
+		Provider: pi.Provider, Settings: pi.Settings,
+		Capabilities: sortedCopy(pi.Capabilities), Topics: sortedCopy(pi.Topics), Groups: sortedCopy(pi.Groups),
+	}
+	return rep
+}
+
+func sortedCopy(s []string) []string {
+	out := slices.Clone(orEmpty(s))
+	slices.Sort(out)
+	return out
+}
 
 // sanitizeURL keeps only the scheme, host, and path of an http(s) CDN
 // prefix. Anything else, such as an opaque "https:token" URL, is redacted

@@ -14,11 +14,12 @@ require (
 	github.com/fletchhq/fletch/images v0.0.0
 	github.com/fletchhq/fletch/live v0.0.0
 	github.com/fletchhq/fletch/mail v0.0.0
+	github.com/fletchhq/fletch/nock v0.0.0
 	github.com/fletchhq/fletch/pubsub v0.0.0
 	github.com/fletchhq/fletch/quiver v0.0.0
 	github.com/fletchhq/fletch/router v0.0.0
 	github.com/fletchhq/fletch/storage v0.0.0
-	github.com/fletchhq/fletch/storage/s3 v0.0.0 // indirect
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -28,7 +29,6 @@ require (
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
 	github.com/fletchhq/fletch/cli v0.0.0 // indirect
 	github.com/fletchhq/fletch/config v0.0.0 // indirect
-	github.com/fletchhq/fletch/nock v0.0.0 // indirect
 	github.com/fletchhq/fletch/quiver/sqlite v0.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -47,7 +47,6 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.64.0 // indirect
 )
 
 replace (

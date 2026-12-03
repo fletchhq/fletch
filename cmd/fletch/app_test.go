@@ -126,8 +126,8 @@ func TestAxInspectBuildsAndInspectsTheApp(t *testing.T) {
 		t.Fatalf("app_info: exit %d\n%s", code, out)
 	}
 
-	if _, errOut, code := runCLI(t, "ax", "inspect", "bogus"); code != 2 || !strings.Contains(errOut, "usage:") {
-		t.Fatalf("unknown section: exit %d", code)
+	if _, errOut, code := runCLI(t, "ax", "inspect", "bogus"); code != 2 || !strings.Contains(errOut, "unknown section") || strings.Contains(errOut, "usage:") {
+		t.Fatalf("unknown section: exit %d stderr=%q", code, errOut)
 	}
 }
 
@@ -178,7 +178,7 @@ func TestAxSyncDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 10 {
+	if len(files) != len(ax.Topics)+1 {
 		t.Fatalf("generated %d Markdown files", len(files))
 	}
 	for _, err := range ax.CheckDrift(files, &app.report) {

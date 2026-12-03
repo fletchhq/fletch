@@ -2,20 +2,63 @@
 
 Fletch is an all-Go full-stack web framework. Crest (`.crest` files) is its HTML-first template language. Everything builds with `CGO_ENABLED=0` and needs no Node.
 
+## Quick start
+
+```sh
+go install github.com/fletchhq/fletch/cmd/fletch@latest
+fletch new shop && cd shop     # a runnable app: modules, config, migrations, tests, AGENTS.md
+fletch dev                     # rebuilds on save, CSS swap, error overlay, dev dashboard
+fletch build -o bin/shop       # fletch gen, assets, then a CGO_ENABLED=0 binary
+```
+
+`fletch new` prints the next step. `go test ./...` runs the scaffold's tests, `fletch check` reports route, template, module, and schema problems, and `fletch --help` lists every command.
+
+## Layout
+
+`fletch new` writes a modular monolith: one directory per domain under `modules/`, no `internal/`, no `cmd/<name>/`.
+
+```
+main.go                thin entry: bootstrap.App().Main(ctx)
+bootstrap/app.go       config, database, and the modules passed to app.Mount(...)
+config/                typed config structs and YAML
+modules/<domain>/      module.go, routes.go, handlers.go, service.go, schema.go, store.go,
+                       views/*.crest, jobs.go, events.go, policy.go, *_test.go
+ui/  layouts/          shared Crest components and layouts
+commands/              app commands (fletch make command)
+resources/  public/    CSS and JS sources; static files
+database/              migrations/ (SQL and snapshot.json), seeders/
+storage/  tests/       local disk, SQLite file; app-level tests
+.fletch/               caches, the scaffold manifest (never edit)
+```
+
+A module owns its tables and talks to other modules only through its `Service` and events; `fletch check` enforces it. See `docs/modules.md`.
+
+## Modules
+
 Each subsystem is its own Go module and works without the rest:
 
 | Module | What it is | Fletch modules it may import |
 | --- | --- | --- |
 | `crest` | Template runtime, `crest/ast`, `crest/plugin`, `crest/slot` | none |
 | `crest/tools` | Compiler, plugin build host, `crest` CLI | `crest` |
-| `router` | Radix router with typed JSON routes | none |
+| `router` | Radix router with typed JSON routes, webhooks, secure headers, rate limits, SSE | none |
 | `live` | Live sessions, wire protocol, browser runtime | `crest/slot` only |
+| `nock` (`nock/sqlite`, `nock/postgres`) | Declarative schema DSL, offline differ, migrator, typed query builder (v1.4) | none |
+| `quiver` (`quiver/sqlite`, `quiver/postgres`, `quiver/sqs`) | Job queue v2: typed jobs, unique and transactional enqueue, schedules (v1.5) | none |
+| `pubsub` (`pubsub/postgres`, `pubsub/nats`, `pubsub/sns`, `pubsub/redis`) | Typed events, consumer groups, patterns, outbox (v1.6) | none |
+| `config` (`config/aws`) | Layered typed configuration, encrypted credentials (v1.7) | none |
+| `storage` (`storage/s3`, `storage/blob`, `storage/variants`) | Multi-disk object storage, signed URLs, attachments (v1.8) | none |
+| `cache`, `mail`, `auth`, `audit`, `obs`, `pdf`, `billing/stripe` | Cache, mail, sessions and auth, audit log, observability, PDFs, Stripe | none |
+| `data` | Read-only transactions and database helpers | none |
 | `assets`, `assets/pipeline` | Asset resolver; build pipeline | `assets` (pipeline only) |
 | `images` | Image service interfaces and presets | none |
 | `ax` | Inspect registry and diagnostics | none |
-| `github.com/fletchhq/fletch` | This meta-module: `fletch.New`, built-in elements, CLI | all of the above |
+| `cli` | Command runner for the app's own command line | none |
+| `github.com/fletchhq/fletch` | This meta-module: `fletch.New`, built-in elements, the `fletch` CLI | all of the above |
 
 `depgraph_test.go` enforces these rules with `go list` in module mode.
+
+The CLI side of v1.4 to v1.8: `fletch make` generators, `fletch db generate|migrate|rollback|status|fresh|seed`, `fletch gen`, `fletch build` (generate, assets, and a `CGO_ENABLED=0` compile in one step), `fletch mod sync` (point a local-checkout app's `go.mod` at every Fletch module), `fletch upgrade`, `fletch storage`, `fletch jobs`, and `fletch config`.
 
 ## App
 
@@ -65,8 +108,10 @@ Built-in elements use only the public `crest/ast` and `crest/plugin` API:
 ## CLI
 
 ```sh
-go run ./cmd/fletch ax inspect --json     # subsystems, assets, images, elements
-go run ./cmd/fletch inspect routes --json
+fletch --help                  # every command; fletch <command> --help for one
+fletch ax inspect --json       # subsystems, assets, images, elements
+fletch inspect routes --json
+fletch docs                    # list the bundled docs; fletch docs show <topic>
 ```
 
 ## Development

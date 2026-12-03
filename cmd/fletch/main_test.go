@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/fletchhq/fletch"
 )
 
 func TestAxInspectJSON(t *testing.T) {
@@ -91,11 +93,15 @@ func TestInspectRoutesJSON(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"ax"}, {"ax", "nope"}, {"ax", "inspect", "extra"}} {
+	for _, args := range [][]string{nil, {"ax"}, {"ax", "nope"}} {
 		var out, errOut bytes.Buffer
 		if code := run(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "usage:") {
 			t.Errorf("%q: exit %d, stderr %q", args, code, errOut.String())
 		}
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"ax", "inspect", "extra"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "unknown section") {
+		t.Errorf("ax inspect extra: exit %d, stderr %q", code, errOut.String())
 	}
 }
 
@@ -299,5 +305,70 @@ func TestGenWithoutPluginsUsesBuiltins(t *testing.T) {
 	checkGenerated(t, dir)
 	if _, err := os.Stat(filepath.Join(dir, ".fletch")); err == nil {
 		t.Fatal("no fletch.plugins.go, but .fletch was created")
+	}
+}
+
+func TestHelpAndVersion(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"help"}, {"gen", "--help"}, {"gen", "-h"}, {"make", "--help"}, {"db", "--help"}} {
+		var out, errOut bytes.Buffer
+		if code := run(args, &out, &errOut); code != 0 || errOut.Len() != 0 || !strings.Contains(out.String(), "usage:") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, out.String(), errOut.String())
+		}
+	}
+	var out, errOut bytes.Buffer
+	run([]string{"gen", "--help"}, &out, &errOut)
+	if !strings.Contains(out.String(), "fletch gen") || strings.Contains(out.String(), "Usage of") || strings.Contains(out.String(), "fletch db") {
+		t.Errorf("gen --help = %q", out.String())
+	}
+	for _, flag := range []string{"version", "--version", "-v"} {
+		out.Reset()
+		if code := run([]string{flag}, &out, &errOut); code != 0 || out.String() != "fletch "+fletch.Version+"\n" {
+			t.Errorf("%s: exit %d %q", flag, code, out.String())
+		}
+	}
+}
+
+func TestUsageListsEveryCommand(t *testing.T) {
+	for _, c := range []string{"new", "dev", "build", "gen", "check", "make", "db", "config", "credentials", "storage", "jobs", "assets", "ax", "docs", "mod", "upgrade", "tls", "dns", "link", "unlink", "sites", "proxy", "mcp", "lsp", "state", "version"} {
+		if !strings.Contains(usage, "fletch "+c) {
+			t.Errorf("usage does not list %q", c)
+		}
+	}
+	for _, stale := range []string{"Bob", "Atlas", "app/commands"} {
+		if strings.Contains(usage, stale) {
+			t.Errorf("usage still mentions %q", stale)
+		}
+	}
+}
+
+func TestUnknownCommandIsCrisp(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out, errOut bytes.Buffer
+	if code := run([]string{"biuld"}, &out, &errOut); code != 2 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := errOut.String(); got != "fletch: unknown command \"biuld\"\nrun 'fletch --help' to see available commands\n" {
+		t.Errorf("stderr = %q", got)
+	}
+}
+
+func TestDocsListAndShow(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{{"docs"}, {"docs", "list"}} {
+		out, errOut, code := runCLI(t, args...)
+		if code != 0 || !strings.Contains(out, "quiver") || !strings.Contains(out, "modules") {
+			t.Fatalf("%v: exit %d %q %q", args, code, out, errOut)
+		}
+	}
+	out, _, code := runCLI(t, "docs", "list", "--json")
+	var topics []docTopic
+	if code != 0 || json.Unmarshal([]byte(out), &topics) != nil || len(topics) < 5 {
+		t.Fatalf("docs list --json: exit %d %q", code, out)
+	}
+	if out, _, code = runCLI(t, "docs", "show", "quiver"); code != 0 || !strings.HasPrefix(out, "# Quiver") {
+		t.Errorf("docs show quiver: exit %d %q", code, out)
+	}
+	if _, errOut, code := runCLI(t, "docs", "show", "nope"); code != 1 || !strings.Contains(errOut, "unknown topic") {
+		t.Errorf("docs show nope: exit %d %q", code, errOut)
 	}
 }

@@ -65,6 +65,61 @@ const iconBtn = (name, label, onclick, cls = "btn--ghost") =>
 function pill(text, tone, cls) {
   return el("span", { class: "pill" + (tone ? " pill--" + tone : "") + (cls ? " " + cls : "") }, text);
 }
+// activate makes a keydown handler that runs fn on Enter or Space, for
+// clickable rows; keys pressed on a control inside the row are left alone.
+function activate(fn) {
+  return (e) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); }
+  };
+}
+
+// wireTabs ties a tablist to the panel it controls. syncTabs, run on every
+// change below #view, keeps ids, aria-controls, and the roving tabindex
+// right after a strip is redrawn.
+let tabSeq = 0;
+function wireTabs(list, panel) {
+  const n = ++tabSeq;
+  list.id = list.id || "tablist-" + n;
+  panel.id = panel.id || "tabpanel-" + n;
+  panel.setAttribute("role", "tabpanel");
+  list.dataset.controls = panel.id;
+  syncTabs(list);
+}
+function syncTabs(list) {
+  const tabs = [...list.querySelectorAll('[role="tab"]')];
+  const panel = document.getElementById(list.dataset.controls || "");
+  const on = tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs.find((t) => !t.disabled);
+  tabs.forEach((t, i) => {
+    t.id = t.id || `${list.id}-tab-${i}`;
+    if (panel) t.setAttribute("aria-controls", panel.id);
+    t.tabIndex = t === on ? 0 : -1;
+  });
+  if (panel && on) panel.setAttribute("aria-labelledby", on.id);
+}
+function syncAllTabs() {
+  document.querySelectorAll('[role="tablist"]').forEach((l) => { if (l.id) syncTabs(l); });
+}
+document.addEventListener("keydown", (e) => {
+  const tab = e.target.closest && e.target.closest('[role="tab"]');
+  const list = tab && tab.closest('[role="tablist"]');
+  if (!list || e.metaKey || e.ctrlKey || e.altKey) return;
+  const tabs = [...list.querySelectorAll('[role="tab"]')].filter((t) => !t.disabled);
+  const i = tabs.indexOf(tab);
+  let to = -1;
+  if (e.key === "ArrowRight") to = (i + 1) % tabs.length;
+  else if (e.key === "ArrowLeft") to = (i - 1 + tabs.length) % tabs.length;
+  else if (e.key === "Home") to = 0;
+  else if (e.key === "End") to = tabs.length - 1;
+  if (to < 0) return;
+  e.preventDefault();
+  tabs[to].click();
+  const all = () => [...list.querySelectorAll('[role="tab"]')].filter((t) => !t.disabled);
+  const focus = () => { const t = all()[to]; if (t) t.focus(); };
+  focus();
+  Promise.resolve().then(focus);
+});
+new MutationObserver(() => syncAllTabs()).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-selected"] });
 const dotPill = (text, tone) => el("span", { class: "pill pill--" + tone }, el("span", { class: "statusdot" }), text);
 function searchBox(placeholder, onInput, value = "") {
   const input = el("input", { class: "input input--mono", type: "search", placeholder, "aria-label": placeholder, "data-search": "", value });
@@ -739,7 +794,7 @@ VIEWS.routes = {
           el("td", {}, pill(r.kind, r.kind === "live" ? "acc" : "")),
           el("td", { class: "c-dim c-fit hide-md" }, r.handler || ""));
         tr.addEventListener("click", () => open(r, tr));
-        tr.addEventListener("keydown", (e) => { if (e.key === "Enter") open(r, tr); });
+        tr.addEventListener("keydown", activate(() => open(r, tr)));
         return tr;
       });
       body.replaceChildren(...rows);
@@ -795,7 +850,7 @@ VIEWS.requests = {
         el("td", { class: "c-fit c-r c-mono hide-md" }, bytes(r.bytes)),
         el("td", { class: "c-fit c-dim hide-lg" }, r.request_id || ""));
       tr.addEventListener("click", () => show(r, tr));
-      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") show(r, tr); });
+      tr.addEventListener("keydown", activate(() => show(r, tr)));
       return tr;
     };
     const countNote = el("span", { class: "note" });
@@ -1035,7 +1090,7 @@ VIEWS.events = {
         el("td", { class: "c-fit c-r c-mono" }, e.kind === "publish" || e.kind === "deliver" ? dur(e.duration_ms) : ""),
         el("td", { class: "c-fit" }, e.error ? el("span", { class: "pill pill--err pill--s", title: e.error }, "error") : null));
       tr.addEventListener("click", () => show(e, tr));
-      tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter") show(e, tr); });
+      tr.addEventListener("keydown", activate(() => show(e, tr)));
       return tr;
     };
     const countNote = el("span", { class: "note" });
@@ -1221,16 +1276,19 @@ VIEWS.storage = {
     const drawRows = () => {
       const rows = [];
       for (const p of listing.prefixes) {
-        rows.push(el("tr", { class: "clickable", onclick: () => go(p) },
+        const folder = el("tr", { class: "clickable", tabindex: "0", onclick: () => go(p) },
           el("td", { class: "c-mono c-flex" }, icon("chevron-right", 12), " ", p.slice(prefix.length)),
-          el("td", { class: "c-dim c-r c-fit" }, "—"), el("td", { class: "c-dim c-fit hide-md" }, "folder"), el("td", { class: "c-dim c-fit hide-md" }, "")));
+          el("td", { class: "c-dim c-r c-fit" }, "—"), el("td", { class: "c-dim c-fit hide-md" }, "folder"), el("td", { class: "c-dim c-fit hide-md" }, ""));
+        folder.addEventListener("keydown", activate(() => go(p)));
+        rows.push(folder);
       }
       for (const o of listing.objects) {
-        const tr = el("tr", { class: "clickable", "aria-selected": String(o.key === selected), onclick: () => inspect(o.key) },
+        const tr = el("tr", { class: "clickable", tabindex: "0", dataset: { key: o.key }, "aria-selected": String(o.key === selected), onclick: () => inspect(o.key) },
           el("td", { class: "c-mono c-flex", title: o.key }, o.key.slice(prefix.length)),
           el("td", { class: "c-mono c-r c-fit tnum" }, bytes(o.size)),
           el("td", { class: "c-mono c-dim c-fit hide-md" }, o.content_type || ""),
           el("td", { class: "c-dim c-fit hide-md", title: abs(o.mod_time) }, rel(o.mod_time)));
+        tr.addEventListener("keydown", activate(() => inspect(o.key)));
         rows.push(tr);
       }
       body.replaceChildren(...rows);
@@ -1259,7 +1317,12 @@ VIEWS.storage = {
       selected = key;
       drawRows();
       const host = el("div", { class: "stack", style: "padding:0" }, loadbar());
-      openDrawer(el("span", { class: "mono truncate", title: key }, key), host, () => { selected = ""; drawRows(); });
+      openDrawer(el("span", { class: "mono truncate", title: key }, key), host, () => {
+        selected = "";
+        drawRows();
+        const row = [...body.children].find((x) => x.dataset && x.dataset.key === key);
+        if (row) row.focus();
+      });
       try {
         const r = await get(objectURL(disk, key).slice(5));
         if (c.dead || selected !== key) return;
@@ -1473,6 +1536,7 @@ VIEWS.database = {
         ...[["data", "Data"], ["schema", "Schema"]].map(([k, label]) =>
           (tabBtns[k] = el("button", { type: "button", class: "tab", role: "tab", onclick: () => setTab(k) }, label))));
       pane.replaceChildren(tabs, barSlot, bodySlot);
+      wireTabs(tabs, bodySlot);
       const setTab = (k) => {
         st.tab = k;
         for (const [key, b] of Object.entries(tabBtns)) b.setAttribute("aria-selected", String(key === k));
@@ -1859,6 +1923,7 @@ VIEWS.jobs = {
     const tabsSlot = el("div", { class: "tabs", role: "tablist" });
     const kindSel = el("select", { class: "select", "aria-label": "Kind", onchange: (e) => { kind = e.target.value; draw(); } });
     const tableSlot = el("div", { class: "fill" });
+    wireTabs(tabsSlot, tableSlot);
     const stateOf = () => (jobsTab === "scheduled" || jobsTab === "all" ? null : jobsTab);
     const listed = (tab) => {
       const lists = (data && data.jobs) || {};
@@ -1907,7 +1972,7 @@ VIEWS.jobs = {
         el("td", { class: "c-fit c-dim hide-md", title: when ? abs(when) : "" }, when ? rel(when) : ""),
         el("td", { class: "c-act" }, el("div", { class: "rowacts" }, acts)));
       tr.addEventListener("click", () => openJob(j, tr));
-      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") openJob(j, tr); });
+      tr.addEventListener("keydown", activate(() => openJob(j, tr)));
       return tr;
     };
     const drawTable = () => {
@@ -1926,7 +1991,7 @@ VIEWS.jobs = {
       if (!rows.length) {
         const none = !(data.handlers || []).length && JOB_STATES.every((s) => !(data.counts || {})[s]);
         tableSlot.replaceChildren(none
-          ? empty("No job handlers registered", "Register one with ", code("quiver.Handle(q, func(ctx context.Context, job *quiver.Job[MyJob]) error { … })"), ".")
+          ? empty("No job handlers registered", "Register one with ", code("quiver.Handle[T]"), ".")
           : empty(jobsTab === "all" ? "No jobs." : `No ${JOB_LABEL[jobsTab].toLowerCase()} jobs.`));
         return;
       }
@@ -2059,6 +2124,7 @@ VIEWS.mail = {
       if (!enabled.includes(mailTab)) mailTab = enabled.includes("html") ? "html" : enabled.includes("text") ? "text" : "headers";
       const body = el("div", { class: "mailbody" });
       const tabs = el("div", { class: "tabs", role: "tablist" });
+      wireTabs(tabs, body);
       const drawBody = () => {
         tabs.replaceChildren(...tabsDef.map(([k, label, off, n]) => el("button", { type: "button", class: "tab", role: "tab", disabled: off, "aria-selected": String(mailTab === k), onclick: () => { mailTab = k; drawBody(); } },
           label, n != null ? pill(String(n)) : null)),
@@ -2189,6 +2255,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("click", (e) => {
+  if (e.target.closest(".skip")) { e.preventDefault(); $("#view").focus(); return; }
   const th = e.target.closest("[data-theme-set]");
   if (th) { ls.set(K.theme, th.dataset.themeSet); applyTheme(th.dataset.themeSet); return; }
   if (e.target.closest("#railtoggle")) {

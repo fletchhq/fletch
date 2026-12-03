@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/config"
 	"github.com/fletchhq/fletch/storage"
 )
@@ -56,7 +57,11 @@ func storageCmd(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		if code == 0 {
 			code = 1
 		}
-		fmt.Fprintln(stderr, "fletch storage "+sub+":", err)
+		if env.wantsJSON() {
+			writeJSONError(stdout, "storage_failed", err)
+		} else {
+			fmt.Fprintln(stderr, "fletch storage "+sub+":", err)
+		}
 	}
 	return code
 }
@@ -77,6 +82,8 @@ func (e *storageEnv) flags() *flag.FlagSet {
 	return f
 }
 
+func (e *storageEnv) wantsJSON() bool { return e.jsonFlag != nil && *e.jsonFlag }
+
 func (e *storageEnv) open() (storage.Store, string, error) {
 	set, err := loadStorage("", e.stderr)
 	if err != nil {
@@ -94,17 +101,27 @@ func (e *storageEnv) printJSON(v any) error {
 	return err
 }
 
-func storageErr(err error) error {
+// storageErr names the disk and key of a failed operation and gives the
+// sentinel errors a code and a hint.
+func storageErr(err error, disk, key string) error {
+	where := fmt.Sprintf("%q on disk %q", key, disk)
+	if disk == "" {
+		where = fmt.Sprintf("%q", key)
+	}
 	switch {
 	case errors.Is(err, storage.ErrNotFound):
-		return errors.New("not found")
+		return &ax.ToolError{Code: "not_found", Message: "object " + where + " not found", Hint: "list the keys with fletch storage ls --disk " + orDefault(disk, "<name>")}
 	case errors.Is(err, storage.ErrInvalidKey):
-		return errors.New("invalid key: keys are relative, slash-separated, and have no empty, . or .. parts")
+		return &ax.ToolError{Code: "invalid_key", Message: "invalid key " + where, Hint: "keys are relative, slash-separated, and have no empty, . or .. parts"}
 	}
 	return err
 }
 
 func usageErr(e *storageEnv, line string) (int, error) {
+	if e.wantsJSON() {
+		writeJSONError(e.stdout, "bad_arguments", &ax.ToolError{Code: "bad_arguments", Message: "usage: fletch storage " + line})
+		return 2, nil
+	}
 	fmt.Fprintln(e.stderr, "usage: fletch storage "+line)
 	return 2, nil
 }
@@ -127,7 +144,7 @@ func storageLs(ctx context.Context, e *storageEnv, args []string) (int, error) {
 	prefix := fl.Arg(0)
 	page, err := storage.List(ctx, st, prefix, storage.ListOptions{Delimiter: *delim, Cursor: *cursor, Limit: *limit})
 	if err != nil {
-		return 1, storageErr(err)
+		return 1, storageErr(err, disk, prefix)
 	}
 	if page.Objects == nil {
 		page.Objects = []storage.ObjectMeta{}
@@ -166,7 +183,7 @@ func storageStat(ctx context.Context, e *storageEnv, args []string) (int, error)
 	}
 	m, err := storage.StatMeta(ctx, st, fl.Arg(0))
 	if err != nil {
-		return 1, storageErr(err)
+		return 1, storageErr(err, disk, fl.Arg(0))
 	}
 	if m.Key == "" {
 		m.Key = fl.Arg(0)
@@ -223,7 +240,7 @@ func storagePut(ctx context.Context, e *storageEnv, args []string) (int, error) 
 	}
 	key, src := fl.Arg(0), fl.Arg(1)
 	if _, err := storage.ValidateKey(key); err != nil {
-		return 1, storageErr(err)
+		return 1, storageErr(err, *e.diskFlag, key)
 	}
 	st, disk, err := e.open()
 	if err != nil {
@@ -240,7 +257,7 @@ func storagePut(ctx context.Context, e *storageEnv, args []string) (int, error) 
 	}
 	m, err := storage.PutWithOptions(ctx, st, key, in, storage.PutOptions{ContentType: *ct, CacheControl: *cc, Visibility: storage.Visibility(*vis)})
 	if err != nil {
-		return 1, storageErr(err)
+		return 1, storageErr(err, disk, key)
 	}
 	if m.Key == "" {
 		m.Key = key
@@ -257,13 +274,13 @@ func storageGet(ctx context.Context, e *storageEnv, args []string) (int, error) 
 	if err := fl.Parse(interspersed(args, "json")); err != nil || fl.NArg() < 1 || fl.NArg() > 2 {
 		return usageErr(e, "get <key> [dest-file|-] [--disk <name>]")
 	}
-	st, _, err := e.open()
+	st, disk, err := e.open()
 	if err != nil {
 		return 1, err
 	}
 	rc, err := st.Open(ctx, fl.Arg(0))
 	if err != nil {
-		return 1, storageErr(err)
+		return 1, storageErr(err, disk, fl.Arg(0))
 	}
 	defer rc.Close()
 	dest := fl.Arg(1)
@@ -307,7 +324,7 @@ func storageRm(ctx context.Context, e *storageEnv, args []string) (int, error) {
 			n, err := storage.DeletePrefix(ctx, st, p)
 			total += n
 			if err != nil {
-				return 1, fmt.Errorf("after removing %d objects: %w", total, storageErr(err))
+				return 1, fmt.Errorf("after removing %d objects: %w", total, storageErr(err, disk, p))
 			}
 		}
 		out["prefixes"], out["deleted"] = fl.Args(), total
@@ -324,12 +341,12 @@ func storageRm(ctx context.Context, e *storageEnv, args []string) (int, error) {
 				missing = append(missing, k)
 				continue
 			}
-			return 1, fmt.Errorf("%s: %w", k, storageErr(err))
+			return 1, storageErr(err, disk, k)
 		}
 		found = append(found, k)
 	}
 	if err := storage.DeleteMany(ctx, st, found); err != nil {
-		return 1, storageErr(err)
+		return 1, storageErr(err, disk, strings.Join(found, ", "))
 	}
 	if found == nil {
 		found = []string{}
@@ -364,7 +381,7 @@ func storageSign(ctx context.Context, e *storageEnv, args []string) (int, error)
 	}
 	key := fl.Arg(0)
 	if _, err := storage.ValidateKey(key); err != nil {
-		return 1, storageErr(err)
+		return 1, storageErr(err, *e.diskFlag, key)
 	}
 	st, disk, err := e.open()
 	if err != nil {
@@ -377,11 +394,11 @@ func storageSign(ctx context.Context, e *storageEnv, args []string) (int, error)
 			return 2, errors.New("--content-type and --max-size apply to --method PUT")
 		}
 		if _, err := st.Stat(ctx, key); err != nil {
-			return 1, storageErr(err)
+			return 1, storageErr(err, disk, key)
 		}
 		u, err := st.SignedURL(ctx, key, *ttl)
 		if err != nil {
-			return 1, signErr(disk, st, err)
+			return 1, signErr(disk, key, st, err)
 		}
 		out["method"], out["url"] = http.MethodGet, u
 	case http.MethodPut:
@@ -399,7 +416,7 @@ func storageSign(ctx context.Context, e *storageEnv, args []string) (int, error)
 		}
 		pu, err := up.PresignPut(ctx, key, storage.UploadSignOptions{Expires: *ttl, ContentType: *ct, MaxSize: max})
 		if err != nil {
-			return 1, signErr(disk, st, err)
+			return 1, signErr(disk, key, st, err)
 		}
 		out["method"], out["url"], out["expires"] = http.MethodPut, pu.URL, pu.Expires.UTC().Format(time.RFC3339)
 		if len(pu.Headers) > 0 {
@@ -420,9 +437,9 @@ func storageSign(ctx context.Context, e *storageEnv, args []string) (int, error)
 	return 0, nil
 }
 
-func signErr(disk string, st storage.Store, err error) error {
+func signErr(disk, key string, st storage.Store, err error) error {
 	if errors.Is(err, storage.ErrUnsupported) {
-		return fmt.Errorf("disk %q (%s) cannot sign URLs: give a local disk a signing_secret, or use an s3 disk", disk, st.Describe().Provider)
+		return &ax.ToolError{Code: "unsupported", Message: fmt.Sprintf("disk %q (%s) cannot sign URLs", disk, st.Describe().Provider), Hint: "give a local disk a signing_secret, or use an s3 disk"}
 	}
-	return storageErr(err)
+	return storageErr(err, disk, key)
 }

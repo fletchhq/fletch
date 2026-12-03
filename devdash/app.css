@@ -113,6 +113,8 @@ body {
 .faint { color: var(--text-faint); }
 .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skip { position: absolute; left: 8px; top: -48px; z-index: 100; padding: 6px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border-control); border-radius: var(--r-2, 4px); text-decoration: none; }
+.skip:focus { top: 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 :where(.scroll, main, .rail, .pane, .tblwrap) {
   scrollbar-width: thin;

@@ -305,7 +305,7 @@ func TestProxyLeavesOtherAppsAlone(t *testing.T) {
 	if code != 0 || strings.Contains(out, "App commands") || strings.Contains(errOut, "building") {
 		t.Fatalf("help in an inspect-only app: exit %d %q %q", code, out, errOut)
 	}
-	if _, errOut, code = runCLI(t, "seed-demo"); code != 2 || !strings.HasPrefix(errOut, "usage:") {
+	if _, errOut, code = runCLI(t, "seed-demo"); code != 2 || !strings.HasPrefix(errOut, `fletch: unknown command "seed-demo"`) {
 		t.Fatalf("unknown command in an inspect-only app: exit %d %q", code, errOut)
 	}
 

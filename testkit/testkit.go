@@ -6,12 +6,17 @@
 package testkit
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/fletchhq/fletch"
@@ -20,10 +25,14 @@ import (
 	"github.com/fletchhq/fletch/data/sqlite"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/nock/migrate"
 	"github.com/fletchhq/fletch/pubsub"
 	"github.com/fletchhq/fletch/quiver"
 	"github.com/fletchhq/fletch/router"
 	"github.com/fletchhq/fletch/storage"
+	msqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Epoch is where a new Clock starts: a fixed instant, so tests do not
@@ -45,6 +54,9 @@ type TK struct {
 	// DB is a private in-memory SQLite database, cloned from the migrations
 	// of WithMigrations or WithTemplate. It is nil when neither was given.
 	DB *sqlite.DB
+	// Nock is DB as a nock database, for the query builder and for
+	// transactions that EnqueueTx joins. It is nil when DB is.
+	Nock *nock.Database
 	// Mail records every message sent.
 	Mail *mail.OutboxMailer
 	// Storage is an in-memory object store.
@@ -53,7 +65,10 @@ type TK struct {
 	Cache cache.Cache
 	// PubSub is an in-process broker.
 	PubSub pubsub.Broker
-	// Quiver is an in-memory queue on the virtual clock.
+	// Quiver is an in-memory queue on the virtual clock. With a DB,
+	// EnqueueTx takes a *sql.Tx or *nock.Transaction on it: the jobs are
+	// written in the transaction and reach the queue on the next RunDue
+	// after commit.
 	Quiver quiver.Queue
 	// Sessions is an in-memory session store on the virtual clock.
 	Sessions auth.SessionStore
@@ -79,8 +94,51 @@ func WithClockStart(t time.Time) Option { return func(c *config) { c.start = t }
 
 // WithMigrations migrates an in-memory SQLite template database with the
 // *.sql files of fsys and gives the test its own clone of it as TK.DB. The
-// clone takes milliseconds, so every test gets a private database.
+// clone takes milliseconds, so every test gets a private database. Files
+// with "-- +fletch up" / "-- +fletch down" sections, as fletch db generate
+// writes them, apply their up section only.
 func WithMigrations(fsys fs.FS) Option { return func(c *config) { c.migrations = fsys } }
+
+// nockError maps SQLite constraint errors to the nock sentinels, as
+// nock/sqlite does; testkit keeps to the modules its users already require.
+func nockError(err error) error {
+	var se *msqlite.Error
+	if !errors.As(err, &se) {
+		return err
+	}
+	switch se.Code() {
+	case sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
+		return fmt.Errorf("%w: %w", nock.ErrUniqueViolation, err)
+	case sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+		return fmt.Errorf("%w: %w", nock.ErrForeignKey, err)
+	}
+	return err
+}
+
+// upSections copies fsys with every Nock migration cut to its up section,
+// since the template migrator runs a file whole.
+func upSections(fsys fs.FS) (fs.FS, error) {
+	out := fstest.MapFS{}
+	err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return err
+		}
+		if path.Ext(name) == ".sql" && bytes.Contains(b, []byte("-- +fletch ")) {
+			m, err := migrate.Parse(name, b)
+			if err != nil {
+				return err
+			}
+			b = []byte(m.Up + "\n")
+		}
+		out[name] = &fstest.MapFile{Data: b, Mode: 0o644}
+		return nil
+	})
+	return out, err
+}
 
 // WithTemplate gives the test a clone of a template built once per package
 // with NewTemplate, so the migrations do not run for every test.
@@ -97,8 +155,15 @@ func WithAppOptions(opts ...fletch.Option) Option {
 	return func(c *config) { c.appOpts = append(c.appOpts, opts...) }
 }
 
-// NewTemplate migrates a template database once, for WithTemplate.
+// NewTemplate migrates a template database once, for WithTemplate. Nock
+// migrations apply their up section, as with WithMigrations.
 func NewTemplate(ctx context.Context, migrations fs.FS) (*sqlite.Template, error) {
+	if migrations != nil {
+		var err error
+		if migrations, err = upSections(migrations); err != nil {
+			return nil, err
+		}
+	}
 	return sqlite.NewTemplate(ctx, migrations)
 }
 
@@ -124,6 +189,8 @@ type Deps struct {
 	Images   images.Service
 	// DB is nil unless WithMigrations or WithTemplate was given.
 	DB *sqlite.DB
+	// Nock wraps DB; nil when DB is.
+	Nock *nock.Database
 
 	opts []fletch.Option
 }
@@ -143,7 +210,7 @@ func NewFor(tb testing.TB, build_ func(Deps) (*fletch.App, error), opts ...Optio
 	app, err := build_(Deps{
 		Clock: tk.Clock, Mailer: tk.Mail, Storage: tk.Storage, Cache: tk.Cache,
 		PubSub: tk.PubSub, Quiver: tk.Quiver, Sessions: tk.Sessions, Images: tk.Images,
-		DB: tk.DB, opts: appOpts,
+		DB: tk.DB, Nock: tk.Nock, opts: appOpts,
 	})
 	if err != nil {
 		tb.Fatalf("testkit: building the app: %v", err)
@@ -166,19 +233,28 @@ func build(tb testing.TB, opts []Option) (*TK, []fletch.Option) {
 		Storage:  storage.Memory(),
 		Cache:    cache.Memory(cache.WithClock(clock.Now)),
 		PubSub:   pubsub.Memory(),
-		Quiver:   quiver.Memory(quiver.WithClock(clock.Now)),
 		Sessions: auth.MemorySessions(auth.WithClock(clock.Now)),
 		Images:   images.New(),
 	}
-	tk.Jobs = &Jobs{tb: tb, q: tk.Quiver}
 
 	tpl := cfg.template
 	if tpl == nil && cfg.migrations != nil {
-		var err error
-		if tpl, err = sqlite.NewTemplate(context.Background(), cfg.migrations); err != nil {
+		migrations, err := upSections(cfg.migrations)
+		if err != nil {
+			tb.Fatalf("testkit: reading the migrations: %v", err)
+		}
+		if tpl, err = sqlite.NewTemplate(context.Background(), migrations); err != nil {
 			tb.Fatalf("testkit: migrating the template database: %v", err)
 		}
 	}
+	queueOpts := []quiver.Option{quiver.WithClock(clock.Now)}
+	if tpl != nil {
+		tk.DB = tpl.Clone(tb)
+		tk.Nock = nock.Wrap(tk.DB.DB, nock.SQLite, nock.WithErrorMapper(nockError))
+		queueOpts = append(queueOpts, quiver.WithOutbox(tk.DB.DB))
+	}
+	tk.Quiver = quiver.Memory(queueOpts...)
+	tk.Jobs = &Jobs{tb: tb, q: tk.Quiver}
 	appOpts := []fletch.Option{
 		fletch.WithMailer(tk.Mail),
 		fletch.WithStorage(tk.Storage),
@@ -188,8 +264,7 @@ func build(tb testing.TB, opts []Option) (*TK, []fletch.Option) {
 		fletch.WithSessions(tk.Sessions),
 		fletch.WithImages(tk.Images),
 	}
-	if tpl != nil {
-		tk.DB = tpl.Clone(tb)
+	if tk.DB != nil {
 		appOpts = append(appOpts, fletch.WithDB(tk.DB.DB))
 	}
 	for _, fn := range cfg.routes {

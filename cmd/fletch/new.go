@@ -11,10 +11,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/ax"
+	fletchdocs "github.com/fletchhq/fletch/docs"
 )
 
 const newUsage = `usage:
-  fletch new <name> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config]`
+  fletch new <name|path> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config]`
 
 var appNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
@@ -30,6 +34,17 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	name := fl.Arg(0)
+	if strings.ContainsAny(name, `/\`) || strings.HasPrefix(name, ".") {
+		path := name
+		name = filepath.Base(filepath.Clean(path))
+		if !appNameRE.MatchString(name) {
+			fmt.Fprintf(stderr, "fletch new: %q is not an app name (from the last element of %q): use lower-case letters, digits, '-' and '_', starting with a letter\nhint: name the app and give the directory, as in fletch new myapp --dir %s\n", name, path, path)
+			return 2
+		}
+		if *dir == "" {
+			*dir = path
+		}
+	}
 	if !appNameRE.MatchString(name) {
 		fmt.Fprintf(stderr, "fletch new: %q is not an app name: use lower-case letters, digits, '-' and '_', starting with a letter\n", name)
 		return 2
@@ -68,11 +83,18 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "fletch new:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "created %s (%d files)\n", filepath.ToSlash(*dir), len(files))
-	if *fletchPath == "" {
-		fmt.Fprintf(stdout, "next: cd %s && go get github.com/fletchhq/fletch@latest && go mod tidy\n", filepath.ToSlash(*dir))
+	count := len(files)
+	in := ax.SyncInput{Version: fletch.Version, Docs: fletchdocs.FS, Module: *module}
+	if wrote, err := ax.Sync(*dir, in); err != nil {
+		fmt.Fprintln(stderr, "fletch new: writing the agent files failed (run fletch ax sync in the app):", err)
 	} else {
-		fmt.Fprintf(stdout, "next: cd %s && go test ./... && go run .\n", filepath.ToSlash(*dir))
+		count += len(wrote)
+	}
+	fmt.Fprintf(stdout, "created %s (%d files)\n", filepath.ToSlash(*dir), count)
+	if *fletchPath == "" {
+		fmt.Fprintf(stdout, "next: cd %s && go get github.com/fletchhq/fletch@latest && go mod tidy && fletch dev\n", filepath.ToSlash(*dir))
+	} else {
+		fmt.Fprintf(stdout, "next: cd %s && fletch dev   (go test ./... runs the tests)\n", filepath.ToSlash(*dir))
 	}
 	return 0
 }

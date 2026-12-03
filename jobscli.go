@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
 	"github.com/fletchhq/fletch/quiver"
 )
@@ -22,7 +23,7 @@ func jobsUsageError(format string, args ...any) error {
 // another process could not manage it.
 func (a *App) cliJobsManager() (quiver.Manager, error) {
 	if d := a.queue.Describe(); d.Provider == "quiver.memory" {
-		return nil, errors.New("jobs: the job queue is in process (quiver.memory), so another process sees no jobs; give the app a shared queue with fletch.WithDB or fletch.WithQuiver")
+		return nil, &ax.ToolError{Code: "queue_in_process", Message: "jobs: the job queue is in process (quiver.memory), so another process sees no jobs", Hint: "give the app a shared queue with fletch.WithDB or fletch.WithQuiver"}
 	}
 	m, ok := a.queue.(quiver.Manager)
 	if !ok {
@@ -43,57 +44,79 @@ func (a *App) jobsCommand() cli.Command {
 			fs.Bool("json", false, "print JSON")
 		},
 		Run: func(ctx context.Context, c *cli.Context) error {
-			if c.NArg() == 0 {
-				return jobsUsageError("name one of list, stats, retry <id>, cancel <id>, pause <queue>, resume <queue>")
-			}
-			action, rest := c.Arg(0), c.Args[1:]
-			needsArg := action == "retry" || action == "cancel" || action == "pause" || action == "resume"
-			switch {
-			case action != "list" && action != "stats" && !needsArg:
-				return jobsUsageError("unknown action %q (list, stats, retry, cancel, pause, resume)", action)
-			case needsArg && len(rest) != 1:
-				what := "a job id"
-				if action == "pause" || action == "resume" {
-					what = "a queue name"
-				}
-				return jobsUsageError("%s needs %s", action, what)
-			case !needsArg && len(rest) != 0:
-				return jobsUsageError("%s takes no arguments", action)
-			}
-			m, err := a.cliJobsManager()
-			if err != nil {
+			err := a.runJobs(ctx, c)
+			if err == nil || !c.Bool("json") {
 				return err
 			}
-			switch action {
-			case "list":
-				return jobsList(ctx, c, m)
-			case "stats":
-				return jobsStats(ctx, c, m)
-			}
-			var done string
-			switch action {
-			case "retry":
-				err, done = m.Retry(ctx, rest[0]), "retried"
-			case "cancel":
-				err, done = m.Cancel(ctx, rest[0]), "cancelled"
-			case "pause":
-				err, done = m.PauseQueue(ctx, rest[0]), "paused"
-			case "resume":
-				err, done = m.ResumeQueue(ctx, rest[0]), "resumed"
-			}
-			if errors.Is(err, quiver.ErrJobNotFound) {
-				return &cli.ExitError{Code: 1, Err: fmt.Errorf("jobs %s: no job %s", action, rest[0])}
-			}
-			if err != nil {
-				return fmt.Errorf("jobs %s: %w", action, err)
-			}
-			if c.Bool("json") {
-				return jobsJSON(c, map[string]any{"ok": true, "action": action, "target": rest[0]})
-			}
-			fmt.Fprintln(c.Stdout, cli.StyleFor(c.Stdout).Green(done), rest[0])
-			return nil
+			code := cli.ExitCode(err)
+			jobsJSON(c, map[string]*ax.ToolError{"error": jobsToolError(err, code)})
+			return cli.Exit(code)
 		},
 	}
+}
+
+// jobsToolError is err as the {"error":{...}} of jobs --json.
+func jobsToolError(err error, exitCode int) *ax.ToolError {
+	if te, ok := errors.AsType[*ax.ToolError](err); ok {
+		return te
+	}
+	code := "jobs_failed"
+	if exitCode == 2 {
+		code = "bad_arguments"
+	}
+	return &ax.ToolError{Code: code, Message: err.Error()}
+}
+
+func (a *App) runJobs(ctx context.Context, c *cli.Context) error {
+	if c.NArg() == 0 {
+		return jobsUsageError("name one of list, stats, retry <id>, cancel <id>, pause <queue>, resume <queue>")
+	}
+	action, rest := c.Arg(0), c.Args[1:]
+	needsArg := action == "retry" || action == "cancel" || action == "pause" || action == "resume"
+	switch {
+	case action != "list" && action != "stats" && !needsArg:
+		return jobsUsageError("unknown action %q (list, stats, retry, cancel, pause, resume)", action)
+	case needsArg && len(rest) != 1:
+		what := "a job id"
+		if action == "pause" || action == "resume" {
+			what = "a queue name"
+		}
+		return jobsUsageError("%s needs %s", action, what)
+	case !needsArg && len(rest) != 0:
+		return jobsUsageError("%s takes no arguments", action)
+	}
+	m, err := a.cliJobsManager()
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "list":
+		return jobsList(ctx, c, m)
+	case "stats":
+		return jobsStats(ctx, c, m)
+	}
+	var done string
+	switch action {
+	case "retry":
+		err, done = m.Retry(ctx, rest[0]), "retried"
+	case "cancel":
+		err, done = m.Cancel(ctx, rest[0]), "cancelled"
+	case "pause":
+		err, done = m.PauseQueue(ctx, rest[0]), "paused"
+	case "resume":
+		err, done = m.ResumeQueue(ctx, rest[0]), "resumed"
+	}
+	if errors.Is(err, quiver.ErrJobNotFound) {
+		return &cli.ExitError{Code: 1, Err: &ax.ToolError{Code: "not_found", Message: fmt.Sprintf("jobs %s: no job %s", action, rest[0]), Hint: "list the jobs with fletch jobs list"}}
+	}
+	if err != nil {
+		return fmt.Errorf("jobs %s: %w", action, err)
+	}
+	if c.Bool("json") {
+		return jobsJSON(c, map[string]any{"ok": true, "action": action, "target": rest[0]})
+	}
+	fmt.Fprintln(c.Stdout, cli.StyleFor(c.Stdout).Green(done), rest[0])
+	return nil
 }
 
 func jobsJSON(c *cli.Context, v any) error {

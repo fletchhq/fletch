@@ -43,13 +43,25 @@ func checkCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
+	fail := func(err error) int {
+		if *asJSON {
+			writeJSONError(stdout, "check_failed", err)
+		} else {
+			fmt.Fprintln(stderr, "fletch check:", err)
+		}
+		return 1
+	}
+	if _, err := os.Stat("go.mod"); err != nil {
+		return fail(&ax.ToolError{Code: "no_app", Message: "no go.mod here, so this is not a Fletch app", Hint: "run fletch check in the app root, or create an app with fletch new <name>"})
+	}
 	diags, err := runCheck(ctx, stderr, checkOptions{coldPlugins: *cold, noGo: !*goChecks})
 	if err != nil {
-		fmt.Fprintln(stderr, "fletch check:", err)
-		return 1
+		return fail(err)
 	}
 	if *asJSON {
 		writeValue(stdout, stderr, diags)
+	} else if len(diags) == 0 {
+		fmt.Fprintln(stdout, "ok: 0 diagnostics")
 	} else {
 		st := cli.StyleFor(stdout)
 		for _, d := range diags {
@@ -87,6 +99,7 @@ func runCheck(ctx context.Context, stderr io.Writer, opts checkOptions) ([]ax.Di
 	diags = append(diags, checkModules(".")...)
 	diags = append(diags, checkSchemaDrift(".")...)
 	diags = append(diags, checkOpenAPI(".")...)
+	diags = append(diags, checkConfig(".")...)
 	islands, err := checkIslands(ctx, ".")
 	if err != nil {
 		return nil, err

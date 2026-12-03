@@ -52,7 +52,7 @@ func TestMakeGeneratesCompilingParts(t *testing.T) {
 	if b, _ := os.ReadFile("bootstrap/app.go"); !strings.Contains(string(b), `"example.com/demo/modules/posts"`) || !strings.Contains(string(b), "posts.New(db),") {
 		t.Errorf("make module did not mount the module:\n%s", b)
 	}
-	if len(r.Hints) == 0 || !strings.Contains(strings.Join(r.Hints, "\n"), "db generate") {
+	if len(r.Hints) == 0 || !strings.Contains(strings.Join(r.Hints, "\n"), "fletch gen, then fletch db generate") || !contains(r.Updated, "bootstrap/app.go") {
 		t.Errorf("hints = %v", r.Hints)
 	}
 
@@ -67,8 +67,16 @@ func TestMakeGeneratesCompilingParts(t *testing.T) {
 	if got := mustMake(t, "command", "greet_user"); !contains(got.Files, "commands/greet_user.go") || !contains(got.Files, "commands/commands_gen.go") {
 		t.Errorf("make command = %+v", got)
 	}
+	if r := mustMake(t, "handler", "posts", "submit", "--method", "post", "--path", "/posts/{id}/submit"); !contains(r.Updated, "modules/posts/routes.go") {
+		t.Errorf("make handler --method = %+v", r)
+	}
+	if r := mustMake(t, "job", "posts", "tidy"); !contains(r.Updated, "modules/posts/jobs.go") {
+		t.Errorf("make job updated = %+v", r.Updated)
+	}
 	mustMake(t, "policy", "posts", "admin")
-	mustMake(t, "policy", "posts", "owner")
+	if r := mustMake(t, "policy", "posts", "owner"); len(r.Files) != 0 || !contains(r.Updated, "modules/posts/policy.go") {
+		t.Errorf("make policy on an existing policy.go = %+v", r)
+	}
 	mig := mustMake(t, "migration", "add_extension", "--sql")
 	if len(mig.Files) != 1 || !strings.HasPrefix(mig.Files[0], "database/migrations/") || !strings.HasSuffix(mig.Files[0], "_add_extension.sql") {
 		t.Errorf("make migration = %+v", mig)
@@ -76,7 +84,7 @@ func TestMakeGeneratesCompilingParts(t *testing.T) {
 	mustMake(t, "seeder", "demo_data")
 
 	routes, _ := os.ReadFile("modules/posts/routes.go")
-	for _, want := range []string{`"/posts/ping-pong"`, `fletch.MountLive(a.Router(), "posts.counter", "/posts/counter"`, `"github.com/fletchhq/fletch/live"`} {
+	for _, want := range []string{`"/posts/ping-pong"`, `http.MethodPost, "/posts/{id}/submit"`, `fletch.MountLive(a.Router(), "posts.counter", "/posts/counter"`, `"github.com/fletchhq/fletch/live"`} {
 		if !strings.Contains(string(routes), want) {
 			t.Errorf("routes.go lacks %s:\n%s", want, routes)
 		}
@@ -160,5 +168,27 @@ func TestMakeRefusals(t *testing.T) {
 	writeFiles(t, map[string]string{"commands/hi.go": "package commands\n"})
 	if _, errOut, code := runCLI(t, "make", "command", "hi"); code != 1 || !strings.Contains(errOut, "--force") {
 		t.Errorf("existing file: exit %d %s", code, errOut)
+	}
+}
+
+func TestMakeJSONErrors(t *testing.T) {
+	newScaffoldApp(t)
+	for _, c := range []struct {
+		args []string
+		code string
+		exit int
+	}{
+		{[]string{"handler", "nope", "x"}, "module_not_found", 1},
+		{[]string{"module", "Bad-Name"}, "invalid_name", 2},
+		{[]string{"handler", "home", "x", "--method", "FETCH"}, "invalid_method", 2},
+		{[]string{"seeder"}, "usage", 2},
+	} {
+		out, _, exit := runCLI(t, append([]string{"make"}, append(c.args, "--json")...)...)
+		var e struct {
+			Error makeError `json:"error"`
+		}
+		if exit != c.exit || json.Unmarshal([]byte(out), &e) != nil || e.Error.Code != c.code || e.Error.Message == "" {
+			t.Errorf("make %v --json: exit %d %q", c.args, exit, out)
+		}
 	}
 }

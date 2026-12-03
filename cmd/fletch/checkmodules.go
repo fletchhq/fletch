@@ -399,7 +399,7 @@ func checkSchemaDrift(root string) []ax.Diagnostic {
 	}
 	return []ax.Diagnostic{diag(codeSchemaDrift, ax.SeverityWarning, migrationsDir+"/snapshot.json", 1, 1,
 		fmt.Sprintf("schema.go declares %d change(s) that no migration has: %s", len(res.Changes), summarizeChanges(res.Changes)),
-		"run fletch db generate, then fletch db migrate")}
+		"run fletch db generate <name> to write the migration, fletch gen to refresh schema_gen.go, then fletch db migrate")}
 }
 
 func summarizeChanges(cs []diff.Change) string {

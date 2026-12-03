@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,32 +20,74 @@ import (
 
 const makeUsage = `usage:
   fletch make module <name>                 modules/<name>/: module, routes, handlers, service, schema, store, views, jobs, events, policy, test
-  fletch make handler <module> <name>       an HTTP handler, registered in the module's routes
+  fletch make handler <module> <name> [--method GET] [--path /<module>/<name>]
+                                            an HTTP handler, registered in the module's routes
   fletch make live <module> <name>          a Live component with its template
   fletch make job <module> <name>           a Quiver job, registered in the module's jobs
   fletch make command <name>                commands/<name>.go
   fletch make policy <module> <name>        a policy type in modules/<module>/policy.go
   fletch make migration <name> [--sql]      a blank database/migrations/<timestamp>_<name>.sql
   fletch make seeder <name>                 database/seeders/<name>.go
-  flags: --json  print what was written as JSON;  --force  overwrite existing files`
+  flags: --json  print what was written as JSON (failures too, as {"error":{"code","message","hint"}});
+         --force  overwrite existing files`
 
 var identRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // makeResult is what a generator wrote.
 type makeResult struct {
-	Kind  string   `json:"kind"`
-	Files []string `json:"files"`
-	Hints []string `json:"hints,omitempty"`
+	Kind string `json:"kind"`
+	// Files are the files created; Updated are existing files an edit
+	// registered the new part in.
+	Files   []string `json:"files"`
+	Updated []string `json:"updated,omitempty"`
+	Hints   []string `json:"hints,omitempty"`
+}
+
+// makeError is a failure with a code and a hint, for --json.
+type makeError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+func (e *makeError) Error() string { return e.Message }
+
+func asMakeError(err error) *makeError {
+	var me *makeError
+	if errors.As(err, &me) {
+		return me
+	}
+	return &makeError{Code: "make_failed", Message: err.Error()}
 }
 
 type maker struct {
-	force bool
-	res   makeResult
+	force  bool
+	method string
+	path   string
+	res    makeResult
+}
+
+// edit runs fn, which may change file, and lists file as updated when it
+// did.
+func (m *maker) edit(file string, fn func() bool) bool {
+	before, _ := os.ReadFile(file)
+	ok := fn()
+	if after, _ := os.ReadFile(file); string(before) != string(after) {
+		m.updated(file)
+	}
+	return ok
+}
+
+func (m *maker) updated(file string) {
+	f := filepath.ToSlash(file)
+	if !slices.Contains(m.res.Updated, f) {
+		m.res.Updated = append(m.res.Updated, f)
+	}
 }
 
 func (m *maker) write(rel, content string) error {
 	if _, err := os.Stat(rel); err == nil && !m.force {
-		return fmt.Errorf("%s exists; pass --force to overwrite it", rel)
+		return &makeError{Code: "file_exists", Message: fmt.Sprintf("%s exists; pass --force to overwrite it", rel), Hint: "pass --force to overwrite it"}
 	}
 	if err := os.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 		return err
@@ -60,12 +103,32 @@ func (m *maker) hint(format string, args ...any) {
 	m.res.Hints = append(m.res.Hints, fmt.Sprintf(format, args...))
 }
 
+// makeFail reports a failure: as {"error":{...}} on stdout with --json, and
+// on stderr otherwise.
+func makeFail(asJSON bool, stdout, stderr io.Writer, code int, e *makeError) int {
+	if asJSON {
+		writeValue(stdout, stderr, map[string]*makeError{"error": e})
+		return code
+	}
+	fmt.Fprintf(stderr, "fletch make: %s\n", e.Message)
+	if e.Hint != "" {
+		fmt.Fprintf(stderr, "hint: %s\n", e.Hint)
+	}
+	return code
+}
+
 func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("make", stderr)
 	asJSON := fl.Bool("json", false, "print JSON")
 	force := fl.Bool("force", false, "overwrite existing files")
+	method := fl.String("method", "GET", "handler: the HTTP method")
+	path := fl.String("path", "", "handler: the route path (default /<module>/<name>)")
 	fl.Bool("sql", false, "migration: write a manual SQL migration (the default)")
+	wantJSON := slices.Contains(args, "--json") || slices.Contains(args, "-json")
 	if err := fl.Parse(interspersed(args, "json", "force", "sql")); err != nil || fl.NArg() < 2 {
+		if wantJSON {
+			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder <name...>"})
+		}
 		fmt.Fprintln(stderr, makeUsage)
 		return 2
 	}
@@ -73,20 +136,30 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "handler": 2, "live": 2, "job": 2, "policy": 2}
 	n, ok := want[kind]
 	if !ok || len(rest) != n {
+		if *asJSON {
+			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: fmt.Sprintf("cannot make %q with %d name(s)", kind, len(rest)), Hint: "run fletch make for the list of generators"})
+		}
 		fmt.Fprintln(stderr, makeUsage)
 		return 2
 	}
 	for _, a := range rest {
 		if !identRE.MatchString(a) {
-			fmt.Fprintf(stderr, "fletch make %s: %q is not a name: use lower-case letters, digits, and '_', starting with a letter\n", kind, a)
-			return 2
+			return makeFail(*asJSON, stdout, stderr, 2, &makeError{Code: "invalid_name", Message: fmt.Sprintf("fletch make %s: %q is not a name", kind, a), Hint: "use lower-case letters, digits, and '_', starting with a letter"})
+		}
+	}
+	if kind == "handler" {
+		*method = strings.ToUpper(*method)
+		if !validMethods[*method] {
+			return makeFail(*asJSON, stdout, stderr, 2, &makeError{Code: "invalid_method", Message: fmt.Sprintf("--method %q is not an HTTP method", *method), Hint: "use GET, POST, PUT, PATCH, DELETE, HEAD, or OPTIONS"})
+		}
+		if *path != "" && !strings.HasPrefix(*path, "/") {
+			return makeFail(*asJSON, stdout, stderr, 2, &makeError{Code: "invalid_path", Message: fmt.Sprintf("--path %q must start with '/'", *path), Hint: "for example --path /posts/{id}"})
 		}
 	}
 	if _, err := os.Stat("go.mod"); err != nil {
-		fmt.Fprintln(stderr, "fletch make: run it in the app root, next to go.mod")
-		return 1
+		return makeFail(*asJSON, stdout, stderr, 1, &makeError{Code: "no_app", Message: "run it in the app root, next to go.mod", Hint: "cd into the app, or create one with fletch new <name>"})
 	}
-	mk := &maker{force: *force, res: makeResult{Kind: kind, Files: []string{}}}
+	mk := &maker{force: *force, method: *method, path: *path, res: makeResult{Kind: kind, Files: []string{}}}
 	var err error
 	switch kind {
 	case "module":
@@ -107,8 +180,14 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = mk.seeder(rest[0])
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "fletch make %s: %v\n", kind, err)
-		return 1
+		me := asMakeError(err)
+		if !*asJSON {
+			me = &makeError{Code: me.Code, Message: fmt.Sprintf("%s: %s", kind, me.Message), Hint: me.Hint}
+			if me.Hint != "" && strings.Contains(me.Message, me.Hint) {
+				me.Hint = ""
+			}
+		}
+		return makeFail(*asJSON, stdout, stderr, 1, me)
 	}
 	if *asJSON {
 		return writeValue(stdout, stderr, mk.res)
@@ -116,11 +195,16 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	for _, f := range mk.res.Files {
 		fmt.Fprintln(stdout, "created", f)
 	}
+	for _, f := range mk.res.Updated {
+		fmt.Fprintln(stdout, "updated", f)
+	}
 	for _, h := range mk.res.Hints {
 		fmt.Fprintln(stdout, "next:", h)
 	}
 	return 0
 }
+
+var validMethods = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true, "OPTIONS": true}
 
 func pascal(s string) string {
 	var b strings.Builder
@@ -147,7 +231,7 @@ func camel(s string) string {
 
 func moduleExists(mod string) error {
 	if _, err := os.Stat(filepath.Join("modules", mod, "module.go")); err != nil {
-		return fmt.Errorf("no module %q: run fletch make module %s first", mod, mod)
+		return &makeError{Code: "module_not_found", Message: fmt.Sprintf("no module %q", mod), Hint: "run fletch make module " + mod + " first"}
 	}
 	return nil
 }
@@ -159,7 +243,7 @@ func (m *maker) fill(tmpl string, pairs ...string) string {
 
 func (m *maker) module(ctx context.Context, name string, stderr io.Writer) error {
 	if _, err := os.Stat(filepath.Join("modules", name)); err == nil && !m.force {
-		return fmt.Errorf("modules/%s exists; pass --force to overwrite it", name)
+		return &makeError{Code: "file_exists", Message: fmt.Sprintf("modules/%s exists; pass --force to overwrite it", name), Hint: "pass --force to overwrite it"}
 	}
 	gen := nockgen.GoName(name)
 	vars := []string{"{{pkg}}", name, "{{Pkg}}", pascal(name), "{{Gen}}", gen}
@@ -175,11 +259,17 @@ func (m *maker) module(ctx context.Context, name string, stderr io.Writer) error
 	if err := genViews(ctx, "./modules/"+name+"/views", stderr); err != nil {
 		return err
 	}
-	if added, err := mountInBootstrap(name); err != nil || !added {
+	var added bool
+	m.edit("bootstrap/app.go", func() bool {
+		var merr error
+		added, merr = mountInBootstrap(name)
+		return merr == nil
+	})
+	if !added {
 		mod, _ := modulePath()
 		m.hint("mount it in bootstrap/app.go: import %s/modules/%s and add %s.New(db) to app.Mount(...)", mod, name, name)
 	}
-	m.hint("fletch db generate %s, then fletch db migrate", "create_"+name)
+	m.hint("fletch gen, then fletch db generate %s, then fletch db migrate", "create_"+name)
 	return nil
 }
 
@@ -279,8 +369,18 @@ func (m *maker) handler(mod, name string) error {
 	if err := m.write(file, m.fill(handlerTemplate, vars...)); err != nil {
 		return err
 	}
-	line := fmt.Sprintf(`a.Router().Handle(http.MethodGet, "/%s/%s", http.HandlerFunc(m.%s), router.WithName("%s.%s"))`, mod, strings.ReplaceAll(name, "_", "-"), camel(name), mod, name)
-	if !insertInFunc(filepath.Join("modules", mod, "routes.go"), "func (m *Module) routes(a *fletch.App) {", line) {
+	method, path := m.method, m.path
+	if method == "" {
+		method = "GET"
+	}
+	if path == "" {
+		path = "/" + mod + "/" + strings.ReplaceAll(name, "_", "-")
+	}
+	line := fmt.Sprintf(`a.Router().Handle(http.Method%s, %q, http.HandlerFunc(m.%s), router.WithName("%s.%s"))`, pascal(strings.ToLower(method)), path, camel(name), mod, name)
+	routes := filepath.Join("modules", mod, "routes.go")
+	if !m.edit(routes, func() bool {
+		return insertInFunc(routes, "func (m *Module) routes(a *fletch.App) {", line)
+	}) {
 		m.hint("register it in modules/%s/routes.go: %s", mod, line)
 	}
 	return nil
@@ -302,11 +402,14 @@ func (m *maker) live(ctx context.Context, mod, name string, stderr io.Writer) er
 		return err
 	}
 	line := fmt.Sprintf(`fletch.MountLive(a.Router(), "%s.%s", "/%s/%s", func() live.Component { return &%s{} })`, mod, name, mod, strings.ReplaceAll(name, "_", "-"), pascal(name))
-	if !insertInFunc(filepath.Join("modules", mod, "routes.go"), "func (m *Module) routes(a *fletch.App) {", line) {
+	routes := filepath.Join("modules", mod, "routes.go")
+	if !m.edit(routes, func() bool {
+		return insertInFunc(routes, "func (m *Module) routes(a *fletch.App) {", line)
+	}) {
 		m.hint("register it in modules/%s/routes.go: %s", mod, line)
 		return nil
 	}
-	if !addImport(filepath.Join("modules", mod, "routes.go"), "github.com/fletchhq/fletch/live") {
+	if !m.edit(routes, func() bool { return addImport(routes, "github.com/fletchhq/fletch/live") }) {
 		m.hint("import github.com/fletchhq/fletch/live in modules/%s/routes.go", mod)
 	}
 	return nil
@@ -355,11 +458,11 @@ func (m *maker) job(mod, name string) error {
 	}
 	jobs := filepath.Join("modules", mod, "jobs.go")
 	line := fmt.Sprintf("quiver.Handle(a.Quiver(), m.run%s)", pascal(name))
-	if !insertInFunc(jobs, "func (m *Module) jobs(a *fletch.App) {", line) {
+	if !m.edit(jobs, func() bool { return insertInFunc(jobs, "func (m *Module) jobs(a *fletch.App) {", line) }) {
 		m.hint("register it in modules/%s/jobs.go: %s", mod, line)
 		return nil
 	}
-	if !addImport(jobs, "github.com/fletchhq/fletch/quiver") {
+	if !m.edit(jobs, func() bool { return addImport(jobs, "github.com/fletchhq/fletch/quiver") }) {
 		m.hint("import github.com/fletchhq/fletch/quiver in modules/%s/jobs.go", mod)
 	}
 	return nil
@@ -391,12 +494,12 @@ func (m *maker) policy(mod, name string) error {
 		return err
 	}
 	if strings.Contains(string(b), "type "+pascal(name)+"Policy ") && !m.force {
-		return fmt.Errorf("%s already declares %sPolicy", filepath.ToSlash(file), pascal(name))
+		return &makeError{Code: "already_declared", Message: fmt.Sprintf("%s already declares %sPolicy", filepath.ToSlash(file), pascal(name)), Hint: "pass --force to append it again"}
 	}
 	if err := os.WriteFile(file, append(b, []byte("\n"+body)...), 0o644); err != nil {
 		return err
 	}
-	m.res.Files = append(m.res.Files, filepath.ToSlash(file))
+	m.updated(file)
 	return nil
 }
 
