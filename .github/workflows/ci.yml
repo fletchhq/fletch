@@ -52,6 +52,21 @@ jobs:
           - obs
           - bench
           - testkit
+          - audit
+          - audit/postgres
+          - auth/apikey
+          - auth/jwt
+          - auth/oauth
+          - auth/rbac
+          - billing/stripe
+          - cache/postgres
+          - mail/ses
+          - nock
+          - nock/postgres
+          - nock/sqlite
+          - pdf
+          - router/ratelimit/postgres
+          - router/ratelimit/redis
           - examples/standalone-crest
           - examples/standalone-live
           - examples/crestshot
@@ -351,6 +366,9 @@ jobs:
         module:
           - quiver/river
           - pubsub/pgnotify
+          - audit/postgres
+          - cache/postgres
+          - router/ratelimit/postgres
     env:
       POSTGRES_DSN: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable
     steps:

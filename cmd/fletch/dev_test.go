@@ -686,3 +686,44 @@ func main() {
 		t.Fatalf("GET /assets/qa-vite.js through fletch dev = %d %q", code, body)
 	}
 }
+
+// TestDevAssetsFallThroughToTheApp: a path the dev pipeline does not own,
+// such as a fingerprinted file the app serves from public/dist, reaches the
+// app even when the app has a source directory; a source asset is still
+// answered by the pipeline.
+func TestDevAssetsFallThroughToTheApp(t *testing.T) {
+	for _, src := range []string{"resources", "assets"} {
+		t.Run(src, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, src, "css"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, src, "css", "app.css"), []byte("body{color:blue}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s := newDevServer(testLog{t}, (&fakeBuild{}).build, pipeline.New(filepath.Join(dir, src), pipeline.WithoutTailwind(), pipeline.WithDevDir(filepath.Join(dir, "dev"))))
+			ts := httptest.NewServer(s)
+			t.Cleanup(func() { ts.Close(); s.shutdown() })
+			s.rebuild(t.Context())
+
+			code, body := get(t, ts.URL+"/assets/css/app.d13a318a.css", "")
+			if code != http.StatusOK || !strings.Contains(body, "asset /assets/css/app.d13a318a.css") {
+				t.Fatalf("app-served fingerprinted asset through fletch dev = %d %q", code, body)
+			}
+			if code, body := get(t, ts.URL+"/assets/css/app.css", ""); code != http.StatusOK || !strings.Contains(body, "color: blue") {
+				t.Fatalf("source asset through fletch dev = %d %q", code, body)
+			}
+		})
+	}
+}
+
+func TestWatchedFileCoversResources(t *testing.T) {
+	for rel, want := range map[string]bool{
+		"resources/css/app.css": true, "resources/js/app.js": true, "resources/gen/x.svg": false, "assets/css/app.css": true,
+		"modules/home/views/index.crest": true, "public/dist/x.css": false,
+	} {
+		if watchedFile(rel) != want {
+			t.Errorf("watchedFile(%q) = %v, want %v", rel, !want, want)
+		}
+	}
+}

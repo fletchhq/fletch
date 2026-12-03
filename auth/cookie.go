@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -42,6 +43,25 @@ func WithCookieClock(now func() time.Time) CookieOption {
 	}
 }
 
+// WithIdleTimeout makes sessions slide: each one expires d after its last
+// authenticated request instead of WithTTL after login, never past the
+// WithAbsoluteTimeout cap. The store is written at most once per tenth of d.
+func WithIdleTimeout(d time.Duration) CookieOption { return func(c *SessionCookie) { c.idle = d } }
+
+// WithAbsoluteTimeout caps a session at d after Session.AuthTime, however
+// active it is, so a clinical or financial app forces a fresh login.
+func WithAbsoluteTimeout(d time.Duration) CookieOption {
+	return func(c *SessionCookie) { c.absolute = d }
+}
+
+// WithOnSessionRevoked calls fn with the id of every session that Logout,
+// Login (replacing the request's session), or RevokeUser ends, so Live
+// sessions bound with BindingKey can be closed (live.Handler.EvictBinding).
+// A session that simply expires is not reported. fn must not block.
+func WithOnSessionRevoked(fn func(bindingKey string)) CookieOption {
+	return func(c *SessionCookie) { c.onRevoked = fn }
+}
+
 // SessionCookie authenticates requests with an HMAC-SHA256 signed cookie that
 // carries a session id; the session itself lives in a SessionStore. It
 // implements Authenticator.
@@ -53,6 +73,10 @@ type SessionCookie struct {
 	secure bool
 	ttl    time.Duration
 	now    func() time.Time
+
+	idle      time.Duration
+	absolute  time.Duration
+	onRevoked func(string)
 }
 
 // NewSessionCookie returns a SessionCookie that signs with secret, which must
@@ -103,23 +127,68 @@ func (c *SessionCookie) cookie(value string, expires time.Time, maxAge int) *htt
 // The session the request's cookie names, if any, is deleted: a login never
 // leaves an earlier session usable by whoever else holds its cookie.
 func (c *SessionCookie) Login(w http.ResponseWriter, r *http.Request, subject string, data map[string]string) error {
+	return c.LoginSession(w, r, Session{Subject: subject, Data: data})
+}
+
+// LoginSession is Login for a session with AuthTime and AMR, such as one
+// from an OIDC login. ID and ExpiresAt are set here; a zero AuthTime is now.
+func (c *SessionCookie) LoginSession(w http.ResponseWriter, r *http.Request, sess Session) error {
 	if ck, err := r.Cookie(c.name); err == nil {
 		if old, ok := c.unsign(ck.Value); ok {
 			if err := c.store.Delete(r.Context(), old); err != nil {
 				return err
 			}
+			c.revoked(old)
 		}
 	}
 	id, err := NewSessionID()
 	if err != nil {
 		return err
 	}
-	exp := c.now().Add(c.ttl)
-	if err := c.store.Save(r.Context(), Session{ID: id, Subject: subject, Data: data, ExpiresAt: exp}); err != nil {
+	now := c.now()
+	if sess.AuthTime.IsZero() {
+		sess.AuthTime = now
+	}
+	sess.ID = id
+	sess.ExpiresAt = c.expiry(sess, now)
+	if err := c.store.Save(r.Context(), sess); err != nil {
 		return err
 	}
-	http.SetCookie(w, c.cookie(c.sign(id), exp, int(c.ttl/time.Second)))
+	cookieExp := now.Add(c.ttl)
+	if limit, ok := c.absoluteExpiry(sess); ok && limit.Before(cookieExp) {
+		cookieExp = limit
+	}
+	if sess.ExpiresAt.After(cookieExp) {
+		cookieExp = sess.ExpiresAt
+	}
+	http.SetCookie(w, c.cookie(c.sign(id), cookieExp, int(cookieExp.Sub(now)/time.Second)))
 	return nil
+}
+
+// absoluteExpiry is the absolute expiry of sess, when WithAbsoluteTimeout is set.
+func (c *SessionCookie) absoluteExpiry(sess Session) (time.Time, bool) {
+	if c.absolute <= 0 || sess.AuthTime.IsZero() {
+		return time.Time{}, false
+	}
+	return sess.AuthTime.Add(c.absolute), true
+}
+
+// expiry is when sess should expire if it is used at now.
+func (c *SessionCookie) expiry(sess Session, now time.Time) time.Time {
+	exp := now.Add(c.ttl)
+	if c.idle > 0 {
+		exp = now.Add(c.idle)
+	}
+	if limit, ok := c.absoluteExpiry(sess); ok && limit.Before(exp) {
+		exp = limit
+	}
+	return exp
+}
+
+func (c *SessionCookie) revoked(id string) {
+	if c.onRevoked != nil {
+		c.onRevoked(id)
+	}
 }
 
 // Logout deletes the request's session and clears the cookie.
@@ -129,10 +198,44 @@ func (c *SessionCookie) Logout(w http.ResponseWriter, r *http.Request) error {
 			if err := c.store.Delete(r.Context(), id); err != nil {
 				return err
 			}
+			c.revoked(id)
 		}
 	}
 	http.SetCookie(w, c.cookie("", time.Unix(0, 0), -1))
 	return nil
+}
+
+// RevokeUser deletes every session of userID, such as after a password
+// change or an admin lock, and reports each one to WithOnSessionRevoked. The
+// store must implement UserSessionStore.
+func (c *SessionCookie) RevokeUser(ctx context.Context, userID string) error {
+	us, ok := c.store.(UserSessionStore)
+	if !ok {
+		return errors.New("auth: RevokeUser needs a UserSessionStore")
+	}
+	sessions, err := us.ListByUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := us.DeleteByUser(ctx, userID); err != nil {
+		return err
+	}
+	for _, s := range sessions {
+		c.revoked(s.ID)
+	}
+	return nil
+}
+
+// BindingKey returns the id of the request's session, or "" without a valid
+// cookie. Use it with live.WithSessionBinding: it is the key
+// WithOnSessionRevoked reports.
+func (c *SessionCookie) BindingKey(r *http.Request) string {
+	ck, err := r.Cookie(c.name)
+	if err != nil {
+		return ""
+	}
+	id, _ := c.unsign(ck.Value)
+	return id
 }
 
 // Authenticate returns the subject of the request's session, or
@@ -162,6 +265,22 @@ func (c *SessionCookie) AuthenticateSession(r *http.Request) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
+	now := c.now()
+	if limit, ok := c.absoluteExpiry(sess); ok && !now.Before(limit) {
+		if err := c.store.Delete(r.Context(), id); err != nil {
+			return Session{}, err
+		}
+		c.revoked(id)
+		return Session{}, ErrUnauthenticated
+	}
+	if c.idle > 0 {
+		if next := c.expiry(sess, now); next.Sub(sess.ExpiresAt) >= c.idle/10 {
+			sess.ExpiresAt = next
+			if err := c.store.Save(r.Context(), sess); err != nil {
+				return Session{}, err
+			}
+		}
+	}
 	return sess, nil
 }
 
@@ -178,7 +297,7 @@ func (c *SessionCookie) Session(r *http.Request) (Session, bool) {
 // Describe reports the provider for AX inspection. The signing secret is
 // never included.
 func (c *SessionCookie) Describe() Description {
-	return Description{Provider: "auth.sessioncookie", Settings: map[string]string{
+	d := Description{Provider: "auth.sessioncookie", Settings: map[string]string{
 		"cookie":    c.name,
 		"secure":    strconv.FormatBool(c.secure),
 		"same_site": "Lax",
@@ -187,4 +306,11 @@ func (c *SessionCookie) Describe() Description {
 		"secret":    Redacted,
 		"store":     c.store.Describe().Provider,
 	}}
+	if c.idle > 0 {
+		d.Settings["idle_timeout"] = c.idle.String()
+	}
+	if c.absolute > 0 {
+		d.Settings["absolute_timeout"] = c.absolute.String()
+	}
+	return d
 }

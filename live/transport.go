@@ -235,6 +235,10 @@ func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected join", http.StatusBadRequest)
 		return
 	}
+	if h.shuttingDown() {
+		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	if last, err := strconv.Atoi(r.Header.Get("Last-Event-ID")); err == nil {
 		j.Last = &last
 	}
@@ -321,7 +325,7 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var m clientMsg
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&m) != nil || m.T != "evt" {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&m) != nil || m.T != "evt" && m.T != "push" {
 		http.Error(w, "expected evt", http.StatusBadRequest)
 		return
 	}
@@ -339,7 +343,7 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 		w.Write(errFrame(m.Ref, map[string]string{"code": "W6007", "msg": "session belongs to another auth session"}))
 		return
 	}
-	if !c.s.offer(evtMsg{conn: c, ref: m.Ref, h: m.H, form: formValues(m.Form), sig: m.Sig, state: m.State}) {
+	if !c.s.offer(m.event(c)) {
 		b := errFrame(m.Ref, map[string]string{"code": "W6002", "msg": "session mailbox is full"})
 		c.write(r.Context(), 0, b)
 		c.drop()

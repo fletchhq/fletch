@@ -125,7 +125,7 @@ func TestNewWritesScaffoldManifest(t *testing.T) {
 	if m.Name != "demo" || m.Module != "example.com/demo" || m.FletchVersion == "" {
 		t.Errorf("manifest = %+v", m)
 	}
-	for _, p := range []string{".gitignore", "cmd/demo/main.go", "app/app.go", "db/migrations/0001_init.sql"} {
+	for _, p := range []string{".gitignore", "main.go", "bootstrap/app.go", "modules/home/module.go", "database/migrations/snapshot.json"} {
 		b, ok := m.Files[p]
 		if !ok || b.SHA256 == "" || b.Content == "" {
 			t.Errorf("manifest lacks %s", p)
@@ -134,10 +134,10 @@ func TestNewWritesScaffoldManifest(t *testing.T) {
 			t.Errorf("%s base differs from the written file", p)
 		}
 	}
-	if _, ok := m.Files["app/pages/home_crest.go"]; ok {
+	if _, ok := m.Files["modules/home/views/index_crest.go"]; ok {
 		t.Error("generated file tracked as editable")
 	}
-	if !upContains(m.Generated, "app/pages/home_crest.go") {
+	if !upContains(m.Generated, "modules/home/views/index_crest.go") {
 		t.Errorf("generated = %v", m.Generated)
 	}
 	if _, ok := m.Files["go.mod"]; ok {
@@ -472,28 +472,25 @@ func TestUpgradeTo(t *testing.T) {
 }
 
 func TestUpgradeRealScaffoldRegeneratesAndChecks(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := scaffoldRoot(t)
 	dir := filepath.Join(t.TempDir(), "demo")
 	if _, errOut, code := runCLI(t, "new", "demo", "--dir", dir, "--module", "example.com/demo", "--fletch-path", root); code != 0 {
 		t.Fatal(errOut)
 	}
 	t.Chdir(dir)
-	upPut(t, dir, "assets/css/app.css", upGet(t, "assets/css/app.css")+"\n.mine { color: red; }\n")
-	if err := os.Remove("app/pages/home_crest.go"); err != nil {
+	upPut(t, dir, "resources/css/app.css", upGet(t, "resources/css/app.css")+"\n.mine { color: red; }\n")
+	if err := os.Remove("modules/home/views/index_crest.go"); err != nil {
 		t.Fatal(err)
 	}
 	rep := runUpgradeJSON(t, "--no-tidy", 0)
-	if !upContains(rep.Regenerated, "app/pages/home_crest.go") || !upContains(rep.Regenerated, "AGENTS.md") {
+	if !upContains(rep.Regenerated, "modules/home/views/index_crest.go") || !upContains(rep.Regenerated, "AGENTS.md") {
 		t.Errorf("regenerated = %v", rep.Regenerated)
 	}
 	if rep.Check == nil || !rep.Check.Ran || !rep.Check.OK {
 		t.Errorf("check = %+v", rep.Check)
 	}
-	upSame(t, "kept", upPaths(rep.Kept), []string{"assets/css/app.css"})
-	if !strings.Contains(upGet(t, "assets/css/app.css"), ".mine") {
+	upSame(t, "kept", upPaths(rep.Kept), []string{"resources/css/app.css"})
+	if !strings.Contains(upGet(t, "resources/css/app.css"), ".mine") {
 		t.Error("user CSS lost")
 	}
 	if rep.Steps["gen"] != "ok" || rep.Steps["ax_sync"] != "ok" {

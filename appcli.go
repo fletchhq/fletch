@@ -94,6 +94,9 @@ func programName() string {
 func (a *App) runner(stdin io.Reader, stdout, stderr io.Writer) *cli.Runner {
 	r := &cli.Runner{Program: programName(), Default: "serve", Stdin: stdin, Stdout: stdout, Stderr: stderr}
 	r.Add(a.serveCommand(), a.migrateCommand(), a.workCommand(), a.routesCommand())
+	if a.usesNockMigrations() {
+		r.Add(a.dbCommand())
+	}
 	r.Add(a.commands...)
 	return r
 }
@@ -151,6 +154,8 @@ func (a *App) serveCommand() cli.Command {
 				cfg.dashAddr = v
 			}
 			cfg.out = c.Stdout
+			cfg.grace, cfg.deregister = envDuration("FLETCH_SHUTDOWN_GRACE"), envDuration("FLETCH_DEREGISTER_DELAY")
+			cfg.closeProviders = true
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
 				return err
@@ -173,6 +178,9 @@ func (a *App) workCommand() cli.Command {
 			}
 			ctx, stop := withSignals(ctx)
 			defer stop()
+			if err := a.runStartHooks(ctx); err != nil {
+				return err
+			}
 			a.working.Store(true)
 			defer a.working.Store(false)
 			fmt.Fprintf(c.Stdout, "%s: job workers running (%s)\n", programName(), a.queue.Describe().Provider)
@@ -219,6 +227,9 @@ func (a *App) migrateCommand() cli.Command {
 			fs.Bool("dry-run", false, "list the migrations that would be applied without applying them")
 		},
 		Run: func(ctx context.Context, c *cli.Context) error {
+			if a.usesNockMigrations() && !c.IsSet("dir") && !c.IsSet("dsn") {
+				return a.runDB(ctx, c, "migrate")
+			}
 			db := a.db
 			if dsn := c.String("dsn"); dsn != "" {
 				opened, err := sql.Open(c.String("driver"), dsn)

@@ -147,3 +147,22 @@ func TestPayloadAttachments(t *testing.T) {
 		t.Fatalf("attachments:\n got %s\nwant %s", b, want)
 	}
 }
+
+func TestInvalidAttachmentIsRejectedBeforeSending(t *testing.T) {
+	f := newFake(t)
+	for _, a := range []mail.Attachment{
+		{Filename: "", Data: []byte("x")},
+		{Filename: "a\nb", Data: []byte("x")},
+		{Filename: "a.txt", ContentType: "bad type", Data: []byte("x")},
+	} {
+		err := New(APIKey(testKey), Endpoint(f.srv.URL)).Send(context.Background(), mail.Message{
+			From: "a@example.com", To: []string{"b@example.com"}, Text: "t", Attachments: []mail.Attachment{a},
+		})
+		if !errors.Is(err, mail.ErrInvalidMessage) {
+			t.Errorf("%+v: err = %v", a, err)
+		}
+	}
+	if f.last != nil {
+		t.Fatal("an invalid message reached Resend")
+	}
+}

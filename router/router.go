@@ -102,7 +102,8 @@ type state struct {
 	names  map[string]*route
 	pool   sync.Pool
 
-	observer Observer
+	observer    Observer
+	errReporter func(context.Context, error)
 }
 
 // Router implements http.Handler. A Router returned by Group shares the route
@@ -374,6 +375,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	s := rt.st
 	s.freeze()
 	c := s.acquire(w, req)
+	c.st = s
 	defer s.release(c)
 
 	path := req.URL.Path
@@ -385,14 +387,18 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if r == nil {
 		m = s.findMount(path)
 	}
+	pattern := ""
+	switch {
+	case r != nil:
+		pattern = r.info.Pattern
+	case m != nil:
+		pattern = m.prefix + "/"
+	}
+	c.pattern = pattern
+	if h, ok := req.Context().Value(patternKey{}).(*patternHolder); ok {
+		h.pattern = pattern
+	}
 	if s.observer != nil {
-		pattern := ""
-		switch {
-		case r != nil:
-			pattern = r.info.Pattern
-		case m != nil:
-			pattern = m.prefix + "/"
-		}
 		defer s.observe(c, pattern)()
 		w, req = c.w, c.r
 	}

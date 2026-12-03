@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net"
 	"strconv"
@@ -190,5 +191,51 @@ func TestSMTPFailures(t *testing.T) {
 	req := mail.SMTP(mail.SMTPConfig{Host: h, Port: port, RequireTLS: true})
 	if err := req.Send(context.Background(), msg); err == nil {
 		t.Fatal("RequireTLS accepted a plaintext server")
+	}
+}
+
+func TestSMTPAttachments(t *testing.T) {
+	s := startSMTP(t)
+	m := smtpFor(t, s, "user", "hunter2")
+	err := m.Send(context.Background(), mail.Message{
+		From: "a@example.com", To: []string{"b@example.com"}, Subject: "Report", Text: "see attached",
+		Attachments: []mail.Attachment{
+			{Filename: "r.pdf", ContentType: "application/pdf", Data: []byte("%PDF-1.4 body")},
+			{Filename: "blob.bin", Data: []byte{0xff, 0x00}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	body := s.data[len(s.data)-1]
+	s.mu.Unlock()
+	for _, want := range []string{
+		"multipart/mixed", `filename=r.pdf`, "application/pdf", "Content-Transfer-Encoding: base64",
+		"JVBERi0xLjQgYm9keQ==", `filename=blob.bin`, "application/octet-stream", "/wA=",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestSMTPRejectsBadAttachmentsBeforeConnecting(t *testing.T) {
+	s := startSMTP(t)
+	m := smtpFor(t, s, "user", "hunter2")
+	for _, a := range []mail.Attachment{
+		{Filename: "", Data: []byte("x")},
+		{Filename: "a\r\nBcc: x@example.com", Data: []byte("x")},
+		{Filename: "a.txt", ContentType: "bad type", Data: []byte("x")},
+	} {
+		err := m.Send(context.Background(), mail.Message{From: "a@example.com", To: []string{"b@example.com"}, Text: "t", Attachments: []mail.Attachment{a}})
+		if !errors.Is(err, mail.ErrInvalidMessage) {
+			t.Errorf("%+v: err = %v", a, err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.data) != 0 {
+		t.Fatalf("%d messages reached the server", len(s.data))
 	}
 }

@@ -467,6 +467,18 @@ storage: field Description.Settings map[string]string `json:"settings,omitempty"
 storage: field ObjectInfo.Key string `json:"key"`
 storage: field ObjectInfo.ModTime time.Time `json:"mod_time"`
 storage: field ObjectInfo.Size int64 `json:"size"`
+storage: field PresignedPost.Expires time.Time `json:"expires"`
+storage: field PresignedPost.Fields map[string]string `json:"fields"`
+storage: field PresignedPost.URL string `json:"url"`
+storage: field PresignedUpload.Expires time.Time `json:"expires"`
+storage: field PresignedUpload.Headers map[string]string `json:"headers,omitempty"`
+storage: field PresignedUpload.Method string `json:"method"`
+storage: field PresignedUpload.URL string `json:"url"`
+storage: field UploadSignOptions.ContentType string
+storage: field UploadSignOptions.Expires time.Duration
+storage: field UploadSignOptions.MaxSize int64
+storage: field UploadSignOptions.MinSize int64
+storage: field UploadSignOptions.SSEKMSKeyID string
 storage: func Disk(string) Store
 storage: func Memory() Store
 storage: func ValidateKey(string) (string, error)
@@ -476,9 +488,15 @@ storage: imethod Store.Open(context.Context, string) (io.ReadCloser, error)
 storage: imethod Store.Put(context.Context, string, io.Reader) error
 storage: imethod Store.SignedURL(context.Context, string, time.Duration) (string, error)
 storage: imethod Store.Stat(context.Context, string) (ObjectInfo, error)
+storage: imethod UploadSigner.PresignPost(context.Context, string, UploadSignOptions) (PresignedPost, error)
+storage: imethod UploadSigner.PresignPut(context.Context, string, UploadSignOptions) (PresignedUpload, error)
 storage: type Description struct
 storage: type ObjectInfo struct
+storage: type PresignedPost struct
+storage: type PresignedUpload struct
 storage: type Store interface
+storage: type UploadSignOptions struct
+storage: type UploadSigner interface
 storage: var ErrInvalidKey error
 storage: var ErrNotFound error
 storage: var ErrUnsupported error
@@ -520,12 +538,14 @@ quiver: field DueSchedule.Next time.Time
 quiver: field EnqueueOptions.Delay time.Duration
 quiver: field EnqueueOptions.MaxAttempts int
 quiver: field EnqueueOptions.RunAt time.Time
+quiver: field EnqueueOptions.UniqueKey string
 quiver: field Job.Attempt int
 quiver: field Job.ID string
 quiver: field Job.Kind string
 quiver: field Job.MaxAttempts int
 quiver: field Job.Payload []byte
 quiver: field Job.Trace string
+quiver: field Job.UniqueKey string
 quiver: field JobInfo.Attempt int `json:"attempt"`
 quiver: field JobInfo.EnqueuedAt time.Time `json:"enqueued_at,omitzero"`
 quiver: field JobInfo.Error string `json:"error,omitempty"`
@@ -550,6 +570,7 @@ quiver: func Backoff[T JobArgs](Queue, func(int) time.Duration) error
 quiver: func Cron(string) (Schedule, error)
 quiver: func CronIn(string, *time.Location) (Schedule, error)
 quiver: func DefaultBackoff(int) time.Duration
+quiver: func EnqueueTx[T JobArgs](context.Context, Queue, any, T, ...EnqueueOption) error
 quiver: func Enqueue[T JobArgs](context.Context, Queue, T, ...EnqueueOption) error
 quiver: func Every(Queue, string, Schedule, func(context.Context) error) error
 quiver: func Handle[T JobArgs](Queue, func(context.Context, T) error)
@@ -561,6 +582,8 @@ quiver: func NewConfig(...Option) Config
 quiver: func NewID() string
 quiver: func NewQueue(Backend, Config, Description) Queue
 quiver: func ScheduleOf(string) (string, bool)
+quiver: func Timeout[T JobArgs](Queue, time.Duration) error
+quiver: func UniqueKey(string) EnqueueOption
 quiver: func WithBackoff(func(int) time.Duration) Option
 quiver: func WithClock(func() time.Time) Option
 quiver: func WithConcurrency(int) Option
@@ -587,6 +610,8 @@ quiver: imethod Inspector.Kinds() []string
 quiver: imethod Inspector.Schedules() []ScheduleInfo
 quiver: imethod JobArgs.Kind() string
 quiver: imethod KindBackoff.BackoffRaw(string, func(int) time.Duration)
+quiver: imethod KindTimeout.TimeoutRaw(string, time.Duration)
+quiver: imethod LeaseExtender.ExtendLease(context.Context, Job, time.Time, time.Duration) error
 quiver: imethod Manager.Delete(context.Context, string) error
 quiver: imethod Manager.JobCounts(context.Context) (map[JobState]int, error)
 quiver: imethod Manager.Jobs(context.Context, JobQuery) ([]JobInfo, error)
@@ -605,6 +630,9 @@ quiver: imethod Queue.RunDue(context.Context) (int, error)
 quiver: imethod Schedule.Next(time.Time) time.Time
 quiver: imethod Schedule.String() string
 quiver: imethod ScheduleLister.ListSchedules(context.Context) ([]DueSchedule, error)
+quiver: imethod TxBackend.EnqueueTx(context.Context, any, Job, time.Time) error
+quiver: imethod TxEnqueuer.EnqueueRawTx(context.Context, any, string, []byte, EnqueueOptions) error
+quiver: imethod UniqueBackend.EnqueueUnique(context.Context, Job, time.Time) error
 quiver: method (Config) Settings() map[string]string
 quiver: type AdminBackend interface
 quiver: type Backend interface
@@ -622,6 +650,8 @@ quiver: type JobInfo struct
 quiver: type JobQuery struct
 quiver: type JobState string
 quiver: type KindBackoff interface
+quiver: type KindTimeout interface
+quiver: type LeaseExtender interface
 quiver: type Manager interface
 quiver: type Observer interface
 quiver: type Option func(*Config)
@@ -631,9 +661,15 @@ quiver: type Schedule interface
 quiver: type ScheduleInfo struct
 quiver: type ScheduleLister interface
 quiver: type ScheduleState struct
+quiver: type TxBackend interface
+quiver: type TxEnqueuer interface
+quiver: type UniqueBackend interface
 quiver: var ErrJobNotFound error
 quiver: var ErrNoKindBackoff error
+quiver: var ErrNoKindTimeout error
 quiver: var ErrNoPeriodic error
+quiver: var ErrNoTx error
+quiver: var ErrNoUnique error
 quiver: var ErrNotManaged error
 quiver: var ErrUnknownSchedule error
 auth: const DefaultCSRFField untyped string = "_csrf"
@@ -643,6 +679,8 @@ auth: const MinSecretLen untyped int = 32
 auth: const Redacted untyped string = "[redacted]"
 auth: field Description.Provider string `json:"provider"`
 auth: field Description.Settings map[string]string `json:"settings,omitempty"`
+auth: field Session.AMR []string `json:"amr,omitempty"`
+auth: field Session.AuthTime time.Time `json:"auth_time,omitzero"`
 auth: field Session.Data map[string]string `json:"data,omitempty"`
 auth: field Session.ExpiresAt time.Time `json:"expires_at"`
 auth: field Session.ID string `json:"id"`
@@ -663,6 +701,7 @@ auth: func SessionFromContext(context.Context) (Session, bool)
 auth: func SessionMiddleware(Authenticator) func(net/http.Handler) net/http.Handler
 auth: func SortSessions([]Session)
 auth: func User(context.Context) (string, bool)
+auth: func WithAbsoluteTimeout(time.Duration) CookieOption
 auth: func WithArgon2(uint32, uint32, uint8) HasherOption
 auth: func WithCSRFContext(func(context.Context, string) context.Context) CSRFOption
 auth: func WithCSRFCookie(string) CSRFOption
@@ -676,6 +715,8 @@ auth: func WithCSRFToken(context.Context, string) context.Context
 auth: func WithClock(func() time.Time) SessionOption
 auth: func WithCookieClock(func() time.Time) CookieOption
 auth: func WithCookieName(string) CookieOption
+auth: func WithIdleTimeout(time.Duration) CookieOption
+auth: func WithOnSessionRevoked(func(string)) CookieOption
 auth: func WithPath(string) CookieOption
 auth: func WithPostgres() SessionOption
 auth: func WithSecure(bool) CookieOption
@@ -705,9 +746,12 @@ auth: method (*PasswordHasher) Hash(string) (string, error)
 auth: method (*PasswordHasher) Verify(string, string) (bool, error)
 auth: method (*SessionCookie) Authenticate(*net/http.Request) (string, error)
 auth: method (*SessionCookie) AuthenticateSession(*net/http.Request) (Session, error)
+auth: method (*SessionCookie) BindingKey(*net/http.Request) string
 auth: method (*SessionCookie) Describe() Description
 auth: method (*SessionCookie) Login(net/http.ResponseWriter, *net/http.Request, string, map[string]string) error
+auth: method (*SessionCookie) LoginSession(net/http.ResponseWriter, *net/http.Request, Session) error
 auth: method (*SessionCookie) Logout(net/http.ResponseWriter, *net/http.Request) error
+auth: method (*SessionCookie) RevokeUser(context.Context, string) error
 auth: method (*SessionCookie) Session(*net/http.Request) (Session, bool)
 auth: type Authenticator interface
 auth: type CSRFOption func(*csrfConfig)

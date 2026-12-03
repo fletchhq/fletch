@@ -33,6 +33,8 @@ type Ctx struct {
 
 	collectBind bool
 	bindErrs    []*BindError
+	st          *state
+	pattern     string
 	debugState
 }
 
@@ -88,6 +90,15 @@ func (c *Ctx) JSON(status int, v any) error {
 	c.w.WriteHeader(status)
 	_, err = c.w.Write(b)
 	return err
+}
+
+// report hands a server-side error to the router's error reporter, if any.
+func (c *Ctx) report(err error) {
+	if err == nil || c.st == nil || c.st.errReporter == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	c.st.errReporter(c.r.Context(), err)
 }
 
 type errorBody struct {

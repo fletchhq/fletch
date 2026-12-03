@@ -32,6 +32,7 @@ type schemaIndex struct {
 
 type schemaTable struct {
 	Name        string         `json:"name"`
+	Module      string         `json:"module,omitempty"`
 	Columns     []schemaColumn `json:"columns"`
 	ForeignKeys []schemaFK     `json:"foreign_keys,omitempty"`
 	Indexes     []schemaIndex  `json:"indexes,omitempty"`
@@ -40,6 +41,18 @@ type schemaTable struct {
 type schemaResult struct {
 	File   string        `json:"file"`
 	Tables []schemaTable `json:"tables"`
+	// Source is "nock" when the tables come from the modules' schema.go
+	// files; Snapshot then says whether a migration covers them.
+	Source   string          `json:"source,omitempty"`
+	Snapshot *schemaSnapshot `json:"snapshot,omitempty"`
+}
+
+// schemaSnapshot compares the declared schema with the last generated
+// migration.
+type schemaSnapshot struct {
+	File    string   `json:"file"`
+	InSync  bool     `json:"in_sync"`
+	Pending []string `json:"pending,omitempty"`
 }
 
 var (

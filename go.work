@@ -4,12 +4,20 @@ use (
 	.
 	./assets
 	./assets/pipeline
+	./audit
+	./audit/postgres
 	./auth
+	./auth/apikey
+	./auth/jwt
+	./auth/oauth
 	./auth/oidc
+	./auth/rbac
 	./auth/redis
-	./bench
 	./ax
+	./bench
+	./billing/stripe
 	./cache
+	./cache/postgres
 	./cache/redis
 	./cli
 	./crest
@@ -24,7 +32,12 @@ use (
 	./mail
 	./mail/postmark
 	./mail/resend
+	./mail/ses
+	./nock
+	./nock/postgres
+	./nock/sqlite
 	./obs
+	./pdf
 	./pubsub
 	./pubsub/nats
 	./pubsub/pgnotify
@@ -32,6 +45,8 @@ use (
 	./quiver/goqite
 	./quiver/river
 	./router
+	./router/ratelimit/postgres
+	./router/ratelimit/redis
 	./storage
 	./storage/s3
 	./testkit

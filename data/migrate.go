@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"path"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -122,13 +124,51 @@ func DialectOf(db *sql.DB) Dialect {
 // The files are those of DialectMigrations for DialectOf(db): the root of
 // fsys plus its sqlite/ or postgres/ subdirectory, when there is one.
 //
-// Concurrent MigrateDir calls against one database are not coordinated; run
-// it from one process at startup or from `fletch db migrate`.
+// On Postgres it holds a session advisory lock on one connection for the
+// whole run, so app replicas may all call it at startup: one applies the
+// files and the others then find them applied. Concurrent calls against one
+// SQLite database are not coordinated; run it from one process.
 func MigrateDir(ctx context.Context, db *sql.DB, fsys fs.FS) ([]string, error) {
-	migs, err := DialectMigrations(fsys, DialectOf(db))
+	dialect := DialectOf(db)
+	migs, err := DialectMigrations(fsys, dialect)
 	if err != nil {
 		return nil, err
 	}
+	if dialect != Postgres {
+		return migrateOn(ctx, db, migs)
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(`+migrateLockKey+`)`); err != nil {
+		return nil, fmt.Errorf("data: take migration lock: %w", err)
+	}
+	done, err := migrateOn(ctx, conn, migs)
+	if _, uerr := conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(`+migrateLockKey+`)`); uerr != nil {
+		err = errors.Join(err, fmt.Errorf("data: release migration lock: %w", uerr))
+	}
+	return done, err
+}
+
+// migrateLockKey is the Postgres advisory lock MigrateDir holds: the
+// FNV-1a 64 hash of "fletch:fletch_schema_migrations", shifted to stay
+// positive, so it differs from nock's migrator lock.
+var migrateLockKey = func() string {
+	h := fnv.New64a()
+	h.Write([]byte("fletch:" + MigrationsTable))
+	return strconv.FormatInt(int64(h.Sum64()>>1), 10)
+}()
+
+// migrateConn is the part of *sql.DB and *sql.Conn that migrateOn uses.
+type migrateConn interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+}
+
+func migrateOn(ctx context.Context, db migrateConn, migs []Migration) ([]string, error) {
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+MigrationsTable+` (
 		version TEXT PRIMARY KEY,
 		applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP

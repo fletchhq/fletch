@@ -43,6 +43,7 @@ var (
 const (
 	encodingKey    = "quiver_encoding"
 	encodingBase64 = "base64"
+	uniqueMetaKey  = "quiver_unique"
 	migrateLockKey = 0x71756976 // "quiv"
 )
 
@@ -86,9 +87,11 @@ type Queue struct {
 }
 
 var (
-	_ quiver.Queue     = (*Queue)(nil)
-	_ quiver.Periodic  = (*Queue)(nil)
-	_ quiver.Inspector = (*Queue)(nil)
+	_ quiver.Queue       = (*Queue)(nil)
+	_ quiver.Periodic    = (*Queue)(nil)
+	_ quiver.Inspector   = (*Queue)(nil)
+	_ quiver.TxEnqueuer  = (*Queue)(nil)
+	_ quiver.KindTimeout = (*Queue)(nil)
 )
 
 // New returns a queue on pool. It does no I/O: River's migrations and the
@@ -193,6 +196,17 @@ func (q *Queue) BackoffRaw(kind string, fn func(attempt int) time.Duration) {
 	q.Queue.(quiver.KindBackoff).BackoffRaw(kind, fn)
 }
 
+// EnqueueRawTx implements quiver.TxEnqueuer: tx must be a pgx.Tx, and the
+// job is inserted inside it, so it exists only if tx commits.
+func (q *Queue) EnqueueRawTx(ctx context.Context, tx any, kind string, payload []byte, opts quiver.EnqueueOptions) error {
+	return q.Queue.(quiver.TxEnqueuer).EnqueueRawTx(ctx, tx, kind, payload, opts)
+}
+
+// TimeoutRaw implements quiver.KindTimeout.
+func (q *Queue) TimeoutRaw(kind string, d time.Duration) {
+	q.Queue.(quiver.KindTimeout).TimeoutRaw(kind, d)
+}
+
 // Kinds implements quiver.Inspector.
 func (q *Queue) Kinds() []string { return q.Queue.(quiver.Inspector).Kinds() }
 
@@ -211,9 +225,10 @@ func (q *Queue) Close() {
 }
 
 // River returns the insert-only River client behind q, for River features
-// quiver does not cover: InsertTx in an app transaction, unique jobs, JobList,
-// JobCancel. To have the quiver handlers run a job inserted this way, insert
-// it into the queue's River queue (DefaultQueue unless WithQueueName).
+// quiver does not cover, such as JobList and JobCancel. quiver.EnqueueTx and
+// quiver.UniqueKey cover transactional and unique inserts. To have the quiver
+// handlers run a job inserted this way, insert it into the queue's River queue
+// (DefaultQueue unless WithQueueName).
 func River(q quiver.Queue) (*riverqueue.Client[pgx.Tx], bool) {
 	rq, ok := q.(*Queue)
 	if !ok || rq == nil {
@@ -292,17 +307,80 @@ func (b *backend) Enqueue(ctx context.Context, j quiver.Job, runAt time.Time) er
 	if err := b.init(ctx); err != nil {
 		return err
 	}
+	args, opts := b.insertArgs(j, runAt)
+	_, err := b.client.Insert(ctx, args, opts)
+	return err
+}
+
+func (b *backend) insertArgs(j quiver.Job, runAt time.Time) (rawArgs, *riverqueue.InsertOpts) {
 	args := rawArgs{kind: j.Kind, payload: j.Payload}
 	opts := &riverqueue.InsertOpts{Queue: b.o.queue, MaxAttempts: j.MaxAttempts}
+	meta := map[string]string{}
 	if !json.Valid(j.Payload) {
 		enc, _ := json.Marshal(base64.StdEncoding.EncodeToString(j.Payload))
 		args.payload = enc
-		opts.Metadata = []byte(`{"` + encodingKey + `":"` + encodingBase64 + `"}`)
+		meta[encodingKey] = encodingBase64
+	}
+	if j.UniqueKey != "" {
+		meta[uniqueMetaKey] = j.UniqueKey
+	}
+	if len(meta) > 0 {
+		opts.Metadata, _ = json.Marshal(meta)
 	}
 	if runAt.After(b.clock()) {
 		opts.ScheduledAt = runAt.UTC()
 	}
-	_, err := b.client.Insert(ctx, args, opts)
+	return args, opts
+}
+
+// EnqueueUnique implements quiver.UniqueBackend in a transaction of its own.
+func (b *backend) EnqueueUnique(ctx context.Context, j quiver.Job, runAt time.Time) error {
+	if err := b.init(ctx); err != nil {
+		return err
+	}
+	tx, err := b.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err := b.insertTx(ctx, tx, j, runAt); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// EnqueueTx implements quiver.TxBackend for a pgx.Tx.
+func (b *backend) EnqueueTx(ctx context.Context, tx any, j quiver.Job, runAt time.Time) error {
+	ptx, ok := tx.(pgx.Tx)
+	if !ok {
+		return fmt.Errorf("%w: quiver/river needs a pgx.Tx, got %T", quiver.ErrNoTx, tx)
+	}
+	if err := b.init(ctx); err != nil {
+		return err
+	}
+	return b.insertTx(ctx, ptx, j, runAt)
+}
+
+// insertTx inserts j in tx. A unique key is checked under a transaction
+// advisory lock on the key, so concurrent enqueues of one key serialize
+// and the second sees the first once it commits.
+func (b *backend) insertTx(ctx context.Context, tx pgx.Tx, j quiver.Job, runAt time.Time) error {
+	if j.UniqueKey != "" {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, int32(migrateLockKey), b.o.queue+"|"+j.UniqueKey); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+b.jobs+`
+			WHERE queue = $1 AND metadata->>'`+uniqueMetaKey+`' = $2
+				AND state NOT IN ('completed', 'discarded', 'cancelled'))`, b.o.queue, j.UniqueKey).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+	}
+	args, opts := b.insertArgs(j, runAt)
+	_, err := b.client.InsertTx(ctx, tx, args, opts)
 	return err
 }
 
@@ -372,6 +450,13 @@ func (b *backend) exec(ctx context.Context, sql string, j quiver.Job, args ...an
 
 func (b *backend) Ack(ctx context.Context, j quiver.Job) error {
 	return b.exec(ctx, `DELETE FROM `+b.jobs+` WHERE id = $1 AND attempt = $2 AND state = 'running'`, j)
+}
+
+// ExtendLease implements quiver.LeaseExtender: Claim treats a running job
+// as lost once attempted_at is a lease old, so moving it to now renews it.
+func (b *backend) ExtendLease(ctx context.Context, j quiver.Job, now time.Time, _ time.Duration) error {
+	return b.exec(ctx, `UPDATE `+b.jobs+` SET attempted_at = $3
+		WHERE id = $1 AND attempt = $2 AND state = 'running'`, j, now.UTC())
 }
 
 func (b *backend) Retry(ctx context.Context, j quiver.Job, at time.Time) error {

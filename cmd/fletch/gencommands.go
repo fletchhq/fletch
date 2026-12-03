@@ -18,17 +18,27 @@ import (
 
 const (
 	commandsDir     = "app/commands"
+	commandsDirMod  = "commands"
 	commandsGenFile = "commands_gen.go"
 	cliImport       = "github.com/fletchhq/fletch/cli"
 )
 
-// genCommands writes app/commands/commands_gen.go: All, every command the
+// genCommands writes commands/commands_gen.go (and app/commands/ in the older layout): All, every command the
 // package declares, and Register, which adds them to an App. A command is
 // an exported func with no parameters that returns cli.Command, or an
 // exported type whose Command method returns one. It does nothing when the
 // app has no app/commands.
 func genCommands(root string) error {
-	dir := filepath.Join(root, filepath.FromSlash(commandsDir))
+	for _, d := range []string{commandsDirMod, commandsDir} {
+		if err := genCommandsIn(root, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func genCommandsIn(root, rel string) error {
+	dir := filepath.Join(root, filepath.FromSlash(rel))
 	if st, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) || (err == nil && !st.IsDir()) {
 		return nil
 	} else if err != nil {

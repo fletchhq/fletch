@@ -51,6 +51,15 @@ type config struct {
 	errorHandler func(http.ResponseWriter, *http.Request, error)
 	flowCookie   string
 	trustedAuds  []string
+	stepUp       stepUp
+}
+
+// stepUp is what a login asks the issuer to re-check.
+type stepUp struct {
+	prompt string
+	maxAge time.Duration
+	hasAge bool
+	acr    []string
 }
 
 // Issuer sets the issuer URL. It must equal the "iss" claim exactly.
@@ -101,6 +110,22 @@ func UserMapper(m MapUserFunc) Option { return func(c *config) { c.mapper = m } 
 // even when "azp" is this client.
 func TrustedAudiences(auds ...string) Option {
 	return func(c *config) { c.trustedAuds = append(c.trustedAuds, auds...) }
+}
+
+// WithPrompt sets the prompt parameter of every login, such as "login" to
+// make the issuer ask for credentials even with a live session there.
+func WithPrompt(prompt string) Option { return func(c *config) { c.stepUp.prompt = prompt } }
+
+// WithMaxAge sends max_age with every login and rejects an ID token whose
+// auth_time is older than d, so a sign-in proves a recent authentication.
+func WithMaxAge(d time.Duration) Option {
+	return func(c *config) { c.stepUp.maxAge, c.stepUp.hasAge = max(d, 0), true }
+}
+
+// WithACRValues sends acr_values with every login and rejects an ID token
+// whose acr is not one of them, so an MFA policy cannot be skipped.
+func WithACRValues(acr ...string) Option {
+	return func(c *config) { c.stepUp.acr = append([]string(nil), acr...) }
 }
 
 // ClockSkew sets the tolerance for exp, nbf, and iat. The default is one minute.

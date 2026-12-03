@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,10 +23,12 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/fletchhq/fletch/assets"
+	"github.com/fletchhq/fletch/audit"
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cache"
@@ -39,6 +43,7 @@ import (
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/live/client"
 	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/nock/migrate"
 	"github.com/fletchhq/fletch/pubsub"
 	"github.com/fletchhq/fletch/quiver"
 	"github.com/fletchhq/fletch/router"
@@ -79,8 +84,29 @@ type App struct {
 	commands []cli.Command
 	dash     DevDashboard
 
-	started atomic.Bool
-	working atomic.Bool
+	handler      http.Handler
+	modules      []string
+	startHooks   []func(context.Context) error
+	stopHooks    []func(context.Context) error
+	pool         any
+	replica      *sql.DB
+	nock         NockDB
+	migrations   fs.FS
+	seeders      []migrate.Seeder
+	auditRec     audit.Recorder
+	auditOnce    sync.Once
+	audited      map[string]string
+	openapi      []byte
+	health       healthConfig
+	allowMemQ    bool
+	memQueue     bool
+	redactPanics bool
+	lives        liveSet
+	streams      streamSet
+
+	started  atomic.Bool
+	working  atomic.Bool
+	stopping atomic.Bool
 }
 
 // devAX mounts the runtime AX tools; it is set only in fletchdev builds.
@@ -202,6 +228,7 @@ func New(opts ...Option) *App {
 	for _, o := range opts {
 		o(a)
 	}
+	a.adoptDatabases()
 	if a.assets == nil {
 		a.assets = assets.NewFSResolver(noAssets{}, assets.Manifest{})
 	}
@@ -223,6 +250,7 @@ func New(opts ...Option) *App {
 			qopts = append(qopts, quiver.WithObserver(a.obs.QuiverObserver()))
 		}
 		a.queue = defaultQueue(a.db, qopts...)
+		a.memQueue = a.db != nil && isPostgres(a.db)
 	}
 	if a.sessions == nil {
 		a.sessions = defaultSessions(a.db, a.now)
@@ -237,11 +265,11 @@ func New(opts ...Option) *App {
 		a.mailer = defaultMailer()
 	}
 	var ropts []router.Option
-	if a.obs != nil {
-		ropts = append(ropts, router.WithObserver(a.obs.RouterObserver()))
+	if o := a.routerObserver(); o != nil {
+		ropts = append(ropts, router.WithObserver(o))
 	}
 	a.router = router.New(ropts...)
-	a.router.Use(RequestID, Recover, renderEnvMiddleware(a.assets, a.images))
+	a.router.Use(RequestID, recoverMiddleware(a.redactPanics), renderEnvMiddleware(a.assets, a.images), a.appContext)
 	if a.obs != nil {
 		a.router.Use(liveObserverMiddleware(a.obs.LiveObserver()))
 		if path := a.obs.MetricsPath(); path != "" {
@@ -251,8 +279,14 @@ func New(opts ...Option) *App {
 	if a.db != nil {
 		a.router.Use(dbMiddleware(a.db))
 	}
+	if a.auditRec != nil {
+		a.router.Use(a.auditMiddleware)
+	}
 	for _, fn := range a.routes {
 		fn(a.router)
+	}
+	if a.openapi != nil {
+		a.ServeOpenAPI("/openapi.json", a.openapi)
 	}
 	if devAX != nil {
 		devAX(a)
@@ -264,6 +298,7 @@ func New(opts ...Option) *App {
 		}
 	}
 	a.router.Handle(http.MethodGet, client.Path(), client.Handler())
+	a.handler = a.outerHandler()
 	return a
 }
 
@@ -274,6 +309,12 @@ func New(opts ...Option) *App {
 func (a *App) Start(ctx context.Context) (<-chan struct{}, error) {
 	if !a.started.CompareAndSwap(false, true) {
 		return nil, errors.New("fletch: App.Start called twice")
+	}
+	if err := a.checkQueue(); err != nil {
+		return nil, err
+	}
+	if err := a.runStartHooks(ctx); err != nil {
+		return nil, err
 	}
 	done := make(chan struct{})
 	if a.noWorker {
@@ -294,13 +335,12 @@ func (a *App) Start(ctx context.Context) (<-chan struct{}, error) {
 	return done, nil
 }
 
-// shutdownGrace is how long ListenAndServe gives open requests once ctx is
-// done.
+// shutdownGrace is how long a graceful stop takes at most, by default.
 const shutdownGrace = 10 * time.Second
 
 // ListenAndServe serves the app on addr and runs its background work (see
-// Start) until ctx is done. It then stops accepting requests, gives open
-// ones up to 10 seconds, and waits for in-flight jobs before it returns.
+// Start) until ctx is done. It then stops gracefully, as Run does, within
+// 10 seconds, without closing the app's providers.
 func (a *App) ListenAndServe(ctx context.Context, addr string) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -321,9 +361,7 @@ func (a *App) serve(ctx context.Context, ln net.Listener) error {
 // keeps them for the dev dashboard, and serves the dashboard on its own
 // port. With cfg.out set it prints the startup banner there.
 func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	handler := http.Handler(a.router)
+	handler := a.handler
 	appURL, _ := cli.LocalURL(ln.Addr().String())
 	httpsURL := ""
 	if cfg.https {
@@ -355,7 +393,9 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 			dashURL = url
 		}
 	}
-	done, err := a.Start(ctx)
+	workCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopWorkers()
+	done, err := a.Start(workCtx)
 	if err != nil {
 		ln.Close()
 		return err
@@ -368,14 +408,11 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 	go func() { served <- srv.Serve(ln) }()
 	select {
 	case <-ctx.Done():
-		shutdown, stop := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
-		defer stop()
-		err = srv.Shutdown(shutdown)
-		<-served
+		err = a.stop(srv, served, stopWorkers, done, cfg)
 	case err = <-served:
-		cancel()
+		stopWorkers()
+		<-done
 	}
-	<-done
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -386,8 +423,10 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 // asset handler mounted at /assets/, and the Live runtime.
 func (a *App) Router() *router.Router { return a.router }
 
-// Handler returns the app's HTTP handler.
-func (a *App) Handler() http.Handler { return a.router }
+// Handler returns the app's HTTP handler: the router behind the health
+// endpoints, trace propagation, and the tracking that lets a graceful stop
+// end streaming responses.
+func (a *App) Handler() http.Handler { return a.handler }
 
 // Storage returns the upload store.
 func (a *App) Storage() storage.Store { return a.storage }
@@ -403,8 +442,12 @@ func (a *App) Clock() func() time.Time { return a.now }
 
 // SessionCookie returns a SessionCookie over the app's session store that
 // shares the app's clock. Options given to it override that default.
+//
+// Sessions it logs out or revokes are evicted from every Live page of the
+// app (see live.Handler.EvictBinding) when those pages bind sessions with
+// the cookie's BindingKey.
 func (a *App) SessionCookie(secret []byte, opts ...auth.CookieOption) (*auth.SessionCookie, error) {
-	opts = append([]auth.CookieOption{auth.WithCookieClock(a.now)}, opts...)
+	opts = append([]auth.CookieOption{auth.WithCookieClock(a.now), auth.WithOnSessionRevoked(func(key string) { a.EvictLiveBinding(key) })}, opts...)
 	return auth.NewSessionCookie(a.sessions, secret, opts...)
 }
 
@@ -444,11 +487,11 @@ func Live(fn func() live.Component, opts ...live.Option) http.Handler {
 		live.WithDevErrors(os.Getenv("FLETCH_DEV") == "1"),
 		live.WithCSRFToken(func(r *http.Request) string { return csrfrt.Token(r.Context()) }),
 	}, opts...)
-	return live.New(func() live.Component {
+	return &liveEntry{Handler: live.New(func() live.Component {
 		c := fn()
 		fwd.setView(c)
 		return &envView{Component: c}
-	}, opts...)
+	}, opts...)}
 }
 
 type liveObserverKey struct{}
@@ -575,11 +618,33 @@ func (v *envView) Mount(c *live.Ctx) error {
 	return nil
 }
 
+// RenderSlots renders the view and, in fletchdev builds, records its state
+// for the live_state tool.
+func (v *envView) RenderSlots(t *slot.Track) slot.Rendered {
+	r := v.Component.RenderSlots(t)
+	devLive.snapshot(v.Component)
+	return r
+}
+
 func (v *envView) Recover(c *live.Ctx, rec live.Recovery) error {
 	if rv, ok := v.Component.(live.Recoverer); ok {
 		return rv.Recover(c, rec)
 	}
 	return nil
+}
+
+func (v *envView) Head() template.HTML {
+	if hp, ok := v.Component.(live.HeadProvider); ok {
+		return hp.Head()
+	}
+	return ""
+}
+
+func (v *envView) HandleEvent(c *live.Ctx, name string, payload json.RawMessage) error {
+	if eh, ok := v.Component.(live.EventHandler); ok {
+		return eh.HandleEvent(c, name, payload)
+	}
+	return fmt.Errorf("fletch: %T has no HandleEvent for pushed event %q", v.Component, name)
 }
 
 func (v *envView) CrestSignals() []any {
@@ -857,10 +922,24 @@ func validRequestID(id string) bool {
 	return true
 }
 
+// WithRedactedPanics makes the app's panic recovery log "[redacted]" in
+// place of the panic value, which can carry request data such as PHI. The
+// stack, route, and request ID are still logged.
+func WithRedactedPanics() Option { return func(a *App) { a.redactPanics = true } }
+
 // Recover turns a panic in a handler into a 500 with a fixed body. The panic
 // and its stack go to the log with the request ID, never to the client.
-// http.ErrAbortHandler passes through, as net/http expects.
-func Recover(next http.Handler) http.Handler {
+// http.ErrAbortHandler passes through, as net/http expects. An App built
+// with WithRedactedPanics logs "[redacted]" in place of the panic value.
+func Recover(next http.Handler) http.Handler { return recoverMiddleware(false)(next) }
+
+func recoverMiddleware(redact bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return recoverHandler(next, redact)
+	}
+}
+
+func recoverHandler(next http.Handler, redact bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
 		defer func() {
@@ -874,6 +953,9 @@ func Recover(next http.Handler) http.Handler {
 			stack := string(debug.Stack())
 			if pt, ok := r.Context().Value(panicTraceKey{}).(*panicTrace); ok {
 				pt.value, pt.stack = fmt.Sprint(v), stack
+			}
+			if redact {
+				v = redacted
 			}
 			slog.Error("fletch: handler panicked", "panic", v, "request_id", RequestIDFrom(r.Context()),
 				"method", r.Method, "path", r.URL.Path, "stack", stack)

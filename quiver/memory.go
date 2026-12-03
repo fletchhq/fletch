@@ -55,8 +55,33 @@ func (m *memoryBackend) clock() time.Time {
 func (m *memoryBackend) Enqueue(_ context.Context, j Job, runAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.enqueueLocked(j, runAt)
+	return nil
+}
+
+func (m *memoryBackend) enqueueLocked(j Job, runAt time.Time) {
 	m.seq++
 	m.jobs[j.ID] = &memJob{job: j, visibleAt: runAt, seq: m.seq, enqueuedAt: m.clock()}
+}
+
+func (m *memoryBackend) EnqueueUnique(_ context.Context, j Job, runAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, mj := range m.jobs {
+		if !mj.dead && mj.job.UniqueKey == j.UniqueKey {
+			return nil
+		}
+	}
+	m.enqueueLocked(j, runAt)
+	return nil
+}
+
+func (m *memoryBackend) ExtendLease(_ context.Context, j Job, now time.Time, lease time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mj := m.current(j); mj != nil && mj.running {
+		mj.visibleAt = now.Add(lease)
+	}
 	return nil
 }
 

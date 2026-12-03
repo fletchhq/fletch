@@ -1,0 +1,14 @@
+// Package views holds the templates of the home module.
+package views
+
+// Note is one line of the home page.
+type Note struct {
+	ID   int64
+	Body string
+}
+
+// Index is the home page body. Its template is index.crest.
+type Index struct {
+	Name  string
+	Notes []Note
+}

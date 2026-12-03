@@ -148,6 +148,7 @@ func GetHTML[In any, P interface {
 		}
 		var b strings.Builder
 		if err := page.Render(c.Context(), &b); err != nil {
+			c.report(err)
 			c.Error(http.StatusInternalServerError, "internal server error")
 			return
 		}
@@ -168,6 +169,7 @@ func addJSON[In any, Out any, P interface {
 			return
 		}
 		if err := c.JSON(http.StatusOK, out); err != nil {
+			c.report(err)
 			c.Error(http.StatusInternalServerError, "internal server error")
 		}
 	})
@@ -266,8 +268,14 @@ type bindErrorBody struct {
 func writeErr(c *Ctx, err error, status int, msg string) {
 	var se *StatusError
 	if errors.As(err, &se) {
+		if se.Status >= 500 {
+			c.report(err)
+		}
 		c.Error(se.Status, se.Message)
 		return
+	}
+	if status >= 500 {
+		c.report(err)
 	}
 	c.Error(status, msg)
 }

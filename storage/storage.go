@@ -72,3 +72,41 @@ func ValidateKey(key string) (string, error) {
 	}
 	return key, nil
 }
+
+// UploadSignOptions constrains a direct-to-store browser upload.
+type UploadSignOptions struct {
+	// Expires is how long the signature is valid. Zero means 15 minutes.
+	Expires time.Duration
+	// ContentType, when set, is the only Content-Type the upload may use.
+	ContentType string
+	// MinSize and MaxSize bound the uploaded object's size in bytes. MaxSize
+	// zero means no upper bound.
+	MinSize, MaxSize int64
+	// SSEKMSKeyID, when set, requires server-side encryption with this
+	// KMS key.
+	SSEKMSKeyID string
+}
+
+// PresignedUpload is a time-limited URL for a single HTTP PUT. The client
+// must send Headers unchanged.
+type PresignedUpload struct {
+	URL     string            `json:"url"`
+	Method  string            `json:"method"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Expires time.Time         `json:"expires"`
+}
+
+// PresignedPost is a browser form upload: POST multipart/form-data to URL
+// with Fields first and the file last, in a field named "file".
+type PresignedPost struct {
+	URL     string            `json:"url"`
+	Fields  map[string]string `json:"fields"`
+	Expires time.Time         `json:"expires"`
+}
+
+// UploadSigner is implemented by stores that can authorize a client to
+// upload directly, such as S3. A store that cannot returns ErrUnsupported.
+type UploadSigner interface {
+	PresignPut(ctx context.Context, key string, opts UploadSignOptions) (PresignedUpload, error)
+	PresignPost(ctx context.Context, key string, opts UploadSignOptions) (PresignedPost, error)
+}

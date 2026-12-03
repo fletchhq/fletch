@@ -110,21 +110,25 @@ func Register(a *fletch.App) { a.Command(All()...) }
 
 func TestScaffoldCommandsGenIsWhatGenWrites(t *testing.T) {
 	root := t.TempDir()
+	var want string
 	for _, f := range scaffoldTemplates {
-		if strings.HasPrefix(f.path, "app/commands/") {
+		if strings.HasPrefix(f.path, "commands/") {
 			p := filepath.Join(root, filepath.FromSlash(f.path))
 			os.MkdirAll(filepath.Dir(p), 0o755)
 			if err := os.WriteFile(p, []byte(f.content), 0o644); err != nil {
 				t.Fatal(err)
+			}
+			if f.path == "commands/"+commandsGenFile {
+				want = f.content
 			}
 		}
 	}
 	if err := genCommands(root); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(filepath.Join(root, "app", "commands", commandsGenFile))
-	if string(got) != scaffoldCommandsGen {
-		t.Fatalf("fletch gen writes:\n%s\nthe scaffold has:\n%s", got, scaffoldCommandsGen)
+	got, _ := os.ReadFile(filepath.Join(root, "commands", commandsGenFile))
+	if string(got) != want {
+		t.Fatalf("fletch gen writes:\n%s\nthe scaffold has:\n%s", got, want)
 	}
 }
 
@@ -306,27 +310,24 @@ func TestProxyLeavesOtherAppsAlone(t *testing.T) {
 }
 
 func TestNewScaffoldRunsItsCommands(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := scaffoldRoot(t)
 	dir := filepath.Join(t.TempDir(), "demo")
 	if out, errOut, code := runCLI(t, "new", "demo", "--dir", dir, "--module", "example.com/demo", "--fletch-path", root); code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	main, _ := os.ReadFile(filepath.Join(dir, "cmd", "demo", "main.go"))
-	if n := strings.Count(strings.TrimSpace(string(main)), "\n") + 1; n > 12 || !strings.Contains(string(main), "app.New().Main(context.Background())") {
-		t.Fatalf("cmd/demo/main.go (%d lines):\n%s", n, main)
+	main, _ := os.ReadFile(filepath.Join(dir, "main.go"))
+	if n := strings.Count(strings.TrimSpace(string(main)), "\n") + 1; n > 16 || !strings.Contains(string(main), "bootstrap.App().Main(context.Background())") {
+		t.Fatalf("main.go (%d lines):\n%s", n, main)
 	}
 	goIn(t, dir, "vet", "./...")
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "-mod=readonly")
 	t.Chdir(dir)
-	gen, _ := os.ReadFile("app/commands/commands_gen.go")
+	gen, _ := os.ReadFile("commands/commands_gen.go")
 	if _, errOut, code := runCLI(t, "gen"); code != 0 {
 		t.Fatalf("gen: exit %d %s", code, errOut)
 	}
-	if after, _ := os.ReadFile("app/commands/commands_gen.go"); string(after) != string(gen) {
+	if after, _ := os.ReadFile("commands/commands_gen.go"); string(after) != string(gen) {
 		t.Fatalf("the scaffolded commands_gen.go is not what fletch gen writes:\n%s", after)
 	}
 	if out, errOut, code := runCLI(t, "hello", "--name", "Ada"); code != 0 || out != "Hello, Ada!\n" {

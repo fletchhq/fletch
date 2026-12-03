@@ -175,6 +175,7 @@ type engine struct {
 	mu       sync.RWMutex
 	handlers map[string]HandlerFunc
 	backoffs map[string]func(attempt int) time.Duration
+	timeouts map[string]time.Duration
 	periodic map[string]Schedule
 	anchors  map[string]time.Time
 	synced   map[string]bool
@@ -189,6 +190,7 @@ func NewQueue(b Backend, cfg Config, desc Description) Queue {
 	return &engine{
 		b: b, cfg: cfg, desc: desc,
 		handlers: map[string]HandlerFunc{}, backoffs: map[string]func(int) time.Duration{},
+		timeouts: map[string]time.Duration{},
 		periodic: map[string]Schedule{}, anchors: map[string]time.Time{}, synced: map[string]bool{},
 	}
 }
@@ -215,7 +217,40 @@ func (e *engine) BackoffRaw(kind string, fn func(attempt int) time.Duration) {
 	e.backoffs[kind] = fn
 }
 
+func (e *engine) TimeoutRaw(kind string, d time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if d <= 0 {
+		delete(e.timeouts, kind)
+		return
+	}
+	e.timeouts[kind] = d
+}
+
 func (e *engine) EnqueueRaw(ctx context.Context, kind string, payload []byte, o EnqueueOptions) error {
+	store := e.b.Enqueue
+	if o.UniqueKey != "" {
+		ub, ok := e.b.(UniqueBackend)
+		if !ok {
+			return ErrNoUnique
+		}
+		store = ub.EnqueueUnique
+	}
+	return e.enqueue(ctx, kind, payload, o, store)
+}
+
+// EnqueueRawTx implements TxEnqueuer for backends that implement TxBackend.
+func (e *engine) EnqueueRawTx(ctx context.Context, tx any, kind string, payload []byte, o EnqueueOptions) error {
+	tb, ok := e.b.(TxBackend)
+	if !ok || tx == nil {
+		return ErrNoTx
+	}
+	return e.enqueue(ctx, kind, payload, o, func(ctx context.Context, j Job, runAt time.Time) error {
+		return tb.EnqueueTx(ctx, tx, j, runAt)
+	})
+}
+
+func (e *engine) enqueue(ctx context.Context, kind string, payload []byte, o EnqueueOptions, store func(context.Context, Job, time.Time) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -231,14 +266,14 @@ func (e *engine) EnqueueRaw(ctx context.Context, kind string, payload []byte, o 
 	if attempts <= 0 {
 		attempts = e.cfg.MaxAttempts
 	}
-	j := Job{ID: NewID(), Kind: kind, Payload: append([]byte(nil), payload...), MaxAttempts: attempts}
+	j := Job{ID: NewID(), Kind: kind, Payload: append([]byte(nil), payload...), MaxAttempts: attempts, UniqueKey: o.UniqueKey}
 	obs := e.cfg.Observer
 	if obs == nil {
-		return e.b.Enqueue(ctx, j, runAt)
+		return store(ctx, j, runAt)
 	}
 	ctx, trace, end := obs.StartEnqueue(ctx, kind)
 	j.Trace = trace
-	err := e.b.Enqueue(ctx, j, runAt)
+	err := store(ctx, j, runAt)
 	end(err)
 	return err
 }
@@ -358,11 +393,17 @@ func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
 	e.mu.RLock()
 	h := e.handlers[j.Kind]
 	backoff := e.backoffs[j.Kind]
+	timeout := e.timeouts[j.Kind]
 	e.mu.RUnlock()
 	if backoff == nil {
 		backoff = e.cfg.Backoff
 	}
-
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		handlerCtx, cancel = context.WithTimeout(handlerCtx, timeout)
+		defer cancel()
+	}
+	stopHeartbeat := e.heartbeat(handlerCtx, j)
 	var herr error
 	if o := e.cfg.Observer; o != nil {
 		jctx, end := o.StartJob(handlerCtx, j)
@@ -371,6 +412,7 @@ func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
 	} else {
 		herr = runHandler(handlerCtx, h, j)
 	}
+	stopHeartbeat()
 	done := context.WithoutCancel(handlerCtx)
 	switch {
 	case herr == nil:
@@ -384,6 +426,35 @@ func (e *engine) processOne(ctx, handlerCtx context.Context) (bool, error) {
 			}
 		}
 		return true, e.b.Retry(done, j, e.cfg.Clock().Add(max(backoff(j.Attempt), time.Nanosecond)))
+	}
+}
+
+// heartbeat renews j's lease every third of the visibility timeout while
+// its handler runs, when the backend can. The returned func stops it.
+func (e *engine) heartbeat(ctx context.Context, j Job) (stop func()) {
+	le, ok := e.b.(LeaseExtender)
+	lease := e.cfg.VisibilityTimeout
+	if !ok || lease <= 0 {
+		return func() {}
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		t := time.NewTicker(max(lease/3, time.Millisecond))
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				e.report(le.ExtendLease(context.WithoutCancel(ctx), j, e.cfg.Clock(), lease))
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
 	}
 }
 
