@@ -163,14 +163,15 @@ func TestClockAdvanceRunsDueJobs(t *testing.T) {
 	ctx := context.Background()
 
 	var ran []string
-	quiver.Handle(tk.Quiver, func(ctx context.Context, a welcome) error {
+	quiver.Handle(tk.Quiver, func(ctx context.Context, job *quiver.Job[welcome]) error {
+		a := job.Args
 		ran = append(ran, a.To)
 		return nil
 	})
-	if err := quiver.Enqueue(ctx, tk.Quiver, welcome{To: "now"}); err != nil {
+	if _, err := quiver.Enqueue(ctx, tk.Quiver, welcome{To: "now"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := quiver.Enqueue(ctx, tk.Quiver, welcome{To: "later"}, quiver.In(time.Hour)); err != nil {
+	if _, err := quiver.Enqueue(ctx, tk.Quiver, welcome{To: "later"}, quiver.In(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,7 +206,7 @@ func TestClockRetriesFailedJobsAfterBackoff(t *testing.T) {
 	tk := testkit.New(t)
 	ctx := context.Background()
 	attempts := 0
-	quiver.Handle(tk.Quiver, func(ctx context.Context, a welcome) error {
+	quiver.Handle(tk.Quiver, func(ctx context.Context, _ *quiver.Job[welcome]) error {
 		attempts++
 		if attempts == 1 {
 			return errors.New("smtp down")

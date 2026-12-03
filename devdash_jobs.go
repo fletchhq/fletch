@@ -22,7 +22,7 @@ func (d *dashboard) jobs(r *http.Request) (any, error) {
 		"summary":   nil,
 		"managed":   false,
 		"counts":    map[quiver.JobState]int{},
-		"jobs":      map[quiver.JobState][]quiver.JobInfo{},
+		"jobs":      map[quiver.JobState][]*quiver.RawJob{},
 	}
 	if in, ok := d.app.queue.(quiver.Inspector); ok {
 		out["listed"] = true
@@ -55,14 +55,14 @@ func (d *dashboard) jobs(r *http.Request) (any, error) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n < limit {
 		limit = n
 	}
-	lists := map[quiver.JobState][]quiver.JobInfo{}
-	for _, st := range []quiver.JobState{quiver.JobPending, quiver.JobRunning, quiver.JobFailed, quiver.JobCompleted} {
-		jobs, err := m.Jobs(ctx, quiver.JobQuery{State: st, Kind: r.URL.Query().Get("kind"), Limit: limit})
+	lists := map[quiver.JobState][]*quiver.RawJob{}
+	for _, st := range quiver.JobStates {
+		jobs, err := m.Jobs(ctx, quiver.JobFilter{State: st, Kind: r.URL.Query().Get("kind"), Limit: limit})
 		if err != nil {
 			return nil, err
 		}
 		if jobs == nil {
-			jobs = []quiver.JobInfo{}
+			jobs = []*quiver.RawJob{}
 		}
 		lists[st] = jobs
 	}
@@ -135,24 +135,19 @@ func (d *dashboard) jobsDelete(w http.ResponseWriter, r *http.Request) {
 	writeJobsResult(w, m.Delete(r.Context(), req.ID), map[string]any{"ok": true, "id": req.ID})
 }
 
-// jobsPurge deletes the jobs of one kind, or of every kind; quiver keeps
-// one queue per job kind, so "queue" is accepted as another name for it.
+// jobsPurge deletes the jobs of one kind or queue, or of every one.
 func (d *dashboard) jobsPurge(w http.ResponseWriter, r *http.Request) {
 	m, req, ok := d.readJobsRequest(w, r)
 	if !ok {
 		return
 	}
 	switch req.State {
-	case "", quiver.JobPending, quiver.JobFailed, quiver.JobCompleted:
+	case "", quiver.JobPending, quiver.JobFailed, quiver.JobCompleted, quiver.JobCancelled:
 	default:
-		dashError(w, http.StatusBadRequest, "purge state must be pending, failed, completed, or empty")
+		dashError(w, http.StatusBadRequest, "purge state must be pending, failed, completed, cancelled, or empty")
 		return
 	}
-	kind := req.Kind
-	if kind == "" {
-		kind = req.Queue
-	}
-	n, err := m.Purge(r.Context(), kind, req.State)
+	n, err := m.Purge(r.Context(), quiver.JobFilter{Kind: req.Kind, Queue: req.Queue, State: req.State})
 	writeJobsResult(w, err, map[string]any{"ok": true, "deleted": n})
 }
 

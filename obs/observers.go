@@ -132,7 +132,7 @@ func (o quiverObserver) StartEnqueue(ctx context.Context, kind string) (context.
 	}
 }
 
-func (o quiverObserver) StartJob(ctx context.Context, j quiver.Job) (context.Context, func(error)) {
+func (o quiverObserver) StartJob(ctx context.Context, j *quiver.RawJob) (context.Context, func(error)) {
 	if j.Trace != "" {
 		ctx = traceContext.Extract(ctx, propagation.MapCarrier{"traceparent": j.Trace})
 	}
@@ -140,12 +140,15 @@ func (o quiverObserver) StartJob(ctx context.Context, j quiver.Job) (context.Con
 		trace.WithAttributes(
 			attribute.String("quiver.job.kind", j.Kind),
 			attribute.String("quiver.job.id", j.ID),
+			attribute.String("quiver.job.queue", j.Queue),
 			attribute.Int("quiver.job.attempt", j.Attempt)))
 	start := time.Now()
 	return ctx, func(err error) {
 		outcome := "succeeded"
 		switch {
-		case err != nil && j.Attempt >= j.MaxAttempts:
+		case quiver.IsSnooze(err):
+			outcome = "snoozed"
+		case err != nil && (quiver.IsDiscard(err) || j.Attempt >= j.MaxAttempts):
 			outcome = "failed"
 		case err != nil:
 			outcome = "retried"

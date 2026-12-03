@@ -1433,15 +1433,15 @@ VIEWS.jobs = {
       tableSlot.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
       tr.setAttribute("aria-selected", "true");
       openDrawer([pill(j.state, JOB_TONE[j.state]), el("span", { class: "mono truncate" }, j.id)], [
-        section("Job", kv([["Kind", j.kind], ["State", j.state], ["Attempts", `${j.attempt}/${j.max_attempts}`], ["Schedule", j.schedule],
-          ["Enqueued", j.enqueued_at && abs(j.enqueued_at)], ["Run at", j.run_at && abs(j.run_at)], ["Finished", j.finished_at && abs(j.finished_at)]])),
+        section("Job", kv([["Kind", j.kind], ["State", j.state], ["Attempts", `${j.attempt}/${j.max_attempts}`], ["Queue", j.queue], ["Schedule", j.meta && j.meta["quiver.schedule"]],
+          ["Enqueued", j.enqueued_at && abs(j.enqueued_at)], ["Run at", j.scheduled_at && abs(j.scheduled_at)], ["Finished", j.completed_at && abs(j.completed_at)]])),
         j.error ? section("Error", el("pre", { class: "pre errstack" }, j.error)) : null,
         section("Payload", j.payload === undefined || j.payload === null ? el("span", { class: "nl" }, "null") : tree(j.payload, 2)),
       ], () => { detailId = null; tr.removeAttribute("aria-selected"); });
     };
     const jobRow = (j) => {
       const mine = confirmId === j.id;
-      const when = j.state === "pending" || j.state === "running" ? j.run_at || j.enqueued_at : j.finished_at || j.enqueued_at;
+      const when = j.state === "pending" || j.state === "running" ? j.scheduled_at || j.enqueued_at : j.completed_at || j.enqueued_at;
       const acts = mine
         ? [iconBtn("check", `Confirm delete ${j.id}`, (e) => { e.stopPropagation(); act(() => send("jobs/delete", { id: j.id })); }, "btn--ghost"), iconBtn("x", "Cancel delete", (e) => { e.stopPropagation(); confirmId = null; draw(); }, "btn--ghost")]
         : [j.state === "failed" ? iconBtn("refresh", "Retry job", (e) => { e.stopPropagation(); act(() => send("jobs/retry", { id: j.id }), "Job queued for retry"); }, "btn--ghost") : null,
@@ -1472,7 +1472,7 @@ VIEWS.jobs = {
       if (!rows.length) {
         const none = !(data.handlers || []).length && JOB_STATES.every((s) => !(data.counts || {})[s]);
         tableSlot.replaceChildren(none
-          ? empty("No job handlers registered", "Register one with ", code("quiver.Handle(q, func(ctx context.Context, j MyJob) error { … })"), ".")
+          ? empty("No job handlers registered", "Register one with ", code("quiver.Handle(q, func(ctx context.Context, job *quiver.Job[MyJob]) error { … })"), ".")
           : empty(`No ${jobsTab} jobs.`));
         return;
       }

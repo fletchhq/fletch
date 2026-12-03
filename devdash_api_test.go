@@ -197,7 +197,7 @@ func TestDashboardJobs(t *testing.T) {
 	clearDevEnv(t)
 	a := dashApp(t, WithoutQueueWorker())
 	fail := true
-	quiver.Handle(a.Quiver(), func(context.Context, failingJob) error {
+	quiver.Handle(a.Quiver(), func(context.Context, *quiver.Job[failingJob]) error {
 		if fail {
 			return errors.New("card declined")
 		}
@@ -212,7 +212,7 @@ func TestDashboardJobs(t *testing.T) {
 	var jobs struct {
 		Managed   bool
 		Counts    map[string]int
-		Jobs      map[string][]quiver.JobInfo
+		Jobs      map[string][]*quiver.RawJob
 		Schedules []quiver.ScheduleState
 	}
 	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
@@ -237,12 +237,12 @@ func TestDashboardJobs(t *testing.T) {
 	s.json(http.MethodPost, "/api/jobs/schedule/run", map[string]string{"name": "nope"}, 404, nil)
 	s.json(http.MethodPost, "/api/jobs/schedule/run", map[string]string{"name": "nightly-digest"}, 200, nil)
 	s.json(http.MethodGet, "/api/jobs", nil, 200, &jobs)
-	if len(jobs.Jobs["pending"]) != 1 || jobs.Jobs["pending"][0].Schedule != "nightly-digest" {
+	if len(jobs.Jobs["pending"]) != 1 || jobs.Jobs["pending"][0].Schedule() != "nightly-digest" {
 		t.Fatalf("pending after schedule/run = %+v", jobs.Jobs["pending"])
 	}
 	s.json(http.MethodPost, "/api/jobs/delete", map[string]string{"id": jobs.Jobs["pending"][0].ID}, 200, nil)
 	var purged struct{ Deleted int }
-	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"queue": "failing"}, 200, &purged)
+	s.json(http.MethodPost, "/api/jobs/purge", map[string]string{"kind": "failing"}, 200, &purged)
 	if purged.Deleted != 1 {
 		t.Errorf("purge deleted %d, want the completed failing job", purged.Deleted)
 	}

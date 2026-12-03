@@ -78,7 +78,7 @@ var Topics = []Topic{
 		Rules: []string{
 			"Route each Live session to one node (cookie or IP affinity); a session that lands elsewhere calls `Recover`.",
 			"Fan out events across nodes with `pubsub/pgnotify` (Postgres, no extra infra) or `pubsub/nats` (JetStream, high fan-out).",
-			"Share sessions and cache through `auth/redis` and `cache/redis`; run jobs on `quiver/river` so any node can work the queue.",
+			"Share sessions and cache through `auth/redis` and `cache/redis`; run jobs on `quiver/postgres` or `quiver/sqs` so any node can work the queue.",
 			"A restart or failover drops in-memory sessions; tabs rejoin through `Mount` + `Recover` whatever the plan says. `fletch state plan --fail-on-remount` flags state-shape changes that `Recover` may not handle.",
 			"After a release record the baseline with `fletch state plan --write-manifest` and commit `.fletch/state-manifest.json`.",
 		},
@@ -117,8 +117,8 @@ var Topics = []Topic{
 		Docs:    []string{"jobs-and-schedule"},
 		Tools:   []string{"jobs", "logs"},
 		Rules: []string{
-			"A job's args type implements `Kind() string` on the struct value; register a worker with `quiver.Handle`.",
-			"Enqueue with `quiver.Enqueue(ctx, q, args, quiver.In(d))`; schedules use `quiver.Every(q, name, quiver.Cron(expr) or quiver.Interval(d), fn)`.",
+			"A job's args type implements `Kind() string` on the struct value; register a worker with `quiver.Handle(q, func(ctx, job *quiver.Job[T]) error)`; return `quiver.Discard(err)` for failures a retry cannot fix and `quiver.Snooze(d)` to run later without using an attempt.",
+			"Enqueue with `quiver.Enqueue(ctx, q, args, quiver.In(d))`, inside a transaction with `quiver.EnqueueTx`; typed schedules use `quiver.Schedule(q, name, spec, func() T)`, function schedules `quiver.Every(q, name, spec, fn)`.",
 			"Workers must be idempotent: a job may run again after a crash.",
 			"Tests move time with `tk.Clock.Advance` and run work with `tk.Jobs.RunDue(ctx)`; never sleep.",
 		},

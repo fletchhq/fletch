@@ -46,6 +46,7 @@ jobs:
           - auth/redis
           - quiver
           - quiver/goqite
+          - quiver/sqs
           - data
           - data/sqlite
           - data/postgres
@@ -364,7 +365,7 @@ jobs:
       fail-fast: false
       matrix:
         module:
-          - quiver/river
+          - quiver/postgres
           - pubsub/pgnotify
           - audit/postgres
           - cache/postgres

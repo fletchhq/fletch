@@ -280,7 +280,7 @@ func TestConcurrentUse(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	q := quiver.Memory(quiver.WithObserver(e.p.QuiverObserver()), quiver.WithPollInterval(time.Millisecond), quiver.WithConcurrency(4))
 	var ran sync.WaitGroup
-	quiver.Handle(q, func(ctx context.Context, a emailArgs) error {
+	quiver.Handle(q, func(ctx context.Context, _ *quiver.Job[emailArgs]) error {
 		defer ran.Done()
 		_, err := e.db.ExecContext(ctx, "insert into sent")
 		return err
@@ -297,7 +297,7 @@ func TestConcurrentUse(t *testing.T) {
 				if code, _ := e.get("/api/orders/1"); code != 200 {
 					t.Errorf("GET = %d", code)
 				}
-				if err := quiver.Enqueue(ctx, q, emailArgs{}); err != nil {
+				if _, err := quiver.Enqueue(ctx, q, emailArgs{}); err != nil {
 					t.Error(err)
 				}
 				if i%5 == 0 {

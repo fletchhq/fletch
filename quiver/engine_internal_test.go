@@ -9,23 +9,22 @@ import (
 )
 
 type flakyEnqueue struct {
-	Backend
+	*MemoryDriver
 	failures atomic.Int32
 }
 
-func (f *flakyEnqueue) Enqueue(ctx context.Context, j Job, runAt time.Time) error {
+func (f *flakyEnqueue) Enqueue(ctx context.Context, j *RawJob) error {
 	if f.failures.Add(-1) >= 0 {
 		return errors.New("transient enqueue failure")
 	}
-	return f.Backend.Enqueue(ctx, j, runAt)
+	return f.MemoryDriver.Enqueue(ctx, j)
 }
 
 func TestScheduledRunSurvivesTransientEnqueueFailure(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	mem := &memoryBackend{jobs: map[string]*memJob{}, scheds: map[string]*memSchedule{}}
-	fb := &flakyEnqueue{Backend: mem}
-	q := NewQueue(fb, NewConfig(WithClock(clock)), Description{Provider: "test"})
+	fb := &flakyEnqueue{MemoryDriver: NewMemoryDriver()}
+	q := New(fb, WithClock(clock))
 
 	var runs atomic.Int32
 	if err := Every(q, "tick", Interval(time.Minute), func(context.Context) error { runs.Add(1); return nil }); err != nil {

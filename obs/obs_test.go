@@ -97,7 +97,8 @@ func (v *orderView) Mount(c *live.Ctx) error {
 	if err := v.env.db.QueryRowContext(c, "select mount").Scan(&s); err != nil {
 		return err
 	}
-	return quiver.Enqueue(c, v.env.q, emailArgs{To: "mount"})
+	_, err := quiver.Enqueue(c, v.env.q, emailArgs{To: "mount"})
+	return err
 }
 
 func (v *orderView) RenderSlots(*slot.Track) slot.Rendered {
@@ -110,7 +111,8 @@ func (v *orderView) RenderSlots(*slot.Track) slot.Rendered {
 			if _, err := v.env.db.ExecContext(ctx, "update orders"); err != nil {
 				return err
 			}
-			return quiver.Enqueue(ctx, v.env.q, emailArgs{To: "event"})
+			_, err := quiver.Enqueue(ctx, v.env.q, emailArgs{To: "event"})
+			return err
 		},
 		"h1": func(ctx context.Context) error {
 			_, err := v.env.db.ExecContext(ctx, "fail")
@@ -142,7 +144,7 @@ func newEnv(t *testing.T, opts ...live.Option) *env {
 	e.db = sql.OpenDB(data.ObserveConnector(fakeConnector{}, p.DataObserver()))
 	t.Cleanup(func() { e.db.Close() })
 	e.q = quiver.Memory(quiver.WithObserver(p.QuiverObserver()))
-	quiver.Handle(e.q, func(ctx context.Context, a emailArgs) error {
+	quiver.Handle(e.q, func(ctx context.Context, _ *quiver.Job[emailArgs]) error {
 		_, err := e.db.ExecContext(ctx, "insert into sent")
 		return err
 	})

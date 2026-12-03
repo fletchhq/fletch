@@ -3,8 +3,9 @@ package goqite_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -25,10 +26,113 @@ func openDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func TestConformance(t *testing.T) {
-	quivertest.Run(t, func(t *testing.T, now quivertest.Clock) quiver.Queue {
-		return goqite.New(openDB(t), quiver.WithClock(now), quiver.WithPollInterval(5*time.Millisecond))
-	})
+func beginSQL(db func() *sql.DB) quivertest.TxFunc {
+	return func(t *testing.T, _ quiver.Driver) (any, func() error, func() error) {
+		tx, err := db().BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx, tx.Commit, tx.Rollback
+	}
+}
+
+func TestDriverContract(t *testing.T) {
+	var db *sql.DB
+	quivertest.RunDriverSuite(t, func(t *testing.T, _ func() time.Time) quiver.Driver {
+		db = openDB(t)
+		d := goqite.NewDriver(db)
+		if err := d.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}, quivertest.WithTx(beginSQL(func() *sql.DB { return db })))
+}
+
+// noTx is a memory driver without transactions, so the outbox supplies
+// them.
+type noTx struct{ *quiver.MemoryDriver }
+
+func (noTx) Describe() quiver.Description {
+	return quiver.Description{Provider: "memory-no-tx", Capabilities: []string{"unique", "schedule", "admin"}}
+}
+
+func TestOutboxGivesTxToDriversWithout(t *testing.T) {
+	db := openDB(t)
+	quivertest.RunDriverSuite(t, func(*testing.T, func() time.Time) quiver.Driver { return noTx{quiver.NewMemoryDriver()} },
+		quivertest.WithQueueOptions(func(*testing.T) []quiver.Option { return []quiver.Option{quiver.WithOutbox(db)} }),
+		quivertest.WithTx(beginSQL(func() *sql.DB { return db })))
+}
+
+func TestOutboxRelaysOnlyCommittedJobs(t *testing.T) {
+	ctx := t.Context()
+	db := openDB(t)
+	clk := quivertest.NewVirtualClock(quivertest.Start)
+	q := quiver.New(noTx{quiver.NewMemoryDriver()}, quiver.WithOutbox(db), quiver.WithClock(clk.Now))
+	if !slices.Contains(q.Describe().Capabilities, "tx") || q.Describe().Settings["outbox"] != "quiver_outbox" {
+		t.Fatalf("describe = %+v", q.Describe())
+	}
+	var got []string
+	q.HandleRaw("k", func(_ context.Context, j *quiver.RawJob) error { got = append(got, j.Meta["n"]); return nil })
+	for i, commit := range []bool{true, false, true} {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.EnqueueRawTx(ctx, tx, quiver.EnqueueItem{Kind: "k", Options: quiver.EnqueueOptions{Meta: map[string]string{"n": strconv.Itoa(i)}}}); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			err = tx.Commit()
+		} else {
+			err = tx.Rollback()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := q.RunDue(ctx); err != nil || n != 2 {
+		t.Fatalf("RunDue = %d, %v", n, err)
+	}
+	if !slices.Equal(got, []string{"0", "2"}) {
+		t.Fatalf("relayed %v", got)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM quiver_outbox`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("outbox rows left = %d, %v", left, err)
+	}
+}
+
+func TestUpgradesV1Table(t *testing.T) {
+	ctx := t.Context()
+	db := openDB(t)
+	for _, stmt := range []string{
+		`CREATE TABLE quiver_jobs (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, kind TEXT NOT NULL, payload BLOB NOT NULL,
+			attempt INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL, visible_at INTEGER NOT NULL,
+			dead INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')`,
+		`CREATE INDEX quiver_jobs_visible ON quiver_jobs (dead, visible_at, seq)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := quivertest.Start.UnixNano()
+	if _, err := db.Exec(`INSERT INTO quiver_jobs VALUES ('a', 1, 'k', '{"n":1}', 0, 3, ?, 0, ''), ('b', 2, 'k', 'raw', 3, 3, ?, 1, 'boom')`, at, at); err != nil {
+		t.Fatal(err)
+	}
+	q := goqite.New(db, quiver.WithClock(func() time.Time { return quivertest.Start.Add(time.Minute) }))
+	var payload string
+	q.HandleRaw("k", func(_ context.Context, j *quiver.RawJob) error { payload = string(j.Payload); return nil })
+	if n, err := q.RunDue(ctx); err != nil || n != 1 || payload != `{"n":1}` {
+		t.Fatalf("RunDue = %d, %v, payload %q", n, err, payload)
+	}
+	b, err := q.(quiver.Manager).Job(ctx, "b")
+	if err != nil || b.State != quiver.JobFailed || b.Error != "boom" || string(b.Payload) != `"raw"` {
+		t.Fatalf("buried v1 job = %+v, %v", b, err)
+	}
+	var kept int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM quiver_jobs_v1`).Scan(&kept); err != nil || kept != 2 {
+		t.Fatalf("v1 table kept %d rows, %v", kept, err)
+	}
 }
 
 func TestLazySchemaAndCustomTables(t *testing.T) {
@@ -38,23 +142,23 @@ func TestLazySchemaAndCustomTables(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'my_%'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("constructor created tables: n=%d err=%v", n, err)
 	}
-	if err := q.EnqueueRaw(t.Context(), "k", []byte("x"), quiver.EnqueueOptions{}); err != nil {
+	if _, err := q.EnqueueRaw(t.Context(), quiver.EnqueueItem{Kind: "k"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM my_jobs`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
 	d := q.Describe()
-	if d.Provider != "quiver.goqite" || d.Settings["jobs_table"] != "my_jobs" {
+	if d.Provider != "quiver.goqite" || d.Settings["jobs_table"] != "my_jobs" || len(d.Capabilities) != 4 {
 		t.Fatalf("%+v", d)
 	}
 }
 
 func TestBadConfig(t *testing.T) {
-	if err := goqite.New(nil).EnqueueRaw(t.Context(), "k", nil, quiver.EnqueueOptions{}); err == nil {
+	if _, err := goqite.New(nil).EnqueueRaw(t.Context(), quiver.EnqueueItem{Kind: "k"}); err == nil {
 		t.Fatal("nil db accepted")
 	}
-	if err := goqite.NewWithTables(openDB(t), "a b", "c").EnqueueRaw(t.Context(), "k", nil, quiver.EnqueueOptions{}); err == nil {
+	if _, err := goqite.NewWithTables(openDB(t), "a b", "c").EnqueueRaw(t.Context(), quiver.EnqueueItem{Kind: "k"}); err == nil {
 		t.Fatal("unsafe table name accepted")
 	}
 }
@@ -69,7 +173,7 @@ func TestJobsSurviveReopen(t *testing.T) {
 		return db
 	}
 	db := open()
-	if err := goqite.New(db).EnqueueRaw(t.Context(), "k", []byte("persist"), quiver.EnqueueOptions{}); err != nil {
+	if _, err := goqite.New(db).EnqueueRaw(t.Context(), quiver.EnqueueItem{Kind: "k", Payload: []byte(`"persist"`)}); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -77,69 +181,8 @@ func TestJobsSurviveReopen(t *testing.T) {
 	defer db.Close()
 	q := goqite.New(db)
 	var got string
-	q.HandleRaw("k", func(_ context.Context, j quiver.Job) error { got = string(j.Payload); return nil })
-	if n, err := q.RunDue(t.Context()); err != nil || n != 1 || got != "persist" {
+	q.HandleRaw("k", func(_ context.Context, j *quiver.RawJob) error { got = string(j.Payload); return nil })
+	if n, err := q.RunDue(t.Context()); err != nil || n != 1 || got != `"persist"` {
 		t.Fatalf("n=%d err=%v got=%q", n, err, got)
-	}
-}
-
-type flakyArgs struct{ N int }
-
-func (flakyArgs) Kind() string { return "flaky" }
-
-func TestManager(t *testing.T) {
-	ctx := t.Context()
-	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	q := goqite.New(openDB(t), quiver.WithClock(func() time.Time { return now }))
-	m := q.(quiver.Manager)
-	fail := true
-	quiver.Handle(q, func(_ context.Context, a flakyArgs) error {
-		if fail {
-			return errors.New("boom")
-		}
-		return nil
-	})
-	quiver.Enqueue(ctx, q, flakyArgs{N: 1}, quiver.MaxAttempts(1))
-	quiver.Enqueue(ctx, q, flakyArgs{N: 2}, quiver.In(time.Hour))
-	if err := quiver.Every(q, "tick", quiver.Interval(time.Minute), func(context.Context) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := q.RunDue(ctx); err != nil {
-		t.Fatal(err)
-	}
-	failed, err := m.Jobs(ctx, quiver.JobQuery{State: quiver.JobFailed})
-	if err != nil || len(failed) != 1 || failed[0].Error != "boom" || string(failed[0].Payload) != `{"N":1}` {
-		t.Fatalf("failed = %+v, %v", failed, err)
-	}
-	counts, _ := m.JobCounts(ctx)
-	if counts[quiver.JobPending] != 1 || counts[quiver.JobFailed] != 1 {
-		t.Errorf("counts = %v", counts)
-	}
-	states, _ := m.ScheduleStates(ctx)
-	if len(states) != 1 || !states[0].Next.Equal(now.Add(time.Minute)) {
-		t.Errorf("schedules = %+v", states)
-	}
-	fail = false
-	if err := m.Retry(ctx, failed[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Retry(ctx, failed[0].ID); !errors.Is(err, quiver.ErrJobNotFound) {
-		t.Errorf("second Retry = %v", err)
-	}
-	if n, _ := q.RunDue(ctx); n != 1 {
-		t.Errorf("RunDue after Retry = %d", n)
-	}
-	if err := m.RunScheduleNow(ctx, "tick"); err != nil {
-		t.Fatal(err)
-	}
-	pending, _ := m.Jobs(ctx, quiver.JobQuery{State: quiver.JobPending, Kind: "flaky"})
-	if len(pending) != 1 {
-		t.Fatalf("pending flaky = %+v", pending)
-	}
-	if err := m.Delete(ctx, pending[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := m.Purge(ctx, "", ""); n != 1 || err != nil {
-		t.Errorf("Purge = %d, %v; want the manual tick run", n, err)
 	}
 }

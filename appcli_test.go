@@ -295,10 +295,10 @@ func TestWorkCommand(t *testing.T) {
 	db := openMemoryDB(t).DB
 	a := cliApp(WithDB(db), WithoutQueueWorker(), WithQuiver(goqite.New(db, quiver.WithPollInterval(5*time.Millisecond))))
 	ran := make(chan struct{}, 1)
-	quiver.Handle(a.Quiver(), func(context.Context, cliPing) error { ran <- struct{}{}; return nil })
+	quiver.Handle(a.Quiver(), func(context.Context, *quiver.Job[cliPing]) error { ran <- struct{}{}; return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := quiver.Enqueue(ctx, a.Quiver(), cliPing{}); err != nil {
+	if _, err := quiver.Enqueue(ctx, a.Quiver(), cliPing{}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)

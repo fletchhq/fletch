@@ -50,7 +50,7 @@ func newMetrics() *metrics {
 	m.liveMemTotal = add(newFamily("fletch_live_memory_bytes_total", "Estimated memory of all Live sessions of a view.", "gauge", nil, "view"))
 	m.liveEvictions = add(newFamily("fletch_live_session_evictions_total", "Live sessions closed early to make room or after a failure.", "counter", nil, "view"))
 	m.quiverEnqueued = add(newFamily("fletch_quiver_jobs_enqueued_total", "Jobs enqueued, by outcome.", "counter", nil, "kind", "status"))
-	m.quiverJobs = add(newFamily("fletch_quiver_jobs_total", "Job deliveries run, by outcome: succeeded, retried, or failed (buried).", "counter", nil, "kind", "status"))
+	m.quiverJobs = add(newFamily("fletch_quiver_jobs_total", "Job deliveries run, by outcome: succeeded, retried, snoozed, or failed (buried or discarded).", "counter", nil, "kind", "status"))
 	m.quiverJobDur = add(newFamily("fletch_quiver_job_duration_seconds", "Time to run a job's handler.", "histogram", durationBuckets, "kind"))
 	m.sqlQueries = add(newFamily("fletch_sql_queries_total", "SQL statements run, by op and outcome.", "counter", nil, "op", "status"))
 	m.sqlDuration = add(newFamily("fletch_sql_query_duration_seconds", "Time until the driver answered a SQL statement.", "histogram", durationBuckets, "op"))

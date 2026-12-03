@@ -13,7 +13,7 @@ From v1.0, the Crest plugin API and the nine subsystem contracts are stable unde
 | `images` | `Service`, `Source`, `Processor`, `VariantStore`, `Authorizer`, `Prewarmer`, `Opener`, `Ref`, `Op`, `Preset`, `Picture`, `VariantKey` |
 | `storage` | `Store`, `ObjectInfo`, `Description` |
 | `cache` | `Cache`, `Description` |
-| `quiver` | `Queue`, `Backend`, `Periodic`, `Schedule`, `Observer`, `JobArgs`, `Job`, `Handle`, `Enqueue`, `Every` |
+| `quiver` | `Queue`, `Driver`, `Periodic`, `Spec`, `Observer`, `JobArgs`, `Job`, `RawJob`, `Handle`, `Enqueue`, `Schedule`, `Every` (v2 since v1.5) |
 | `auth` | `Authenticator`, `SessionStore`, `Session`, `Description` |
 | `pubsub` | `Broker`, `Topic`, `TypedTopic`, `Publish`, `Subscribe` |
 | `mail` | `Mailer`, `Message`, `Description` |
@@ -63,6 +63,6 @@ These can change in a minor release; the release notes say when they do:
 - The agent surface: the `fletch inspect` and MCP tool set (tools may be added), the generated `AGENTS.md` and skills, and the docs index format.
 - The Live wire protocol, the browser runtime, and the `/_fletch/*` endpoints. Client and server ship together in one module version.
 - Tier 3 islands: `live/wasm` and `fletch island`. See benchmarks for the measured size budget and what was not measured.
-- The root `fletch` meta-module, `router`, `live`, `obs`, `testkit`, and the provider modules (`storage/s3`, `cache/redis`, `quiver/river`, and the rest). Each follows semver on its own module tag, but they are not part of this freeze or its snapshot.
+- The root `fletch` meta-module, `router`, `live`, `obs`, `testkit`, and the provider modules (`storage/s3`, `cache/redis`, `quiver/postgres`, `quiver/sqs`, and the rest). Each follows semver on its own module tag, but they are not part of this freeze or its snapshot.
 
 Behavior notes that are part of a provider, not of the contract, stay in that provider's docs, such as the differences between the SQLite and Postgres job backends.

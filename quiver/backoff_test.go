@@ -28,13 +28,13 @@ func TestBackoffIsPerJobKind(t *testing.T) {
 	}
 	var checks, sends atomic.Int32
 	fail := errors.New("not yet")
-	quiver.Handle(q, func(context.Context, checkJob) error { checks.Add(1); return fail })
-	quiver.Handle(q, func(context.Context, sendJob) error { sends.Add(1); return fail })
+	quiver.Handle(q, func(context.Context, *quiver.Job[checkJob]) error { checks.Add(1); return fail })
+	quiver.Handle(q, func(context.Context, *quiver.Job[sendJob]) error { sends.Add(1); return fail })
 	ctx := context.Background()
-	if err := quiver.Enqueue(ctx, q, checkJob{}, quiver.MaxAttempts(4)); err != nil {
+	if _, err := quiver.Enqueue(ctx, q, checkJob{}, quiver.MaxAttempts(4)); err != nil {
 		t.Fatal(err)
 	}
-	if err := quiver.Enqueue(ctx, q, sendJob{}, quiver.MaxAttempts(4)); err != nil {
+	if _, err := quiver.Enqueue(ctx, q, sendJob{}, quiver.MaxAttempts(4)); err != nil {
 		t.Fatal(err)
 	}
 	run := func() {

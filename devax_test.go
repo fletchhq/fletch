@@ -84,7 +84,7 @@ func TestDevAXTools(t *testing.T) {
 		t.Fatalf("query without a JSON body: %d", code)
 	}
 
-	if err := quiver.Enqueue(context.Background(), app.Quiver(), pingJob{}); err != nil {
+	if _, err := quiver.Enqueue(context.Background(), app.Quiver(), pingJob{}); err != nil {
 		t.Fatal(err)
 	}
 	code, body = callAX(app, "jobs", `{}`, local, js)

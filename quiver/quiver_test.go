@@ -6,14 +6,7 @@ import (
 	"time"
 
 	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/quivertest"
 )
-
-func TestMemory(t *testing.T) {
-	quivertest.Run(t, func(_ *testing.T, now quivertest.Clock) quiver.Queue {
-		return quiver.Memory(quiver.WithClock(now), quiver.WithPollInterval(5*time.Millisecond))
-	})
-}
 
 func at(h, m int) time.Time { return time.Date(2026, 3, 4, h, m, 0, 0, time.UTC) } // a Wednesday
 

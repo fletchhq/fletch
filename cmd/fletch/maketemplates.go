@@ -234,7 +234,11 @@ const liveCrestTemplate = `<section>
 
 const jobTemplate = `package {{pkg}}
 
-import "context"
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/quiver"
+)
 
 // {{Name}}Args is the payload of the {{pkg}}.{{name}} job.
 type {{Name}}Args struct{}
@@ -242,7 +246,7 @@ type {{Name}}Args struct{}
 // Kind names the job type.
 func ({{Name}}Args) Kind() string { return "{{pkg}}.{{name}}" }
 
-func (m *Module) run{{Name}}(ctx context.Context, args {{Name}}Args) error {
+func (m *Module) run{{Name}}(ctx context.Context, job *quiver.Job[{{Name}}Args]) error {
 	return nil
 }
 `

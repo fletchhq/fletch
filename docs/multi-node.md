@@ -55,23 +55,26 @@ Both use a key prefix (default `fletch:`); give each app its own with `Prefix` w
 
 ## Distributed jobs
 
-`quiver/river` keeps jobs in Postgres 17 as River jobs, so every node can enqueue and work the same queue:
+`quiver/postgres` keeps jobs in Postgres, so every node can enqueue and work the same queue. Workers claim with `SELECT ... FOR UPDATE SKIP LOCKED` and wake through `LISTEN/NOTIFY`, so an idle node picks up a new job without waiting for its poll interval:
 
 ```go
-q, err := river.Open(os.Getenv("DATABASE_URL"),
-	river.WithQuiverOptions(quiver.WithConcurrency(8)))
-app := fletch.New(fletch.WithQuiver(q))
+d, err := postgres.New(db.Pool()) // db from nock/postgres, or any *pgxpool.Pool
+app := fletch.New(fletch.WithQuiver(quiver.New(d, quiver.WithConcurrency(8))))
 ```
 
-Periodic schedules (`quiver.Every`) use the `quiver_schedules` lease table: each occurrence fires on exactly one worker and missed occurrences are skipped, so running a worker on every node is safe. Differences from `quiver/goqite` (R17):
+Tables are created on first use; `postgres.SchemaSQL()` returns the DDL for apps that keep it in their own migrations. Periodic schedules use the `quiver_schedules` lease table: each occurrence fires on exactly one worker and missed occurrences are skipped, so running a worker on every node is safe. `quiver.EnqueueTx` takes a `pgx.Tx`, a `*sql.Tx`, or a `*nock.Transaction`.
 
-- Payloads are stored as `jsonb`; valid JSON comes back equal but re-formatted, other payloads come back byte for byte.
-- Job IDs are River's decimal ids, not random hex.
-- A running job is `running`, a waiting retry is `retryable`, a buried job is `discarded`. Acked jobs are deleted.
-- The quiver engine, not River's producer, claims jobs. Never start River workers on the quiver queue; use another River queue for River-native work.
-- `QueuePause` is not honoured by the engine.
+`quiver/sqs` runs jobs on Amazon SQS. SQS has no transactions, schedules, or job listing, so pair it with a database:
 
-Handlers must be idempotent on either backend: a job runs again after a crash.
+```go
+d, err := sqs.New(sqsClient, map[string]string{"default": defaultURL, "mail": mailURL}, sqs.WithDeadLetter(dlqURL))
+pg, err := postgres.New(pool)
+q := quiver.New(d, quiver.WithOutbox(db.StdDB()), quiver.WithScheduleDriver(pg))
+```
+
+See the `quiver/sqs` package docs for what SQS cannot do (priorities, ordering, delays past 15 minutes, and unique jobs outside FIFO queues).
+
+Handlers must be idempotent on every backend: a job runs again after a crash.
 
 ## Deploy gating with `fletch state plan`
 

@@ -31,9 +31,9 @@ func TestDefaultQueueUsesTheAppClock(t *testing.T) {
 			app := New(append(opts, WithClock(clock))...)
 			q := app.Quiver()
 			var runs atomic.Int32
-			quiver.Handle(q, func(context.Context, workerPing) error { runs.Add(1); return nil })
+			quiver.Handle(q, func(context.Context, *quiver.Job[workerPing]) error { runs.Add(1); return nil })
 			ctx := context.Background()
-			if err := quiver.Enqueue(ctx, q, workerPing{}, quiver.In(time.Hour)); err != nil {
+			if _, err := quiver.Enqueue(ctx, q, workerPing{}, quiver.In(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := q.RunDue(ctx); err != nil || runs.Load() != 0 {
@@ -66,7 +66,7 @@ func hasKey(m map[string]string, k string) bool {
 func TestStartRunsQueuedJobs(t *testing.T) {
 	app := New(WithQuiver(quiver.Memory(quiver.WithPollInterval(5 * time.Millisecond))))
 	ran := make(chan struct{}, 1)
-	quiver.Handle(app.Quiver(), func(context.Context, workerPing) error { ran <- struct{}{}; return nil })
+	quiver.Handle(app.Quiver(), func(context.Context, *quiver.Job[workerPing]) error { ran <- struct{}{}; return nil })
 	if s := app.Inspect().Subsystems["quiver"].Settings; s["workers_enabled"] != "true" || hasKey(s, "workers_running") {
 		t.Fatalf("before Start: %v", s)
 	}
@@ -75,7 +75,7 @@ func TestStartRunsQueuedJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := quiver.Enqueue(ctx, app.Quiver(), workerPing{}); err != nil {
+	if _, err := quiver.Enqueue(ctx, app.Quiver(), workerPing{}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -103,13 +103,13 @@ func TestStartRunsQueuedJobs(t *testing.T) {
 func TestWithoutQueueWorker(t *testing.T) {
 	app := New(WithoutQueueWorker(), WithQuiver(quiver.Memory(quiver.WithPollInterval(5*time.Millisecond))))
 	var runs atomic.Int32
-	quiver.Handle(app.Quiver(), func(context.Context, workerPing) error { runs.Add(1); return nil })
+	quiver.Handle(app.Quiver(), func(context.Context, *quiver.Job[workerPing]) error { runs.Add(1); return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	done, err := app.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := quiver.Enqueue(ctx, app.Quiver(), workerPing{}); err != nil {
+	if _, err := quiver.Enqueue(ctx, app.Quiver(), workerPing{}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -130,7 +130,7 @@ func TestServeRunsHTTPAndWorkersAndStopsOnCancel(t *testing.T) {
 		WithQuiver(q),
 		WithRoutes(func(r *router.Router) {
 			r.Handle(http.MethodGet, "/ping", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if err := quiver.Enqueue(r.Context(), q, workerPing{}); err != nil {
+				if _, err := quiver.Enqueue(r.Context(), q, workerPing{}); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
 				}
@@ -138,7 +138,7 @@ func TestServeRunsHTTPAndWorkersAndStopsOnCancel(t *testing.T) {
 			}))
 		}),
 	)
-	quiver.Handle(app.Quiver(), func(context.Context, workerPing) error { ran <- struct{}{}; return nil })
+	quiver.Handle(app.Quiver(), func(context.Context, *quiver.Job[workerPing]) error { ran <- struct{}{}; return nil })
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

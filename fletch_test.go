@@ -704,7 +704,7 @@ func (f *fakeObservability) StartEnqueue(ctx context.Context, kind string) (cont
 	return ctx, "trace-" + kind, func(error) { f.add("enqueue " + kind) }
 }
 
-func (f *fakeObservability) StartJob(ctx context.Context, j quiver.Job) (context.Context, func(error)) {
+func (f *fakeObservability) StartJob(ctx context.Context, j *quiver.RawJob) (context.Context, func(error)) {
 	return ctx, func(error) { f.add("run " + j.Kind + " " + j.Trace) }
 }
 
@@ -724,8 +724,8 @@ func TestWithObservabilityWiresRouterLiveQueueAndMetrics(t *testing.T) {
 	if rec := get(app, "/metrics"); rec.Code != http.StatusOK || rec.Body.String() != "fake_metric 1\n" {
 		t.Fatalf("GET /metrics = %d %q", rec.Code, rec.Body.String())
 	}
-	quiver.Handle(app.Quiver(), func(context.Context, obsPingJob) error { return nil })
-	if err := quiver.Enqueue(context.Background(), app.Quiver(), obsPingJob{}); err != nil {
+	quiver.Handle(app.Quiver(), func(context.Context, *quiver.Job[obsPingJob]) error { return nil })
+	if _, err := quiver.Enqueue(context.Background(), app.Quiver(), obsPingJob{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.Quiver().RunDue(context.Background()); err != nil {

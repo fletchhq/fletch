@@ -518,160 +518,286 @@ cache: type Cache interface
 cache: type Description struct
 cache: type MemoryOption func(*memoryConfig)
 cache: type SQLiteOption func(*sqliteConfig)
+quiver: const DefaultPriority untyped int = 2
+quiver: const DefaultQueue untyped string = "default"
+quiver: const JobCancelled JobState = "cancelled"
 quiver: const JobCompleted JobState = "completed"
 quiver: const JobFailed JobState = "failed"
 quiver: const JobPending JobState = "pending"
 quiver: const JobRunning JobState = "running"
+quiver: const MaxPriority untyped int = 4
+quiver: const MinPriority untyped int = 1
 quiver: const Redacted untyped string = "[redacted]"
+quiver: const ScheduleMetaKey untyped string = "quiver.schedule"
+quiver: field ClaimRequest.Kinds []string
+quiver: field ClaimRequest.LeaseUntil time.Time
+quiver: field ClaimRequest.Now time.Time
+quiver: field ClaimRequest.Queues []string
 quiver: field Config.Backoff func(int) time.Duration
 quiver: field Config.Clock func() time.Time
 quiver: field Config.Concurrency int
+quiver: field Config.Heartbeat time.Duration
 quiver: field Config.MaxAttempts int
+quiver: field Config.Middleware []Middleware
 quiver: field Config.Observer Observer
 quiver: field Config.OnError func(error)
+quiver: field Config.Outbox *database/sql.DB
 quiver: field Config.PollInterval time.Duration
+quiver: field Config.Queues []QueueConfig
+quiver: field Config.Retention time.Duration
+quiver: field Config.Schedules ScheduleDriver
 quiver: field Config.VisibilityTimeout time.Duration
+quiver: field Description.Capabilities []string `json:"capabilities,omitempty"`
 quiver: field Description.Provider string `json:"provider"`
 quiver: field Description.Settings map[string]string `json:"settings,omitempty"`
 quiver: field DueSchedule.Name string
 quiver: field DueSchedule.Next time.Time
+quiver: field EnqueueItem.Kind string
+quiver: field EnqueueItem.Options EnqueueOptions
+quiver: field EnqueueItem.Payload encoding/json.RawMessage
 quiver: field EnqueueOptions.Delay time.Duration
 quiver: field EnqueueOptions.MaxAttempts int
+quiver: field EnqueueOptions.Meta map[string]string
+quiver: field EnqueueOptions.Priority int
+quiver: field EnqueueOptions.Queue string
 quiver: field EnqueueOptions.RunAt time.Time
+quiver: field EnqueueOptions.Tags []string
+quiver: field EnqueueOptions.Timeout time.Duration
+quiver: field EnqueueOptions.UniqueFor time.Duration
 quiver: field EnqueueOptions.UniqueKey string
-quiver: field Job.Attempt int
-quiver: field Job.ID string
-quiver: field Job.Kind string
-quiver: field Job.MaxAttempts int
-quiver: field Job.Payload []byte
-quiver: field Job.Trace string
-quiver: field Job.UniqueKey string
-quiver: field JobInfo.Attempt int `json:"attempt"`
-quiver: field JobInfo.EnqueuedAt time.Time `json:"enqueued_at,omitzero"`
-quiver: field JobInfo.Error string `json:"error,omitempty"`
-quiver: field JobInfo.FinishedAt time.Time `json:"finished_at,omitzero"`
-quiver: field JobInfo.ID string `json:"id"`
-quiver: field JobInfo.Kind string `json:"kind"`
-quiver: field JobInfo.MaxAttempts int `json:"max_attempts"`
-quiver: field JobInfo.Payload encoding/json.RawMessage `json:"payload,omitempty"`
-quiver: field JobInfo.RunAt time.Time `json:"run_at,omitzero"`
-quiver: field JobInfo.Schedule string `json:"schedule,omitempty"`
-quiver: field JobInfo.State JobState `json:"state"`
-quiver: field JobQuery.Kind string
-quiver: field JobQuery.Limit int
-quiver: field JobQuery.State JobState
+quiver: field Job embeds RawJob
+quiver: field Job.Args T
+quiver: field JobDefaults.Backoff func(int) time.Duration
+quiver: field JobDefaults.MaxAttempts int
+quiver: field JobDefaults.Priority int
+quiver: field JobDefaults.Queue string
+quiver: field JobDefaults.Timeout time.Duration
+quiver: field JobDefaults.UniqueFor time.Duration
+quiver: field JobDefaults.UniqueKey string
+quiver: field JobFilter.Kind string
+quiver: field JobFilter.Limit int
+quiver: field JobFilter.Queue string
+quiver: field JobFilter.State JobState
+quiver: field QueueConfig.Concurrency int
+quiver: field QueueConfig.Name string
+quiver: field QueueStats.Counts map[JobState]int `json:"counts"`
+quiver: field QueueStats.Name string `json:"name"`
+quiver: field QueueStats.Paused bool `json:"paused"`
+quiver: field RawJob.Attempt int `json:"attempt"`
+quiver: field RawJob.CompletedAt time.Time `json:"completed_at,omitzero"`
+quiver: field RawJob.EnqueuedAt time.Time `json:"enqueued_at,omitzero"`
+quiver: field RawJob.Error string `json:"error,omitempty"`
+quiver: field RawJob.ID string `json:"id"`
+quiver: field RawJob.Kind string `json:"kind"`
+quiver: field RawJob.Lease string `json:"-"`
+quiver: field RawJob.MaxAttempts int `json:"max_attempts"`
+quiver: field RawJob.Meta map[string]string `json:"meta,omitempty"`
+quiver: field RawJob.Payload encoding/json.RawMessage `json:"payload,omitempty"`
+quiver: field RawJob.Priority int `json:"priority"`
+quiver: field RawJob.Queue string `json:"queue"`
+quiver: field RawJob.ScheduledAt time.Time `json:"scheduled_at,omitzero"`
+quiver: field RawJob.StartedAt time.Time `json:"started_at,omitzero"`
+quiver: field RawJob.State JobState `json:"state"`
+quiver: field RawJob.Tags []string `json:"tags,omitempty"`
+quiver: field RawJob.Timeout time.Duration `json:"timeout,omitempty"`
+quiver: field RawJob.Trace string `json:"trace,omitempty"`
+quiver: field RawJob.UniqueKey string `json:"unique_key,omitempty"`
+quiver: field RawJob.UniqueUntil time.Time `json:"unique_until,omitzero"`
+quiver: field ScheduleInfo.Kind string `json:"kind"`
 quiver: field ScheduleInfo.Name string `json:"name"`
 quiver: field ScheduleInfo.Spec string `json:"spec"`
+quiver: field ScheduleState.Kind string `json:"kind"`
 quiver: field ScheduleState.Name string `json:"name"`
 quiver: field ScheduleState.Next time.Time `json:"next,omitzero"`
 quiver: field ScheduleState.Spec string `json:"spec"`
 quiver: func At(time.Time) EnqueueOption
 quiver: func Backoff[T JobArgs](Queue, func(int) time.Duration) error
-quiver: func Cron(string) (Schedule, error)
-quiver: func CronIn(string, *time.Location) (Schedule, error)
+quiver: func Cron(string) (Spec, error)
+quiver: func CronIn(string, *time.Location) (Spec, error)
 quiver: func DefaultBackoff(int) time.Duration
-quiver: func EnqueueTx[T JobArgs](context.Context, Queue, any, T, ...EnqueueOption) error
-quiver: func Enqueue[T JobArgs](context.Context, Queue, T, ...EnqueueOption) error
-quiver: func Every(Queue, string, Schedule, func(context.Context) error) error
-quiver: func Handle[T JobArgs](Queue, func(context.Context, T) error)
+quiver: func Discard(error) error
+quiver: func EnqueueMany(context.Context, Queue, ...EnqueueItem) ([]string, error)
+quiver: func EnqueueTx[T JobArgs](context.Context, Queue, any, T, ...EnqueueOption) (string, error)
+quiver: func Enqueue[T JobArgs](context.Context, Queue, T, ...EnqueueOption) (string, error)
+quiver: func Every(Queue, string, Spec, func(context.Context) error) error
+quiver: func HandleWorker[T JobArgs](Queue, Worker[T])
+quiver: func Handle[T JobArgs](Queue, func(context.Context, *Job[T]) error)
 quiver: func In(time.Duration) EnqueueOption
-quiver: func Interval(time.Duration) Schedule
+quiver: func Interval(time.Duration) Spec
+quiver: func IsDiscard(error) bool
+quiver: func IsSnooze(error) bool
+quiver: func Logger(*log/slog.Logger) Middleware
 quiver: func MaxAttempts(int) EnqueueOption
 quiver: func Memory(...Option) Queue
+quiver: func Meta(string, string) EnqueueOption
+quiver: func New(Driver, ...Option) Queue
 quiver: func NewConfig(...Option) Config
+quiver: func NewEnqueueItem[T JobArgs](T, ...EnqueueOption) EnqueueItem
 quiver: func NewID() string
-quiver: func NewQueue(Backend, Config, Description) Queue
-quiver: func ScheduleOf(string) (string, bool)
-quiver: func Timeout[T JobArgs](Queue, time.Duration) error
-quiver: func UniqueKey(string) EnqueueOption
+quiver: func NewMemoryDriver() *MemoryDriver
+quiver: func OnQueue(string) EnqueueOption
+quiver: func Priority(int) EnqueueOption
+quiver: func Queues(...QueueConfig) Option
+quiver: func Recover() Middleware
+quiver: func Schedule[T JobArgs](Queue, string, Spec, func() T, ...EnqueueOption) error
+quiver: func Snooze(time.Duration) error
+quiver: func StdTx(any) (*database/sql.Tx, bool)
+quiver: func Tags(...string) EnqueueOption
+quiver: func Timeout(time.Duration) EnqueueOption
+quiver: func Unique(string, ...UniqueOption) EnqueueOption
+quiver: func UniqueFor(time.Duration) UniqueOption
+quiver: func Use(...Middleware) Option
 quiver: func WithBackoff(func(int) time.Duration) Option
 quiver: func WithClock(func() time.Time) Option
 quiver: func WithConcurrency(int) Option
 quiver: func WithDefaultMaxAttempts(int) Option
 quiver: func WithErrorHandler(func(error)) Option
+quiver: func WithHeartbeat(time.Duration) Option
 quiver: func WithObserver(Observer) Option
+quiver: func WithOutbox(*database/sql.DB) Option
 quiver: func WithPollInterval(time.Duration) Option
+quiver: func WithRetention(time.Duration) Option
+quiver: func WithScheduleDriver(ScheduleDriver) Option
 quiver: func WithVisibilityTimeout(time.Duration) Option
-quiver: imethod AdminBackend.CountJobs(context.Context, time.Time) (map[JobState]int, error)
-quiver: imethod AdminBackend.DeleteJob(context.Context, string) error
-quiver: imethod AdminBackend.ListJobs(context.Context, JobQuery, time.Time) ([]JobInfo, error)
-quiver: imethod AdminBackend.PurgeJobs(context.Context, string, JobState, time.Time) (int, error)
-quiver: imethod AdminBackend.RequeueJob(context.Context, string, time.Time) error
-quiver: imethod Backend.Ack(context.Context, Job) error
-quiver: imethod Backend.AdvanceSchedule(context.Context, string, time.Time, time.Time) (bool, error)
-quiver: imethod Backend.Bury(context.Context, Job, string) error
-quiver: imethod Backend.Claim(context.Context, []string, time.Time, time.Duration) (Job, bool, error)
-quiver: imethod Backend.DueSchedules(context.Context, time.Time) ([]DueSchedule, error)
-quiver: imethod Backend.Enqueue(context.Context, Job, time.Time) error
-quiver: imethod Backend.RegisterSchedule(context.Context, string, string, time.Time) error
-quiver: imethod Backend.Retry(context.Context, Job, time.Time) error
-quiver: imethod FailureRecorder.RecordFailure(context.Context, Job, string) error
+quiver: imethod AdminDriver.CancelJob(context.Context, string, time.Time) error
+quiver: imethod AdminDriver.DeleteJob(context.Context, string) error
+quiver: imethod AdminDriver.GetJob(context.Context, string) (*RawJob, error)
+quiver: imethod AdminDriver.ListJobs(context.Context, JobFilter) ([]*RawJob, error)
+quiver: imethod AdminDriver.PauseQueue(context.Context, string) error
+quiver: imethod AdminDriver.Prune(context.Context, time.Time) (int, error)
+quiver: imethod AdminDriver.Purge(context.Context, JobFilter) (int, error)
+quiver: imethod AdminDriver.QueueStats(context.Context) ([]QueueStats, error)
+quiver: imethod AdminDriver.ResumeQueue(context.Context, string) error
+quiver: imethod AdminDriver.RetryJob(context.Context, string, time.Time) error
+quiver: imethod Describer.Describe() Description
+quiver: imethod Driver.Ack(context.Context, *RawJob, time.Time) error
+quiver: imethod Driver.Bury(context.Context, *RawJob, time.Time, string) error
+quiver: imethod Driver.Claim(context.Context, ClaimRequest) (*RawJob, error)
+quiver: imethod Driver.Enqueue(context.Context, *RawJob) error
+quiver: imethod Driver.EnqueueBatch(context.Context, []*RawJob) error
+quiver: imethod Driver.ExtendLease(context.Context, *RawJob, time.Time) error
+quiver: imethod Driver.Retry(context.Context, *RawJob, time.Time, string) error
+quiver: imethod Driver.Snooze(context.Context, *RawJob, time.Time) error
 quiver: imethod Inspector.Kinds() []string
 quiver: imethod Inspector.Schedules() []ScheduleInfo
 quiver: imethod JobArgs.Kind() string
+quiver: imethod JobArgsWithDefaults embeds JobArgs
+quiver: imethod JobArgsWithDefaults.Defaults() JobDefaults
+quiver: imethod JobArgsWithDefaults.Kind() string
 quiver: imethod KindBackoff.BackoffRaw(string, func(int) time.Duration)
 quiver: imethod KindTimeout.TimeoutRaw(string, time.Duration)
-quiver: imethod LeaseExtender.ExtendLease(context.Context, Job, time.Time, time.Duration) error
+quiver: imethod Manager.Cancel(context.Context, string) error
 quiver: imethod Manager.Delete(context.Context, string) error
+quiver: imethod Manager.Job(context.Context, string) (*RawJob, error)
 quiver: imethod Manager.JobCounts(context.Context) (map[JobState]int, error)
-quiver: imethod Manager.Jobs(context.Context, JobQuery) ([]JobInfo, error)
-quiver: imethod Manager.Purge(context.Context, string, JobState) (int, error)
+quiver: imethod Manager.Jobs(context.Context, JobFilter) ([]*RawJob, error)
+quiver: imethod Manager.PauseQueue(context.Context, string) error
+quiver: imethod Manager.Purge(context.Context, JobFilter) (int, error)
+quiver: imethod Manager.QueueStats(context.Context) ([]QueueStats, error)
+quiver: imethod Manager.ResumeQueue(context.Context, string) error
 quiver: imethod Manager.Retry(context.Context, string) error
 quiver: imethod Manager.RunScheduleNow(context.Context, string) error
 quiver: imethod Manager.ScheduleStates(context.Context) ([]ScheduleState, error)
 quiver: imethod Observer.StartEnqueue(context.Context, string) (context.Context, string, func(error))
-quiver: imethod Observer.StartJob(context.Context, Job) (context.Context, func(error))
-quiver: imethod Periodic.EveryRaw(string, Schedule, func(context.Context) error) error
+quiver: imethod Observer.StartJob(context.Context, *RawJob) (context.Context, func(error))
+quiver: imethod Periodic.ScheduleRaw(string, string, Spec, func() EnqueueItem) error
 quiver: imethod Queue.Describe() Description
-quiver: imethod Queue.EnqueueRaw(context.Context, string, []byte, EnqueueOptions) error
+quiver: imethod Queue.EnqueueRaw(context.Context, ...EnqueueItem) ([]string, error)
+quiver: imethod Queue.EnqueueRawTx(context.Context, any, ...EnqueueItem) ([]string, error)
 quiver: imethod Queue.HandleRaw(string, HandlerFunc)
 quiver: imethod Queue.Run(context.Context) error
 quiver: imethod Queue.RunDue(context.Context) (int, error)
-quiver: imethod Schedule.Next(time.Time) time.Time
-quiver: imethod Schedule.String() string
-quiver: imethod ScheduleLister.ListSchedules(context.Context) ([]DueSchedule, error)
-quiver: imethod TxBackend.EnqueueTx(context.Context, any, Job, time.Time) error
-quiver: imethod TxEnqueuer.EnqueueRawTx(context.Context, any, string, []byte, EnqueueOptions) error
-quiver: imethod UniqueBackend.EnqueueUnique(context.Context, Job, time.Time) error
+quiver: imethod Queue.Use(...Middleware)
+quiver: imethod ScheduleDriver.AdvanceSchedule(context.Context, string, time.Time, time.Time) (bool, error)
+quiver: imethod ScheduleDriver.DueSchedules(context.Context, time.Time) ([]DueSchedule, error)
+quiver: imethod ScheduleDriver.ListSchedules(context.Context) ([]DueSchedule, error)
+quiver: imethod ScheduleDriver.RegisterSchedule(context.Context, string, string, time.Time) error
+quiver: imethod Spec.Next(time.Time) time.Time
+quiver: imethod Spec.String() string
+quiver: imethod TxDriver.EnqueueTx(context.Context, any, *RawJob) error
+quiver: imethod UniqueDriver.EnqueueUnique(context.Context, *RawJob) (bool, error)
+quiver: imethod Waker.Wake(context.Context, func(string)) error
+quiver: imethod Worker.Work(context.Context, *Job[T]) error
+quiver: method (*MemoryDriver) Ack(context.Context, *RawJob, time.Time) error
+quiver: method (*MemoryDriver) AdvanceSchedule(context.Context, string, time.Time, time.Time) (bool, error)
+quiver: method (*MemoryDriver) Begin() *MemoryTx
+quiver: method (*MemoryDriver) Bury(context.Context, *RawJob, time.Time, string) error
+quiver: method (*MemoryDriver) CancelJob(context.Context, string, time.Time) error
+quiver: method (*MemoryDriver) Claim(context.Context, ClaimRequest) (*RawJob, error)
+quiver: method (*MemoryDriver) DeleteJob(context.Context, string) error
+quiver: method (*MemoryDriver) Describe() Description
+quiver: method (*MemoryDriver) DueSchedules(context.Context, time.Time) ([]DueSchedule, error)
+quiver: method (*MemoryDriver) Enqueue(context.Context, *RawJob) error
+quiver: method (*MemoryDriver) EnqueueBatch(context.Context, []*RawJob) error
+quiver: method (*MemoryDriver) EnqueueTx(context.Context, any, *RawJob) error
+quiver: method (*MemoryDriver) EnqueueUnique(context.Context, *RawJob) (bool, error)
+quiver: method (*MemoryDriver) ExtendLease(context.Context, *RawJob, time.Time) error
+quiver: method (*MemoryDriver) GetJob(context.Context, string) (*RawJob, error)
+quiver: method (*MemoryDriver) ListJobs(context.Context, JobFilter) ([]*RawJob, error)
+quiver: method (*MemoryDriver) ListSchedules(context.Context) ([]DueSchedule, error)
+quiver: method (*MemoryDriver) PauseQueue(context.Context, string) error
+quiver: method (*MemoryDriver) Prune(context.Context, time.Time) (int, error)
+quiver: method (*MemoryDriver) Purge(context.Context, JobFilter) (int, error)
+quiver: method (*MemoryDriver) QueueStats(context.Context) ([]QueueStats, error)
+quiver: method (*MemoryDriver) RegisterSchedule(context.Context, string, string, time.Time) error
+quiver: method (*MemoryDriver) ResumeQueue(context.Context, string) error
+quiver: method (*MemoryDriver) Retry(context.Context, *RawJob, time.Time, string) error
+quiver: method (*MemoryDriver) RetryJob(context.Context, string, time.Time) error
+quiver: method (*MemoryDriver) Snooze(context.Context, *RawJob, time.Time) error
+quiver: method (*MemoryTx) Commit() error
+quiver: method (*MemoryTx) Rollback() error
+quiver: method (*RawJob) Clone() *RawJob
+quiver: method (*RawJob) Schedule() string
 quiver: method (Config) Settings() map[string]string
-quiver: type AdminBackend interface
-quiver: type Backend interface
+quiver: method (JobState) Finished() bool
+quiver: type AdminDriver interface
+quiver: type ClaimRequest struct
 quiver: type Config struct
+quiver: type Describer interface
 quiver: type Description struct
+quiver: type Driver interface
 quiver: type DueSchedule struct
+quiver: type EnqueueItem struct
 quiver: type EnqueueOption func(*EnqueueOptions)
 quiver: type EnqueueOptions struct
-quiver: type FailureRecorder interface
-quiver: type HandlerFunc func(context.Context, Job) error
+quiver: type HandlerFunc func(context.Context, *RawJob) error
 quiver: type Inspector interface
-quiver: type Job struct
 quiver: type JobArgs interface
-quiver: type JobInfo struct
-quiver: type JobQuery struct
+quiver: type JobArgsWithDefaults interface
+quiver: type JobDefaults struct
+quiver: type JobFilter struct
 quiver: type JobState string
+quiver: type Job[T JobArgs] struct
 quiver: type KindBackoff interface
 quiver: type KindTimeout interface
-quiver: type LeaseExtender interface
 quiver: type Manager interface
+quiver: type MemoryDriver struct
+quiver: type MemoryTx struct
+quiver: type Middleware func(HandlerFunc) HandlerFunc
 quiver: type Observer interface
 quiver: type Option func(*Config)
 quiver: type Periodic interface
 quiver: type Queue interface
-quiver: type Schedule interface
+quiver: type QueueConfig struct
+quiver: type QueueStats struct
+quiver: type RawJob struct
+quiver: type ScheduleDriver interface
 quiver: type ScheduleInfo struct
-quiver: type ScheduleLister interface
 quiver: type ScheduleState struct
-quiver: type TxBackend interface
-quiver: type TxEnqueuer interface
-quiver: type UniqueBackend interface
+quiver: type Spec interface
+quiver: type TxDriver interface
+quiver: type UniqueDriver interface
+quiver: type UniqueOption func(*EnqueueOptions)
+quiver: type Waker interface
+quiver: type Worker[T JobArgs] interface
 quiver: var ErrJobNotFound error
 quiver: var ErrNoKindBackoff error
-quiver: var ErrNoKindTimeout error
 quiver: var ErrNoPeriodic error
 quiver: var ErrNoTx error
 quiver: var ErrNoUnique error
 quiver: var ErrNotManaged error
 quiver: var ErrUnknownSchedule error
+quiver: var JobStates []JobState
 auth: const DefaultCSRFField untyped string = "_csrf"
 auth: const DefaultCSRFHeader untyped string = "X-CSRF-Token"
 auth: const DefaultCSRFMaxBodyBytes untyped int = 1048576

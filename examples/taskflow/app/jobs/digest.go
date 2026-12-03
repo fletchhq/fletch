@@ -28,7 +28,8 @@ func (SendDigest) Kind() string { return "taskflow.send_digest" }
 
 // Register adds the SendDigest handler to q.
 func Register(q quiver.Queue, db *sql.DB, m mail.Mailer) {
-	quiver.Handle(q, func(ctx context.Context, a SendDigest) error {
+	quiver.Handle(q, func(ctx context.Context, job *quiver.Job[SendDigest]) error {
+		a := job.Args
 		u, err := data.FindUser(ctx, db, a.UserID)
 		if err != nil {
 			return err
@@ -72,7 +73,7 @@ func RegisterDigestSchedule(q quiver.Queue, db *sql.DB, m mail.Mailer) error {
 			return err
 		}
 		for _, d := range digests {
-			if err := quiver.Enqueue(ctx, q, SendDigest{UserID: d.User.ID}); err != nil {
+			if _, err := quiver.Enqueue(ctx, q, SendDigest{UserID: d.User.ID}); err != nil {
 				return err
 			}
 		}

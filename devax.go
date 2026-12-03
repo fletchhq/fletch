@@ -210,9 +210,9 @@ func (a *App) devJobs(r *http.Request, _ json.RawMessage) (any, *ax.ToolError) {
 	err := data.ReadOnlyTx(r.Context(), a.db, data.SQLite, func(ctx context.Context, tx *sql.Tx) error {
 		now := time.Now().UnixNano()
 		err := tx.QueryRowContext(ctx, `SELECT
-			COALESCE(SUM(CASE WHEN dead = 0 AND visible_at <= ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN dead = 0 AND visible_at > ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN dead <> 0 THEN 1 ELSE 0 END), 0)
+			COALESCE(SUM(CASE WHEN state = 'pending' AND scheduled_at <= ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN state = 'pending' AND scheduled_at > ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0)
 			FROM `+jobs, now, now).Scan(&sum.Pending, &sum.Delayed, &sum.Dead)
 		if err != nil {
 			return err

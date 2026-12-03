@@ -124,7 +124,7 @@ func dashApp(t *testing.T, opts ...Option) *App {
 		ID: "flags", Title: "Feature flags",
 		Data: func(*http.Request) (any, error) { return []map[string]any{{"name": "beta", "on": true}}, nil },
 	}}})}, opts...)...)
-	quiver.Handle(a.Quiver(), func(context.Context, welcomeEmail) error { return nil })
+	quiver.Handle(a.Quiver(), func(context.Context, *quiver.Job[welcomeEmail]) error { return nil })
 	if err := quiver.Every(a.Quiver(), "nightly-digest", quiver.Interval(24*time.Hour), func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
