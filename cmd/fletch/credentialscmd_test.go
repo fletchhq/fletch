@@ -255,3 +255,80 @@ func readText(t *testing.T, p string) string {
 	}
 	return string(b)
 }
+
+func TestCredentialsEditRejectsMultiDocumentAndNonMapping(t *testing.T) {
+	dir := credentialsDir(t)
+	mustCLI(t, "credentials", "init")
+	mustCLI(t, "credentials", "edit", "--set", "db.password=kept")
+	before, err := os.ReadFile("config/credentials.yaml.enc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]string{
+		"a: 1\n---\nb: 2\n": "more than one document",
+		"- a\n- b\n":        "must be a mapping",
+		"plain scalar\n":    "must be a mapping",
+	} {
+		src := filepath.Join(dir, "in.yaml")
+		os.WriteFile(src, []byte(body), 0o600)
+		if _, errOut, code := runCLI(t, "credentials", "edit", "--from-file", src); code != 1 || !strings.Contains(errOut, "not saved") || !strings.Contains(errOut, want) {
+			t.Errorf("--from-file %q: exit %d %s", body, code, errOut)
+		}
+		if runtime.GOOS != "windows" {
+			script := filepath.Join(dir, "ed.sh")
+			os.WriteFile(script, []byte("#!/bin/sh\ncp "+src+" \"$1\"\n"), 0o755)
+			t.Setenv("VISUAL", script)
+			if _, errOut, code := runCLI(t, "credentials", "edit"); code != 1 || !strings.Contains(errOut, want) {
+				t.Errorf("editor %q: exit %d %s", body, code, errOut)
+			}
+		}
+	}
+	after, _ := os.ReadFile("config/credentials.yaml.enc")
+	if !bytes.Equal(before, after) {
+		t.Fatal("a rejected edit changed the encrypted file")
+	}
+}
+
+func TestCredentialsEditTempDirIsPrivateAndCleanupErrorsSurface(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the editor is a shell script")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := credentialsDir(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	mustCLI(t, "credentials", "init")
+	record := filepath.Join(dir, "rec")
+	script := filepath.Join(dir, "ed.sh")
+	os.WriteFile(script, []byte("#!/bin/sh\nd=$(dirname \"$1\")\nprintf '%s\\n' \"$d\" > "+record+"\n(stat -f %Lp \"$d\" 2>/dev/null || stat -c %a \"$d\") >> "+record+"\nprintf 'k: v1\\n' > \"$1\"\n"), 0o755)
+	t.Setenv("VISUAL", script)
+	mustCLI(t, "credentials", "edit")
+	rec := strings.Split(strings.TrimSpace(readText(t, "rec")), "\n")
+	if len(rec) != 2 || rec[1] != "700" || !strings.HasPrefix(filepath.Base(rec[0]), "fletch-cred-") {
+		t.Fatalf("temp dir record = %q, want a fletch-cred-* dir with mode 700", rec)
+	}
+	if _, err := os.Stat(rec[0]); err == nil {
+		t.Fatalf("temp dir %s was left behind", rec[0])
+	}
+
+	os.WriteFile(script, []byte("#!/bin/sh\nd=$(dirname \"$1\")\nprintf '%s\\n' \"$d\" > "+record+"\nprintf 'k: v2\\n' > \"$1\"\nchmod 500 \"$d\"\n"), 0o755)
+	t.Cleanup(func() {
+		if d := strings.TrimSpace(readText(t, record)); d != "" {
+			os.Chmod(d, 0o700)
+			os.RemoveAll(d)
+		}
+	})
+	_, errOut, code := runCLI(t, "credentials", "edit")
+	if code != 1 || !strings.Contains(errOut, "delete them by hand") {
+		t.Fatalf("cleanup failure must be reported: exit %d %s", code, errOut)
+	}
+	if got := mustCLI(t, "credentials", "show", "--get", "k"); got != "v2\n" {
+		t.Errorf("the edit should still be saved, got %q", got)
+	}
+	left, err := os.ReadFile(filepath.Join(strings.TrimSpace(readText(t, record)), "credentials.yaml"))
+	if err != nil || len(left) == 0 || len(bytes.Trim(left, "\x00")) != 0 {
+		t.Errorf("the leftover temp file should be zeroed, got %q, %v", left, err)
+	}
+}

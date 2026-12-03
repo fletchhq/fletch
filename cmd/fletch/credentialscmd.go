@@ -210,6 +210,7 @@ func credentialsEdit(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	var next []byte
+	var cleanupErr error
 	switch {
 	case *fromFile != "":
 		if next, err = os.ReadFile(*fromFile); err != nil {
@@ -230,29 +231,61 @@ func credentialsEdit(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	default:
-		if next, err = editInEditor(plain); err != nil {
+		next, err = editInEditor(plain)
+		if cerr, ok := err.(*tempCleanupError); ok {
+			// The edit itself worked: save it, then fail so the leftover
+			// plaintext gets noticed.
+			cleanupErr, err = cerr, nil
+		}
+		if err != nil {
 			fmt.Fprintln(stderr, "fletch credentials edit:", err)
 			return 1
 		}
 		if bytes.Equal(next, plain) {
 			fmt.Fprintln(stdout, "no changes")
-			return 0
+			return reportCleanup(stderr, cleanupErr)
 		}
 	}
-	if err := validateCredentialsYAML(next); err != nil {
+	if err := config.ValidateCredentialsYAML(next); err != nil {
 		fmt.Fprintln(stderr, "fletch credentials edit: not saved:", err)
+		reportCleanup(stderr, cleanupErr)
 		return 1
 	}
 	if err := config.WriteEncryptedFile(encPath, next, key); err != nil {
 		fmt.Fprintln(stderr, "fletch credentials edit:", err)
+		reportCleanup(stderr, cleanupErr)
 		return 1
 	}
 	fmt.Fprintf(stdout, "updated %s\n", filepath.ToSlash(encPath))
-	return 0
+	return reportCleanup(stderr, cleanupErr)
 }
 
-// editInEditor opens plain in $VISUAL or $EDITOR from a private temporary
-// file, which is overwritten and removed afterwards, and returns the result.
+func reportCleanup(stderr io.Writer, err error) int {
+	if err == nil {
+		return 0
+	}
+	fmt.Fprintln(stderr, "fletch credentials edit:", err)
+	return 1
+}
+
+// tempCleanupError: the editor temp file or its directory could not be
+// wiped and removed, so plaintext may be left on disk.
+type tempCleanupError struct {
+	dir string
+	err error
+}
+
+func (e *tempCleanupError) Error() string {
+	return fmt.Sprintf("could not remove the editor temp files in %s; delete them by hand: %v", e.dir, e.err)
+}
+
+func (e *tempCleanupError) Unwrap() error { return e.err }
+
+// editInEditor opens plain in $VISUAL or $EDITOR from a 0600 file in a
+// private 0700 temporary directory, and returns the result. Afterwards the
+// file is zeroed and synced, and the file and directory are removed; a
+// failure there comes back as a *tempCleanupError (joined to any other
+// error) along with the result.
 func editInEditor(plain []byte) (out []byte, err error) {
 	editor := os.Getenv("VISUAL")
 	if strings.TrimSpace(editor) == "" {
@@ -262,30 +295,33 @@ func editInEditor(plain []byte) (out []byte, err error) {
 	if len(argv) == 0 {
 		return nil, errors.New("no editor: set $VISUAL or $EDITOR, or use --set or --from-file")
 	}
-	tmp, err := os.CreateTemp("", "fletch-credentials-*.yaml")
+	dir, err := os.MkdirTemp("", "fletch-cred-*")
 	if err != nil {
 		return nil, err
 	}
-	name := tmp.Name()
+	name := filepath.Join(dir, "credentials.yaml")
 	defer func() {
-		if f, ferr := os.OpenFile(name, os.O_WRONLY, 0); ferr == nil {
-			if fi, serr := f.Stat(); serr == nil {
-				f.Write(make([]byte, fi.Size()))
+		if werr := wipeTempDir(dir, name); werr != nil {
+			cerr := &tempCleanupError{dir: dir, err: werr}
+			if err == nil {
+				err = cerr
+			} else {
+				err = errors.Join(err, cerr)
 			}
-			f.Sync()
-			f.Close()
 		}
-		os.Remove(name)
 	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if _, err := tmp.Write(plain); err != nil {
-		tmp.Close()
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return nil, err
 	}
-	if err := tmp.Close(); err != nil {
+	if _, err := f.Write(plain); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(argv[0], append(argv[1:], name)...)
@@ -294,6 +330,42 @@ func editInEditor(plain []byte) (out []byte, err error) {
 		return nil, fmt.Errorf("editor %s: %w", argv[0], err)
 	}
 	return os.ReadFile(name)
+}
+
+// wipeTempDir zeroes name when it is still a regular file (an editor may
+// have replaced it by a rename; a symlink is removed, not followed), then
+// removes it and dir with anything the editor left there. Zeroing is best
+// effort: copy-on-write filesystems and SSDs can keep the old blocks.
+func wipeTempDir(dir, name string) error {
+	var errs []error
+	if before, err := os.Lstat(name); err == nil && before.Mode().IsRegular() {
+		if f, err := os.OpenFile(name, os.O_WRONLY, 0); err != nil {
+			errs = append(errs, err)
+		} else {
+			if after, err := f.Stat(); err != nil {
+				errs = append(errs, err)
+			} else if !os.SameFile(before, after) {
+				errs = append(errs, fmt.Errorf("%s changed while it was being wiped", name))
+			} else if _, err := f.Write(make([]byte, after.Size())); err != nil {
+				errs = append(errs, err)
+			} else if err := f.Sync(); err != nil {
+				errs = append(errs, err)
+			}
+			errs = append(errs, f.Close())
+		}
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		errs = append(errs, fmt.Errorf("%s still exists", dir))
+	}
+	return errors.Join(errs...)
 }
 
 func credentialsShow(args []string, stdout, stderr io.Writer) int {
@@ -340,19 +412,6 @@ func credentialsShow(args []string, stdout, stderr io.Writer) int {
 	}
 	stdout.Write(out)
 	return 0
-}
-
-// validateCredentialsYAML checks that b is YAML whose top level is a
-// mapping, or nothing at all.
-func validateCredentialsYAML(b []byte) error {
-	var v any
-	if err := yaml.Unmarshal(b, &v); err != nil {
-		return fmt.Errorf("invalid YAML: %w", err)
-	}
-	if _, ok := v.(map[string]any); v != nil && !ok {
-		return errors.New("invalid YAML: the top level must be a mapping")
-	}
-	return nil
 }
 
 func marshalNode(n *yaml.Node) ([]byte, error) {

@@ -321,3 +321,51 @@ func TestAxInspectConfigFallsBackToTheFiles(t *testing.T) {
 		t.Fatalf("no config at all:\n%s", out)
 	}
 }
+
+func TestConfigEnvExampleSecretCompositesAndURLDefaults(t *testing.T) {
+	credentialsDir(t)
+	writeProject(t, map[string]string{
+		"config/config.go": `package config
+
+import fconfig "github.com/fletchhq/fletch/config"
+
+type Config struct {
+	Upstreams []fconfig.Secret          ` + "`env:\"UPSTREAMS\" default:\"RAWSECRETa\"`" + `
+	Backup    *fconfig.Secret           ` + "`env:\"BACKUP_TARGET\" default:\"RAWSECRETb\"`" + `
+	Shards    map[string]fconfig.Secret ` + "`env:\"SHARDS\"`" + `
+	Cache     string                    ` + "`env:\"CACHE_URL\" default:\"redis://:RAWSECRETpw@cache:6379/0\"`" + `
+	ClientSecret string                 ` + "`env:\"OAUTH_C\" default:\"RAWSECRETc\"`" + `
+	AppKey    string                    ` + "`env:\"APP_KEY\" default:\"RAWSECRETk\"`" + `
+	Plain     string                    ` + "`env:\"PLAIN_URL\" default:\"https://example.com/x\"`" + `
+}
+`,
+		"config/app.yaml": "queue:\n  url: ${QUEUE_URL:-amqp://u:RAWSECRETq@mq/}\n",
+	})
+	out := mustCLI(t, "config", "env-example")
+	if strings.Contains(out, rawSecrets) {
+		t.Fatalf("env-example wrote a secret default:\n%s", out)
+	}
+	for _, line := range []string{
+		"# secret\nUPSTREAMS=\n", "# secret\nBACKUP_TARGET=\n", "# secret\nSHARDS=\n", "# secret\nCACHE_URL=\n",
+		"# secret\nOAUTH_C=\n", "# secret\nAPP_KEY=\n", "# secret\nQUEUE_URL=\n", "PLAIN_URL=https://example.com/x\n",
+	} {
+		if !strings.Contains(out, line) {
+			t.Errorf("output lacks %q:\n%s", line, out)
+		}
+	}
+}
+
+func TestConfigShowFailsOnAFatalLoadError(t *testing.T) {
+	credentialsDir(t)
+	writeProject(t, map[string]string{"config/app.yaml": "app:\n  name: demo\n"})
+	key, _ := config.GenerateKey()
+	if err := config.WriteEncryptedFile("config/credentials.yaml.enc", []byte("a: 1\n"), key); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"config", "show"}, {"config", "show", "--json"}} {
+		out, errOut, code := runCLI(t, args...)
+		if code == 0 || !strings.Contains(errOut, "master key") {
+			t.Errorf("fletch %s with no master key: exit %d\n%s%s", strings.Join(args, " "), code, out, errOut)
+		}
+	}
+}

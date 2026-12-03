@@ -59,7 +59,7 @@ database:
 
 ## Environment overlays
 
-`config/environments/<env>.yaml` is merged over the base files when the environment is `<env>`. Rails-style files also work: a file whose top-level keys are all environment names (`default`, `development`, `test`, `production`, ...) uses `default` as the base and merges the current environment's section onto it.
+`config/environments/<env>.yaml` is merged over the base files when the environment is `<env>`. Rails-style files also work: a file whose top-level keys are all environment names (`default`, `development`, `test`, `production`, ...) uses `default` as the base and merges the current environment's section onto it. Every base file and `default:` section merges first, then every environment section and `config/environments/<env>.yaml`, so a later base file never overrides an environment overlay. Only the `default:` and active sections are interpolated, so a `${VAR:?msg}` under `production:` does not fail in development.
 
 ## Interpolation
 
@@ -85,7 +85,7 @@ The 32-byte key is 64 hex characters. `ResolveKey` looks, in order, at `FLETCH_M
 
 ```sh
 fletch credentials init                    # config/master.key + config/credentials.yaml.enc, updates .gitignore
-fletch credentials edit                    # opens $VISUAL or $EDITOR on a private temporary file
+fletch credentials edit                    # opens $VISUAL or $EDITOR on a 0600 file in a private 0700 temp dir
 fletch credentials edit --set stripe.secret_key=sk_live_x --set mail.password=hunter2
 fletch credentials edit --from-file secrets.yaml
 fletch credentials show --redacted         # keys only
@@ -93,7 +93,7 @@ fletch credentials show --get stripe.secret_key
 fletch credentials init --env production   # config/credentials/production.{key,yaml.enc}
 ```
 
-`init` refuses to replace an existing `.enc` file and keeps an existing key. `edit` validates the YAML before it re-encrypts atomically, and with an editor it overwrites and deletes the temporary plaintext afterwards. `--set` takes dotted paths, may be repeated, and keeps the comments of the rest of the file. `show` prints the decrypted file: it is the one command that shows secrets.
+`init` refuses to replace an existing `.enc` file and keeps an existing key. `edit` checks that the YAML is one document whose top level is a mapping before it re-encrypts atomically; a rejected edit leaves the `.enc` file untouched. With an editor, the temporary plaintext is zeroed and deleted with its directory afterwards, and the command fails if that cleanup fails. Zeroing is best effort: copy-on-write filesystems (APFS, btrfs) and SSD wear-leveling can keep the old blocks, so use `--set` or `--from-file` to avoid an editor temp file. `--set` takes dotted paths, may be repeated, and keeps the comments of the rest of the file. `show` prints the decrypted file: it is the one command that shows secrets.
 
 ## Helper types
 
@@ -109,6 +109,8 @@ Fields are also treated as secret with `secret:"true"` or a name such as `passwo
 ## Validation
 
 `Load` collects every problem into one `*config.ValidationError`: bad YAML, failed interpolation, credentials that cannot be decrypted, values that do not parse, missing `required` fields, and the `Validate() error` method of any struct. `required` is `always` (or `true`), `prod`, or `nondev`; a required field is missing when its final value is zero. Fields inside a nil pointer-to-struct are filled and checked only when some source other than a default sets one of them.
+
+A report value is masked when the field is a `config.Secret`, is tagged `secret:"true"`, has a sensitive name (`config.IsSensitiveName`: password, secret, token, apikey, dsn, a final `key` segment, ...), sits under a parent that is any of those, or came from credentials or a secret provider value. A parse error for such a field names the wanted type but never the value. In every other value, URL passwords show as `xxxxx` (`config.RedactURLPassword`), and `Report.Redacted` re-applies both rules to any report it is given.
 
 ## AWS
 
@@ -129,7 +131,7 @@ SSM `SecureString` values and every Secrets Manager value are marked secret. Pro
 | --- | --- |
 | `fletch config show [--env <name>] [--json]` | Every value with its source (`default`, `yaml:<file>`, `credentials:<file>`, `dotenv:<file>`, `env:<VAR>`, `provider:<name>`), env var, the environment, and the files read. Uses the app's own report when it passes one to `WithConfigReport`, so struct defaults, `env` tags, and `Secret` types are exact. Otherwise it loads `config/`, credentials, dotenv, and the OS environment itself and masks credential values, secret-looking keys, and URLs with a password. `--json` prints only JSON. |
 | `fletch config check [--env <name>]` | Collects every problem: YAML syntax, `${VAR:?msg}`, credentials that do not decrypt, and, when the app has typed config, its validation. Exits 1 and lists them, or exits 0 with a summary. |
-| `fletch config env-example [--write]` | Builds `.env.example` from the `env`, `default`, `required`, and `secret` tags in `config/*.go` and the `${VAR:-default}` and `${VAR:?msg}` placeholders in `config/**/*.yaml`, deduplicated and grouped by prefix. Secrets are always empty and marked `# secret`; it never reads your environment. `--write` writes `.env.example` in the project root. |
+| `fletch config env-example [--write]` | Builds `.env.example` from the `env`, `default`, `required`, and `secret` tags in `config/*.go` and the `${VAR:-default}` and `${VAR:?msg}` placeholders in `config/**/*.yaml`, deduplicated and grouped by prefix. Secrets are always empty and marked `# secret`, using the same rules as the config report: the `secret` tag, a `config.Secret` (also inside a pointer, slice, or map), a sensitive name (`config.IsSensitiveName`), or a default holding a URL password. It never reads your environment. `--write` writes `.env.example` in the project root. |
 | `fletch credentials init\|edit\|show` | See [Encrypted credentials](#encrypted-credentials). |
 
 `fletch config show` and `check` build the app to ask it (cached in `.fletch/bin/app`, as for `fletch ax inspect`), which runs its config loading but never starts the server. If the app's config does not load, `show` falls back to the files and `check` reports the errors. `--env` sets `FLETCH_ENV` for that run.

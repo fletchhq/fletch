@@ -812,3 +812,268 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("secret flags wrong: %+v", specs)
 	}
 }
+
+func TestSecretParentsMaskNestedFields(t *testing.T) {
+	type cfg struct {
+		Vault struct {
+			Addr  string
+			Opts  map[string]string
+			Hosts []string
+			Inner struct{ Value string }
+		} `secret:"true"`
+		Credentials struct{ Host string }
+		Tokens      *struct{ Primary string }
+		Upstream    struct{ Name string }
+	}
+	fsys := fstest.MapFS{"app.yaml": {Data: []byte(`vault:
+  addr: RAW_ADDR
+  opts: {region: RAW_OPT}
+  hosts: [RAW_HOST]
+  inner: {value: RAW_INNER}
+credentials:
+  host: RAW_CRED_HOST
+tokens:
+  primary: RAW_TOKEN
+upstream:
+  name: visible
+`)}}
+	c, rep, err := config.LoadWithReport[cfg](config.WithFS(fsys), config.WithNoDotEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Vault.Inner.Value != "RAW_INNER" || c.Tokens.Primary != "RAW_TOKEN" {
+		t.Fatalf("values not loaded: %+v", c)
+	}
+	b, _ := json.Marshal(rep)
+	if bytes.Contains(b, []byte("RAW_")) {
+		t.Fatalf("report leaks a value under a secret parent: %s", b)
+	}
+	for _, p := range []string{"vault.addr", "vault.opts", "vault.hosts", "vault.inner.value", "credentials.host", "tokens.primary"} {
+		if e := entry(t, rep, p); !e.Secret || e.Value != "[REDACTED]" {
+			t.Errorf("%s = %+v", p, e)
+		}
+	}
+	if e := entry(t, rep, "upstream.name"); e.Secret || e.Value != "visible" {
+		t.Errorf("upstream.name = %+v", e)
+	}
+	specs := config.Describe[cfg]()
+	for _, s := range specs {
+		if strings.HasPrefix(s.Path, "upstream.") == s.Secret {
+			t.Errorf("Describe %s secret = %v", s.Path, s.Secret)
+		}
+	}
+}
+
+func TestSecretParseErrorsHideTheValue(t *testing.T) {
+	type cfg struct {
+		Vault struct {
+			Port int
+		} `secret:"true"`
+		APIToken int   `yaml:"api_token" env:"T_API_TOKEN"`
+		Typed    []int `yaml:"typed"`
+		Mirror   config.URL
+		Retries  int
+	}
+	key, _ := config.GenerateKey()
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"app.yaml": "vault:\n  port: RAW_VAULT_PORT\nmirror: \"postgres://u:RAW_URL_PW@[::1\"\n",
+	})
+	if err := config.WriteEncryptedFile(filepath.Join(dir, "credentials.yaml.enc"), []byte("retries: RAW_CRED_RETRIES\n"), key); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("T_API_TOKEN", "RAW_ENV_TOKEN")
+	_, rep, err := config.LoadWithReport[cfg](config.WithDir(dir), config.WithNoDotEnv(), config.WithMasterKey(key))
+	var verr *config.ValidationError
+	if !errors.As(err, &verr) || len(verr.Errors) != 4 {
+		t.Fatalf("want 4 field errors, got %v", err)
+	}
+	if strings.Contains(err.Error(), "RAW_") {
+		t.Fatalf("error leaks a secret: %v", err)
+	}
+	for _, p := range []string{"vault.port", "api_token", "retries"} {
+		if !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "value hidden") {
+			t.Errorf("error should name %s and say the value is hidden: %v", p, err)
+		}
+	}
+	if b, _ := json.Marshal(rep); bytes.Contains(b, []byte("RAW_")) {
+		t.Fatalf("report leaks: %s", b)
+	}
+}
+
+func TestNeutralNamedURLPasswordsAreMasked(t *testing.T) {
+	type cfg struct {
+		Upstream string
+		Mirrors  []string
+		Extra    map[string]string
+		Wrapped  struct{ Target string }
+	}
+	fsys := fstest.MapFS{"app.yaml": {Data: []byte(`upstream: postgres://app:RAW_PW1@db/x
+mirrors: ["https://m:RAW_PW2@m.test/", "https://plain.test/"]
+extra: {target: "redis://:RAW_PW3@cache:6379/0"}
+wrapped: {target: "amqp://u:RAW_PW4@mq/"}
+`)}}
+	_, rep, err := config.LoadWithReport[cfg](config.WithFS(fsys), config.WithNoDotEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(rep); bytes.Contains(b, []byte("RAW_")) {
+		t.Fatalf("report leaks a URL password: %s", b)
+	}
+	if e := entry(t, rep, "upstream"); e.Value != "postgres://app:xxxxx@db/x" {
+		t.Errorf("upstream = %q", e.Value)
+	}
+	if e := entry(t, rep, "mirrors"); e.Value != "https://m:xxxxx@m.test/,https://plain.test/" {
+		t.Errorf("mirrors = %q", e.Value)
+	}
+
+	hand := &config.Report{Entries: []config.Entry{
+		{Path: "proxy.target", Value: "http://u:RAW_HAND@p.test"},
+		{Path: "app.session_token", Value: "RAW_TOKEN"},
+		{Path: "app.name", Value: "demo"},
+	}}
+	got := hand.Redacted()
+	if got.Entries[0].Value != "http://u:xxxxx@p.test" || got.Entries[0].Secret {
+		t.Errorf("proxy.target = %+v", got.Entries[0])
+	}
+	if e := got.Entries[1]; e.Value != "[REDACTED]" || !e.Secret {
+		t.Errorf("a sensitive path must be masked even unflagged: %+v", e)
+	}
+	if got.Entries[2].Value != "demo" || hand.Entries[1].Value != "RAW_TOKEN" {
+		t.Error("Redacted must leave plain values and the original alone")
+	}
+}
+
+func TestSensitivityHelpers(t *testing.T) {
+	for name, want := range map[string]bool{
+		"STRIPE_API_KEY": true, "db_password": true, "SessionToken": true, "APP_KEY": true, "stripe.key": true,
+		"DATABASE_DSN": true, "host": false, "key_prefix": false, "MONKEY": false, "DATABASE_URL": false,
+	} {
+		if got := config.IsSensitiveName(name); got != want {
+			t.Errorf("IsSensitiveName(%q) = %v", name, got)
+		}
+	}
+	for in, want := range map[string]string{
+		"postgres://u:pw@h/db":           "postgres://u:xxxxx@h/db",
+		"a=redis://:p/w@c:1 b=http://x/": "a=redis://:xxxxx@c:1 b=http://x/",
+		"https://example.com/a":          "https://example.com/a",
+		"postgres://u@h/db":              "postgres://u@h/db",
+	} {
+		got, changed := config.RedactURLPassword(in)
+		if got != want || changed != (in != want) || config.HasURLPassword(in) != changed {
+			t.Errorf("RedactURLPassword(%q) = %q, %v", in, got, changed)
+		}
+	}
+	if config.HasURLPassword("postgres://u:xxxxx@h/db") {
+		t.Error("an already masked URL has no password")
+	}
+}
+
+func TestEnvOverlaysApplyAfterEveryBaseFile(t *testing.T) {
+	type cfg struct {
+		Database struct{ Pool int }
+	}
+	fsys := fstest.MapFS{
+		"app.yaml":      {Data: []byte("default:\n  database: {pool: 5}\nproduction:\n  database: {pool: 20}\n")},
+		"database.yaml": {Data: []byte("database:\n  pool: 1\n")},
+	}
+	c, rep, err := config.LoadWithReport[cfg](config.WithFS(fsys), config.WithNoDotEnv(), config.WithEnv("production"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Database.Pool != 20 || entry(t, rep, "database.pool").Source != "yaml:app.yaml#production" {
+		t.Fatalf("the production overlay must beat a later base file: pool %d from %s", c.Database.Pool, entry(t, rep, "database.pool").Source)
+	}
+	c, _ = config.Load[cfg](config.WithFS(fsys), config.WithNoDotEnv(), config.WithEnv("development"))
+	if c.Database.Pool != 1 {
+		t.Fatalf("development: base files merge in order, got %d", c.Database.Pool)
+	}
+}
+
+func TestInactiveEnvSectionsAreNotInterpolated(t *testing.T) {
+	type cfg struct {
+		Database struct{ Host, Password string }
+	}
+	os.Unsetenv("PROD_SECRET_UNSET_FOR_TEST")
+	fsys := fstest.MapFS{"database.yaml": {Data: []byte(`default:
+  host: ${DB_HOST_UNSET_FOR_TEST:-localhost}
+development:
+  password: dev
+production:
+  password: ${PROD_SECRET_UNSET_FOR_TEST:?missing}
+`)}}
+	c, err := config.Load[cfg](config.WithFS(fsys), config.WithNoDotEnv(), config.WithEnv("development"))
+	if err != nil || c.Database.Host != "localhost" || c.Database.Password != "dev" {
+		t.Fatalf("development must ignore the production section: %+v, %v", c, err)
+	}
+	if _, err := config.Inspect(config.WithFS(fsys), config.WithNoDotEnv(), config.WithEnv("development")); err != nil {
+		t.Fatalf("Inspect development: %v", err)
+	}
+	_, err = config.Load[cfg](config.WithFS(fsys), config.WithNoDotEnv(), config.WithEnv("production"))
+	if !errors.Is(err, config.ErrInterpolation) || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("production must still fail: %v", err)
+	}
+}
+
+func TestInspectMatchesLoadPrecedence(t *testing.T) {
+	type cfg struct{ Prov, Dot string }
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"config/app.yaml": "prov: yaml\ndot: yaml\n",
+		".env":            "PREC_PROV=dotenv\nPREC_DOT=dotenv\n",
+	})
+	prov := staticProvider{name: "fake", data: map[string]any{"prov": "provider"}}
+	opts := []config.Option{config.WithDir(filepath.Join(root, "config")), config.WithDotEnvDir(root), config.WithEnvPrefix("PREC"), config.WithProviders(prov)}
+	_, loaded, err := config.LoadWithReport[cfg](opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspected, err := config.Inspect(opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"prov", "dot"} {
+		l, i := entry(t, loaded, p), entry(t, inspected, p)
+		if l.Value != i.Value || l.Source != i.Source {
+			t.Errorf("%s: Load %q from %s, Inspect %q from %s", p, l.Value, l.Source, i.Value, i.Source)
+		}
+	}
+	if e := entry(t, inspected, "prov"); e.Value != "provider" || e.Source != "provider:fake" {
+		t.Errorf("a provider must beat dotenv: %+v", e)
+	}
+}
+
+func TestValidateCredentialsYAML(t *testing.T) {
+	for in, ok := range map[string]bool{
+		"":                   true,
+		"# only a comment\n": true,
+		"~\n":                true,
+		"a: 1\nb: {c: 2}\n":  true,
+		"---\na: 1\n":        true,
+		"a: 1\n---\nb: 2\n":  false,
+		"a: 1\n---\n":        false,
+		"just a string\n":    false,
+		"- a\n- b\n":         false,
+		"a: [1\n":            false,
+	} {
+		err := config.ValidateCredentialsYAML([]byte(in))
+		if (err == nil) != ok {
+			t.Errorf("ValidateCredentialsYAML(%q) = %v", in, err)
+		}
+	}
+	if err := config.ValidateCredentialsYAML([]byte("a: 1\n---\nb: 2\n")); err == nil || !strings.Contains(err.Error(), "more than one document") {
+		t.Errorf("multi-document error should say so: %v", err)
+	}
+
+	dir := t.TempDir()
+	key, _ := config.GenerateKey()
+	for body, want := range map[string]string{"a: 1\n---\nb: 2\n": "more than one document", "- a\n": "must be a mapping"} {
+		if err := config.WriteEncryptedFile(filepath.Join(dir, "credentials.yaml.enc"), []byte(body), key); err != nil {
+			t.Fatal(err)
+		}
+		_, err := config.Load[struct{ A int }](config.WithDir(dir), config.WithNoDotEnv(), config.WithMasterKey(key))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Load with credentials %q: %v", body, err)
+		}
+	}
+}

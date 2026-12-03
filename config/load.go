@@ -31,7 +31,7 @@ func LoadWithReport[T any](opts ...Option) (T, *Report, error) {
 	o := buildOptions(opts)
 	src := gather(o)
 	d := &decoder{o: o, src: src}
-	d.decodeStruct(rv, src.tree.root, "", "")
+	d.decodeStruct(rv, src.tree.root, "", "", false)
 	validate(rv, "", d)
 
 	slices.SortStableFunc(d.entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
@@ -109,13 +109,13 @@ func Describe[T any](opts ...Option) []FieldSpec {
 	var out []FieldSpec
 	t := reflect.TypeFor[T]()
 	if t.Kind() == reflect.Struct {
-		d.describe(t, "", &out, map[reflect.Type]bool{})
+		d.describe(t, "", &out, map[reflect.Type]bool{}, false)
 	}
 	slices.SortStableFunc(out, func(a, b FieldSpec) int { return strings.Compare(a.Path, b.Path) })
 	return out
 }
 
-func (d *decoder) describe(t reflect.Type, path string, out *[]FieldSpec, seen map[reflect.Type]bool) {
+func (d *decoder) describe(t reflect.Type, path string, out *[]FieldSpec, seen map[reflect.Type]bool, parentSecret bool) {
 	if seen[t] {
 		return
 	}
@@ -126,13 +126,15 @@ func (d *decoder) describe(t reflect.Type, path string, out *[]FieldSpec, seen m
 		if ft.Kind() == reflect.Pointer && isStructNode(ft.Elem()) {
 			ft = ft.Elem()
 		}
+		secret := parentSecret || fi.secret
 		if fi.inline {
-			d.describe(ft, path, out, seen)
+			d.describe(ft, path, out, seen, secret)
 			continue
 		}
+		secret = secret || IsSensitiveName(fi.name) || IsSensitiveName(fi.field.Name)
 		p := joinPath(path, fi.name)
 		if isStructNode(ft) {
-			d.describe(ft, p, out, seen)
+			d.describe(ft, p, out, seen, secret)
 			continue
 		}
 		spec := FieldSpec{
@@ -140,7 +142,7 @@ func (d *decoder) describe(t reflect.Type, path string, out *[]FieldSpec, seen m
 			Type:     fi.field.Type.String(),
 			Default:  fi.def,
 			Required: fi.required,
-			Secret:   fi.secret || holdsSecret(fi.field.Type) || sensitiveName(fi.name) || sensitiveName(fi.field.Name),
+			Secret:   secret || holdsSecret(fi.field.Type),
 		}
 		if names := d.envNames(fi, p); len(names) > 0 {
 			spec.EnvVar = names[0]

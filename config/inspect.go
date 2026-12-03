@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -29,18 +28,16 @@ func Inspect(opts ...Option) (*Report, error) {
 				continue
 			}
 			og := src.tree.origins[p]
-			e := Entry{Path: p, Source: og.source, Secret: og.secret || secretPath(p)}
+			e := Entry{Path: p, Source: og.source, Secret: og.secret || isSensitivePath(p)}
 			val := leafString(v)
 			if o.envPrefix != "" {
 				name := envVarName(o.envPrefix + "_" + p)
 				e.EnvVar = name
-				if ev, ok := src.lookupOS(name); ok {
-					val, e.Source = ev, "env:"+name
-				} else if dv, ok := src.dotenv[name]; ok {
-					val, e.Source = dv, src.dotenvSrc[name]
+				if eo, ev, _, ok := src.envOverride([]string{name}, og, true); ok {
+					val, e.Source = ev, eo.source
 				}
 			}
-			e.Secret = e.Secret || urlPasswordRE.MatchString(val)
+			e.Secret = e.Secret || HasURLPassword(val)
 			e.Value = maskIf(val, e.Secret)
 			rep.Entries = append(rep.Entries, e)
 		}
@@ -51,14 +48,6 @@ func Inspect(opts ...Option) (*Report, error) {
 		return rep, &ValidationError{Errors: src.issues}
 	}
 	return rep, nil
-}
-
-// urlPasswordRE finds a password in the userinfo of a URL, such as a
-// database DSN, wherever it sits in a value.
-var urlPasswordRE = regexp.MustCompile(`://[^/\s:@"]*:[^/\s@"]+@`)
-
-func secretPath(p string) bool {
-	return slices.ContainsFunc(strings.Split(p, "."), sensitiveName)
 }
 
 func leafString(v any) string {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -8,11 +9,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Encrypted credentials use this envelope, one line of ASCII:
@@ -221,4 +225,37 @@ func atomicWrite(path string, data []byte, mode fs.FileMode, exclusive bool) err
 		return nil
 	}
 	return os.Rename(name, path)
+}
+
+// ValidateCredentialsYAML checks decrypted credentials: valid YAML holding
+// at most one document, whose top level is a mapping unless it is empty or
+// only comments. fletch credentials edit runs it before encrypting, and
+// Load runs it after decrypting.
+func ValidateCredentialsYAML(data []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	switch err := dec.Decode(&doc); {
+	case errors.Is(err, io.EOF):
+		return nil
+	case err != nil:
+		return fmt.Errorf("invalid YAML: %w", err)
+	}
+	var extra yaml.Node
+	switch err := dec.Decode(&extra); {
+	case err == nil:
+		return errors.New("invalid YAML: more than one document (remove the extra --- separators)")
+	case !errors.Is(err, io.EOF):
+		return fmt.Errorf("invalid YAML: %w", err)
+	}
+	if len(doc.Content) == 0 {
+		return nil
+	}
+	root := doc.Content[0]
+	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+		return nil
+	}
+	if root.Kind != yaml.MappingNode {
+		return errors.New("invalid YAML: the top level must be a mapping")
+	}
+	return nil
 }

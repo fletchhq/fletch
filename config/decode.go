@@ -125,17 +125,21 @@ func (d *decoder) envNames(fi fieldInfo, path string) []string {
 	return names
 }
 
-func (d *decoder) decodeStruct(v reflect.Value, node map[string]any, path, treePath string) {
+// decodeStruct fills v from node. parentSecret is true below a field that
+// is secret by tag or by name, so everything under it is masked too.
+func (d *decoder) decodeStruct(v reflect.Value, node map[string]any, path, treePath string, parentSecret bool) {
 	for _, fi := range fieldsOf(v.Type()) {
 		fv := v.FieldByIndex(fi.field.Index)
+		secret := parentSecret || fi.secret
 		if fi.inline {
 			if fv.Kind() == reflect.Pointer {
-				d.decodePtrStruct(fv, node, true, path, treePath)
+				d.decodePtrStruct(fv, node, true, path, treePath, secret)
 				continue
 			}
-			d.decodeStruct(fv, node, path, treePath)
+			d.decodeStruct(fv, node, path, treePath, secret)
 			continue
 		}
+		secret = secret || IsSensitiveName(fi.name) || IsSensitiveName(fi.field.Name)
 		p := joinPath(path, fi.name)
 		key, raw, found := child(node, fi.name)
 		if !found {
@@ -146,12 +150,12 @@ func (d *decoder) decodeStruct(v reflect.Value, node map[string]any, path, treeP
 		switch {
 		case isStructNode(ft):
 			sub, _ := d.subMap(raw, p, tp)
-			d.decodeStruct(fv, sub, p, tp)
+			d.decodeStruct(fv, sub, p, tp, secret)
 		case ft.Kind() == reflect.Pointer && isStructNode(ft.Elem()):
 			sub, ok := d.subMap(raw, p, tp)
-			d.decodePtrStruct(fv, sub, ok, p, tp)
+			d.decodePtrStruct(fv, sub, ok, p, tp, secret)
 		default:
-			d.decodeLeaf(fv, fi, raw, found && raw != nil, p, tp)
+			d.decodeLeaf(fv, fi, raw, found && raw != nil, p, tp, secret)
 		}
 	}
 }
@@ -170,11 +174,11 @@ func (d *decoder) subMap(raw any, path, treePath string) (map[string]any, bool) 
 	return m, ok
 }
 
-func (d *decoder) decodePtrStruct(fv reflect.Value, node map[string]any, present bool, path, treePath string) {
+func (d *decoder) decodePtrStruct(fv reflect.Value, node map[string]any, present bool, path, treePath string, parentSecret bool) {
 	entries, issues, touched := len(d.entries), len(d.issues), d.touched
 	d.touched = false
 	nv := reflect.New(fv.Type().Elem())
-	d.decodeStruct(nv.Elem(), node, path, treePath)
+	d.decodeStruct(nv.Elem(), node, path, treePath, parentSecret)
 	if d.touched || present {
 		fv.Set(nv)
 	} else {
@@ -183,7 +187,9 @@ func (d *decoder) decodePtrStruct(fv reflect.Value, node map[string]any, present
 	d.touched = d.touched || touched
 }
 
-func (d *decoder) decodeLeaf(fv reflect.Value, fi fieldInfo, raw any, found bool, path, treePath string) {
+// decodeLeaf sets one leaf field. secret is true when the field or one of
+// its parents is secret by tag or by name.
+func (d *decoder) decodeLeaf(fv reflect.Value, fi fieldInfo, raw any, found bool, path, treePath string, secret bool) {
 	names := d.envNames(fi, path)
 	var (
 		chosen   origin
@@ -200,17 +206,8 @@ func (d *decoder) decodeLeaf(fv reflect.Value, fi fieldInfo, raw any, found bool
 		}
 		have, fromTree = true, true
 	}
-	for _, n := range names {
-		if v, ok := d.src.dotenv[n]; ok && (!have || rankDotEnv > chosen.rank) {
-			chosen, strVal, useStr, envVar, have, fromTree = origin{source: d.src.dotenvSrc[n], rank: rankDotEnv}, v, true, n, true, false
-			break
-		}
-	}
-	for _, n := range names {
-		if v, ok := d.src.lookupOS(n); ok {
-			chosen, strVal, useStr, envVar, have, fromTree = origin{source: "env:" + n, rank: rankOSEnv}, v, true, n, true, false
-			break
-		}
+	if o, v, n, ok := d.src.envOverride(names, chosen, have); ok {
+		chosen, strVal, useStr, envVar, have, fromTree = o, v, true, n, true, false
 	}
 	isDefault := false
 	if !have && fi.hasDef {
@@ -220,6 +217,7 @@ func (d *decoder) decodeLeaf(fv reflect.Value, fi fieldInfo, raw any, found bool
 		envVar = names[0]
 	}
 
+	secret = secret || chosen.secret || holdsSecret(fv.Type())
 	var err error
 	switch {
 	case fromTree:
@@ -228,19 +226,15 @@ func (d *decoder) decodeLeaf(fv reflect.Value, fi fieldInfo, raw any, found bool
 		err = assignString(fv, strVal)
 	}
 	if err != nil {
-		d.issues = append(d.issues, &FieldError{Path: path, EnvVar: envVar, Source: chosen.source, Err: err})
+		d.issues = append(d.issues, &FieldError{Path: path, EnvVar: envVar, Source: chosen.source, Err: sanitizeErr(err, fv.Type(), secret)})
 	}
 	if have && !isDefault {
 		d.touched = true
 	}
 
-	secret := fi.secret || chosen.secret || holdsSecret(fv.Type()) || sensitiveName(fi.name) || sensitiveName(fi.field.Name)
 	e := Entry{Path: path, EnvVar: envVar, Source: chosen.source, Secret: secret, Required: fi.required, IsDefault: isDefault}
 	if have {
-		e.Value = displayValue(fv)
-		if secret && e.Value != "" {
-			e.Value = redacted
-		}
+		e.Value = maskIf(displayValue(fv), secret)
 	}
 	d.entries = append(d.entries, e)
 
@@ -278,17 +272,6 @@ func holdsSecret(t reflect.Type) bool {
 		}
 		return t == secretType
 	}
-}
-
-var sensitiveWords = []string{
-	"password", "passwd", "secret", "token", "apikey", "privatekey", "accesskey",
-	"clientsecret", "signingkey", "masterkey", "webhooksecret", "dsn", "credential",
-}
-
-// sensitiveName: a key whose name suggests a secret, ignoring case, _ and -.
-func sensitiveName(name string) bool {
-	n := foldKey(name)
-	return slices.ContainsFunc(sensitiveWords, func(w string) bool { return strings.Contains(n, w) })
 }
 
 func kindOf(v any) string {
@@ -524,7 +507,7 @@ func displayValue(v reflect.Value) string {
 		if err != nil {
 			return ""
 		}
-		return string(b)
+		return redactURLs(string(b))
 	}
 	switch v.Kind() {
 	case reflect.Slice, reflect.Array:
@@ -537,7 +520,7 @@ func displayValue(v reflect.Value) string {
 		parts := make([]string, 0, v.Len())
 		for it := v.MapRange(); it.Next(); {
 			k := fmt.Sprint(it.Key().Interface())
-			parts = append(parts, k+"="+maskIf(displayValue(it.Value()), sensitiveName(k)))
+			parts = append(parts, k+"="+maskIf(displayValue(it.Value()), IsSensitiveName(k)))
 		}
 		slices.Sort(parts)
 		return "{" + strings.Join(parts, ",") + "}"
@@ -545,12 +528,25 @@ func displayValue(v reflect.Value) string {
 		var parts []string
 		for _, fi := range fieldsOf(v.Type()) {
 			fv := v.FieldByIndex(fi.field.Index)
-			mask := fi.secret || holdsSecret(fi.field.Type) || sensitiveName(fi.name) || sensitiveName(fi.field.Name)
+			mask := fi.secret || holdsSecret(fi.field.Type) || IsSensitiveName(fi.name) || IsSensitiveName(fi.field.Name)
 			parts = append(parts, fi.name+"="+maskIf(displayValue(fv), mask))
 		}
 		return "{" + strings.Join(parts, ",") + "}"
 	}
-	return fmt.Sprint(v.Interface())
+	return redactURLs(fmt.Sprint(v.Interface()))
+}
+
+// sanitizeErr keeps a parse error from carrying a raw value into a
+// FieldError: a secret field's error names only the type it wanted, and
+// any other error has its URL passwords masked.
+func sanitizeErr(err error, t reflect.Type, secret bool) error {
+	if secret {
+		return fmt.Errorf("invalid value for %s (value hidden: the field is secret)", t)
+	}
+	if s, changed := RedactURLPassword(err.Error()); changed {
+		return errors.New(s)
+	}
+	return err
 }
 
 func maskIf(s string, mask bool) string {

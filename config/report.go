@@ -31,14 +31,19 @@ type Entry struct {
 	IsDefault bool   `json:"is_default"`
 }
 
-// Redacted returns a copy of r with every secret value masked.
+// Redacted returns a copy of r with every secret value masked. It does not
+// trust the Secret flags alone: an entry whose path has a sensitive name is
+// masked and marked secret too, and the password of any URL in any other
+// value is masked.
 func (r *Report) Redacted() *Report {
 	if r == nil {
 		return nil
 	}
 	out := &Report{Env: r.Env, LoadedFiles: slices.Clone(r.LoadedFiles), Entries: slices.Clone(r.Entries)}
 	for i := range out.Entries {
-		out.Entries[i].Value = maskIf(out.Entries[i].Value, out.Entries[i].Secret)
+		e := &out.Entries[i]
+		e.Secret = e.Secret || isSensitivePath(e.Path)
+		e.Value = maskIf(redactURLs(e.Value), e.Secret)
 	}
 	return out
 }

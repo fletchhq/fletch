@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/fletchhq/fletch/config"
 )
@@ -61,5 +62,37 @@ func TestDashConfigRedactsSecrets(t *testing.T) {
 func TestDashConfigPanelIDReserved(t *testing.T) {
 	if !strings.Contains(strings.Join(reservedPanelIDs, ","), "config") {
 		t.Fatal("config must be a reserved panel ID")
+	}
+}
+
+func TestDashConfigWireNeverLeaksNestedOrURLSecrets(t *testing.T) {
+	clearDevEnv(t)
+	type cfg struct {
+		Vault struct {
+			Addr string
+			Opts map[string]string
+		} `secret:"true"`
+		Credentials struct{ Host string }
+		Upstream    string
+		Port        int `secret:"true"`
+	}
+	fsys := fstest.MapFS{"app.yaml": {Data: []byte("vault: {addr: RAW_ADDR, opts: {r: RAW_OPT}}\ncredentials: {host: RAW_HOST}\nupstream: postgres://u:RAW_PW@db/x\nport: RAW_PORT\n")}}
+	_, rep, err := config.LoadWithReport[cfg](config.WithFS(fsys), config.WithNoDotEnv())
+	if err == nil || strings.Contains(err.Error(), "RAW_") {
+		t.Fatalf("want a parse error without the secret value, got %v", err)
+	}
+	rep.Entries = append(rep.Entries, config.Entry{Path: "zz.api_token", Value: "RAW_UNFLAGGED"})
+	a := New()
+	a.configReport = rep
+	s := newDashServer(t, a)
+	code, raw, _ := s.do(http.MethodGet, "/api/config", nil, http.Header{})
+	if code != 200 {
+		t.Fatalf("status %d: %s", code, raw)
+	}
+	if strings.Contains(string(raw), "RAW_") {
+		t.Fatalf("raw secret on the wire: %s", raw)
+	}
+	if !strings.Contains(string(raw), "postgres://u:xxxxx@db/x") {
+		t.Fatalf("masked URL missing: %s", raw)
 	}
 }

@@ -37,6 +37,27 @@ func (s *sources) lookup(name string) (string, bool) {
 	return v, ok
 }
 
+// envOverride is the environment value that beats the current one (cur,
+// when have is true) for the first of names that is set: the OS environment
+// always wins, and dotenv wins over anything ranked below it, so a provider
+// beats dotenv. Load and Inspect both use it.
+func (s *sources) envOverride(names []string, cur origin, have bool) (origin, string, string, bool) {
+	for _, n := range names {
+		if v, ok := s.lookupOS(n); ok {
+			return origin{source: "env:" + n, rank: rankOSEnv}, v, n, true
+		}
+	}
+	if have && cur.rank >= rankDotEnv {
+		return origin{}, "", "", false
+	}
+	for _, n := range names {
+		if v, ok := s.dotenv[n]; ok {
+			return origin{source: s.dotenvSrc[n], rank: rankDotEnv}, v, n, true
+		}
+	}
+	return origin{}, "", "", false
+}
+
 func gather(o *options) *sources {
 	s := &sources{tree: newTree(), dotenv: map[string]string{}, dotenvSrc: map[string]string{}, lookupOS: os.LookupEnv}
 	if !o.noDotEnv {
@@ -155,6 +176,14 @@ func (s *sources) readYAML(cfg fs.FS, label string, files []string) {
 			return strings.Compare(a, b)
 		})
 	}
+	// Every base layer merges before any env overlay, so a later base file
+	// never overwrites an earlier file's env section.
+	type layer struct {
+		prefix string
+		m      map[string]any
+		o      origin
+	}
+	var overlays []layer
 	for _, name := range files {
 		m, ok := s.parseYAMLFile(cfg, label, name, explicit)
 		if !ok {
@@ -168,22 +197,30 @@ func (s *sources) readYAML(cfg fs.FS, label string, files []string) {
 		if isEnvSectioned(m, s.env) {
 			base, _ := m["default"].(map[string]any)
 			over, _ := m[s.env].(map[string]any)
+			s.interpolateMap(base, "default", src)
+			s.interpolateMap(over, s.env, src)
 			prefix := mountPoint(section, append(mapKeys(base), mapKeys(over)...))
 			if base != nil {
 				s.tree.merge(prefix, base, origin{source: src, rank: rankYAML})
 			}
 			if over != nil {
-				s.tree.merge(prefix, over, origin{source: src + "#" + s.env, rank: rankEnvYAML})
+				overlays = append(overlays, layer{prefix, over, origin{source: src + "#" + s.env, rank: rankEnvYAML}})
 			}
 			continue
 		}
+		s.interpolateMap(m, "", src)
 		s.tree.merge(mountPoint(section, mapKeys(m)), m, origin{source: src, rank: rankYAML})
 	}
 	for _, ext := range []string{".yaml", ".yml"} {
 		name := path.Join("environments", s.env+ext)
 		if m, ok := s.parseYAMLFile(cfg, label, name, false); ok {
-			s.tree.merge("", m, origin{source: "yaml:" + joinLabel(label, name), rank: rankEnvYAML})
+			src := "yaml:" + joinLabel(label, name)
+			s.interpolateMap(m, "", src)
+			overlays = append(overlays, layer{"", m, origin{source: src, rank: rankEnvYAML}})
 		}
+	}
+	for _, l := range overlays {
+		s.tree.merge(l.prefix, l.m, l.o)
 	}
 }
 
@@ -231,8 +268,8 @@ func isEnvSectioned(m map[string]any, env string) bool {
 	return anchor
 }
 
-// parseYAMLFile reads, parses, and interpolates one file. A missing file
-// is an issue only when required.
+// parseYAMLFile reads and parses one file; the caller interpolates the
+// parts it uses. A missing file is an issue only when required.
 func (s *sources) parseYAMLFile(cfg fs.FS, label, name string, required bool) (map[string]any, bool) {
 	src := "yaml:" + joinLabel(label, name)
 	b, err := fs.ReadFile(cfg, name)
@@ -249,7 +286,6 @@ func (s *sources) parseYAMLFile(cfg fs.FS, label, name string, required bool) (m
 		s.issue(src, err)
 		return nil, false
 	}
-	s.interpolateMap(m, "", src)
 	return m, m != nil
 }
 
@@ -316,7 +352,7 @@ func interpolate(s string, lookup func(string) (string, bool)) (string, error) {
 		case '{':
 			end := strings.IndexByte(s[i+2:], '}')
 			if end < 0 {
-				return "", fmt.Errorf("%w: unterminated ${ in %q", ErrInterpolation, s)
+				return "", fmt.Errorf("%w: unterminated ${", ErrInterpolation)
 			}
 			expr := s[i+2 : i+2+end]
 			val, err := expand(expr, lookup)
@@ -390,6 +426,10 @@ func (s *sources) readCredentials(o *options, cfg fs.FS, label string) {
 		plain, err := Decrypt(b, key)
 		if err != nil {
 			s.issue(src, fmt.Errorf("cannot decrypt %s with the key from %s: %w", display, keySrc, err))
+			continue
+		}
+		if err := ValidateCredentialsYAML(plain); err != nil {
+			s.issue(src, fmt.Errorf("%s: decrypted content: %w", display, err))
 			continue
 		}
 		m, err := parseYAMLMap(plain)

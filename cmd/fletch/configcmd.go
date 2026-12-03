@@ -7,7 +7,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"go/types"
 	"io"
 	"io/fs"
 	"os"
@@ -144,6 +143,7 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 2
 	}
 	rep, ok, appErr := appConfigReport(ctx, stderr, *env)
+	var loadErr error
 	via := "app"
 	if !ok {
 		via = "files"
@@ -154,10 +154,9 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			fmt.Fprintf(stderr, "fletch config show: no %s/ directory here: run it in the project root\n", configDir)
 			return 1
 		}
-		var err error
-		rep, err = config.Inspect(directConfigOptions(*env)...)
-		if err != nil {
-			fmt.Fprintln(stderr, "fletch config show:", err)
+		rep, loadErr = config.Inspect(directConfigOptions(*env)...)
+		if loadErr != nil {
+			fmt.Fprintln(stderr, "fletch config show:", loadErr)
 		}
 		if rep == nil {
 			return 1
@@ -171,11 +170,18 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if view.Entries == nil {
 		view.Entries = []config.Entry{}
 	}
+	// The partial report is still printed, but a load problem such as a
+	// missing master key fails the command.
+	code := 0
 	if *asJSON {
-		return writeValue(stdout, stderr, view)
+		code = writeValue(stdout, stderr, view)
+	} else {
+		printConfig(stdout, view)
 	}
-	printConfig(stdout, view)
-	return 0
+	if loadErr != nil {
+		return 1
+	}
+	return code
 }
 
 func printConfig(w io.Writer, v configShowView) {
@@ -337,10 +343,7 @@ type envVarSpec struct {
 	required map[string]bool
 }
 
-var (
-	placeholderRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([-?])([^}]*))?\}`)
-	secretNameRE  = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|SECRET|TOKEN|APIKEY|API_KEY|PRIVATE|CREDENTIAL|DSN|MASTER_KEY|(^|_)KEY($|_))`)
-)
+var placeholderRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([-?])([^}]*))?\}`)
 
 func configEnvExample(args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("config env-example", stderr)
@@ -353,7 +356,7 @@ func configEnvExample(args []string, stdout, stderr io.Writer) int {
 	get := func(name string) *envVarSpec {
 		v := vars[name]
 		if v == nil {
-			v = &envVarSpec{name: name, required: map[string]bool{}, secret: secretNameRE.MatchString(name)}
+			v = &envVarSpec{name: name, required: map[string]bool{}, secret: config.IsSensitiveName(name)}
 			vars[name] = v
 		}
 		return v
@@ -434,8 +437,7 @@ func scanConfigGo(get func(string) *envVarSpec) error {
 				default:
 					v.required["required ("+req+")"] = true
 				}
-				typ := types.ExprString(fld.Type)
-				if tag.Get("secret") == "true" || typ == "Secret" || strings.HasSuffix(typ, ".Secret") {
+				if tag.Get("secret") == "true" || holdsSecretExpr(fld.Type) || slices.ContainsFunc(fld.Names, func(n *ast.Ident) bool { return config.IsSensitiveName(n.Name) }) {
 					v.secret = true
 				}
 			}
@@ -443,6 +445,29 @@ func scanConfigGo(get func(string) *envVarSpec) error {
 		})
 	}
 	return nil
+}
+
+// holdsSecretExpr reports whether a field type is config.Secret or holds
+// one: *Secret, []Secret, [N]Secret, map[K]Secret, nested any number deep.
+func holdsSecretExpr(e ast.Expr) bool {
+	for {
+		switch x := e.(type) {
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.ArrayType:
+			e = x.Elt
+		case *ast.MapType:
+			e = x.Value
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.Ident:
+			return x.Name == "Secret"
+		case *ast.SelectorExpr:
+			return x.Sel.Name == "Secret"
+		default:
+			return false
+		}
+	}
 }
 
 // scanConfigYAML reads the ${VAR:-default} and ${VAR:?message}
@@ -526,8 +551,11 @@ func renderEnvExample(vars map[string]*envVarSpec) string {
 		sort.Slice(vs, func(i, j int) bool { return vs[i].name < vs[j].name })
 		fmt.Fprintf(&b, "\n# %s\n", g)
 		for _, v := range vs {
+			// A default holding a URL password is a secret too: it must not be
+			// written to a file meant to be committed.
+			secret := v.secret || v.hasDef && config.HasURLPassword(v.def)
 			var notes []string
-			if v.secret {
+			if secret {
 				notes = append(notes, "secret")
 			}
 			notes = append(notes, slices.Sorted(mapKeys(v.required))...)
@@ -535,7 +563,7 @@ func renderEnvExample(vars map[string]*envVarSpec) string {
 				fmt.Fprintf(&b, "# %s\n", strings.Join(notes, ", "))
 			}
 			val := ""
-			if v.hasDef && !v.secret {
+			if v.hasDef && !secret {
 				val = quoteDotEnv(v.def)
 			}
 			fmt.Fprintf(&b, "%s=%s\n", v.name, val)
