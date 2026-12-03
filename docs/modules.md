@@ -1,0 +1,82 @@
+# Modules
+
+`fletch new` writes a modular monolith: each domain is a vertical slice under `modules/<domain>/` that owns its routes, handlers, tables, views, jobs, and events. There is no `internal/`, no `cmd/<name>/`, and no `tools/` directory.
+
+## Layout
+
+```
+main.go                thin entry: bootstrap.App().Main(ctx)
+bootstrap/app.go       config, database, storage, and app.Mount(...)
+config/                typed config structs; config/*.yaml
+modules/<domain>/      module.go  routes.go  handlers.go  service.go
+                       schema.go  schema_gen.go  store.go
+                       views/*.crest  jobs.go  events.go  policy.go  *_test.go
+ui/                    shared Crest components
+layouts/               shared page layouts
+commands/              app commands; commands_gen.go is generated
+resources/             CSS and JS sources
+public/                static files and built assets
+database/              migrations/ (SQL, snapshot.json), seeders/
+storage/               the local disk and the SQLite file
+tests/                 app-level tests
+.fletch/               caches and scaffold.json
+```
+
+## A module
+
+A module implements `fletch.Module`:
+
+```go
+type Module interface {
+	Name() string
+	Register(a *App) error
+}
+```
+
+`Register` adds the module's routes, job handlers, and subscriptions to the app. The scaffold's modules call `m.routes(a)` and `m.jobs(a)`. `bootstrap/app.go` passes them to `app.Mount(...)`:
+
+```go
+if err := app.Mount(home.New(db, "shop"), posts.New(db)); err != nil { ... }
+```
+
+`Mount` registers in order and fails on an empty or repeated name or on any `Register` error.
+
+A module exposes a `Service` (its public API) and events (`events.go`, typed pub/sub topics). Its `store.go`, `schema.go`, and `schema_gen.go` are private to it.
+
+## fletch make
+
+Run in the app root. Every generator takes `--json` (what was created and updated, or `{"error":{"code","message","hint"}}`) and `--force` to overwrite.
+
+| Command | Writes |
+| --- | --- |
+| `fletch make module <name>` | `modules/<name>/` in full, runs `fletch gen` on it, and mounts it in `bootstrap/app.go` |
+| `fletch make handler <module> <name> [--method GET] [--path /<module>/<name>]` | `handler_<name>.go`, registered in the module's `routes.go` |
+| `fletch make live <module> <name>` | A Live component and its `.crest` template, registered in `routes.go` |
+| `fletch make job <module> <name>` | `job_<name>.go` with its args type, registered in `jobs.go` |
+| `fletch make policy <module> <name>` | A policy type, appended to `policy.go` |
+| `fletch make command <name>` | `commands/<name>.go`, then regenerates `commands_gen.go` |
+| `fletch make migration <name> [--sql]` | A blank `database/migrations/<timestamp>_<name>.sql` |
+| `fletch make seeder <name>` | `database/seeders/<name>.go` |
+
+Output lists `created` files and `updated` files (an edited `routes.go`, `jobs.go`, `policy.go`, or `bootstrap/app.go`), then `next:` steps. After `make module`: edit `schema.go`, run `fletch gen`, then `fletch db generate create_<name>` and `fletch db migrate`.
+
+## fletch check
+
+`fletch check` enforces the boundaries:
+
+| Code | Reports |
+| --- | --- |
+| `W0510` | Module boundary: a module imports a package inside another module, or uses another module's schema or store names (`posts.PostsRow`, `users.Users`). Call the other module's `Service`, or subscribe to its events. |
+| `W0511` | Table ownership: a module's SQL or builder reads or writes a table that another module owns. |
+| `W0512` | A directory under `modules/` that `bootstrap` never mounts. |
+| `W0513` | `schema.go` declares changes that no migration has: run `fletch db generate`. |
+| `W0514` | `openapi.json` is stale: run `fletch gen openapi`. |
+| `W0515` | An invalid `schema.go`. |
+
+`fletch ax inspect modules` lists each module with its tables, and `fletch ax inspect schema` the whole schema.
+
+## Talking between modules
+
+- Synchronously: import the other module's package root and call its `Service`.
+- Asynchronously: publish an event from `events.go` (`PublishCreated`) and subscribe with `OnCreated`, with a group name when one replica should handle each event. See [pubsub.md](pubsub.md).
+- Background work: a job in `jobs.go` (see [quiver.md](quiver.md)).

@@ -1,5 +1,19 @@
 # CLI and agent tools
 
+`fletch --help` lists every command and `fletch <command> --help` (or `-h`) prints one command's usage; both exit 0 and write to stdout. `fletch version` (also `--version`, `-v`) prints the version. A mistyped command prints `fletch: unknown command "<name>"` and a hint, and exits 2.
+
+## fletch new
+
+`fletch new <name|path> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]` writes a runnable modular monolith (see [modules.md](modules.md)). A path such as `./shop` or `/tmp/shop` names the app after its last element and creates it there; use `--dir` when that element is not a valid name. The scaffold includes `AGENTS.md`, `CLAUDE.md`, skills, and `.mcp.json` (what `fletch ax sync` writes), so agents can work in it at once. It ends with `next: cd <dir> && fletch dev`; `go test ./...` runs the tests.
+
+## fletch build
+
+`fletch build [-o <file>] [--os <goos>] [--arch <goarch>] [--ldflags <flags>] [--tags <tags>] [--skip-assets] [--json]` runs `fletch gen`, builds `resources/` into `public/dist` (`fletch assets build`), and compiles the app with `CGO_ENABLED=0` into one binary, `bin/<app name>` by default. `--os` and `--arch` cross-compile. `--json` prints the binary path, size, duration, and what ran.
+
+## fletch make
+
+`fletch make module|handler|live|job|command|policy|migration|seeder <name...> [--json] [--force]` generates a module or one of its parts and registers it. `make handler` takes `--method` and `--path`. The output lists the files created, the existing files it updated (such as `routes.go`), and the next steps; with `--json` a failure is `{"error":{"code","message","hint"}}`. See [modules.md](modules.md).
+
 ## fletch dev
 
 Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
@@ -13,7 +27,7 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - A local socket serves the runtime tools (`logs`, `last_error`, and app-provided `live_state`, `query`, `jobs`) to `fletch mcp`; its address is in `.fletch/dev/ax.json`.
 - `--https` serves the dev proxy over TLS at `https://<app>.localhost:<port>` (see Local HTTPS and DNS below).
 - The dev dashboard (see below) gets its own stable port, `127.0.0.1` on the `--addr` port plus 1000 (`4000` by default), or `--dashboard-addr`; `--no-dashboard` turns it off. fletch dev forwards that port to the dashboard of whichever build is current, so its URL survives rebuilds and nothing binds twice. Each build gets `FLETCH_DASHBOARD_ADDR` (a private port), `FLETCH_DEV_PROXY` (the proxy's URL, used for links), or `FLETCH_NO_DASHBOARD=1`.
-- After the first build it prints a banner with the app URL, the dashboard URL, the startup time, and the app's routes, database, jobs, mail, Live pages, and assets, read from the running build. The app itself prints no banner under fletch dev, only its request log, prefixed `app[n]`.
+- After the first build it prints a banner with the app's name (the module's last path element), the app URL, the dashboard URL, the time to ready in ms, and the app's routes, database, jobs, mail, Live pages, and assets, read from the running build. The build's own time is logged before it as `built in N ms`. The app itself prints no banner under fletch dev, only its request log, prefixed `app[n]`.
 
 - A `go.mod` or `go.sum` that is out of sync (`missing go.sum entry`, `updates to go.mod needed`, `no required module provides package`) is shown once, with the raw `go build` output and a hint, in the terminal and in the overlay. When `go.mod` replaces `github.com/fletchhq/fletch` with a local checkout that has modules `go.mod` does not replace yet, the hint names them. `fletch check` and every command that builds the app give the same hint.
 - `--tidy` runs `fletch mod sync` before the first build.
@@ -121,7 +135,7 @@ A typical setup, once: `fletch tls trust`, `sudo fletch dns setup`. Per app: `fl
 
 ## fletch gen
 
-Writes `_crest.go` (Crest), `_bind.go` (router binders), and Bob models when `bobgen.yaml` exists. Directories default to `./...`. With an `app/commands/` package it also writes `app/commands/commands_gen.go` (see App commands).
+Writes `_crest.go` (Crest), `_bind.go` (router binders), each module's `schema_gen.go` (Nock rows, inputs, and columns; see [data-and-migrations.md](data-and-migrations.md)), and `commands/commands_gen.go` (see App commands). Directories default to `./...`. `fletch gen openapi [--out openapi.json]` writes an OpenAPI 3.1 document from the routes.
 
 ## fletch check --json
 
@@ -133,10 +147,11 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 | W02xx | Auth: inputs without `Authorize` or `fletch.Public`, `Authorize` that only returns nil |
 | W03xx | Templates and plugins, from the Crest compiler; `GO` for Go errors mapped to `.crest` positions; W0343 with `--cold-plugins` |
 | W04xx | Assets: `asset("...")` naming a missing file |
+| W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema; islands (W0501 to W0503). See [modules.md](modules.md) |
 
 ## fletch db
 
-`fletch db diff <name>` and `fletch db migrate`; see data-and-migrations.
+`fletch db generate [name]` diffs `modules/*/schema.go` against `database/migrations/snapshot.json` and writes a migration; `fletch db migrate|rollback|status|fresh|seed` run the built-in migrator on SQLite or Postgres. See [data-and-migrations.md](data-and-migrations.md).
 
 ## App commands
 
@@ -151,7 +166,7 @@ Built-in commands:
 | Command | Does |
 | --- | --- |
 | `serve [--addr host:port] [--dev [--https]] [--dashboard-addr 127.0.0.1:port] [--no-dashboard]` | Serves HTTP and runs the job queue's workers (unless `fletch.WithoutQueueWorker`) until SIGINT or SIGTERM, then shuts down gracefully. Address: `--addr`, then `FLETCH_ADDR`, then `:$PORT`, then `:8080`. Prints the startup banner (see Terminal output). `--dev` (or `FLETCH_DEV=1`) adds the request log and the dev dashboard. It is the default: no command, or a leading flag, runs `serve`, so `go run ./cmd/<name>` and `fletch dev` work unchanged. |
-| `migrate [--dir db/migrations] [--dsn <dsn> [--driver sqlite]] [--status] [--dry-run]` | Applies pending `*.sql` migrations to the `fletch.WithDB` database, or to `--dsn` opened with a `database/sql` driver the app links. `--status` lists each as applied or pending; `--dry-run` lists what would run. Neither writes to the database. |
+| `migrate [--dir database/migrations] [--dsn <dsn> [--driver sqlite]] [--status] [--dry-run]` | Applies pending `*.sql` migrations to the `fletch.WithDB` database, or to `--dsn` opened with a `database/sql` driver the app links. `--status` lists each as applied or pending; `--dry-run` lists what would run. Neither writes to the database. |
 | `work [--queues a,b]` | Runs the job queue's workers without HTTP until SIGINT or SIGTERM, also when the web process uses `fletch.WithoutQueueWorker`. `--queues` limits it to the named queues, each with its configured concurrency. It refuses the in-process default queue, which another process cannot share. |
 | `jobs list\|stats\|retry <id>\|cancel <id>\|pause <queue>\|resume <queue>` | Lists and manages stored jobs (`--queue`, `--state`, `--limit`, `--json`). Needs a queue shared between processes. See [quiver.md](quiver.md). |
 | `routes [--json]` | Lists the registered routes. |
@@ -159,9 +174,9 @@ Built-in commands:
 
 Add commands with `fletch.WithCommands(...)` or `app.Command(...)`. A command is a `cli.Command` from `github.com/fletchhq/fletch/cli`, a standard-library-only module: a name, a summary, a usage line, a `Flags func(*flag.FlagSet)`, and `Run(ctx, *cli.Context) error`. Flags may come before or after positional arguments. `fletch.AppFrom(ctx)` returns the app and `fletch.DB(ctx)` its database. Return `cli.Exit(code)` to exit with a specific code; a bad command line exits 2 and any other error 1. A command named like a built-in replaces it.
 
-Put commands in `app/commands/`: every exported `func X() cli.Command`, and every exported type with a `Command() cli.Command` method, is collected by `fletch gen` into `app/commands/commands_gen.go`, which provides `All() []cli.Command` and `Register(*fletch.App)`. The app passes `fletch.WithCommands(commands.All()...)`.
+Put commands in `commands/` (`fletch make command <name>`): every exported `func X() cli.Command`, and every exported type with a `Command() cli.Command` method, is collected by `fletch gen` into `commands/commands_gen.go`, which provides `All() []cli.Command` and `Register(*fletch.App)`. The app passes `fletch.WithCommands(commands.All()...)`.
 
-The fletch CLI runs them too. In an app directory, any command that is not a fletch command runs as an app command: `fletch seed-demo --reset`, `fletch serve`, `fletch migrate --status`. It builds the app into `.fletch/bin/app` when its sources changed and runs it with the terminal's stdin, stdout, and stderr, relays SIGINT and SIGTERM, and exits with its exit code. `fletch app <command> [args...]` (or `fletch run`) always runs the app, for a command that shares a name with a fletch command such as `dev`. `fletch help` lists the app's commands under "App commands", from `.fletch/bin/app --fletch-commands --json`, cached in `.fletch/bin/app.commands.json` until the binary is rebuilt. `fletch db migrate` is unchanged: it migrates a SQLite file without building the app.
+The fletch CLI runs them too. In an app directory, any command that is not a fletch command runs as an app command: `fletch seed-demo --reset`, `fletch serve`, `fletch migrate --status`. It builds the app into `.fletch/bin/app` when its sources changed and runs it with the terminal's stdin, stdout, and stderr, relays SIGINT and SIGTERM, and exits with its exit code. `fletch app <command> [args...]` (or `fletch run`) always runs the app, for a command that shares a name with a fletch command such as `dev`. `fletch help` lists the app's commands under "App commands", from `.fletch/bin/app --fletch-commands --json`, cached in `.fletch/bin/app.commands.json` until the binary is rebuilt. `fletch db migrate` does not build the app: it applies `database/migrations` to the database in `DATABASE_URL`, else `storage/app.db`.
 
 ## fletch config and fletch credentials
 
@@ -214,4 +229,4 @@ Tier 3 islands are small Go packages under `islands/<name>` that TinyGo compiles
 
 ## fletch docs
 
-`fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them offline.
+`fletch docs` (or `fletch docs list [--json]`) lists the doc topics bundled with this Fletch version. `fletch docs show <topic>` prints one, such as `fletch docs show quiver`. `fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them offline.

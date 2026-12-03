@@ -197,18 +197,29 @@ func (Policy) Allow(actorID int64, action string) bool { return false }
 	{"module_test.go", `package {{pkg}}_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/nock/migrate"
 	"github.com/fletchhq/fletch/nock/sqlite"
 	"github.com/fletchhq/fletch/testkit"
 
 	"{{module}}/modules/{{pkg}}"
 )
 
+func newModule(t *testing.T) *{{pkg}}.Module {
+	t.Helper()
+	db := sqlite.Memory(t)
+	if _, err := migrate.New(db.Database, os.DirFS("../../database/migrations")).Up(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return {{pkg}}.New(db)
+}
+
 func TestIndexPage(t *testing.T) {
-	m := {{pkg}}.New(sqlite.Memory(t))
+	m := newModule(t)
 	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
 		app := fletch.New(d.Options()...)
 		return app, app.Mount(m)

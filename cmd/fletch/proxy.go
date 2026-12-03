@@ -21,7 +21,7 @@ import (
 
 // fletchCommands are the top-level commands of the fletch CLI itself. An
 // app command of the same name runs only through fletch app <name>.
-var fletchCommands = []string{"new", "upgrade", "mod", "build", "dev", "gen", "check", "db", "make", "assets", "config", "credentials", "storage", "inspect", "ax", "state", "mcp", "lsp", "island", "docs", "tls", "dns", "link", "unlink", "sites", "proxy", "app", "run", "help"}
+var fletchCommands = []string{"new", "upgrade", "mod", "build", "dev", "gen", "check", "db", "make", "assets", "config", "credentials", "storage", "inspect", "ax", "state", "mcp", "lsp", "island", "docs", "tls", "dns", "link", "unlink", "sites", "proxy", "app", "run", "help", "version"}
 
 var errNoApp = &ax.ToolError{
 	Code:    "no_app",
@@ -145,7 +145,7 @@ func proxyApp(ctx context.Context, args []string, stdout, stderr io.Writer) (cod
 		return 1, true
 	}
 	if !slices.ContainsFunc(m.Commands, func(c cli.CommandSpec) bool { return c.Name == args[0] }) {
-		fmt.Fprintf(stderr, "fletch: unknown command %q\n\n%s\n", args[0], usage)
+		fmt.Fprintf(stderr, "fletch: unknown command %q\n%s\n", args[0], unknownHint)
 		printAppCommands(stderr, m)
 		return 2, true
 	}

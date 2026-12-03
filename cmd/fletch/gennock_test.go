@@ -137,10 +137,13 @@ func TestAxInspectModulesSchemaAndOpenAPI(t *testing.T) {
 		t.Errorf("schema tool for one table:\n%s", one)
 	}
 
-	out, errOut, code = runCLI(t, "ax", "inspect", "openapi")
+	out, errOut, code = runCLI(t, "ax", "inspect", "openapi", "--json")
 	var doc map[string]any
 	if code != 0 || json.Unmarshal([]byte(out), &doc) != nil || doc["openapi"] != "3.1.0" || !strings.Contains(out, `"/invoices"`) {
-		t.Fatalf("openapi: exit %d %s\n%s", code, errOut, out)
+		t.Fatalf("openapi --json: exit %d %s\n%s", code, errOut, out)
+	}
+	if textOut, errOut, code := runCLI(t, "ax", "inspect", "openapi"); code != 0 || strings.HasPrefix(strings.TrimSpace(textOut), "{") || !strings.Contains(textOut, "openapi 3.1.0") || !strings.Contains(textOut, "/invoices") {
+		t.Fatalf("openapi text: exit %d %s\n%s", code, errOut, textOut)
 	}
 	if _, _, code := runCLI(t, "ax", "inspect", "nonsense"); code != 2 {
 		t.Errorf("unknown section: exit %d", code)

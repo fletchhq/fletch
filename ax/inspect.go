@@ -9,6 +9,40 @@ type InspectReport struct {
 	Elements   []ElementInspect         `json:"elements"`
 	Commands   []CommandInspect         `json:"commands,omitempty"`
 	Config     *ConfigInspect           `json:"config,omitempty"`
+	// Routes, Live, Jobs, PubSub, and Storage are set by App.Inspect and
+	// the overview of --fletch-inspect; Registry.Report leaves them out.
+	Routes  []RouteInfo     `json:"routes,omitempty"`
+	Live    []ComponentInfo `json:"live,omitempty"`
+	Jobs    *JobsInspect    `json:"jobs,omitempty"`
+	PubSub  *PubSubInspect  `json:"pubsub,omitempty"`
+	Storage *StorageInspect `json:"storage,omitempty"`
+}
+
+// JobsInspect is the jobs section: the queue provider, the job kinds with
+// a handler, and the registered schedules.
+type JobsInspect struct {
+	Provider     string            `json:"provider"`
+	Settings     map[string]string `json:"settings,omitempty"`
+	Capabilities []string          `json:"capabilities"`
+	Kinds        []string          `json:"kinds"`
+	Schedules    []ScheduleInspect `json:"schedules"`
+}
+
+// ScheduleInspect is one registered schedule.
+type ScheduleInspect struct {
+	Name string `json:"name"`
+	Spec string `json:"spec"`
+	Kind string `json:"kind"`
+}
+
+// PubSubInspect is the pubsub section: the broker, its capabilities, and
+// the topics, patterns, and consumer groups the app subscribes to.
+type PubSubInspect struct {
+	Provider     string            `json:"provider"`
+	Settings     map[string]string `json:"settings,omitempty"`
+	Capabilities []string          `json:"capabilities"`
+	Topics       []string          `json:"topics"`
+	Groups       []string          `json:"groups"`
 }
 
 // ConfigInspect is the app's redacted configuration report: the

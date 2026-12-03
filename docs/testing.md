@@ -7,7 +7,7 @@
 ```go
 tk := testkit.New(t,
 	testkit.WithRoutes(routes),
-	testkit.WithMigrations(os.DirFS("../db/migrations")),
+	testkit.WithMigrations(os.DirFS("../database/migrations")),
 	testkit.WithClockStart(time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC)),
 )
 ```

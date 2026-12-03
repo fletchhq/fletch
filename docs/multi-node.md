@@ -21,7 +21,7 @@ Where a proxy blocks WebSocket upgrades, the client falls back to server-sent ev
 
 `fletch.WithPubSub(broker)` takes any `pubsub.Broker`. Without one the in-memory broker only reaches subscribers in the same process.
 
-| | `pubsub/pgnotify` | `pubsub/nats` |
+| | `pubsub/postgres` | `pubsub/nats` |
 | --- | --- | --- |
 | Needs | Postgres you already run | A NATS server with JetStream |
 | Delivery | `NOTIFY` carries a pointer; the payload lives in a table | JetStream stream with per-topic subjects |
@@ -30,8 +30,8 @@ Where a proxy blocks WebSocket upgrades, the client falls back to server-sent ev
 | Best for | Small and medium fan-out, zero extra infrastructure | High fan-out, many topics, many nodes |
 
 ```go
-broker := pgnotify.New(os.Getenv("DATABASE_URL"),
-	pgnotify.WithRetention(24*time.Hour))
+broker := postgres.New(os.Getenv("DATABASE_URL"), // github.com/fletchhq/fletch/pubsub/postgres
+	postgres.WithRetention(24*time.Hour))
 app := fletch.New(fletch.WithPubSub(broker))
 ```
 
@@ -39,7 +39,7 @@ app := fletch.New(fletch.WithPubSub(broker))
 broker := nats.New("nats://nats:4222", nats.WithStream("fletch"), nats.WithMaxAge(time.Hour))
 ```
 
-The full broker reference, including SNS and Redis, is [pubsub.md](pubsub.md). Start with `pgnotify` (now `pubsub/postgres`); move to `nats` when notification volume or node count makes Postgres the bottleneck. Both pass the same `pubsubtest` conformance suite, so the swap is one line.
+The full broker reference, including SNS and Redis, is [pubsub.md](pubsub.md). Start with `pubsub/postgres`; move to `nats` when notification volume or node count makes Postgres the bottleneck. Both pass the same `pubsubtest` conformance suite, so the swap is one line.
 
 ## Shared sessions and cache
 

@@ -5,7 +5,7 @@ Quiver is Fletch's job queue (full reference: [quiver.md](quiver.md)): at-least-
 | Driver | Use |
 |---|---|
 | `quiver.Memory()` | Tests and single-process development (the default without a database). |
-| `quiver/sqlite` | SQLite (the default with a SQLite database). `quiver/goqite` is a deprecated alias. |
+| `quiver/sqlite` | SQLite (the default with a SQLite database). |
 | `quiver/postgres` | Postgres: `FOR UPDATE SKIP LOCKED` claims and `LISTEN/NOTIFY` wakeups. |
 | `quiver/sqs` | Amazon SQS, paired with an outbox and a schedule store (see below). |
 

@@ -289,9 +289,9 @@ func TestConfigWithATypedApp(t *testing.T) {
 		t.Errorf("env override not shown:\n%s", out)
 	}
 
-	sec, errOut, code := runCLI(t, "ax", "inspect", "config")
+	sec, errOut, code := runCLI(t, "ax", "inspect", "config", "--json")
 	if code != 0 || strings.Contains(sec, rawSecrets) || !strings.Contains(sec, `"api_key"`) || !strings.Contains(sec, `"[REDACTED]"`) {
-		t.Fatalf("ax inspect config: exit %d err %s\n%s", code, errOut, sec)
+		t.Fatalf("ax inspect config --json: exit %d err %s\n%s", code, errOut, sec)
 	}
 	var section struct {
 		Env     string
@@ -341,12 +341,12 @@ func TestAxInspectConfigFallsBackToTheFiles(t *testing.T) {
 	t.Setenv("FLETCH_ENV", "")
 	t.Setenv("APP_ENV", "")
 	writeProject(t, map[string]string{"config/app.yaml": "app:\n  name: demo\n  api_key: " + rawSecrets + "\n"})
-	out := mustCLI(t, "ax", "inspect", "config")
+	out := mustCLI(t, "ax", "inspect", "config", "--json")
 	if strings.Contains(out, rawSecrets) || !strings.Contains(out, `"app.name"`) || !strings.Contains(out, `"[REDACTED]"`) {
 		t.Fatalf("fallback section:\n%s", out)
 	}
 	t.Chdir(t.TempDir())
-	out = mustCLI(t, "ax", "inspect", "config")
+	out = mustCLI(t, "ax", "inspect", "config", "--json")
 	if !strings.Contains(out, `"entries": []`) {
 		t.Fatalf("no config at all:\n%s", out)
 	}

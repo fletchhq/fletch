@@ -283,7 +283,7 @@ func TestSyncWritesEveryFile(t *testing.T) {
 
 func skillPaths() []string {
 	var out []string
-	for _, topic := range []string{"live-components", "data-and-migrations", "auth-and-inputs", "jobs-and-schedule", "testing", "assets-and-styles", "images-and-uploads", "crest-plugins", "multi-node"} {
+	for _, topic := range []string{"live-components", "modules", "data-and-migrations", "auth-and-inputs", "jobs-and-schedule", "testing", "config-and-credentials", "storage", "pubsub-and-events", "assets-and-styles", "images-and-uploads", "crest-plugins", "multi-node"} {
 		out = append(out, ".agents/skills/"+topic+"/SKILL.md")
 	}
 	return out
@@ -361,7 +361,7 @@ func TestDriftGeneratedFiles(t *testing.T) {
 				refs += len(ToolRefs(text))
 			}
 		}
-		if len(files) != 10 || refs < len(Tools()) {
+		if len(files) != len(Topics)+1 || refs < len(Tools()) {
 			t.Fatalf("checked %d files with %d tool references", len(files), refs)
 		}
 		for _, err := range CheckDrift(files, rep) {

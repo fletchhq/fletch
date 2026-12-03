@@ -25,7 +25,7 @@ import (
 
 const configUsage = `usage:
   fletch config show [--env <name>] [--json]
-  fletch config check [--env <name>]
+  fletch config check [--env <name>] [--json]
   fletch config env-example [--write]`
 
 func configCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -132,6 +132,8 @@ type configShowView struct {
 	Via         string         `json:"via"`
 	LoadedFiles []string       `json:"loaded_files"`
 	Entries     []config.Entry `json:"entries"`
+	// Error says why the command fails although it printed what it could.
+	Error *ax.ToolError `json:"error,omitempty"`
 }
 
 func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -139,7 +141,11 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	env := fl.String("env", "", "environment name (default FLETCH_ENV, APP_ENV, then development)")
 	asJSON := fl.Bool("json", false, "print JSON")
 	if err := fl.Parse(interspersed(args, "json")); err != nil || fl.NArg() != 0 {
-		fmt.Fprintln(stderr, configUsage)
+		if *asJSON {
+			writeJSONError(stdout, "bad_arguments", &ax.ToolError{Code: "bad_arguments", Message: "usage: fletch config show [--env <name>] [--json]"})
+		} else {
+			fmt.Fprintln(stderr, configUsage)
+		}
 		return 2
 	}
 	rep, ok, appErr := appConfigReport(ctx, stderr, *env)
@@ -151,7 +157,11 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			fmt.Fprintf(stderr, "fletch config show: the app did not report its config (%s); showing the config files only\n", firstLine(appErr))
 		}
 		if fi, err := os.Stat(configDir); err != nil || !fi.IsDir() {
-			fmt.Fprintf(stderr, "fletch config show: no %s/ directory here: run it in the project root\n", configDir)
+			if *asJSON {
+				writeJSONError(stdout, "no_config", &ax.ToolError{Code: "no_config", Message: "no " + configDir + "/ directory here", Hint: "run it in the project root"})
+			} else {
+				fmt.Fprintf(stderr, "fletch config show: no %s/ directory here: run it in the project root\n", configDir)
+			}
 			return 1
 		}
 		rep, loadErr = config.Inspect(directConfigOptions(*env)...)
@@ -159,6 +169,9 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			fmt.Fprintln(stderr, "fletch config show:", loadErr)
 		}
 		if rep == nil {
+			if *asJSON {
+				writeJSONError(stdout, "config_invalid", loadErr)
+			}
 			return 1
 		}
 		rep = rep.Redacted()
@@ -175,6 +188,12 @@ func configShow(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	// fails the command.
 	code := 0
 	if *asJSON {
+		switch {
+		case loadErr != nil:
+			view.Error = &ax.ToolError{Code: "config_invalid", Message: loadErr.Error(), Hint: "run fletch config check for every problem"}
+		case appErr != nil:
+			view.Error = &ax.ToolError{Code: "app_config_failed", Message: firstLine(appErr), Hint: "the values shown come from the config files only"}
+		}
 		code = writeValue(stdout, stderr, view)
 	} else {
 		printConfig(stdout, view)
@@ -225,8 +244,13 @@ func singleLine(s string) string {
 func configCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("config check", stderr)
 	env := fl.String("env", "", "environment name (default FLETCH_ENV, APP_ENV, then development)")
-	if err := fl.Parse(interspersed(args)); err != nil || fl.NArg() != 0 {
-		fmt.Fprintln(stderr, configUsage)
+	asJSON := fl.Bool("json", false, "print the result as JSON")
+	if err := fl.Parse(interspersed(args, "json")); err != nil || fl.NArg() != 0 {
+		if *asJSON {
+			writeJSONError(stdout, "bad_arguments", &ax.ToolError{Code: "bad_arguments", Message: "usage: fletch config check [--env <name>] [--json]"})
+		} else {
+			fmt.Fprintln(stderr, configUsage)
+		}
 		return 2
 	}
 	var problems []string
@@ -282,7 +306,15 @@ func configCheck(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	}
 
 	if len(problems) > 0 {
-		fmt.Fprintf(stderr, "config check failed: %d problem%s\n", len(problems), pluralS(len(problems)))
+		summary := fmt.Sprintf("config check failed: %d problem%s", len(problems), pluralS(len(problems)))
+		if *asJSON {
+			writeValue(stdout, stderr, configCheckFailure{
+				Error:    ax.ToolError{Code: "config_invalid", Message: summary, Hint: "fix each problem, then run fletch config check again"},
+				Problems: problems,
+			})
+			return 1
+		}
+		fmt.Fprintln(stderr, summary)
 		for _, p := range problems {
 			fmt.Fprintf(stderr, "  - %s\n", p)
 		}
@@ -292,8 +324,82 @@ func configCheck(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	if !typed {
 		scope = "config files only; the app reports no typed config (see fletch.WithConfigReport)"
 	}
+	if *asJSON {
+		return writeValue(stdout, stderr, configCheckResult{OK: true, Env: envName, Entries: entries, Files: files, Typed: typed})
+	}
 	fmt.Fprintf(stdout, "config OK: env %s, %d entries, %d files; %s\n", envName, entries, files, scope)
 	return 0
+}
+
+// configCheckResult is `fletch config check --json` when the config is
+// valid. Typed is true when the app validated its typed config.
+type configCheckResult struct {
+	OK      bool   `json:"ok"`
+	Env     string `json:"env"`
+	Entries int    `json:"entries"`
+	Files   int    `json:"files"`
+	Typed   bool   `json:"typed"`
+}
+
+// configCheckFailure is `fletch config check --json` when it is not.
+type configCheckFailure struct {
+	Error    ax.ToolError `json:"error"`
+	Problems []string     `json:"problems"`
+}
+
+const (
+	codeConfigYAML = "W0601"
+	codeConfigLoad = "W0602"
+)
+
+var yamlLineRE = regexp.MustCompile(`\bline (\d+)\b`)
+
+// checkConfig loads root's config directory the way the app would, without
+// running it, and reports each problem: W0601 for YAML that does not parse,
+// W0602 for anything else (interpolation, credentials, a bad value).
+func checkConfig(root string) []ax.Diagnostic {
+	dir := filepath.Join(root, configDir)
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	_, err := config.Inspect(config.WithDir(dir))
+	if err == nil {
+		return nil
+	}
+	var fes []*config.FieldError
+	if verr, ok := errors.AsType[*config.ValidationError](err); ok {
+		fes = verr.Errors
+	} else {
+		fes = []*config.FieldError{{Err: err}}
+	}
+	var out []ax.Diagnostic
+	for _, fe := range fes {
+		msg := ""
+		if fe.Err != nil {
+			msg = fe.Err.Error()
+		}
+		d := ax.Diagnostic{Code: codeConfigLoad, Severity: ax.SeverityWarning, File: configDir, Message: msg,
+			Hint: "fix the value, then run fletch config check"}
+		if fe.Path != "" {
+			d.Message = fe.Path + ": " + msg
+		}
+		if _, file, ok := strings.Cut(fe.Source, ":"); ok {
+			if rel, err := filepath.Rel(root, file); err == nil && !strings.HasPrefix(rel, "..") {
+				d.File = filepath.ToSlash(rel)
+			}
+		}
+		if strings.HasPrefix(msg, "yaml: ") {
+			d.Code, d.Hint = codeConfigYAML, "fix the YAML syntax at that line, then run fletch config check"
+		}
+		if m := yamlLineRE.FindStringSubmatch(msg); m != nil {
+			d.Line, _ = strconv.Atoi(m[1])
+		}
+		if d.Line > 0 {
+			d.Col = 1
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 func pluralS(n int) string {

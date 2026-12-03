@@ -356,7 +356,7 @@ func TestAxInspectStorageStatic(t *testing.T) {
 	if si.Default != "local" || len(si.Disks) != 5 || strings.Contains(full, "SIGNSECRET123-0123456789") {
 		t.Fatalf("full inspect storage = %+v", si)
 	}
-	if text := mustCLI(t, "ax", "inspect"); !strings.Contains(text, "storage disks:") || !strings.Contains(text, "* local") {
+	if text := mustCLI(t, "ax", "inspect"); !strings.Contains(text, "storage (default local):") || !strings.Contains(text, "* local") {
 		t.Fatalf("text inspect:\n%s", text)
 	}
 }

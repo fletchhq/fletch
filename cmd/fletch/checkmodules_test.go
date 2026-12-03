@@ -88,7 +88,8 @@ func TestCheckModuleBoundariesOwnershipAndMounting(t *testing.T) {
 	if len(un) != 1 || un[0].File != "modules/gamma/module.go" || un[0].Severity != ax.SeverityWarning || !strings.Contains(un[0].Message, `"gamma"`) {
 		t.Errorf("unmounted = %+v", un)
 	}
-	if drift := codes(diags, codeSchemaDrift); len(drift) != 1 || !strings.Contains(drift[0].Message, "create_table") {
+	if drift := codes(diags, codeSchemaDrift); len(drift) != 1 || !strings.Contains(drift[0].Message, "create_table") ||
+		!strings.Contains(drift[0].Hint, "fletch db generate <name>") || !strings.Contains(drift[0].Hint, "fletch gen") {
 		t.Errorf("schema drift = %+v", drift)
 	}
 

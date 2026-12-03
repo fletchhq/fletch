@@ -6,20 +6,24 @@ Where it listens: `127.0.0.1` on the app's port plus 1000, or `--dashboard-addr`
 
 ## Panels
 
-| Panel | Shows and does |
-| --- | --- |
-| Overview | App, versions, uptime, goroutines, memory, URLs, counts, every subsystem's provider, and a status strip for database, queue, mail, and TLS (`ok`, `warn`, `error`, or `off`). |
-| Routes | Every route and mount with method, name, kind, and handler. Searchable; GET routes without parameters link to the app. |
-| Requests | The last 200 requests, live. Each has query, redacted headers, remote address, request ID, and the panic and stack of a recovered panic. Clearable. |
-| Database | SQLite and Postgres. Tables with row counts; a table view with columns, indexes, sorting, paging (50 rows by default, 200 at most), and a text filter; a SQL runner with history; and the migrations directory with a button that applies the pending migrations. |
-| Jobs | The queue provider, handlers, and schedules. For queues that can list jobs: a chip per queue with its counts and a Pause/Resume toggle, tabs for all, pending, running, dead, completed, and cancelled jobs, and a drawer with queue, priority, tags, meta, payload, and error. Retry a dead or cancelled job, cancel a pending or running one, delete a job, purge by state and kind or queue, or run a schedule now. See [quiver.md](quiver.md). |
-| Config | The app's layered configuration, read-only: the environment, the files that were read, and a table of every value with its source (`default`, `yaml`, `credentials`, `dotenv`, `env`, `provider`) and env var. Searchable by path, source, or env var. Secrets show as `[REDACTED]` with a lock. Empty until the app passes its report to `fletch.WithConfigReport`. See [config.md](config.md). |
-| Storage | Every disk of `app.StorageManager()` (a lone `WithStorage` store is the disk `default`): provider, capabilities, and redacted settings. Browse by prefix with breadcrumbs, 200 objects a page with Load more, and open an object for its metadata (size, type, modified, ETag, SHA-256, cache control), a preview (raster images inline, text up to 64 KiB, nothing for other types), a signed URL generator with a TTL and a Copy button, Download, and Delete with confirmation. Upload form up to 20 MiB with key and visibility. See [storage.md](storage.md). |
-| Events | The pub/sub Bus live: provider, capabilities, subscriptions, the last 500 events (publish, deliver, decode errors, subscribe) with payload, metadata, trace, latency, and errors, and a Publish test event form. See [pubsub.md](pubsub.md). |
-| Mail | Every message the dev outbox received: HTML in a sandboxed frame (desktop and mobile widths), text, headers, the raw RFC 5322 source, and attachments (filename, type, size). Search, delete, clear. |
-| Commands | The app's commands with usage and flags. Run one and watch stdout and stderr stream live, with its exit code. `serve` and `work` cannot run here. |
-| Logs | The last 500 `slog` records of any level, plus `log.Printf` output, filtered by level and text. The app's own log output is unchanged. |
-| Dumps | Values sent with `fletch.Dump`, with file, line, function, and request. |
+The sidebar groups the panels as the table below does: App, Data, Runtime. Panels you add yourself come last, under Panels.
+
+| Group | Panel | Shows and does |
+| --- | --- | --- |
+| App | Overview | App, versions, uptime, goroutines, memory, URLs, counts, every subsystem's provider, and a status strip for database, queue, mail, and TLS (`ok`, `warn`, `error`, or `off`). |
+| App | Routes | Every route and mount with method, name, kind, and handler. Searchable; GET routes without parameters link to the app. |
+| App | Config | The app's layered configuration, read-only: the environment, the files that were read, and a table of every value with its source (`default`, `yaml`, `credentials`, `dotenv`, `env`, `provider`) and env var. Searchable by path, source, or env var. Secrets show as `[REDACTED]` with a lock. Empty until the app passes its report to `fletch.WithConfigReport`. See [config.md](config.md). |
+| Data | Database | SQLite and Postgres. Tables with row counts; a table view with columns, indexes, sorting, paging (50 rows by default, 200 at most), and a text filter; a SQL runner with history; and the migrations directory with a button that applies the pending migrations. |
+| Data | Storage | Every disk of `app.StorageManager()` (a lone `WithStorage` store is the disk `default`): provider, capabilities, and redacted settings. Browse by prefix with breadcrumbs, 200 objects a page with Load more, and open an object for its metadata (size, type, modified, ETag, SHA-256, cache control), a preview (raster images inline, text up to 64 KiB, nothing for other types), a signed URL generator with a TTL and a Copy button, Download, and Delete with confirmation. Upload form up to 20 MiB with key and visibility. See [storage.md](storage.md). |
+| Data | Jobs | The queue provider, handlers, and schedules. For queues that can list jobs: a chip per queue with its counts and a Pause/Resume toggle, tabs for all, pending, running, dead, completed, and cancelled jobs, and a drawer with queue, priority, tags, meta, payload, and error. Retry a dead or cancelled job, cancel a pending or running one, delete a job, purge by state and kind or queue, or run a schedule now. See [quiver.md](quiver.md). |
+| Data | Events | The pub/sub Bus live: provider, capabilities, subscriptions, the last 500 events (publish, deliver, decode errors, subscribe) with payload, metadata, trace, latency, and errors, and a Publish test event form. See [pubsub.md](pubsub.md). |
+| Data | Mail | Every message the dev outbox received: HTML in a sandboxed frame (desktop and mobile widths), text, headers, the raw RFC 5322 source, and attachments (filename, type, size). Search, delete, clear. |
+| Runtime | Requests | The last 200 requests, live. Each has query, redacted headers, remote address, request ID, and the panic and stack of a recovered panic. Clearable. |
+| Runtime | Logs | The last 500 `slog` records of any level, plus `log.Printf` output, filtered by level and text. The app's own log output is unchanged. |
+| Runtime | Dumps | Values sent with `fletch.Dump`, with file, line, function, and request. |
+| Runtime | Commands | The app's commands with usage and flags. Run one and watch stdout and stderr stream live, with its exit code. `serve` and `work` cannot run here. |
+
+The dashboard works from the keyboard: a "Skip to content" link comes first; rows that open a detail drawer (requests, routes, events, jobs, storage objects) take Tab, then Enter or Space; tab strips are tablists with arrow-key, Home, and End navigation; `?` lists the shortcuts.
 
 `GET /api/config` returns `{configured, env, loaded_files, entries}` for the Config panel: each entry has `path`, `value`, `source`, `env_var`, `secret`, `required`, and `is_default`. The handler masks secrets itself before it encodes, so no raw secret is on the wire; with no report attached it returns `{"configured": false, "env": "", "loaded_files": [], "entries": []}`.
 

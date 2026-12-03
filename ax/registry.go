@@ -24,6 +24,8 @@ type ComponentInfo struct {
 	Package string `json:"package"`
 	Kind    string `json:"kind,omitempty"`
 	File    string `json:"file,omitempty"`
+	// Path is where a Live page is mounted.
+	Path string `json:"path,omitempty"`
 }
 
 // Registry collects what an app knows about itself and renders it as

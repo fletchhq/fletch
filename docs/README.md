@@ -2,6 +2,7 @@
 
 These docs ship with the `github.com/fletchhq/fletch` module, so the copy in your module cache matches the version in your `go.mod`.
 
+- `fletch docs` lists these topics and `fletch docs show <topic>` prints one.
 - `fletch docs path` prints this directory for the Fletch version the app uses.
 - `fletch docs search "keyed list"` searches them offline (BM25). `fletch ax sync` writes the index to `.fletch/docs.index.json`.
 - Agents can call the `docs_search` tool: `fletch inspect docs_search --json` or MCP server "fletch".
@@ -12,12 +13,14 @@ These docs ship with the `github.com/fletchhq/fletch` module, so the copy in you
 | `live-components.md` | Live pages: Mount, actions, signals, forms, recovery |
 | `routing-and-auth.md` | Router, typed inputs, `Authorize`, sessions |
 | `crest-plugins.md` | Element plugins, `fletch.plugins.go`, `ElementSpec` |
-| `data-and-migrations.md` | SQLite and Postgres, migrations, Atlas, Bob |
+| `data-and-migrations.md` | Nock: declarative `schema.go`, `fletch db generate\|migrate\|rollback\|status\|fresh\|seed`, typed query builder, SQLite and Postgres |
+| `modules.md` | The modular monolith layout, `fletch.Module`, `app.Mount`, `fletch make`, `fletch check` module boundaries |
 | `config.md` | `fletch/config`: layered typed configuration, YAML and env overlays, interpolation, encrypted credentials, `fletch config` and `fletch credentials`, Config panel |
-| `jobs-and-schedule.md` | Quiver jobs and schedules |
+| `jobs-and-schedule.md` | Quiver jobs and schedules: the short app-level guide |
+| `quiver.md` | Quiver v2 reference: drivers, typed jobs, unique and transactional enqueue, queues, middleware, schedules, `fletch jobs` |
 | `assets-and-images.md` | Asset pipeline, Tailwind, images and presets |
 | `testing.md` | `testkit`: in-process apps, Live driver, virtual clock |
-| `cli-and-ax.md` | `fletch dev`, `tls`, `dns`, `link`, `sites`, `proxy`, `check`, `gen`, `db`, `ax`, `mcp`, `lsp`, `island` |
+| `cli-and-ax.md` | Every `fletch` command: `new`, `dev`, `build`, `make`, `gen`, `check`, `db`, `config`, `credentials`, `storage`, `jobs`, `upgrade`, `mod sync`, `tls`, `dns`, `link`, `proxy`, `ax`, `mcp`, `lsp`, `island`, `docs`; the terminal output and the app command line |
 | `dev-dashboard.md` | v1.3 dev dashboard panels, `fletch.Dump`, its security model, custom panels, local HTTPS and `*.test` DNS |
 | `storage.md` | Storage v2: multi-disk `Manager`, optional interfaces and helpers, `Disk`/`Memory`, signed local disks, S3/R2/MinIO/Spaces, `storage/blob`, `storage/variants`, `storagetest`, `fletch storage`, Storage panel |
 | `pubsub.md` | PubSub v2: topics, broadcast and consumer groups, patterns, `PublishTx` and outbox, backends (memory, Postgres, NATS, SNS, Redis), Events panel |

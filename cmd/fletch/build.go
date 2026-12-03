@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/fletchhq/fletch/ax"
 )
 
 const buildUsage = "usage: fletch build [-o <file>] [--os <goos>] [--arch <goarch>] [--ldflags <flags>] [--tags <tags>] [--skip-assets] [--json]"
@@ -43,27 +46,49 @@ func buildCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	skipAssets := fl.Bool("skip-assets", false, "do not build resources/ into public/dist")
 	asJSON := fl.Bool("json", false, "print JSON")
 	if err := fl.Parse(interspersed(args, "json", "skip-assets")); err != nil || fl.NArg() > 0 {
-		fmt.Fprintln(stderr, buildUsage)
+		if *asJSON {
+			writeJSONError(stdout, "bad_arguments", &ax.ToolError{Code: "bad_arguments", Message: buildUsage})
+		} else {
+			fmt.Fprintln(stderr, buildUsage)
+		}
 		return 2
+	}
+	// fail reports a failure: as {"error":{...}} on stdout with --json,
+	// else as text on stderr.
+	fail := func(code, msg, hint string) int {
+		if *asJSON {
+			writeJSONError(stdout, code, &ax.ToolError{Code: code, Message: msg, Hint: hint})
+		} else {
+			fmt.Fprintln(stderr, "fletch build: "+msg)
+		}
+		return 1
 	}
 	src, pkg, err := detectApp()
 	if err != nil {
+		if *asJSON {
+			writeJSONError(stdout, "build_failed", err)
+			return 1
+		}
 		fmt.Fprintln(stderr, "fletch build:", err)
 		return 1
 	}
 	if src == noApp || pkg == "" {
-		fmt.Fprintln(stderr, "fletch build: run it in the app root, next to a go.mod that requires github.com/fletchhq/fletch, with a main package in the root or under ./cmd")
-		return 1
+		return fail("no_app", "run it in the app root, next to a go.mod that requires github.com/fletchhq/fletch, with a main package in the root or under ./cmd", "create an app with fletch new <name>")
 	}
 	start := time.Now()
 	progress := stdout
+	errOut := stderr
+	var genErr bytes.Buffer
 	if *asJSON {
-		progress = stderr
+		progress, errOut = stderr, io.MultiWriter(stderr, &genErr)
 	}
 	res := buildResult{OS: orDefault(*goos, runtime.GOOS), Arch: orDefault(*goarch, runtime.GOARCH), Tags: *tags, LDFlags: *ldflags}
 
 	if hasCodegenInputs() {
-		if code := gen(ctx, nil, progress, stderr); code != 0 {
+		if code := gen(ctx, nil, progress, errOut); code != 0 {
+			if *asJSON {
+				writeJSONError(stdout, "codegen_failed", &ax.ToolError{Code: "codegen_failed", Message: strings.TrimSpace(genErr.String()), Hint: "fix the errors, then run fletch gen"})
+			}
 			return code
 		}
 		res.Codegen = true
@@ -71,8 +96,7 @@ func buildCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if root := assetSourceRoot(); root != "" && !*skipAssets {
 		dist := filepath.Join("public", "dist")
 		if _, err := buildAssets(ctx, root, dist); err != nil {
-			fmt.Fprintln(stderr, "fletch build: assets:", err)
-			return 1
+			return fail("assets_failed", "assets: "+err.Error(), "fix the asset sources, or pass --skip-assets")
 		}
 		res.Assets = true
 	}
@@ -85,12 +109,10 @@ func buildCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	abs, err := filepath.Abs(out)
 	if err != nil {
-		fmt.Fprintln(stderr, "fletch build:", err)
-		return 1
+		return fail("build_failed", err.Error(), "")
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		fmt.Fprintln(stderr, "fletch build:", err)
-		return 1
+		return fail("build_failed", err.Error(), "")
 	}
 	goArgs := []string{"build", "-trimpath", "-o", abs}
 	if *tags != "" {
@@ -103,13 +125,15 @@ func buildCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	cmd := exec.CommandContext(ctx, "go", goArgs...)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+res.OS, "GOARCH="+res.Arch)
 	if b, err := cmd.CombinedOutput(); err != nil {
+		if *asJSON {
+			return fail("go_build_failed", fmt.Sprintf("go build failed: %v\n%s", err, bytes.TrimSpace(b)), "fix the Go errors above, then run fletch build again")
+		}
 		fmt.Fprintf(stderr, "fletch build: go build failed: %v\n%s", err, b)
 		return 1
 	}
 	st, err := os.Stat(abs)
 	if err != nil {
-		fmt.Fprintln(stderr, "fletch build:", err)
-		return 1
+		return fail("build_failed", err.Error(), "")
 	}
 	res.Binary, res.SizeBytes = abs, st.Size()
 	res.DurationMS = float64(time.Since(start).Microseconds()) / 1000

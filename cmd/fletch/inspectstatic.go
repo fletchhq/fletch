@@ -3,7 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,11 +129,17 @@ type moduleReport struct {
 	Mounted bool          `json:"mounted"`
 	Tables  []string      `json:"tables"`
 	Routes  []moduleRoute `json:"routes"`
-	Files   []string      `json:"files"`
+	// Jobs are the kinds its JobArgs types return, Topics the names of the
+	// pub/sub topics it declares, and Policies its *Policy types.
+	Jobs     []string `json:"jobs"`
+	Topics   []string `json:"topics"`
+	Policies []string `json:"policies"`
+	Files    []string `json:"files"`
 }
 
 // inspectModules lists modules/*: the tables each owns, the routes its
-// files register, and whether bootstrap mounts it.
+// files register, its jobs, topics, and policies, and whether bootstrap
+// mounts it.
 func inspectModules(root string) ([]moduleReport, error) {
 	mods, err := listModules(root)
 	if err != nil {
@@ -165,15 +175,77 @@ func inspectModules(root string) ([]moduleReport, error) {
 				r.Routes = append(r.Routes, moduleRoute{Method: fr.method, Pattern: fr.pattern, Name: fr.name, File: f})
 			}
 		}
-		entries, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(m.Dir)))
+		dir := filepath.Join(root, filepath.FromSlash(m.Dir))
+		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if !e.IsDir() {
 				r.Files = append(r.Files, e.Name())
 			}
 		}
+		r.Jobs, r.Topics, r.Policies = moduleDeclarations(dir)
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// moduleDeclarations finds, in the non-test Go files of dir, the job kinds
+// that Kind methods return as string literals, the topic names passed to
+// NewTopic, and the types named *Policy. Each list is sorted and non-nil.
+func moduleDeclarations(dir string) (jobs, topics, policies []string) {
+	seen := map[string]map[string]bool{"jobs": {}, "topics": {}, "policies": {}}
+	add := func(kind, name string) { seen[kind][name] = true }
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, _ := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if f == nil {
+			continue
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FuncDecl:
+				if x.Recv != nil && x.Name.Name == "Kind" && x.Body != nil && len(x.Body.List) == 1 {
+					if ret, ok := x.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+						if lit, ok := stringLit(ret.Results[0]); ok {
+							add("jobs", lit)
+						}
+					}
+				}
+			case *ast.TypeSpec:
+				if strings.HasSuffix(x.Name.Name, "Policy") && x.Name.IsExported() {
+					add("policies", x.Name.Name)
+				}
+			case *ast.CallExpr:
+				if calleeName(x.Fun) == "NewTopic" && len(x.Args) >= 1 {
+					if lit, ok := stringLit(x.Args[0]); ok {
+						add("topics", lit)
+					}
+				}
+			}
+			return true
+		})
+	}
+	sorted := func(m map[string]bool) []string { return orEmpty(slices.Sorted(maps.Keys(m))) }
+	return sorted(seen["jobs"]), sorted(seen["topics"]), sorted(seen["policies"])
+}
+
+// calleeName is the function name of a call such as NewTopic(...),
+// pubsub.NewTopic(...), or pubsub.NewTopic[T](...).
+func calleeName(fun ast.Expr) string {
+	switch x := fun.(type) {
+	case *ast.IndexExpr:
+		return calleeName(x.X)
+	case *ast.IndexListExpr:
+		return calleeName(x.X)
+	case *ast.SelectorExpr:
+		return x.Sel.Name
+	case *ast.Ident:
+		return x.Name
+	}
+	return ""
 }
 
 // printStaticSection prints a static section as text.
@@ -188,7 +260,8 @@ func printStaticSection(w io.Writer, section string, v any) {
 			if !m.Mounted {
 				state = "NOT MOUNTED"
 			}
-			fmt.Fprintf(w, "%s (%s)\n  tables: %s\n", m.Name, state, orNone(m.Tables))
+			fmt.Fprintf(w, "%s (%s)\n  tables:   %s\n", m.Name, state, orNone(m.Tables))
+			fmt.Fprintf(w, "  jobs:     %s\n  topics:   %s\n  policies: %s\n", orNone(m.Jobs), orNone(m.Topics), orNone(m.Policies))
 			for _, r := range m.Routes {
 				fmt.Fprintf(w, "  %-7s %s\n", r.Method, r.Pattern)
 			}

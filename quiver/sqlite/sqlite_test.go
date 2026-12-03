@@ -203,3 +203,20 @@ func TestSchemaSQL(t *testing.T) {
 		t.Fatalf("Migrate over SchemaSQL tables: %v", err)
 	}
 }
+
+func TestEnqueueTxBeforeMigrateSaysHowToFix(t *testing.T) {
+	db := openDB(t)
+	q := sqlite.New(db)
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	_, err = q.EnqueueRawTx(t.Context(), tx, quiver.EnqueueItem{Kind: "welcome", Payload: []byte(`{}`)})
+	if err == nil || !strings.Contains(err.Error(), "quiver_jobs table not found: call Driver.Migrate(ctx) or start the app before calling EnqueueTx") {
+		t.Fatalf("EnqueueTx before Migrate = %v", err)
+	}
+	if !strings.Contains(err.Error(), "no such table") {
+		t.Errorf("the driver error is lost: %v", err)
+	}
+}

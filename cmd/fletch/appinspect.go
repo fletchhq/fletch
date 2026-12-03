@@ -14,6 +14,7 @@ import (
 	"go/token"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -27,8 +28,16 @@ import (
 	"github.com/fletchhq/fletch/ax"
 )
 
-// inspectSections are the sections of `fletch ax inspect`.
-var inspectSections = []string{"subsystems", "assets", "images", "elements", "commands", "config", "storage"}
+// inspectSections are the sections of `fletch ax inspect` that come from
+// the app's report.
+var inspectSections = []string{"subsystems", "routes", "live", "components", "jobs", "pubsub", "storage", "config", "assets", "images", "elements", "commands"}
+
+// axInspectSections are every section of `fletch ax inspect`.
+var axInspectSections = slices.Concat([]string{"all"}, inspectSections, staticSections)
+
+func unknownSectionError(section string) *ax.ToolError {
+	return &ax.ToolError{Code: "bad_arguments", Message: fmt.Sprintf("unknown section %q", section), Hint: "valid sections: " + strings.Join(axInspectSections, ", ")}
+}
 
 // appSource describes the app in the working directory.
 type appSource int
@@ -382,8 +391,8 @@ func loadApp(ctx context.Context, stderr io.Writer) (*appView, error) {
 		}
 		v.fromApp = true
 	default:
-		reg := newApp().Registry()
-		v.report, v.routes, v.components = reg.Report(), reg.Routes(), reg.Components()
+		v.report = newApp().Inspect()
+		v.routes, v.components = v.report.Routes, v.report.Live
 	}
 	elements, err := compilerElements(ctx, stderr, v.report.Elements)
 	if err != nil {
@@ -396,6 +405,7 @@ func loadApp(ctx context.Context, stderr io.Writer) (*appView, error) {
 	if v.components == nil {
 		v.components = []ax.ComponentInfo{}
 	}
+	v.report.Routes, v.report.Live = v.routes, v.components
 	return &v, nil
 }
 
@@ -444,13 +454,22 @@ func compilerElements(ctx context.Context, stderr io.Writer, fromApp []ax.Elemen
 	return out, nil
 }
 
-// inspectSection returns one section of the report, or all of it.
+// inspectSection returns one section of the report, or the overview for
+// "" and "all".
 func inspectSection(rep ax.InspectReport, section string) (any, error) {
 	switch section {
 	case "", "all":
-		return rep, nil
+		return inspectOverviewOf(context.Background(), rep), nil
 	case "subsystems":
 		return rep.Subsystems, nil
+	case "routes":
+		return orEmpty(rep.Routes), nil
+	case "live", "components":
+		return orEmpty(rep.Live), nil
+	case "jobs":
+		return jobsFromReport(rep), nil
+	case "pubsub":
+		return pubsubFromReport(rep), nil
 	case "assets":
 		return rep.Assets, nil
 	case "images":
@@ -458,10 +477,7 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 	case "elements":
 		return rep.Elements, nil
 	case "commands":
-		if rep.Commands == nil {
-			return []ax.CommandInspect{}, nil
-		}
-		return rep.Commands, nil
+		return orEmpty(rep.Commands), nil
 	case "config":
 		if rep.Config == nil {
 			return ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}}, nil
@@ -470,5 +486,347 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 	case "storage":
 		return storageFromReport(rep), nil
 	}
-	return nil, &ax.ToolError{Code: "bad_arguments", Message: "unknown section " + section, Hint: "one of all, " + strings.Join(inspectSections, ", ")}
+	return nil, unknownSectionError(section)
+}
+
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func sortedStrings(s []string) []string {
+	out := slices.Clone(orEmpty(s))
+	slices.Sort(out)
+	return out
+}
+
+// jobsFromReport is the jobs section, built from the queue subsystem when
+// the app's Fletch predates the section.
+func jobsFromReport(rep ax.InspectReport) ax.JobsInspect {
+	if rep.Jobs != nil {
+		return *rep.Jobs
+	}
+	qi := rep.Subsystems["quiver"]
+	return ax.JobsInspect{Provider: qi.Provider, Settings: qi.Settings, Capabilities: sortedStrings(qi.Capabilities), Kinds: []string{}, Schedules: []ax.ScheduleInspect{}}
+}
+
+// pubsubFromReport is the pubsub section, built from the pubsub subsystem
+// when the app's Fletch predates the section.
+func pubsubFromReport(rep ax.InspectReport) ax.PubSubInspect {
+	if rep.PubSub != nil {
+		return *rep.PubSub
+	}
+	pi := rep.Subsystems["pubsub"]
+	return ax.PubSubInspect{Provider: pi.Provider, Settings: pi.Settings, Capabilities: sortedStrings(pi.Capabilities), Topics: sortedStrings(pi.Topics), Groups: sortedStrings(pi.Groups)}
+}
+
+// inspectOverview is `fletch ax inspect --json` with no section: the app's
+// report plus every section, each key always present. Modules and Schema
+// come from the source tree; they are empty and null outside a modular app.
+type inspectOverview struct {
+	ax.InspectReport
+	Routes  []ax.RouteInfo     `json:"routes"`
+	Live    []ax.ComponentInfo `json:"live"`
+	Jobs    ax.JobsInspect     `json:"jobs"`
+	PubSub  ax.PubSubInspect   `json:"pubsub"`
+	Storage ax.StorageInspect  `json:"storage"`
+	Config  ax.ConfigInspect   `json:"config"`
+	Modules []moduleReport     `json:"modules"`
+	Schema  *schemaResult      `json:"schema"`
+}
+
+func inspectOverviewOf(ctx context.Context, rep ax.InspectReport) inspectOverview {
+	o := inspectOverview{
+		InspectReport: rep,
+		Routes:        orEmpty(rep.Routes),
+		Live:          orEmpty(rep.Live),
+		Jobs:          jobsFromReport(rep),
+		PubSub:        pubsubFromReport(rep),
+		Storage:       storageFromReport(rep),
+		Config:        ax.ConfigInspect{LoadedFiles: []string{}, Entries: []ax.ConfigEntry{}},
+		Modules:       []moduleReport{},
+	}
+	if rep.Storage != nil {
+		o.Storage = *rep.Storage
+		o.Storage.Disks = orEmpty(o.Storage.Disks)
+	}
+	if rep.Config != nil {
+		o.Config = *rep.Config
+	}
+	if mods, err := inspectModules("."); err == nil {
+		o.Modules = orEmpty(mods)
+	}
+	if sch, err := loadSchema(ctx, ""); err == nil {
+		o.Schema = &sch
+	}
+	return o
+}
+
+// runAxInspect is `fletch ax inspect [section] [--json]`. Without --json
+// it prints text; with it, only JSON, and failures as
+// {"error":{"code","message","hint"}} on stdout.
+func runAxInspect(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("ax inspect", stderr)
+	fl.SetOutput(io.Discard)
+	asJSON := fl.Bool("json", false, "print JSON")
+	if err := fl.Parse(interspersed(args, "json")); err != nil || fl.NArg() > 1 {
+		return inspectFail(stdout, stderr, *asJSON, 2, &ax.ToolError{Code: "bad_arguments", Message: "usage: fletch ax inspect [section] [--json]", Hint: "valid sections: " + strings.Join(axInspectSections, ", ")})
+	}
+	section := fl.Arg(0)
+	if section != "" && !slices.Contains(axInspectSections, section) {
+		return inspectFail(stdout, stderr, *asJSON, 2, unknownSectionError(section))
+	}
+	v, err := axInspectValue(ctx, section, stderr)
+	if err != nil {
+		return inspectFail(stdout, stderr, *asJSON, 1, err)
+	}
+	if *asJSON {
+		return writeValue(stdout, stderr, v)
+	}
+	printSection(stdout, v)
+	return 0
+}
+
+// axInspectValue answers one section, or the overview for "" and "all".
+func axInspectValue(ctx context.Context, section string, stderr io.Writer) (any, error) {
+	if isStaticSection(section) {
+		return staticSection(ctx, section)
+	}
+	if section == "storage" {
+		return storageSection(ctx, stderr)
+	}
+	app, err := loadApp(ctx, stderr)
+	if err != nil {
+		return nil, err
+	}
+	rep := app.report
+	if rep.Config == nil && (section == "" || section == "all" || section == "config") {
+		rep.Config = fallbackConfigInspect()
+	}
+	if !app.fromApp {
+		if st, err := staticStorageSection(io.Discard); err == nil {
+			si := rep.Subsystems["storage"]
+			si.Default, si.Disks = st.Default, st.Disks
+			for _, d := range st.Disks {
+				if d.Default && d.Provider != "" {
+					si.Provider, si.Settings = d.Provider, d.Settings
+				}
+			}
+			rep.Subsystems["storage"] = si
+			rep.Storage = &st
+		}
+	}
+	if section == "" || section == "all" {
+		return inspectOverviewOf(ctx, rep), nil
+	}
+	return inspectSection(rep, section)
+}
+
+// inspectFail reports err: as JSON on stdout with --json, else on stderr.
+func inspectFail(stdout, stderr io.Writer, asJSON bool, code int, err error) int {
+	if asJSON {
+		writeJSONError(stdout, "inspect_failed", err)
+	} else {
+		fmt.Fprintln(stderr, "fletch ax inspect:", err)
+	}
+	return code
+}
+
+// writeJSONError writes {"error":{"code","message","hint"}}: err itself
+// when it is an *ax.ToolError, else err's text under code.
+func writeJSONError(w io.Writer, code string, err error) {
+	te, ok := errors.AsType[*ax.ToolError](err)
+	if !ok {
+		te = &ax.ToolError{Code: code, Message: err.Error()}
+	}
+	b, _ := marshalJSON(map[string]*ax.ToolError{"error": te})
+	fmt.Fprintf(w, "%s\n", b)
+}
+
+// printSection prints a section's value as text.
+func printSection(w io.Writer, v any) {
+	switch x := v.(type) {
+	case inspectOverview:
+		printOverview(w, x)
+	case map[string]ax.SubsystemInfo:
+		for _, name := range slices.Sorted(maps.Keys(x)) {
+			fmt.Fprintf(w, "%-14s %s\n", name, x[name].Provider)
+			for _, k := range sortedKeys(x[name].Settings) {
+				fmt.Fprintf(w, "    %s=%s\n", k, x[name].Settings[k])
+			}
+		}
+	case []ax.RouteInfo:
+		if len(x) == 0 {
+			fmt.Fprintln(w, "no routes")
+		}
+		for _, r := range x {
+			fmt.Fprintf(w, "%-7s %-32s %s\n", r.Method, r.Pattern, r.Name)
+		}
+	case []ax.ComponentInfo:
+		if len(x) == 0 {
+			fmt.Fprintln(w, "no Live pages")
+		}
+		for _, c := range x {
+			fmt.Fprintf(w, "%-24s %-6s %s%s\n", c.Name, c.Kind, c.Path, c.Package)
+		}
+	case ax.JobsInspect:
+		fmt.Fprintf(w, "queue: %s\nkinds: %s\n", x.Provider, orNone(x.Kinds))
+		for _, s := range x.Schedules {
+			fmt.Fprintf(w, "schedule %s: %s -> %s\n", s.Name, s.Spec, s.Kind)
+		}
+	case ax.PubSubInspect:
+		fmt.Fprintf(w, "broker: %s\ncapabilities: %s\ntopics: %s\ngroups: %s\n", x.Provider, orNone(x.Capabilities), orNone(x.Topics), orNone(x.Groups))
+	case ax.StorageInspect:
+		printStorage(w, x)
+	case ax.ConfigInspect:
+		printConfigInspect(w, &x)
+	case *ax.ConfigInspect:
+		printConfigInspect(w, x)
+	case []ax.CommandInspect:
+		for _, c := range x {
+			fmt.Fprintf(w, "%-14s %s\n", c.Name, c.Summary)
+		}
+	case []ax.ElementInspect:
+		for _, e := range x {
+			fmt.Fprintf(w, "<%s> %s (%s)\n", e.Tag, e.Mode, e.Source)
+		}
+	case *ax.AssetsInspect:
+		if x == nil {
+			fmt.Fprintln(w, "no asset pipeline")
+			return
+		}
+		fmt.Fprintf(w, "transformers: %s\nprecompress: %s\ncdn: %s\nsri: %s\nmanifest entries: %d\n", orNone(x.Transformers), orNone(x.Precompress), orDash(x.CDN), orDash(x.SRI), x.Manifest.Entries)
+	case *ax.ImagesInspect:
+		if x == nil {
+			fmt.Fprintln(w, "no image service")
+			return
+		}
+		fmt.Fprintf(w, "formats: %s\nsources: %s\nsigned transforms: %t\nmax pixels: %d\n", orNone(x.Formats), orNone(x.Sources), x.SignedTransforms, x.MaxPixels)
+		for _, p := range x.Presets {
+			fmt.Fprintf(w, "preset %s: widths %v %s\n", p.Name, p.Widths, p.Fit)
+		}
+	case []moduleReport, schemaResult:
+		printStaticSection(w, "", x)
+	case jsonRaw:
+		printOpenAPIText(w, x)
+	default:
+		writeValue(w, io.Discard, v)
+	}
+}
+
+func printOpenAPIText(w io.Writer, raw jsonRaw) {
+	var doc struct {
+		OpenAPI string `json:"openapi"`
+		Info    struct {
+			Title   string `json:"title"`
+			Version string `json:"version"`
+		} `json:"info"`
+		Paths      map[string]map[string]any `json:"paths"`
+		Components struct {
+			Schemas map[string]any `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		fmt.Fprintln(w, string(raw))
+		return
+	}
+	title := doc.Info.Title
+	if doc.Info.Version != "" {
+		if title != "" {
+			title += " " + doc.Info.Version
+		} else {
+			title = doc.Info.Version
+		}
+	}
+	if title != "" {
+		fmt.Fprintf(w, "openapi %s (%s)\n", doc.OpenAPI, title)
+	} else {
+		fmt.Fprintf(w, "openapi %s\n", doc.OpenAPI)
+	}
+	paths := make([]string, 0, len(doc.Paths))
+	for p := range doc.Paths {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	if len(paths) == 0 {
+		fmt.Fprintln(w, "paths: none")
+	} else {
+		fmt.Fprintf(w, "paths (%d):\n", len(paths))
+		for _, p := range paths {
+			methods := make([]string, 0, len(doc.Paths[p]))
+			for m := range doc.Paths[p] {
+				methods = append(methods, strings.ToUpper(m))
+			}
+			slices.Sort(methods)
+			for _, m := range methods {
+				fmt.Fprintf(w, "  %-7s %s\n", m, p)
+			}
+		}
+	}
+	schemas := make([]string, 0, len(doc.Components.Schemas))
+	for s := range doc.Components.Schemas {
+		schemas = append(schemas, s)
+	}
+	slices.Sort(schemas)
+	if len(schemas) > 0 {
+		fmt.Fprintf(w, "schemas (%d): %s\n", len(schemas), strings.Join(schemas, ", "))
+	}
+}
+
+func printConfigInspect(w io.Writer, c *ax.ConfigInspect) {
+	fmt.Fprintf(w, "env %s; files: %s\n", c.Env, orNone(c.LoadedFiles))
+	for _, e := range c.Entries {
+		fmt.Fprintf(w, "  %-32s %-24s %s\n", e.Path, e.Value, e.Source)
+	}
+}
+
+func printOverview(w io.Writer, o inspectOverview) {
+	fmt.Fprintf(w, "fletch %s\n\nsubsystems:\n", o.Fletch)
+	for _, name := range slices.Sorted(maps.Keys(o.Subsystems)) {
+		fmt.Fprintf(w, "  %-14s %s\n", name, o.Subsystems[name].Provider)
+	}
+	live := make([]string, 0, len(o.Live))
+	for _, c := range o.Live {
+		live = append(live, c.Name)
+	}
+	fmt.Fprintf(w, "\nroutes: %d\nlive: %s\njobs: %s\npubsub topics: %s\n", len(o.Routes), orNone(live), orNone(o.Jobs.Kinds), orNone(o.PubSub.Topics))
+	if len(o.Storage.Disks) > 0 {
+		fmt.Fprintf(w, "\nstorage (default %s):\n", o.Storage.Default)
+		printDisks(w, o.Storage.Default, o.Storage.Disks)
+	}
+	secrets := 0
+	for _, e := range o.Config.Entries {
+		if e.Secret {
+			secrets++
+		}
+	}
+	fmt.Fprintf(w, "\nconfig: env %s, %d entries (%d secret), %d files\n", orDash(o.Config.Env), len(o.Config.Entries), secrets, len(o.Config.LoadedFiles))
+	if len(o.Modules) > 0 {
+		fmt.Fprintln(w, "\nmodules:")
+		for _, m := range o.Modules {
+			fmt.Fprintf(w, "  %-14s tables %s; jobs %s; topics %s\n", m.Name, orNone(m.Tables), orNone(m.Jobs), orNone(m.Topics))
+		}
+	}
+	if o.Schema != nil {
+		fmt.Fprintf(w, "\nschema: %d tables from %s\n", len(o.Schema.Tables), o.Schema.File)
+	}
+	fmt.Fprintln(w, "\nelements:")
+	for _, e := range o.Elements {
+		fmt.Fprintf(w, "  <%s> %s (%s)\n", e.Tag, e.Mode, e.Source)
+	}
+	if len(o.Commands) > 0 {
+		fmt.Fprintln(w, "\ncommands:")
+		for _, c := range o.Commands {
+			fmt.Fprintf(w, "  %-14s %s\n", c.Name, c.Summary)
+		}
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }

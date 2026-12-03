@@ -306,6 +306,9 @@ func (d *Driver) EnqueueTx(ctx context.Context, tx any, j *quiver.RawJob) error 
 		return d.initErr
 	}
 	_, err := d.insert(ctx, stx, j)
+	if err != nil && strings.Contains(err.Error(), "no such table: "+d.jobs) {
+		return fmt.Errorf("%s table not found: call Driver.Migrate(ctx) or start the app before calling EnqueueTx: %w", d.jobs, err)
+	}
 	return err
 }
 
