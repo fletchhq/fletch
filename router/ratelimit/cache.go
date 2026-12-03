@@ -23,11 +23,12 @@ type Cache interface {
 //
 // Counts are best-effort on a cache that evicts: if the cache drops a
 // counter before its window ends, the count resets and the limit is not
-// enforced for that window. Counts are otherwise exact within one process. A Cache has no atomic increment, so
-// nodes that share a remote cache can each admit a request in the same
-// instant and lose one count: the limit is approximate across nodes. Use
-// ratelimit/redis or ratelimit/postgres where the limit must hold strictly
-// under eviction or across replicas.
+// enforced for that window. Counts are otherwise exact within one CacheStore
+// instance. A Cache has no atomic increment, so nodes that share a remote
+// cache can each admit a request in the same instant and lose one count: the
+// limit is approximate across nodes. Use ratelimit/postgres, or
+// ratelimit/redis on a deployment that does not evict rate-limit keys, where
+// the limit must hold strictly under eviction or across replicas.
 type CacheStore struct {
 	cache  Cache
 	prefix string
