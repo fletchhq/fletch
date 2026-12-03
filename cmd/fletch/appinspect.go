@@ -236,7 +236,7 @@ func ensureAppBinary(ctx context.Context, stderr io.Writer, pkg string) (string,
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("building the app: %v\n%s", err, out.Bytes())
+		return "", newGoBuildFailure(".", err, out.Bytes())
 	}
 	// go build may have updated go.mod or go.sum; key the binary on what it
 	// was built from.

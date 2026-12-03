@@ -15,6 +15,13 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - The dev dashboard (see below) gets its own stable port, `127.0.0.1` on the `--addr` port plus 1000 (`4000` by default), or `--dashboard-addr`; `--no-dashboard` turns it off. fletch dev forwards that port to the dashboard of whichever build is current, so its URL survives rebuilds and nothing binds twice. Each build gets `FLETCH_DASHBOARD_ADDR` (a private port), `FLETCH_DEV_PROXY` (the proxy's URL, used for links), or `FLETCH_NO_DASHBOARD=1`.
 - After the first build it prints a banner with the app URL, the dashboard URL, the startup time, and the app's routes, database, jobs, mail, Live pages, and assets, read from the running build. The app itself prints no banner under fletch dev, only its request log, prefixed `app[n]`.
 
+- A `go.mod` or `go.sum` that is out of sync (`missing go.sum entry`, `updates to go.mod needed`, `no required module provides package`) is shown once, with the raw `go build` output and a hint, in the terminal and in the overlay. When `go.mod` replaces `github.com/fletchhq/fletch` with a local checkout that has modules `go.mod` does not replace yet, the hint names them. `fletch check` and every command that builds the app give the same hint.
+- `--tidy` runs `fletch mod sync` before the first build.
+
+## fletch mod sync
+
+`fletch mod sync [--dir <app>] [--dry-run] [--json]` makes `go.mod` and `go.sum` match a local Fletch checkout. When `go.mod` has `replace github.com/fletchhq/fletch => <path>`, it adds or updates a `replace` for every module under `<path>` (not `examples/`, `bench/`, `testdata/`, or dot directories), with relative paths when the root replace is relative, then runs `go mod tidy`. With no local replace it runs `go mod tidy`. `--dry-run` prints the replaces and writes nothing. `fletch upgrade` does the same replace step for an app with a local checkout (and only plans it under `--dry-run`).
+
 ## fletch upgrade
 
 `fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--no-tidy] [--skip-gen] [--skip-ax] [--skip-check] [--write-conflicts] [--adopt]` brings an app's scaffold files up to the templates of this Fletch.

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -34,9 +35,11 @@ const usage = `usage:
                                            write a runnable app (--single-config: one config/app.yaml)
   fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
                                            3-way merge the app's scaffold files with this Fletch's templates
-  fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard] [--https] [--store-dir <dir>]
+  fletch mod sync [--dir <app>] [--dry-run] [--json]
+                                           replace every module of a local Fletch checkout in go.mod, then go mod tidy
+  fletch dev [--addr 127.0.0.1:3000] [--dashboard-addr 127.0.0.1:4000] [--no-dashboard] [--https] [--store-dir <dir>] [--tidy]
                                            run the app with rebuilds, CSS swap, an error overlay, and the
-                                           dev dashboard on its own port
+                                           dev dashboard on its own port (--tidy runs fletch mod sync first)
   fletch tls trust|untrust [--dry-run] [--json]
                                            trust (or remove) the local development CA in the OS trust store
   fletch tls status [--json]               the CA, its fingerprint and expiry, and whether it is trusted
@@ -120,6 +123,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return checkCmd(ctx, args[1:], stdout, stderr)
 	case "dev":
 		return devCmd(ctx, args[1:], stdout, stderr)
+	case "mod":
+		return modCmd(ctx, args[1:], stdout, stderr)
 	case "db":
 		return dbCmd(ctx, args[1:], stdout, stderr)
 	case "config":
@@ -442,9 +447,12 @@ func ensureCompiler(ctx context.Context, stderr io.Writer) (string, error) {
 	fmt.Fprintln(stderr, "fletch: building", bin)
 	cmd := exec.CommandContext(ctx, "go", "build", "-tags", "fletchbuild", "-o", bin, "./"+pluginsFile)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	cmd.Stdout, cmd.Stderr = stderr, stderr
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("building %s: %w", bin, err)
+		f := newGoBuildFailure(".", err, out.Bytes())
+		f.What = "building " + bin
+		return "", f
 	}
 	return bin, os.WriteFile(keyFile, []byte(key), 0o644)
 }

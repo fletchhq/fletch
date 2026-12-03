@@ -277,7 +277,14 @@ func (s *devServer) fail(diags []ax.Diagnostic) {
 	s.lastErr = &d
 	s.mu.Unlock()
 	for _, d := range diags {
-		s.logf("%s:%d:%d: %s %s", d.File, d.Line, d.Col, d.Code, d.Message)
+		if d.File == "" {
+			s.logf("%s %s", d.Code, d.Message)
+		} else {
+			s.logf("%s:%d:%d: %s %s", d.File, d.Line, d.Col, d.Code, d.Message)
+		}
+		if strings.HasPrefix(d.Hint, "Hint:") {
+			s.logf("%s", d.Hint)
+		}
 	}
 	s.hub.broadcast(devEvent{Type: "error"})
 }
