@@ -28,6 +28,7 @@ use (
 	./data
 	./data/postgres
 	./data/sqlite
+	./httpengine
 	./images
 	./images/prewarm
 	./live

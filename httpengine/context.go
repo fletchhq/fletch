@@ -1,0 +1,442 @@
+package httpengine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/textproto"
+	"net/url"
+	"strconv"
+	"unsafe"
+)
+
+// Context is one HTTP/1.x request and its response. The server reuses it
+// for the next request on the connection, so a handler must not keep it,
+// or any slice it returned, after ServeFast returns. Strings it returns
+// (Method, Path, RawQuery) are copies and may be kept.
+//
+// The response is buffered and sent with a Content-Length once the handler
+// returns, together with the other responses of a pipelined batch.
+type Context struct {
+	c   *conn
+	req *request
+
+	method, path, rawQuery string
+
+	status  int
+	ctype   string
+	hdrs    []kv
+	useMap  bool
+	hmap    http.Header
+	body    []byte
+	jsonEnc *json.Encoder
+
+	keyScratch []string
+	trailers   []kv
+
+	rw   responseWriter
+	hreq *http.Request
+	rctx *reqContext
+}
+
+type kv struct{ key, value string }
+
+func (x *Context) reset(c *conn, req *request) {
+	x.c, x.req = c, req
+	x.method, x.path, x.rawQuery = "", "", ""
+	x.status, x.ctype = 0, ""
+	clear(x.hdrs)
+	x.hdrs = x.hdrs[:0]
+	x.useMap = false
+	if x.hmap != nil {
+		clear(x.hmap)
+	}
+	if cap(x.body) > maxRetainedBody {
+		x.body = nil
+	}
+	x.body = x.body[:0]
+	x.rw = responseWriter{x: x}
+	x.hreq, x.rctx = nil, nil
+	if x.trailers != nil {
+		clear(x.trailers)
+		x.trailers = x.trailers[:0]
+	}
+}
+
+const maxRetainedBody = 256 << 10
+
+// Method returns the request method.
+func (x *Context) Method() string {
+	if x.method == "" {
+		x.method = internMethod(x.req.method)
+	}
+	return x.method
+}
+
+// Path returns the request path, percent-decoded as URL.Path is.
+func (x *Context) Path() string {
+	if x.path == "" {
+		x.splitTarget()
+	}
+	return x.path
+}
+
+// RawQuery returns the query string, without the '?', still encoded.
+func (x *Context) RawQuery() string {
+	if x.path == "" {
+		x.splitTarget()
+	}
+	return x.rawQuery
+}
+
+// splitTarget copies the path and query out of the read buffer in one
+// allocation, so both strings outlive the request safely.
+func (x *Context) splitTarget() {
+	p, q := x.req.path, x.req.query
+	if len(p) == 0 {
+		p = slash
+	}
+	buf := make([]byte, 0, len(p)+len(q))
+	buf = append(append(buf, p...), q...)
+	s := unsafe.String(unsafe.SliceData(buf), len(buf))
+	x.path, x.rawQuery = s[:len(p)], s[len(p):]
+	if bytes.IndexByte(p, '%') >= 0 {
+		if u, err := url.PathUnescape(x.path); err == nil {
+			x.path = u
+		}
+	}
+}
+
+var slash = []byte("/")
+
+// PathBytes is the raw request path, before percent-decoding. It aliases
+// the read buffer.
+func (x *Context) PathBytes() []byte { return x.req.path }
+
+// QueryBytes returns the raw value of the first query parameter key, or
+// nil. It aliases the read buffer and is not percent-decoded.
+func (x *Context) QueryBytes(key string) []byte {
+	q := x.req.query
+	for len(q) > 0 {
+		var pair []byte
+		if i := bytes.IndexByte(q, '&'); i >= 0 {
+			pair, q = q[:i], q[i+1:]
+		} else {
+			pair, q = q, nil
+		}
+		k, v := pair, []byte(nil)
+		if i := bytes.IndexByte(pair, '='); i >= 0 {
+			k, v = pair[:i], pair[i+1:]
+		}
+		if string(k) == key {
+			if v == nil {
+				return pair[len(pair):]
+			}
+			return v
+		}
+	}
+	return nil
+}
+
+// Header returns the first value of the request header name, matched
+// without regard to case, or nil. It aliases the read buffer.
+func (x *Context) Header(name string) []byte {
+	for i := range x.req.headers {
+		if equalFold(x.req.headers[i].name, name) {
+			return x.req.headers[i].value
+		}
+	}
+	return nil
+}
+
+// VisitHeaders calls fn for each request header field in order.
+func (x *Context) VisitHeaders(fn func(name, value []byte)) {
+	for _, h := range x.req.headers {
+		fn(h.name, h.value)
+	}
+}
+
+// Trailer returns the first value of the request trailer field name,
+// matched without regard to case, or "". Trailers arrive after the body, so
+// it is "" until the body has been read to the end.
+func (x *Context) Trailer(name string) string {
+	for _, t := range x.trailers {
+		if equalFoldString(t.key, name) {
+			return t.value
+		}
+	}
+	return ""
+}
+
+// Trailers returns the request trailer fields, canonicalized as net/http
+// does, once the body has been read to the end; nil if there are none.
+func (x *Context) Trailers() http.Header {
+	if len(x.trailers) == 0 {
+		return nil
+	}
+	h := make(http.Header, len(x.trailers))
+	for _, t := range x.trailers {
+		k := textproto.CanonicalMIMEHeaderKey(t.key)
+		h[k] = append(h[k], t.value)
+	}
+	return h
+}
+
+// Body returns the whole request body, reading the rest of it from the
+// connection when it is not yet buffered. A body over the server's
+// MaxBodyBytes is an error. The slice may alias the read buffer: it is
+// valid until ServeFast returns.
+func (x *Context) Body() ([]byte, error) { return x.c.readWholeBody() }
+
+// Context returns the request context. It is canceled when the handler
+// returns, and earlier if the client goes away while something waits on it.
+func (x *Context) Context() context.Context { return x.requestContext() }
+
+// SetStatus sets the response status. Default 200.
+func (x *Context) SetStatus(code int) {
+	if x.useMap {
+		x.rw.WriteHeader(code)
+		return
+	}
+	x.status = code
+}
+
+// SetContentType sets the Content-Type of the response.
+func (x *Context) SetContentType(ct string) {
+	if x.useMap {
+		x.hmap.Set("Content-Type", ct)
+		return
+	}
+	x.ctype = ct
+}
+
+// SetHeader sets a response header, replacing any value it had.
+func (x *Context) SetHeader(key, value string) {
+	if x.useMap {
+		x.hmap.Set(key, value)
+		return
+	}
+	for i := range x.hdrs {
+		if equalFoldString(x.hdrs[i].key, key) {
+			x.hdrs[i].value = value
+			return
+		}
+	}
+	x.hdrs = append(x.hdrs, kv{key, value})
+}
+
+// Write appends b to the response body.
+func (x *Context) Write(b []byte) (int, error) {
+	if x.useMap {
+		return x.rw.Write(b)
+	}
+	x.body = append(x.body, b...)
+	return len(b), nil
+}
+
+// WriteBytes appends b to the response body.
+func (x *Context) WriteBytes(b []byte) { x.Write(b) }
+
+// WriteString appends s to the response body.
+func (x *Context) WriteString(s string) {
+	if x.useMap {
+		x.rw.Write(unsafe.Slice(unsafe.StringData(s), len(s)))
+		return
+	}
+	x.body = append(x.body, s...)
+}
+
+// WriteJSON encodes v as JSON into the response body and sets the
+// Content-Type to application/json unless one is set.
+func (x *Context) WriteJSON(v any) error {
+	if x.jsonEnc == nil {
+		x.jsonEnc = json.NewEncoder((*bodyAppender)(x))
+	}
+	if x.ctype == "" && !x.useMap {
+		x.ctype = "application/json"
+	} else if x.useMap && x.hmap.Get("Content-Type") == "" {
+		x.hmap.Set("Content-Type", "application/json")
+	}
+	start := len(x.body)
+	if err := x.jsonEnc.Encode(v); err != nil {
+		x.body = x.body[:start]
+		return err
+	}
+	if n := len(x.body); n > start && x.body[n-1] == '\n' {
+		x.body = x.body[:n-1]
+	}
+	return nil
+}
+
+// ResponseBody returns the response body written so far, for a handler that
+// builds it in place.
+func (x *Context) ResponseBody() []byte { return x.body }
+
+// SetResponseBody replaces the response body with b, which the Context
+// keeps and reuses for later requests.
+func (x *Context) SetResponseBody(b []byte) { x.body = b }
+
+// Started reports whether part of the response has gone to the
+// connection, through Flush or Hijack on the ResponseWriter. Until then the
+// handler can still replace all of it.
+func (x *Context) Started() bool { return x.rw.committed || x.c.hijacked }
+
+// ResetResponse discards the status, headers, and body set so far. It does
+// nothing once Started.
+func (x *Context) ResetResponse() {
+	if x.Started() {
+		return
+	}
+	x.status, x.ctype = 0, ""
+	clear(x.hdrs)
+	x.hdrs = x.hdrs[:0]
+	if x.hmap != nil {
+		clear(x.hmap)
+	}
+	x.useMap = false
+	x.body = x.body[:0]
+	x.rw = responseWriter{x: x}
+}
+
+type bodyAppender Context
+
+func (b *bodyAppender) Write(p []byte) (int, error) {
+	x := (*Context)(b)
+	if x.useMap {
+		return x.rw.Write(p)
+	}
+	x.body = append(x.body, p...)
+	return len(p), nil
+}
+
+// RemoteAddr returns the client's address.
+func (x *Context) RemoteAddr() string { return x.c.remoteAddr() }
+
+// IsTLS reports whether the connection is TLS.
+func (x *Context) IsTLS() bool { return x.c.tlsState != nil }
+
+// ResponseWriter returns an http.ResponseWriter for this response, sharing
+// its status, headers, and body. Use it to hand the request to net/http
+// code; it supports http.Flusher and http.Hijacker.
+func (x *Context) ResponseWriter() http.ResponseWriter {
+	x.toMap()
+	return &x.rw
+}
+
+// Request returns the request as an *http.Request, built on first use.
+func (x *Context) Request() *http.Request {
+	if x.hreq == nil {
+		x.hreq = x.c.buildRequest(x)
+	}
+	return x.hreq
+}
+
+func (x *Context) toMap() {
+	if x.useMap {
+		return
+	}
+	x.useMap = true
+	if x.hmap == nil {
+		x.hmap = make(http.Header, len(x.hdrs)+2)
+	}
+	for _, h := range x.hdrs {
+		x.hmap[textproto.CanonicalMIMEHeaderKey(h.key)] = []string{h.value}
+	}
+	if x.ctype != "" {
+		x.hmap["Content-Type"] = []string{x.ctype}
+	}
+	clear(x.hdrs)
+	x.hdrs, x.ctype = x.hdrs[:0], ""
+	if x.status != 0 {
+		x.rw.status = x.status
+	}
+}
+
+func (x *Context) requestContext() *reqContext {
+	if x.rctx == nil {
+		x.rctx = newReqContext(x.c)
+	}
+	return x.rctx
+}
+
+func internMethod(b []byte) string {
+	switch string(b) {
+	case "GET":
+		return http.MethodGet
+	case "POST":
+		return http.MethodPost
+	case "HEAD":
+		return http.MethodHead
+	case "PUT":
+		return http.MethodPut
+	case "DELETE":
+		return http.MethodDelete
+	case "PATCH":
+		return http.MethodPatch
+	case "OPTIONS":
+		return http.MethodOptions
+	}
+	return string(b)
+}
+
+func equalFoldString(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if lower(a[i]) != lower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+var statusLines [2][600][]byte
+
+func init() {
+	for minor := range 2 {
+		for code := 100; code < 600; code++ {
+			text := http.StatusText(code)
+			if text == "" {
+				text = "status code " + strconv.Itoa(code)
+			}
+			statusLines[minor][code] = []byte("HTTP/1." + strconv.Itoa(minor) + " " + strconv.Itoa(code) + " " + text + "\r\n")
+		}
+	}
+}
+
+func appendStatusLine(b []byte, minor, code int) []byte {
+	if code >= 100 && code < 600 {
+		return append(b, statusLines[minor][code]...)
+	}
+	b = append(b, "HTTP/1."...)
+	b = strconv.AppendInt(b, int64(minor), 10)
+	b = append(b, ' ')
+	b = strconv.AppendInt(b, int64(code), 10)
+	return append(b, " status code\r\n"...)
+}
+
+// appendHeaderLine writes "key: value\r\n", turning any CR or LF in the
+// value into a space as net/http does, so a handler cannot split the
+// response.
+func appendHeaderLine(b []byte, key, value string) []byte {
+	b = append(b, key...)
+	b = append(b, ':', ' ')
+	start := len(b)
+	b = append(b, value...)
+	for i := start; i < len(b); i++ {
+		if b[i] == '\r' || b[i] == '\n' {
+			b[i] = ' '
+		}
+	}
+	return append(b, '\r', '\n')
+}
+
+func validHeaderKey(k string) bool {
+	return validToken(unsafe.Slice(unsafe.StringData(k), len(k)))
+}
+
+func bodyAllowed(status int) bool {
+	return status >= 200 && status != http.StatusNoContent && status != http.StatusNotModified
+}

@@ -18,6 +18,7 @@ require (
 	github.com/fletchhq/fletch/crest/tools v0.0.0
 	github.com/fletchhq/fletch/data v0.0.0
 	github.com/fletchhq/fletch/data/sqlite v0.0.0
+	github.com/fletchhq/fletch/httpengine v0.0.0
 	github.com/fletchhq/fletch/images v0.0.0
 	github.com/fletchhq/fletch/live v0.0.0
 	github.com/fletchhq/fletch/mail v0.0.0
@@ -48,6 +49,7 @@ require (
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
@@ -71,6 +73,7 @@ replace (
 	github.com/fletchhq/fletch/crest/tools => ./crest/tools
 	github.com/fletchhq/fletch/data => ./data
 	github.com/fletchhq/fletch/data/sqlite => ./data/sqlite
+	github.com/fletchhq/fletch/httpengine => ./httpengine
 	github.com/fletchhq/fletch/images => ./images
 	github.com/fletchhq/fletch/live => ./live
 	github.com/fletchhq/fletch/mail => ./mail

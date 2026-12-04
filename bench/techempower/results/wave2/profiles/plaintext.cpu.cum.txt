@@ -1,0 +1,58 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 05:33:37 MST
+Duration: 8.10s, Total samples = 24.69s (304.70%)
+Showing nodes accounting for 23.92s, 96.88% of 24.69s total
+Dropped 137 nodes (cum <= 0.12s)
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     21.27s 86.15%  syscall.syscalln
+    21.25s 86.07% 86.07%     21.25s 86.07%  syscall.rawsyscalln
+         0     0% 86.07%     17.64s 71.45%  syscall.syscall
+         0     0% 86.07%     13.04s 52.81%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 86.07%     11.92s 48.28%  github.com/fletchhq/fletch/httpengine.(*reactorConn).flush
+         0     0% 86.07%     11.92s 48.28%  golang.org/x/sys/unix.Write (inline)
+         0     0% 86.07%     11.92s 48.28%  golang.org/x/sys/unix.write
+         0     0% 86.07%      8.75s 35.44%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+     0.01s 0.041% 86.11%      8.75s 35.44%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 86.11%      5.76s 23.33%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0% 86.11%      5.72s 23.17%  golang.org/x/sys/unix.Read (inline)
+         0     0% 86.11%      5.72s 23.17%  golang.org/x/sys/unix.read
+         0     0% 86.11%      3.63s 14.70%  golang.org/x/sys/unix.Kevent
+         0     0% 86.11%      3.63s 14.70%  golang.org/x/sys/unix.kevent
+         0     0% 86.11%      3.63s 14.70%  syscall.syscall6
+         0     0% 86.11%      2.96s 11.99%  github.com/fletchhq/fletch/httpengine.(*poller).wait
+         0     0% 86.11%      2.28s  9.23%  runtime.mcall
+         0     0% 86.11%      1.99s  8.06%  runtime.schedule
+         0     0% 86.11%      1.90s  7.70%  runtime.goexit0
+         0     0% 86.11%      1.65s  6.68%  runtime.semasleep
+         0     0% 86.11%      1.65s  6.68%  runtime.stopm
+     1.64s  6.64% 92.75%      1.64s  6.64%  runtime.pthread_cond_wait
+         0     0% 92.75%      1.60s  6.48%  runtime.mPark (inline)
+     0.01s 0.041% 92.79%      1.60s  6.48%  runtime.notesleep
+         0     0% 92.79%      1.59s  6.44%  runtime.findRunnable
+         0     0% 92.79%      0.68s  2.75%  runtime.wakep
+         0     0% 92.79%      0.67s  2.71%  github.com/fletchhq/fletch/httpengine.(*poller).apply (inline)
+         0     0% 92.79%      0.67s  2.71%  github.com/fletchhq/fletch/httpengine.(*poller).rearm
+         0     0% 92.79%      0.65s  2.63%  runtime.semawakeup
+         0     0% 92.79%      0.64s  2.59%  runtime.systemstack
+         0     0% 92.79%      0.62s  2.51%  runtime.notewakeup
+     0.62s  2.51% 95.30%      0.62s  2.51%  runtime.pthread_cond_signal
+         0     0% 95.30%      0.61s  2.47%  runtime.startm
+         0     0% 95.30%      0.45s  1.82%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 95.30%      0.40s  1.62%  runtime.resetspinning
+         0     0% 95.30%      0.37s  1.50%  runtime.exitsyscallNoP
+     0.31s  1.26% 96.56%      0.31s  1.26%  runtime.usleep
+         0     0% 96.56%      0.30s  1.22%  runtime.newproc.func1
+         0     0% 96.56%      0.27s  1.09%  runtime.lock (inline)
+     0.01s 0.041% 96.60%      0.27s  1.09%  runtime.lock2
+         0     0% 96.60%      0.27s  1.09%  runtime.lockWithRank (inline)
+     0.01s 0.041% 96.64%      0.21s  0.85%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+     0.04s  0.16% 96.80%      0.21s  0.85%  github.com/fletchhq/fletch/httpengine.parseRequest
+         0     0% 96.80%      0.21s  0.85%  runtime.osyield (inline)
+         0     0% 96.80%      0.15s  0.61%  runtime.gcBgMarkWorker
+         0     0% 96.80%      0.15s  0.61%  runtime.gcBgMarkWorker.func2
+         0     0% 96.80%      0.15s  0.61%  runtime.gcDrain
+         0     0% 96.80%      0.15s  0.61%  runtime.gcDrainMarkWorkerDedicated (inline)
+     0.01s 0.041% 96.84%      0.15s  0.61%  runtime.stealWork
+         0     0% 96.84%      0.14s  0.57%  github.com/fletchhq/fletch.(*App).ServeFast
+     0.01s 0.041% 96.88%      0.14s  0.57%  github.com/fletchhq/fletch/router.(*Router).ServeFast

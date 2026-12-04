@@ -152,7 +152,14 @@ type requestCtx struct {
 	r      *http.Request
 	child  atomic.Pointer[cancelChild]
 	ended  atomic.Bool
+
+	// Set instead of r on App.ServeFast.
+	fast         *fastRequest
+	method, path string
 }
+
+// fastLine is the request line of a request served by App.ServeFast.
+type fastLine struct{ method, path string }
 
 // end marks the request finished, as net/http cancels a request context once
 // ServeHTTP returns. A child made concurrently with end is canceled by
@@ -168,7 +175,11 @@ func (c *requestCtx) cancelable() *cancelChild {
 	if ch := c.child.Load(); ch != nil {
 		return ch
 	}
-	ctx, cancel := context.WithCancel(c.parent)
+	parent := c.parent
+	if c.fast != nil {
+		parent = c.fast.cancelParent()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	ch := &cancelChild{ctx: ctx, cancel: cancel}
 	if c.child.CompareAndSwap(nil, ch) {
 		if c.ended.Load() {
@@ -209,6 +220,9 @@ func (c *requestCtx) Value(key any) any {
 	case requestIDKey:
 		return c.id
 	case requestLineKey:
+		if c.fast != nil {
+			return fastLine{c.method, c.path}
+		}
 		return c.r
 	}
 	if v := c.static.Value(key); v != nil {

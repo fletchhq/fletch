@@ -1,0 +1,28 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 05:35:06 MST
+Duration: 8s, Total samples = 6243603 
+Showing nodes accounting for 6243601, 100% of 6243603 total
+Dropped 6 nodes (cum <= 31218)
+      flat  flat%   sum%        cum   cum%
+   1250632 20.03% 20.03%    1250632 20.03%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).cachedWorlds
+   1004908 16.10% 36.13%    1004908 16.10%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+    961217 15.40% 51.52%     961217 15.40%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+    842266 13.49% 65.01%     842266 13.49%  github.com/fletchhq/fletch.(*fastScope).Enter
+    786450 12.60% 77.61%     786450 12.60%  reflect.unsafe_New
+    786444 12.60% 90.20%    3435210 55.02%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    611684  9.80%   100%    2648766 42.42%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.[]github.com/fletchhq/fletch/bench/techempower/tfb.World,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+         0     0%   100%     786450 12.60%  encoding/json.(*Encoder).Encode
+         0     0%   100%     786450 12.60%  encoding/json/v2.MarshalEncode
+         0     0%   100%     786450 12.60%  encoding/json/v2.marshalEncode
+         0     0%   100%    5282384 84.60%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0%   100%    1004908 16.10%  github.com/fletchhq/fletch/httpengine.(*Context).Path
+         0     0%   100%     961217 15.40%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0%   100%    5282384 84.60%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0%   100%    5282384 84.60%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0%   100%     961217 15.40%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0%   100%    5282384 84.60%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0%   100%     786450 12.60%  github.com/fletchhq/fletch/router.(*Ctx).JSON
+         0     0%   100%    5282384 84.60%  github.com/fletchhq/fletch/router.(*Router).ServeFast
+         0     0%   100%     786450 12.60%  github.com/fletchhq/fletch/router.encodeJSON
+         0     0%   100%     786450 12.60%  reflect.New

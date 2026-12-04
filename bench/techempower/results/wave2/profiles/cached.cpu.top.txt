@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 05:34:58 MST
+Duration: 8.11s, Total samples = 35.38s (436.50%)
+Showing nodes accounting for 33.66s, 95.14% of 35.38s total
+Dropped 165 nodes (cum <= 0.18s)
+Showing top 40 nodes out of 66
+      flat  flat%   sum%        cum   cum%
+       30s 84.79% 84.79%        30s 84.79%  syscall.rawsyscalln
+     1.18s  3.34% 88.13%      1.18s  3.34%  runtime.pthread_cond_wait
+     0.35s  0.99% 89.12%      0.70s  1.98%  runtime.mapaccess2_faststr
+     0.33s  0.93% 90.05%      1.40s  3.96%  encoding/json/v2.makeStructArshaler.func2
+     0.33s  0.93% 90.98%      0.33s  0.93%  github.com/fletchhq/fletch/cache.(*memoryCache).shardOf (inline)
+     0.30s  0.85% 91.83%      0.31s  0.88%  runtime.pthread_cond_signal
+     0.20s  0.57% 92.40%      0.20s  0.57%  runtime.usleep
+     0.18s  0.51% 92.91%      1.48s  4.18%  github.com/fletchhq/fletch/cache.(*memoryCache).AppendGet
+     0.15s  0.42% 93.33%      0.19s  0.54%  encoding/json/jsontext.(*encoderState).WriteToken
+     0.15s  0.42% 93.75%      1.63s  4.61%  github.com/fletchhq/fletch/cache.AppendGet
+     0.10s  0.28% 94.04%      0.49s  1.38%  internal/strconv.formatBase10
+     0.10s  0.28% 94.32%      0.20s  0.57%  runtime.pcvalue
+     0.09s  0.25% 94.57%      0.86s  2.43%  github.com/fletchhq/fletch/cache.(*memoryCache).lookup
+     0.04s  0.11% 94.69%      0.59s  1.67%  internal/strconv.AppendUint
+     0.03s 0.085% 94.77%      1.51s  4.27%  encoding/json.(*Encoder).Encode
+     0.03s 0.085% 94.86%      0.21s  0.59%  runtime.adjustframe
+     0.02s 0.057% 94.91%      3.45s  9.75%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+     0.02s 0.057% 94.97%      3.37s  9.53%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+     0.01s 0.028% 95.00%      1.44s  4.07%  encoding/json/v2.MarshalEncode
+     0.01s 0.028% 95.03%      1.76s  4.97%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).cachedWorlds
+     0.01s 0.028% 95.05%      1.53s  4.32%  github.com/fletchhq/fletch/router.encodeJSON
+     0.01s 0.028% 95.08%      0.60s  1.70%  internal/strconv.AppendInt
+     0.01s 0.028% 95.11%      0.39s  1.10%  runtime.copystack
+     0.01s 0.028% 95.14%      0.34s  0.96%  runtime.wakep
+         0     0% 95.14%      0.19s  0.54%  encoding/json/jsontext.(*Encoder).WriteToken
+         0     0% 95.14%      0.66s  1.87%  encoding/json/v2.makeIntArshaler.func1
+         0     0% 95.14%      1.41s  3.99%  encoding/json/v2.makeSliceArshaler.func2
+         0     0% 95.14%      1.43s  4.04%  encoding/json/v2.marshalEncode
+         0     0% 95.14%      3.41s  9.64%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 95.14%      9.18s 25.95%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 95.14%      3.43s  9.69%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 95.14%      6.01s 16.99%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0% 95.14%      9.18s 25.95%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 95.14%     24.31s 68.71%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 95.14%      0.66s  1.87%  github.com/fletchhq/fletch/httpengine.(*poller).apply (inline)
+         0     0% 95.14%      0.66s  1.87%  github.com/fletchhq/fletch/httpengine.(*poller).rearm
+         0     0% 95.14%      3.17s  8.96%  github.com/fletchhq/fletch/httpengine.(*poller).wait
+         0     0% 95.14%     20.20s 57.09%  github.com/fletchhq/fletch/httpengine.(*reactorConn).flush
+         0     0% 95.14%      1.58s  4.47%  github.com/fletchhq/fletch/router.(*Ctx).JSON
+         0     0% 95.14%      3.41s  9.64%  github.com/fletchhq/fletch/router.(*Router).ServeFast

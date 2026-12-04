@@ -72,6 +72,8 @@ type ctxKey struct{}
 type scope struct {
 	parent *scope
 	mws    []func(http.Handler) http.Handler
+	// bypass[i] reports that mws[i] was added with UseFastBypass.
+	bypass []bool
 }
 
 type route struct {
@@ -84,6 +86,7 @@ type route struct {
 	handler   string
 	authorize *AuthorizeInfo
 	params    []paramSpec
+	fast      bool
 }
 
 type mount struct {
@@ -135,6 +138,9 @@ func New(opts ...Option) *Router {
 func (rt *Router) Use(mw ...func(http.Handler) http.Handler) {
 	rt.st.mustNotBeFrozen()
 	rt.sc.mws = append(rt.sc.mws, mw...)
+	for range mw {
+		rt.sc.bypass = append(rt.sc.bypass, false)
+	}
 }
 
 // Group returns a router for routes under prefix that share this router's
@@ -144,7 +150,7 @@ func (rt *Router) Group(prefix string, mw ...func(http.Handler) http.Handler) *R
 	rt.st.mustNotBeFrozen()
 	return &Router{
 		st:     rt.st,
-		sc:     &scope{parent: rt.sc, mws: mw},
+		sc:     &scope{parent: rt.sc, mws: mw, bypass: make([]bool, len(mw))},
 		prefix: rt.prefix + cleanPrefix(prefix),
 	}
 }
@@ -317,6 +323,7 @@ func (s *state) freeze() {
 	s.once.Do(func() {
 		s.frozen.Store(true)
 		for _, r := range s.routes {
+			r.fast = r.typed != nil && onlyBypassed(r.sc)
 			if !hasMiddleware(r.sc) {
 				continue
 			}

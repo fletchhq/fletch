@@ -5,6 +5,7 @@
 #
 # Settings (environment): ROUNDS DURATION WARMUP CONNS SERVERS WORKLOADS
 # SERVER_PROCS LOADGEN_PROCS TFB_POOL PROFILE PROFILE_SECONDS OUT PG_PORT PORT
+# FLETCH_FLAGS
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,6 +20,7 @@ LOADGEN_PROCS=${LOADGEN_PROCS:-6}
 PROFILE=${PROFILE:-1}
 PROFILE_SECONDS=${PROFILE_SECONDS:-8}
 PG_PORT=${PG_PORT:-55433}
+FLETCH_FLAGS=${FLETCH_FLAGS:-}
 OUT=${OUT:-results/$(date +%Y%m%d-%H%M%S)}
 export TFB_POOL=${TFB_POOL:-64}
 
@@ -72,6 +74,7 @@ echo "postgres via $pg_route"
 
 start_server() { # name [extra args]
 	local name=$1; shift
+	if [ "$name" = fletch ]; then set -- $FLETCH_FLAGS "$@"; fi
 	GOMAXPROCS=$SERVER_PROCS "$BIN/$name" -addr "$ADDR" "$@" >"$OUT/$name.log" 2>&1 &
 	server_pid=$!
 	for _ in $(seq 100); do
@@ -166,7 +169,7 @@ header="# TechEmpower run: $(basename "$OUT")
 - Host: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m), $(getconf _NPROCESSORS_ONLN) CPUs, $(go version | cut -d' ' -f3-)
 - Postgres: postgres:17-alpine in Docker $(docker version -f '{{.Server.Version}}' 2>/dev/null), tmpfs data, reached via $pg_route, pool $TFB_POOL per server
 - Load: $ROUNDS rounds (median shown), $CONNS connections, $WARMUP warmup, $DURATION measured; plaintext pipelined 16 deep; queries=20, updates=20, count=100
-- GOMAXPROCS: server $SERVER_PROCS, loadgen $LOADGEN_PROCS
+- GOMAXPROCS: server $SERVER_PROCS, loadgen $LOADGEN_PROCS${FLETCH_FLAGS:+; fletch flags: $FLETCH_FLAGS}
 - Commit: $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain -- . ../.. ':!results')" ] || echo ', with uncommitted changes')"
 "$BIN/report" -dir "$OUT" -header "$header"
 echo "results: $OUT"

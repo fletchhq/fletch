@@ -1,0 +1,27 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 05:33:58 MST
+Duration: 8s, Total samples = 4628739 
+Showing nodes accounting for 4620522, 99.82% of 4628739 total
+Dropped 36 nodes (cum <= 23143)
+      flat  flat%   sum%        cum   cum%
+   1343509 29.03% 29.03%    1343509 29.03%  reflect.unsafe_New
+   1147055 24.78% 53.81%    1147055 24.78%  github.com/fletchhq/fletch.(*fastScope).Enter
+   1048592 22.65% 76.46%    2392101 51.68%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.struct { Message string "json:\"message\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+    851987 18.41% 94.87%     851987 18.41%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+    229379  4.96% 99.82%     229379  4.96%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+         0     0% 99.82%    1343509 29.03%  encoding/json.(*Encoder).Encode
+         0     0% 99.82%    1343509 29.03%  encoding/json/v2.MarshalEncode
+         0     0% 99.82%    1343509 29.03%  encoding/json/v2.marshalEncode
+         0     0% 99.82%    3768535 81.42%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 99.82%     229379  4.96%  github.com/fletchhq/fletch/httpengine.(*Context).Path
+         0     0% 99.82%     851987 18.41%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 99.82%    3768535 81.42%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 99.82%    3768535 81.42%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 99.82%     851987 18.41%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 99.82%    3768535 81.42%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 99.82%    1343509 29.03%  github.com/fletchhq/fletch/router.(*Ctx).JSON
+         0     0% 99.82%    3768535 81.42%  github.com/fletchhq/fletch/router.(*Router).ServeFast
+         0     0% 99.82%    2392101 51.68%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 99.82%    1343509 29.03%  github.com/fletchhq/fletch/router.encodeJSON
+         0     0% 99.82%    1343509 29.03%  reflect.New

@@ -16,6 +16,7 @@ replace (
 	github.com/fletchhq/fletch/crest/tools => ../../crest/tools
 	github.com/fletchhq/fletch/data => ../../data
 	github.com/fletchhq/fletch/data/sqlite => ../../data/sqlite
+	github.com/fletchhq/fletch/httpengine => ../../httpengine
 	github.com/fletchhq/fletch/images => ../../images
 	github.com/fletchhq/fletch/live => ../../live
 	github.com/fletchhq/fletch/mail => ../../mail
@@ -34,7 +35,9 @@ replace github.com/fletchhq/fletch => ../..
 
 require (
 	github.com/fletchhq/fletch v0.0.0-00010101000000-000000000000
+	github.com/fletchhq/fletch/cache v0.0.0
 	github.com/fletchhq/fletch/crest v0.0.0
+	github.com/fletchhq/fletch/httpengine v0.0.0
 	github.com/fletchhq/fletch/nock v0.0.0
 	github.com/fletchhq/fletch/nock/postgres v0.0.0
 	github.com/fletchhq/fletch/router v0.0.0
@@ -51,7 +54,6 @@ require (
 	github.com/fletchhq/fletch/audit v0.0.0 // indirect
 	github.com/fletchhq/fletch/auth v0.0.0 // indirect
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
-	github.com/fletchhq/fletch/cache v0.0.0 // indirect
 	github.com/fletchhq/fletch/cli v0.0.0 // indirect
 	github.com/fletchhq/fletch/config v0.0.0 // indirect
 	github.com/fletchhq/fletch/data v0.0.0 // indirect
@@ -73,6 +75,7 @@ require (
 	go.uber.org/zap v1.28.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 05:34:39 MST
+Duration: 8s, Total samples = 2958.76MB 
+Showing nodes accounting for 2906.05MB, 98.22% of 2958.76MB total
+Dropped 50 nodes (cum <= 14.79MB)
+Showing top 30 nodes out of 53
+      flat  flat%   sum%        cum   cum%
+  610.61MB 20.64% 20.64%  1314.15MB 44.42%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }].func1
+  421.53MB 14.25% 34.88%   421.53MB 14.25%  github.com/jackc/pgx/v5/pgtype.scanPlanString.Scan
+  274.06MB  9.26% 44.15%  2662.06MB 89.97%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.Fortunes
+  236.51MB  7.99% 52.14%   703.54MB 23.78%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*FortuneRow).ScanRow
+  191.05MB  6.46% 58.60%   191.05MB  6.46%  github.com/jackc/pgx/v5.(*Conn).getRows
+  160.53MB  5.43% 64.02%   160.53MB  5.43%  context.(*cancelCtx).propagateCancel
+  124.53MB  4.21% 68.23%   124.53MB  4.21%  github.com/fletchhq/fletch/nock.Select (inline)
+     117MB  3.95% 72.19%   151.51MB  5.12%  github.com/fletchhq/fletch/bench/techempower/fletchapp/views.Fortunes.Render
+   98.52MB  3.33% 75.52%    98.52MB  3.33%  github.com/fletchhq/fletch.(*fastScope).Enter
+   85.01MB  2.87% 78.39%   322.04MB 10.88%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+   76.51MB  2.59% 80.97%   237.03MB  8.01%  context.AfterFunc
+   65.51MB  2.21% 83.19%    65.51MB  2.21%  context.(*cancelCtx).Done
+   64.51MB  2.18% 85.37%    64.51MB  2.18%  internal/bytealg.MakeNoZero
+   58.01MB  1.96% 87.33%   122.51MB  4.14%  github.com/fletchhq/fletch/nock.render
+   50.50MB  1.71% 89.04%    67.01MB  2.26%  golang.org/x/sync/semaphore.(*Weighted).Acquire
+      40MB  1.35% 90.39%       40MB  1.35%  context.withCancel (inline)
+   33.67MB  1.14% 91.53%    33.67MB  1.14%  github.com/jackc/pgx/v5/pgxpool.(*connResource).getPoolRows (inline)
+   32.50MB  1.10% 92.62%    32.50MB  1.10%  github.com/fletchhq/fletch/crest.NewWriter (inline)
+      30MB  1.01% 93.64%   451.53MB 15.26%  github.com/jackc/pgx/v5.(*baseRows).Scan
+      28MB  0.95% 94.59%  2263.47MB 76.50%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }]
+   27.50MB  0.93% 95.51%  2103.95MB 71.11%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+      18MB  0.61% 96.12%       64MB  2.16%  github.com/fletchhq/fletch.(*requestCtx).cancelable
+   16.50MB  0.56% 96.68%    16.50MB  0.56%  container/list.(*List).insertValue (inline)
+   15.50MB  0.52% 97.20%    15.50MB  0.52%  github.com/fletchhq/fletch/nock/postgres.(*rowScanner).Columns
+      15MB  0.51% 97.71%  2677.06MB 90.48%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).fortunes
+       9MB   0.3% 98.02%   131.51MB  4.44%  github.com/fletchhq/fletch/nock.(*SelectQuery).ToSQL
+       6MB   0.2% 98.22%       46MB  1.55%  context.WithCancel
+         0     0% 98.22%    16.50MB  0.56%  container/list.(*List).PushBack (inline)
+         0     0% 98.22%  2944.58MB 99.52%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 98.22%   129.51MB  4.38%  github.com/fletchhq/fletch.(*requestCtx).Done

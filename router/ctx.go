@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strings"
 	"unsafe"
 )
 
@@ -28,6 +29,9 @@ type param struct {
 type Ctx struct {
 	w       http.ResponseWriter
 	r       *http.Request
+	fx      FastExchange
+	fctx    context.Context
+	fscope  FastScope
 	params  [maxParams]param
 	nparams int
 	query   url.Values
@@ -64,19 +68,73 @@ func (c *Ctx) ParamBytes(name string) []byte {
 // Context returns the request context.
 func (c *Ctx) Context() context.Context {
 	c.check()
+	if c.r == nil && c.fx != nil {
+		if c.fctx == nil {
+			c.fctx = exchangeContext(c.fx)
+		}
+		return c.fctx
+	}
 	return c.r.Context()
 }
 
-// Request returns the current request.
+// exchangeContext is the request context of a ServeFast exchange with no
+// scope: the exchange's own, which can end when the client goes away, if it
+// has one.
+func exchangeContext(x FastExchange) context.Context {
+	if cx, ok := x.(interface{ Context() context.Context }); ok {
+		return cx.Context()
+	}
+	return context.Background()
+}
+
+// Request returns the current request. On ServeFast it is built on first
+// call.
 func (c *Ctx) Request() *http.Request {
 	c.check()
+	return c.req()
+}
+
+// ResponseWriter returns the current response writer. On ServeFast it is
+// built on first call and shares the response with the fast writes.
+func (c *Ctx) ResponseWriter() http.ResponseWriter {
+	c.check()
+	return c.rw()
+}
+
+func (c *Ctx) req() *http.Request {
+	if c.r == nil && c.fx != nil {
+		r := c.fx.Request()
+		if c.fctx != nil {
+			r = r.WithContext(c.fctx)
+		}
+		c.r = r
+	}
 	return c.r
 }
 
-// ResponseWriter returns the current response writer.
-func (c *Ctx) ResponseWriter() http.ResponseWriter {
-	c.check()
+func (c *Ctx) rw() http.ResponseWriter {
+	if c.w == nil && c.fx != nil {
+		w := c.fx.ResponseWriter()
+		if c.fscope != nil {
+			w = c.fscope.ResponseWriter(c.fctx, w)
+		}
+		c.w = w
+	}
 	return c.w
+}
+
+// send writes a complete response body with its Content-Type and status.
+func (c *Ctx) send(status int, contentType string, b []byte) error {
+	if c.w == nil && c.fx != nil {
+		c.fx.SetContentType(contentType)
+		c.fx.SetStatus(status)
+		_, err := c.fx.Write(b)
+		return err
+	}
+	c.w.Header().Set("Content-Type", contentType)
+	c.w.WriteHeader(status)
+	_, err := c.w.Write(b)
+	return err
 }
 
 // JSON encodes v and writes it with the given status. Nothing is written
@@ -87,9 +145,7 @@ func (c *Ctx) JSON(status int, v any) error {
 	if err != nil {
 		return err
 	}
-	c.w.Header().Set("Content-Type", "application/json")
-	c.w.WriteHeader(status)
-	_, err = c.w.Write(b)
+	err = c.send(status, "application/json", b)
 	e.release()
 	return err
 }
@@ -102,7 +158,7 @@ func (c *Ctx) reportStatus(err error, status int) {
 		return
 	}
 	defer func() { _ = recover() }()
-	c.st.errReporter(context.WithValue(c.r.Context(), reportedStatusKey{}, status), err)
+	c.st.errReporter(context.WithValue(c.Context(), reportedStatusKey{}, status), err)
 }
 
 type reportedStatusKey struct{}
@@ -127,6 +183,11 @@ func (c *Ctx) Error(status int, msg string) {
 // Query returns the first value of the URL query parameter name and
 // whether it was present. The query is parsed once per request.
 func (c *Ctx) Query(name string) (string, bool) {
+	if c.query == nil && c.r == nil && c.fx != nil {
+		if v, ok, plain := lookupPlainQuery(c.fx.RawQuery(), name); plain {
+			return v, ok
+		}
+	}
 	v := c.QueryAll(name)
 	if len(v) == 0 {
 		return "", false
@@ -138,9 +199,32 @@ func (c *Ctx) Query(name string) (string, bool) {
 func (c *Ctx) QueryAll(name string) []string {
 	c.check()
 	if c.query == nil {
-		c.query = c.r.URL.Query()
+		if c.r == nil && c.fx != nil {
+			c.query, _ = url.ParseQuery(c.fx.RawQuery())
+		} else {
+			c.query = c.r.URL.Query()
+		}
 	}
 	return c.query[name]
+}
+
+// lookupPlainQuery finds name in a query that needs no decoding, without
+// building url.Values; the value is a substring of raw. plain is false
+// when raw has escapes or separators url.ParseQuery treats specially, and
+// the caller must parse it.
+func lookupPlainQuery(raw, name string) (value string, ok, plain bool) {
+	if strings.ContainsAny(raw, "%+;") {
+		return "", false, false
+	}
+	for raw != "" {
+		var pair string
+		pair, raw, _ = strings.Cut(raw, "&")
+		key, v, _ := strings.Cut(pair, "=")
+		if key == name && pair != "" {
+			return v, true, true
+		}
+	}
+	return "", false, true
 }
 
 // ParseForm parses a urlencoded or multipart request body, at most 1 MiB.
@@ -158,6 +242,8 @@ func (c *Ctx) ParseFormLimit(maxBytes int64) error {
 	if maxBytes <= 0 {
 		maxBytes = maxBodyBytes
 	}
+	c.req()
+	c.rw()
 	if c.r.PostForm != nil {
 		return nil
 	}
@@ -216,7 +302,7 @@ func (c *Ctx) FormValue(name string) (string, bool) {
 // FormAll returns every body form value of name. Call ParseForm first.
 func (c *Ctx) FormAll(name string) []string {
 	c.check()
-	return c.r.PostForm[name]
+	return c.req().PostForm[name]
 }
 
 // FormFile returns the first file uploaded as name in a multipart body, or
@@ -232,7 +318,7 @@ func (c *Ctx) FormFile(name string) *multipart.FileHeader {
 // ParseForm first.
 func (c *Ctx) FormFiles(name string) []*multipart.FileHeader {
 	c.check()
-	if c.r.MultipartForm == nil {
+	if c.req().MultipartForm == nil {
 		return nil
 	}
 	return c.r.MultipartForm.File[name]
@@ -242,6 +328,8 @@ func (c *Ctx) FormFiles(name string) []*multipart.FileHeader {
 // body leaves v unchanged; trailing data after the JSON value is an error.
 func (c *Ctx) DecodeJSON(v any) error {
 	c.check()
+	c.req()
+	c.rw()
 	if c.r.Body == nil || c.r.Body == http.NoBody {
 		return nil
 	}
@@ -261,10 +349,7 @@ func (c *Ctx) DecodeJSON(v any) error {
 // Text writes s as text/plain with the given status.
 func (c *Ctx) Text(status int, s string) error {
 	c.check()
-	c.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	c.w.WriteHeader(status)
-	_, err := io.WriteString(c.w, s)
-	return err
+	return c.send(status, "text/plain; charset=utf-8", unsafe.Slice(unsafe.StringData(s), len(s)))
 }
 
 func (c *Ctx) hasBindErr(field string) bool {

@@ -42,6 +42,7 @@ import (
 	alpinert "github.com/fletchhq/fletch/elements/alpine/rt"
 	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
 	imgrt "github.com/fletchhq/fletch/elements/img/rt"
+	"github.com/fletchhq/fletch/httpengine"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/live/client"
@@ -112,6 +113,9 @@ type App struct {
 	lives        liveSet
 	streams      streamSet
 	configReport *config.Report
+	fastServer   bool
+	fastOpts     []httpengine.Option
+	fast         *fastScope
 
 	started  atomic.Bool
 	working  atomic.Bool
@@ -131,8 +135,13 @@ func logServerError(ctx context.Context, err error) {
 type requestLineKey struct{}
 
 func requestLine(ctx context.Context) (method, path string) {
-	if r, _ := ctx.Value(requestLineKey{}).(*http.Request); r != nil {
-		return r.Method, r.URL.Path
+	switch v := ctx.Value(requestLineKey{}).(type) {
+	case *http.Request:
+		if v != nil {
+			return v.Method, v.URL.Path
+		}
+	case fastLine:
+		return v.method, v.path
 	}
 	return "", ""
 }
@@ -324,7 +333,9 @@ func New(opts ...Option) *App {
 	}
 	ropts = append(ropts, a.ropts...)
 	a.router = router.New(ropts...)
-	a.router.Use(a.defaultMiddleware(a.requestEnv(&renderEnv{assets: a.assets, images: a.images, alpine: a.alpine})))
+	static := a.requestEnv(&renderEnv{assets: a.assets, images: a.images, alpine: a.alpine})
+	a.router.UseFastBypass(a.defaultMiddleware(static))
+	a.fast = newFastScope(a, static)
 	if a.obs != nil {
 		if path := a.obs.MetricsPath(); path != "" {
 			a.router.Handle(http.MethodGet, path, a.obs.MetricsHandler(), router.WithName("fletch.metrics"))
@@ -403,7 +414,7 @@ const shutdownGrace = 10 * time.Second
 // Start) until ctx is done. It then stops gracefully, as Run does, within
 // 10 seconds, without closing the app's providers.
 func (a *App) ListenAndServe(ctx context.Context, addr string) error {
-	ln, err := net.Listen("tcp", addr)
+	ln, err := a.listen(addr)
 	if err != nil {
 		return err
 	}
@@ -464,7 +475,7 @@ func (a *App) serveWith(ctx context.Context, ln net.Listener, cfg serveConfig) e
 	if cfg.out != nil && supervisedURL() == "" {
 		a.writeBanner(cfg.out, banner{dev: cfg.dev, addr: ln.Addr().String(), appURL: httpsURL, dashURL: dashURL, ready: time.Since(processStart)}, net.InterfaceAddrs)
 	}
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := a.newServer(handler, cfg.dev)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	select {

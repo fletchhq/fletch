@@ -1,0 +1,18 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 05:33:45 MST
+Duration: 8s, Total samples = 33332840 
+Showing nodes accounting for 33328743, 100% of 33332840 total
+Dropped 9 nodes (cum <= 166664)
+      flat  flat%   sum%        cum   cum%
+  17236231 51.71% 51.71%   17236231 51.71%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+  15131295 45.39% 97.10%   15131295 45.39%  github.com/fletchhq/fletch.(*fastScope).Enter
+    961217  2.88%   100%     961217  2.88%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0%   100%   32371622 97.12%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0%   100%   17236231 51.71%  github.com/fletchhq/fletch/httpengine.(*Context).Path
+         0     0%   100%     961217  2.88%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0%   100%   32371622 97.12%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0%   100%   32371622 97.12%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0%   100%     961217  2.88%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0%   100%   32371622 97.12%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0%   100%   32371622 97.12%  github.com/fletchhq/fletch/router.(*Router).ServeFast

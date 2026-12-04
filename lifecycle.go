@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -131,7 +130,7 @@ func Run(a *App, opts ...RunOption) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ln, err := net.Listen("tcp", cfg.addr)
+	ln, err := a.listen(cfg.addr)
 	if err != nil {
 		return err
 	}
@@ -152,7 +151,7 @@ func envDuration(name string) time.Duration {
 }
 
 // stop is the graceful stop of serveWith, once its context is done.
-func (a *App) stop(srv *http.Server, served <-chan error, stopWorkers func(), workersDone <-chan struct{}, cfg serveConfig) error {
+func (a *App) stop(srv httpServer, served <-chan error, stopWorkers func(), workersDone <-chan struct{}, cfg serveConfig) error {
 	a.stopping.Store(true)
 	if cfg.deregister > 0 {
 		time.Sleep(cfg.deregister)

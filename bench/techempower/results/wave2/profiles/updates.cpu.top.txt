@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 05:34:44 MST
+Duration: 8.10s, Total samples = 24.25s (299.27%)
+Showing nodes accounting for 22.43s, 92.49% of 24.25s total
+Dropped 295 nodes (cum <= 0.12s)
+Showing top 40 nodes out of 138
+      flat  flat%   sum%        cum   cum%
+    15.24s 62.85% 62.85%     15.24s 62.85%  syscall.rawsyscalln
+     2.18s  8.99% 71.84%      2.18s  8.99%  runtime.pthread_cond_wait
+     2.10s  8.66% 80.49%      2.10s  8.66%  runtime.kevent
+     1.38s  5.69% 86.19%      1.38s  5.69%  runtime.usleep
+     0.71s  2.93% 89.11%      0.71s  2.93%  runtime.pthread_cond_signal
+     0.17s   0.7% 89.81%      0.25s  1.03%  runtime.tryDeferToSpanScan
+     0.15s  0.62% 90.43%      0.15s  0.62%  runtime.pthread_kill
+     0.08s  0.33% 90.76%      0.19s  0.78%  runtime.pcvalue
+     0.06s  0.25% 91.01%      0.24s  0.99%  runtime.scanObject
+     0.06s  0.25% 91.26%      0.17s   0.7%  runtime.scanObjectsSmall
+     0.04s  0.16% 91.42%      0.64s  2.64%  runtime.mallocgc
+     0.03s  0.12% 91.55%      0.23s  0.95%  github.com/fletchhq/fletch/nock.(*builder).placeholder
+     0.03s  0.12% 91.67%      7.84s 32.33%  github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next
+     0.02s 0.082% 91.75%      0.32s  1.32%  github.com/fletchhq/fletch/nock.(*SelectQuery).buildBody
+     0.02s 0.082% 91.84%      0.51s  2.10%  github.com/fletchhq/fletch/nock.render
+     0.02s 0.082% 91.92%      0.24s  0.99%  runtime.scanSpan
+     0.02s 0.082% 92.00%      0.39s  1.61%  runtime.stealWork
+     0.01s 0.041% 92.04%      1.59s  6.56%  github.com/fletchhq/fletch/httpengine.(*loop).run
+     0.01s 0.041% 92.08%     11.06s 45.61%  github.com/fletchhq/fletch/nock.SendBatch
+     0.01s 0.041% 92.12%      7.57s 31.22%  github.com/jackc/pgx/v5/pgconn.(*Pipeline).getResultsQueryStatement
+     0.01s 0.041% 92.16%      7.81s 32.21%  io.ReadAtLeast
+     0.01s 0.041% 92.21%      0.70s  2.89%  runtime.gcDrain
+     0.01s 0.041% 92.25%      0.22s  0.91%  runtime.growslice
+     0.01s 0.041% 92.29%      1.17s  4.82%  runtime.lock2
+     0.01s 0.041% 92.33%      0.19s  0.78%  runtime.mallocgcSmallScanNoHeaderSC2
+     0.01s 0.041% 92.37%      0.19s  0.78%  runtime.markroot
+     0.01s 0.041% 92.41%      2.10s  8.66%  runtime.netpoll
+     0.01s 0.041% 92.45%      0.34s  1.40%  runtime.runqsteal
+     0.01s 0.041% 92.49%      0.26s  1.07%  runtime.wakep
+         0     0% 92.49%     13.78s 56.82%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 92.49%     13.72s 56.58%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).updates
+         0     0% 92.49%      2.48s 10.23%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.UpdateWorlds
+         0     0% 92.49%     11.23s 46.31%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.WorldsByID
+         0     0% 92.49%      1.59s  6.56%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 92.49%     13.80s 56.91%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 92.49%     13.78s 56.82%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 92.49%      0.97s  4.00%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0% 92.49%     15.33s 63.22%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 92.49%      0.17s   0.7%  github.com/fletchhq/fletch/httpengine.(*poller).apply (inline)
+         0     0% 92.49%      0.17s   0.7%  github.com/fletchhq/fletch/httpengine.(*poller).rearm

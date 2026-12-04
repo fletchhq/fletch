@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 05:34:25 MST
+Duration: 8s, Total samples = 111014318 
+Showing nodes accounting for 107910163, 97.20% of 111014318 total
+Dropped 74 nodes (cum <= 555071)
+Showing top 30 nodes out of 58
+      flat  flat%   sum%        cum   cum%
+  13533803 12.19% 12.19%   13533803 12.19%  container/list.(*List).insertValue (inline)
+  11228827 10.11% 22.31%   11228827 10.11%  github.com/fletchhq/fletch/nock.Col[go.shape.int32].cmp (inline)
+   6875973  6.19% 28.50%    6875973  6.19%  github.com/fletchhq/fletch/nock.QueueOne[go.shape.struct { ID int32 "db:\"id\""; Randomnumber int32 "db:\"randomnumber\"" }] (inline)
+   6652107  5.99% 34.49%    6652107  5.99%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.WorldTable.AllColumns (inline)
+   6619338  5.96% 40.45%    6619338  5.96%  github.com/jackc/pgx/v5.(*baseRows).Scan
+   6390050  5.76% 46.21%   30701296 27.66%  github.com/fletchhq/fletch/bench/techempower/fletchapp.worldByID (inline)
+   6160479  5.55% 51.76%   18853024 16.98%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).PushBackRequestType
+   5996636  5.40% 57.16%    5996636  5.40%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).RegisterSendingToServer (inline)
+   5701719  5.14% 62.30%    5701719  5.14%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).registerFlushingBufferOnServer (inline)
+   3350073  3.02% 65.32%    3350073  3.02%  github.com/fletchhq/fletch/nock.Select (inline)
+   3348717  3.02% 68.33%    3348717  3.02%  github.com/jackc/pgx/v5.RowsFromResultReader (inline)
+   3276950  2.95% 71.28%   20896545 18.82%  github.com/fletchhq/fletch/nock/postgres.scanResult
+   3211313  2.89% 74.18%   12407539 11.18%  github.com/fletchhq/fletch/nock.(*SelectQuery).ToSQL
+   3194978  2.88% 77.05%   12829064 11.56%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*WorldRow).ScanRow
+   3150208  2.84% 79.89%    3150208  2.84%  internal/bytealg.MakeNoZero
+   3080239  2.77% 82.67%    3080239  2.77%  github.com/fletchhq/fletch/nock.(*SelectQuery).Where (inline)
+   3047471  2.75% 85.41%    3047471  2.75%  github.com/fletchhq/fletch/nock.(*builder).placeholder
+   3014748  2.72% 88.13%    3014748  2.72%  github.com/fletchhq/fletch/nock/postgres.(*rowScanner).Columns
+   2998547  2.70% 90.83%    9196226  8.28%  github.com/fletchhq/fletch/nock.render
+   2927342  2.64% 93.46%    9426626  8.49%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).PushBackStatementData
+   1703962  1.53% 95.00%    1703962  1.53%  slices.Clone[go.shape.[]int16,go.shape.int16] (inline)
+   1441814  1.30% 96.30%    1441814  1.30%  github.com/jackc/pgx/v5/pgconn.(*PgConn).makeCommandTag (inline)
+    311343  0.28% 96.58%  110092109 99.17%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.WorldsByID
+    203649  0.18% 96.76%     734474  0.66%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+    151263  0.14% 96.90%   72203497 65.04%  github.com/fletchhq/fletch/nock.SendBatch
+    131074  0.12% 97.02%  110540976 99.57%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Queries string "query:\"queries\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.QueriesInput].func1
+    109228 0.098% 97.12%  110409902 99.46%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Queries string "query:\"queries\"" },go.shape.[]github.com/fletchhq/fletch/bench/techempower/tfb.World,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.QueriesInput].func1
+     98312 0.089% 97.20%  110190421 99.26%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).queries
+         0     0% 97.20%   13533803 12.19%  container/list.(*List).PushBack (inline)
+         0     0% 97.20%  110853454 99.86%  github.com/fletchhq/fletch.(*App).ServeFast
