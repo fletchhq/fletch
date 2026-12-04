@@ -220,6 +220,18 @@ type groupFlow struct {
 	params  map[string]map[int]groupVal
 	returns map[string]groupVal
 	fields  map[string]groupVal
+	// rootPrev/rootCur record parameters that some call site feeds a
+	// non-group value; rootCur is rebuilt every pass so early unresolved
+	// arguments do not stick.
+	rootPrev map[string]map[int]bool
+	rootCur  map[string]map[int]bool
+}
+
+func (f *groupFlow) setRoot(fn string, i int) {
+	if f.rootCur[fn] == nil {
+		f.rootCur[fn] = map[int]bool{}
+	}
+	f.rootCur[fn][i] = true
 }
 
 func (f *groupFlow) setParam(fn string, i int, v groupVal) {
@@ -368,6 +380,16 @@ func (w *routeWalker) Visit(n goast.Node) goast.Visitor {
 		}
 	case *goast.AssignStmt:
 		w.define(n.Lhs, n.Rhs, n.Tok == token.DEFINE)
+	case *goast.CompositeLit:
+		for _, el := range n.Elts {
+			if kv, ok := el.(*goast.KeyValueExpr); ok {
+				if id, ok := kv.Key.(*goast.Ident); ok {
+					if v := w.eval(kv.Value); v.group {
+						w.flow.setField(id.Name, v)
+					}
+				}
+			}
+		}
 	case *goast.ValueSpec:
 		lhs := make([]goast.Expr, len(n.Names))
 		for i, id := range n.Names {
@@ -385,6 +407,11 @@ func (w *routeWalker) Visit(n goast.Node) goast.Visitor {
 			for i, a := range n.Args {
 				if v := w.eval(a); v.group {
 					w.flow.setParam(name, i, v)
+				} else {
+					switch a.(type) {
+					case *goast.Ident, *goast.SelectorExpr, *goast.CallExpr:
+						w.flow.setRoot(name, i)
+					}
 				}
 			}
 		}
@@ -424,7 +451,11 @@ func (w *routeWalker) declareParams(fn string, ft *goast.FuncType) {
 			continue
 		}
 		for _, id := range f.Names {
-			w.declare(id.Name, w.flow.params[fn][i])
+			v := w.flow.params[fn][i]
+			if w.flow.rootPrev[fn][i] {
+				v = groupVal{}
+			}
+			w.declare(id.Name, v)
 			i++
 		}
 	}
@@ -438,8 +469,10 @@ func (w *routeWalker) declareParams(fn string, ft *goast.FuncType) {
 func findRoutes(t *sourceTree) []foundRoute {
 	flow := &groupFlow{params: map[string]map[int]groupVal{}, returns: map[string]groupVal{}, fields: map[string]groupVal{}}
 	var out []foundRoute
+	flow.rootCur = map[string]map[int]bool{}
 	for pass := 0; pass < 4; pass++ {
 		out = nil
+		flow.rootPrev, flow.rootCur = flow.rootCur, map[string]map[int]bool{}
 		for _, f := range t.files {
 			w := &routeWalker{t: t, flow: flow}
 			w.push()

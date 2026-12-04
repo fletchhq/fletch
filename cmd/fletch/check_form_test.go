@@ -206,3 +206,41 @@ func TestCheckShadowedGroupAndDynamicNames(t *testing.T) {
 		t.Errorf("diagnostic lines %v, want [12 18]", got)
 	}
 }
+
+const groupStructLitSrc = `package app
+
+import "github.com/fletchhq/fletch/router"
+
+type mounts struct{ staff *router.Router }
+
+func routes(r *router.Router) {
+	m := mounts{staff: r.Group("/field")}
+	router.GetPage(m.staff, "field.index", "", page)
+}
+`
+
+const groupMixedSrc = `package app
+
+import "github.com/fletchhq/fletch/router"
+
+func routes(r *router.Router) {
+	mount(r.Group("/mixed"))
+	mount(r)
+}
+
+func mount(g *router.Router) {
+	router.GetPage(g, "mixed.index", "", page)
+}
+`
+
+func TestCheckStructLiteralGroupField(t *testing.T) {
+	if got := checkSrc(t, groupStructLitSrc); len(got) != 0 {
+		t.Errorf("unexpected diagnostics at lines %v", got)
+	}
+}
+
+func TestCheckMixedRootAndGroupHelper(t *testing.T) {
+	if got := checkSrc(t, groupMixedSrc); !slices.Equal(got, []int{11}) {
+		t.Errorf("diagnostic lines %v, want [11]", got)
+	}
+}
