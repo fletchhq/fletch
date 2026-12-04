@@ -301,6 +301,45 @@ func (l *Live) Push(name string, payload any) Frame {
 	l.ref++
 	ref := l.ref
 	l.send(map[string]any{"t": "push", "ref": ref, "n": name, "p": payload})
+	return l.answer(ref)
+}
+
+// Submit submits the form whose data-f-submit reference is handler, as
+// the page would, with form as its fields, and returns the answer like
+// Push. Find handler in HTML with HandlerRef.
+func (l *Live) Submit(handler string, form map[string]string) Frame {
+	l.tb.Helper()
+	l.ref++
+	ref := l.ref
+	l.send(map[string]any{"t": "evt", "ref": ref, "h": handler, "form": form})
+	return l.answer(ref)
+}
+
+// Click clicks the element whose data-f-click reference is handler.
+func (l *Live) Click(handler string) Frame {
+	l.tb.Helper()
+	l.ref++
+	ref := l.ref
+	l.send(map[string]any{"t": "evt", "ref": ref, "h": handler})
+	return l.answer(ref)
+}
+
+// HandlerRef returns the n-th (from 0) data-f-<event> handler reference in
+// the page's first render, such as HandlerRef("submit", 0). It fails the
+// test when there is none.
+func (l *Live) HandlerRef(event string, n int) string {
+	l.tb.Helper()
+	re := regexp.MustCompile(`data-f-` + regexp.QuoteMeta(event) + `="([^"]+)"`)
+	ms := re.FindAllStringSubmatch(l.HTML, -1)
+	if n < 0 || n >= len(ms) {
+		l.tb.Fatalf("admintest: %s has %d data-f-%s handlers, want #%d", l.path, len(ms), event, n)
+		return ""
+	}
+	return html.UnescapeString(ms[n][1])
+}
+
+func (l *Live) answer(ref int) Frame {
+	l.tb.Helper()
 	want := fmt.Sprint(ref)
 	f := l.await(func(f map[string]json.RawMessage) bool { return string(f["ref"]) == want })
 	out := Frame{Events: map[string]json.RawMessage{}}

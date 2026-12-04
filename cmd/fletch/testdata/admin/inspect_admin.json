@@ -1,0 +1,248 @@
+[
+  {
+    "id": "admin",
+    "path": "/admin",
+    "access": "admin:access",
+    "brand": "",
+    "tx_audit": true,
+    "resources": [
+      {
+        "slug": "items",
+        "kind": "item",
+        "labels": {
+          "singular": "Item",
+          "plural": "Items"
+        },
+        "repo": "nock:items",
+        "id_type": "int64",
+        "read_only": false,
+        "scoped": false,
+        "unscoped": true,
+        "require_tx_audit": false,
+        "fields": [
+          {
+            "name": "name",
+            "kind": "text",
+            "column": "items.name",
+            "value_type": "string",
+            "nullable": false,
+            "required": true,
+            "sortable": true,
+            "searchable": true,
+            "visibility": [
+              "index",
+              "detail",
+              "forms",
+              "create"
+            ],
+            "sensitive": false,
+            "depends_on": [],
+            "options": []
+          },
+          {
+            "name": "price_cents",
+            "kind": "money",
+            "column": "items.price_cents",
+            "value_type": "int64",
+            "nullable": false,
+            "required": false,
+            "sortable": false,
+            "searchable": false,
+            "visibility": [
+              "index",
+              "detail",
+              "forms",
+              "create"
+            ],
+            "sensitive": false,
+            "depends_on": [],
+            "options": []
+          },
+          {
+            "name": "price_text",
+            "kind": "text",
+            "column": "items.price_text",
+            "value_type": "string",
+            "nullable": false,
+            "required": false,
+            "sortable": false,
+            "searchable": false,
+            "visibility": [
+              "index",
+              "detail",
+              "forms",
+              "create"
+            ],
+            "sensitive": false,
+            "depends_on": [],
+            "options": []
+          },
+          {
+            "name": "notes",
+            "kind": "text",
+            "column": "items.notes",
+            "value_type": "string",
+            "nullable": false,
+            "required": false,
+            "sortable": false,
+            "searchable": false,
+            "visibility": [
+              "index",
+              "detail",
+              "forms",
+              "create"
+            ],
+            "can": "item:see-notes",
+            "sensitive": true,
+            "depends_on": [],
+            "options": []
+          },
+          {
+            "name": "category_id",
+            "kind": "number",
+            "column": "items.category_id",
+            "value_type": "int64",
+            "nullable": false,
+            "required": false,
+            "sortable": false,
+            "searchable": false,
+            "visibility": [
+              "index",
+              "detail",
+              "forms",
+              "create"
+            ],
+            "sensitive": false,
+            "depends_on": [],
+            "options": []
+          },
+          {
+            "name": "category",
+            "kind": "belongsto",
+            "value_type": "int64",
+            "nullable": false,
+            "required": false,
+            "sortable": false,
+            "searchable": false,
+            "visibility": [
+              "index",
+              "detail",
+              "forms",
+              "create"
+            ],
+            "sensitive": false,
+            "depends_on": [],
+            "options": [],
+            "target": "categories"
+          }
+        ],
+        "filters": [],
+        "lenses": [],
+        "relations": [],
+        "actions": [
+          {
+            "key": "reindex",
+            "label": "Reindex",
+            "scope": "bulk",
+            "mode": "queued",
+            "job_kind": "items.reindex",
+            "permission": "item:reindex",
+            "inputs": [],
+            "transactional": false
+          }
+        ],
+        "pages": [
+          {
+            "slug": "stock",
+            "title": "Stock",
+            "path": "/admin/items/{id}/stock",
+            "record": true,
+            "resource": "items",
+            "can": "item:stock"
+          }
+        ]
+      },
+      {
+        "slug": "categories",
+        "kind": "category",
+        "labels": {
+          "singular": "Category",
+          "plural": "Categories"
+        },
+        "repo": "nock:categories",
+        "id_type": "int64",
+        "read_only": false,
+        "scoped": false,
+        "unscoped": true,
+        "require_tx_audit": false,
+        "fields": [
+          {
+            "name": "name",
+            "kind": "text",
+            "column": "categories.name",
+            "value_type": "string",
+            "nullable": false,
+            "required": false,
+            "sortable": false,
+            "searchable": false,
+            "visibility": [
+              "index",
+              "detail",
+              "forms",
+              "create"
+            ],
+            "sensitive": false,
+            "depends_on": [],
+            "options": []
+          }
+        ],
+        "filters": [],
+        "lenses": [],
+        "relations": [],
+        "actions": [],
+        "pages": []
+      }
+    ],
+    "pages": [],
+    "widgets": [],
+    "permissions": [
+      "admin:access",
+      "category:create",
+      "category:delete",
+      "category:export",
+      "category:list",
+      "category:share-view",
+      "category:update",
+      "category:view",
+      "item:create",
+      "item:delete",
+      "item:export",
+      "item:list",
+      "item:reindex",
+      "item:see-notes",
+      "item:share-view",
+      "item:stock",
+      "item:update",
+      "item:view"
+    ],
+    "routes": [
+      "/admin",
+      "/admin/_search",
+      "/admin/items",
+      "/admin/items/export.csv",
+      "/admin/items/{id}",
+      "/admin/items/new",
+      "/admin/items/{id}/edit",
+      "/admin/items/{id}/delete",
+      "/admin/items/{id}/actions/{action}",
+      "/admin/items/{id}/stock",
+      "/admin/categories",
+      "/admin/categories/export.csv",
+      "/admin/categories/{id}",
+      "/admin/categories/new",
+      "/admin/categories/{id}/edit",
+      "/admin/categories/{id}/delete"
+    ],
+    "diagnostics": []
+  }
+]

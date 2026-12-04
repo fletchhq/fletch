@@ -38,6 +38,7 @@ type route struct {
 	id     string
 	action string
 	field  string
+	page   *pageDef
 }
 
 func (r route) perm() rbac.Permission {
@@ -52,10 +53,35 @@ func (r route) perm() rbac.Permission {
 		return rbac.Permission(k + ":create")
 	case "edit":
 		return rbac.Permission(k + ":update")
-	case "detail":
+	case "detail", "recpage":
 		return rbac.Permission(k + ":view")
 	}
 	return ""
+}
+
+// perms are the permissions a request or Live event on the route needs
+// beyond the panel's access permission. ok is false for a route that takes
+// no Live events.
+func (r route) perms() (perms []rbac.Permission, ok bool) {
+	switch r.view {
+	case "dashboard", "search":
+		return nil, true
+	case "page":
+		if r.page.meta.can != "" {
+			return []rbac.Permission{r.page.meta.can}, true
+		}
+		return nil, true
+	case "recpage":
+		perms = []rbac.Permission{r.perm()}
+		if r.page.meta.can != "" {
+			perms = append(perms, r.page.meta.can)
+		}
+		return perms, true
+	}
+	if p := r.perm(); p != "" {
+		return []rbac.Permission{p}, true
+	}
+	return nil, false
 }
 
 // StrictCSP is the policy standalone panels send: no inline script without
@@ -117,6 +143,16 @@ func (p *Panel) build() (http.Handler, error) {
 	p.indexLive = live.New(func() live.Component { return &views.IndexPage{Backend: p} }, opts...)
 	p.formLive = live.New(func() live.Component { return &views.FormPage{Backend: p} }, opts...)
 	p.detailLive = live.New(func() live.Component { return &views.DetailPage{Backend: p} }, opts...)
+	p.dashLive = live.New(func() live.Component { return &views.DashboardPage{Backend: p} }, opts...)
+	p.searchLive = live.New(func() live.Component { return &views.Palette{Backend: p} }, opts...)
+	for _, d := range p.pages {
+		d.handler = live.New(d.newView, opts...)
+	}
+	for _, rt := range p.resources {
+		for _, d := range rt.info().pages {
+			d.handler = live.New(d.newView, opts...)
+		}
+	}
 	p.useQueue()
 
 	p.authed = http.HandlerFunc(p.serveAuthed)
@@ -158,7 +194,16 @@ func (p *Panel) LiveHandlers() []*live.Handler {
 	if p.indexLive == nil {
 		return nil
 	}
-	return []*live.Handler{p.indexLive, p.formLive, p.detailLive}
+	hs := []*live.Handler{p.indexLive, p.formLive, p.detailLive, p.dashLive, p.searchLive}
+	for _, d := range p.pages {
+		hs = append(hs, d.handler)
+	}
+	for _, rt := range p.resources {
+		for _, d := range rt.info().pages {
+			hs = append(hs, d.handler)
+		}
+	}
+	return hs
 }
 
 func (p *Panel) extraIcons() (string, error) {
@@ -220,13 +265,7 @@ func (p *Panel) serveAuthed(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(context.WithValue(r.Context(), routeKey, rt))
 	ctx := r.Context()
 	switch rt.view {
-	case "dashboard":
-		if !safeMethod(r.Method) {
-			methodNotAllowed(w, "GET")
-			return
-		}
-		p.serveDashboard(w, r)
-	case "index", "new", "edit", "detail":
+	case "dashboard", "search", "page", "recpage", "index", "new", "edit", "detail":
 		// A Live event POST is checked by authorizeEvent, which answers
 		// with an error frame the runtime shows; pages and joins here.
 		liveEvent := r.Method == http.MethodPost && !strings.Contains(r.Header.Get("Accept"), "text/event-stream")
@@ -234,13 +273,26 @@ func (p *Panel) serveAuthed(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w, "GET, POST")
 			return
 		}
-		if err := p.require(ctx, rt.perm(), nil); err != nil && !liveEvent {
-			p.recordDenied(ctx, audit.Event{Action: "admin." + rt.res.info().kind + "." + rt.view, Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "permission": string(rt.perm())}})
-			httpError(w, err)
-			return
+		perms, _ := rt.perms()
+		for _, perm := range perms {
+			if err := p.require(ctx, perm, nil); err != nil && !liveEvent {
+				action := "admin." + rt.view
+				if rt.res != nil {
+					action = "admin." + rt.res.info().kind + "." + rt.view
+				}
+				p.recordDenied(ctx, audit.Event{Action: action, Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "permission": string(perm)}})
+				httpError(w, err)
+				return
+			}
 		}
 		r = r.WithContext(context.WithValue(ctx, titleKey{}, new(string)))
 		switch rt.view {
+		case "dashboard":
+			p.dashLive.ServeHTTP(w, r)
+		case "search":
+			p.searchLive.ServeHTTP(w, r)
+		case "page", "recpage":
+			rt.page.handler.ServeHTTP(w, r)
 		case "index":
 			p.indexLive.ServeHTTP(w, r)
 		case "detail":
@@ -300,6 +352,17 @@ func (p *Panel) resolve(segs []string) (route, bool) {
 	if segs[0] == "_upload" && len(segs) == 2 {
 		return route{view: "upload", id: segs[1]}, true
 	}
+	if segs[0] == "_search" && len(segs) == 1 {
+		return route{view: "search"}, true
+	}
+	if segs[0] == "pages" && len(segs) == 2 {
+		for _, d := range p.pages {
+			if d.slug == segs[1] {
+				return route{view: "page", page: d}, true
+			}
+		}
+		return route{}, false
+	}
 	res, ok := p.bySlug[segs[0]]
 	if !ok {
 		return route{}, false
@@ -321,6 +384,9 @@ func (p *Panel) resolve(segs []string) (route, bool) {
 			return route{view: "edit", res: res, id: segs[1]}, res.writable()
 		case "delete":
 			return route{view: "delete", res: res, id: segs[1]}, res.writable()
+		}
+		if d := res.recordPage(segs[2]); d != nil {
+			return route{view: "recpage", res: res, id: segs[1], page: d}, true
 		}
 	case 4:
 		switch segs[2] {
@@ -400,6 +466,9 @@ func (p *Panel) shell(r *http.Request, title string, crumbs []views.Crumb, body 
 	}
 	sh.Sprite = crest.RawString(p.sprite)
 	sh.Nav = p.nav(ctx, r.URL.Path)
+	if rt, _ := ctx.Value(routeKey).(route); rt.view != "search" {
+		sh.PaletteURL, sh.CSRF = p.path+"/_search", p.csrfToken(r)
+	}
 	return sh
 }
 
@@ -419,14 +488,12 @@ func initials(s string, n int) string {
 
 func (p *Panel) nav(ctx context.Context, current string) []views.NavGroup {
 	s, _ := rbac.SubjectFrom(ctx)
-	var items []resourceRT
-	for _, rt := range p.resources {
-		m := rt.info()
-		if !m.hidden && p.policy.Can(s.Roles, rbac.Permission(m.kind+":list")) {
-			items = append(items, rt)
-		}
+	entries := p.navEntries(ctx)
+	items := make([]badgeItem, len(entries))
+	for i, e := range entries {
+		items[i] = badgeItem{key: e.key, fn: e.badge}
 	}
-	badges := p.badges.get(ctx, s.Roles, items)
+	badges := p.badges.get(ctx, subjectKey(s), items)
 	groups := slices.Clone(p.groups)
 	slices.SortStableFunc(groups, func(a, b NavGroup) int { return a.order - b.order })
 	order := map[string]int{}
@@ -434,17 +501,16 @@ func (p *Panel) nav(ctx context.Context, current string) []views.NavGroup {
 		order[g.label] = i
 	}
 	out := []views.NavGroup{{Items: []views.NavItem{{Label: "Overview", Href: p.path, Icon: "layout-dashboard", Active: current == p.path || current == p.path+"/"}}}}
-	byGroup := map[int][]resourceRT{}
+	byGroup := map[int][]navEntry{}
 	var extra []string
-	for _, rt := range items {
-		g := rt.info().group
-		i, ok := order[g]
+	for _, e := range entries {
+		i, ok := order[e.group]
 		if !ok {
 			i = len(groups) + len(extra)
-			order[g] = i
-			extra = append(extra, g)
+			order[e.group] = i
+			extra = append(extra, e.group)
 		}
-		byGroup[i] = append(byGroup[i], rt)
+		byGroup[i] = append(byGroup[i], e)
 	}
 	labels := make([]string, 0, len(groups)+len(extra))
 	for _, g := range groups {
@@ -456,13 +522,11 @@ func (p *Panel) nav(ctx context.Context, current string) []views.NavGroup {
 		if len(list) == 0 {
 			continue
 		}
-		slices.SortStableFunc(list, func(a, b resourceRT) int { return a.info().navOrder - b.info().navOrder })
+		slices.SortStableFunc(list, func(a, b navEntry) int { return a.order - b.order })
 		g := views.NavGroup{Label: label}
-		for _, rt := range list {
-			m := rt.info()
-			href := p.path + "/" + m.slug
-			it := views.NavItem{Label: m.plural, Href: href, Icon: m.icon, Active: current == href || strings.HasPrefix(current, href+"/")}
-			if b, ok := badges[m.slug]; ok && b.Text != "" {
+		for _, e := range list {
+			it := views.NavItem{Label: e.label, Href: e.href, Icon: e.icon, Active: current == e.href || strings.HasPrefix(current, e.href+"/")}
+			if b, ok := badges[e.key]; ok && b.Text != "" {
 				it.Badge, it.BadgeTone = b.Text, string(b.Tone)
 				if !b.Tone.valid() {
 					it.BadgeTone = string(Neutral)
@@ -477,6 +541,12 @@ func (p *Panel) nav(ctx context.Context, current string) []views.NavGroup {
 
 func (p *Panel) crumbs(rt route, title string) []views.Crumb {
 	out := []views.Crumb{{Label: p.brandName(), Href: p.path}}
+	switch rt.view {
+	case "page":
+		return append(out, views.Crumb{Label: rt.page.title})
+	case "search":
+		return append(out, views.Crumb{Label: "Search"})
+	}
 	if rt.res == nil {
 		return []views.Crumb{{Label: p.brandName(), Href: p.path}, {Label: "Overview"}}
 	}
@@ -489,6 +559,8 @@ func (p *Panel) crumbs(rt route, title string) []views.Crumb {
 		return append(out, views.Crumb{Label: m.plural, Href: base}, views.Crumb{Label: "New"})
 	case "edit":
 		return append(out, views.Crumb{Label: m.plural, Href: base}, views.Crumb{Label: title, Href: base + "/" + url.PathEscape(rt.id)}, views.Crumb{Label: "Edit"})
+	case "recpage":
+		return append(out, views.Crumb{Label: m.plural, Href: base}, views.Crumb{Label: title, Href: base + "/" + url.PathEscape(rt.id)}, views.Crumb{Label: rt.page.title})
 	}
 	return append(out, views.Crumb{Label: m.plural, Href: base}, views.Crumb{Label: title})
 }
@@ -551,24 +623,102 @@ func (p *Panel) liveLayout(w io.Writer, r *http.Request, root []byte) error {
 	} else if rt.res != nil {
 		title = rt.res.info().plural
 	}
-	sh := p.shell(r, title, p.crumbs(rt, title), crest.Raw(root))
+	crumbTitle := title
+	switch rt.view {
+	case "dashboard":
+		title = "Overview"
+	case "page":
+		title = rt.page.title
+	case "search":
+		title = "Search"
+	case "recpage":
+		crumbTitle = rt.id
+		if t, _, err := rt.res.titleOf(r.Context(), rt.id); err == nil {
+			crumbTitle = t
+		}
+		title = rt.page.title + " · " + crumbTitle
+	}
+	sh := p.shell(r, title, p.crumbs(rt, crumbTitle), crest.Raw(root))
 	sh.Notice = p.notice(r, rt)
 	return sh.Render(r.Context(), w)
 }
 
 type titleKey struct{}
 
-func (p *Panel) serveDashboard(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	d := views.Dashboard{Heading: "Overview", Lead: "Everything you can manage in " + p.brandName() + "."}
-	for _, rt := range p.resources {
-		m := rt.info()
-		if m.hidden || !p.can(ctx, rbac.Permission(m.kind+":list")) {
-			continue
-		}
-		d.Cards = append(d.Cards, views.DashCard{Label: m.plural, Href: p.path + "/" + m.slug, Icon: m.icon})
+func (p *Panel) MountDashboard(c *live.Ctx, v *views.DashboardPage) error {
+	ctx, err := p.eventContext(c)
+	if err != nil {
+		return liveStatus(err)
 	}
-	p.render(w, r, p.shell(r, "Overview", p.crumbs(route{view: "dashboard"}, ""), d))
+	v.Data = views.Dashboard{Heading: "Overview", Lead: "Everything you can manage in " + p.brandName() + "."}
+	ms := p.visibleMetrics(ctx, p.widgets)
+	if len(ms) == 0 {
+		for _, e := range p.navEntries(ctx) {
+			v.Data.Cards = append(v.Data.Cards, views.DashCard{Label: e.label, Href: e.href, Icon: e.icon})
+		}
+		return nil
+	}
+	p.dashboard(ctx, v, ms, c.Request().URL.Query().Get("range"))
+	return nil
+}
+
+// dashboard fills v with ms over the range keyed key, or the default: 30
+// days when a widget offers it, else the first range offered.
+func (p *Panel) dashboard(ctx context.Context, v *views.DashboardPage, ms []*Metric, key string) {
+	var defs []RangeDef
+	seen := map[string]bool{}
+	for _, m := range ms {
+		for _, d := range m.ranges {
+			if !seen[d.Key] {
+				seen[d.Key] = true
+				defs = append(defs, d)
+			}
+		}
+	}
+	if !seen[key] {
+		key = ""
+		if seen["30d"] {
+			key = "30d"
+		} else if len(defs) > 0 {
+			key = defs[0].Key
+		}
+	}
+	v.Ranges, v.Period = nil, ""
+	for _, d := range defs {
+		v.Ranges = append(v.Ranges, views.RangeTab{Key: d.Key, Label: d.Label, Active: d.Key == key})
+		if d.Key == key {
+			r := d.Resolve(p.now())
+			v.Period = r.From.Format("Jan 2") + " – " + r.To.AddDate(0, 0, -1).Format("Jan 2, 2006")
+			if d.Compare != "" {
+				v.Period += " · compared to " + d.Compare
+			}
+		}
+	}
+	v.State = key
+	v.Widgets = p.computeWidgets(ctx, ms, key)
+}
+
+func (p *Panel) DashboardEvent(c *live.Ctx, v *views.DashboardPage, name string, payload json.RawMessage) error {
+	ctx, err := p.eventContext(c)
+	if err != nil {
+		return err
+	}
+	if name != "dash.range" {
+		return errors.New("admin: unknown event " + name)
+	}
+	in, err := decodeEvent(payload)
+	if err != nil {
+		return err
+	}
+	ms := p.visibleMetrics(ctx, p.widgets)
+	if len(ms) == 0 {
+		return nil
+	}
+	p.dashboard(ctx, v, ms, in.Key)
+	if k, _ := v.State.(string); k != "" {
+		return c.PushEvent("admin:url", map[string]string{"url": p.path + "?range=" + url.QueryEscape(k)})
+	}
+	return nil
 }
 
 func (p *Panel) serveDelete(w http.ResponseWriter, r *http.Request, rt route) {

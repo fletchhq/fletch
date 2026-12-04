@@ -97,6 +97,14 @@ type Panel struct {
 	subjects   subjectCache
 	badges     badgeCache
 	flashes    flashStore
+
+	widgets     []*Metric
+	widgetCache widgetCache
+	clock       func() time.Time
+	pages       []*pageDef
+	dashLive    *live.Handler
+	searchLive  *live.Handler
+	searchRate  rateLimiter
 }
 
 // PanelOption configures a Panel.
@@ -296,6 +304,9 @@ func (p *Panel) Register(items ...Registrable) error {
 			errs = append(errs, err)
 			continue
 		}
+		if rt == nil {
+			continue
+		}
 		slug := rt.info().slug
 		if _, dup := p.bySlug[slug]; dup {
 			errs = append(errs, fmt.Errorf("resource %q is registered twice", slug))
@@ -491,6 +502,16 @@ func (p *Panel) Permissions() []rbac.Permission {
 	perms := []rbac.Permission{p.access}
 	for _, rt := range p.resources {
 		perms = append(perms, rt.permissions()...)
+	}
+	for _, d := range p.pages {
+		if d.meta.can != "" {
+			perms = append(perms, d.meta.can)
+		}
+	}
+	for _, m := range p.widgets {
+		if m.can != "" {
+			perms = append(perms, m.can)
+		}
 	}
 	sort.Slice(perms, func(i, j int) bool { return perms[i] < perms[j] })
 	return slices.Compact(perms)

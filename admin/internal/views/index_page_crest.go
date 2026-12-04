@@ -11,6 +11,8 @@ import (
 	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/crest/slot"
 	"io"
+
+	"github.com/fletchhq/fletch/admin/ui"
 )
 
 var crestTplIndexPage0 = slot.Template{
@@ -45,6 +47,26 @@ var crestTplIndexPage2 = slot.Template{
 }
 
 var crestTplIndexPage3 = slot.Template{
+	Fingerprint: "2ad03160ba590ed5",
+	Statics: []string{
+		"<!--f0-->",
+		"<!--/f0-->",
+	},
+	Kinds: []slot.SlotKind{slot.Component},
+	Names: []string{""},
+}
+
+var crestTplIndexPage4 = slot.Template{
+	Fingerprint: "fda77409495609d4",
+	Statics: []string{
+		"\n  <div class=\"widget-grid\">\n    <!--f0-->",
+		"<!--/f0-->\n  </div>\n  ",
+	},
+	Kinds: []slot.SlotKind{slot.List},
+	Names: []string{""},
+}
+
+var crestTplIndexPage5 = slot.Template{
 	Fingerprint: "32c7a46d94045595",
 	Statics: []string{
 		"<button type=\"button\" x-on:click=\"lens\" data-fa=\"0:class 1:aria-pressed 2:data-key\"",
@@ -57,7 +79,7 @@ var crestTplIndexPage3 = slot.Template{
 	Names: []string{"class", "aria-pressed", "data-key", ""},
 }
 
-var crestTplIndexPage4 = slot.Template{
+var crestTplIndexPage6 = slot.Template{
 	Fingerprint: "e0d51a6d5350276d",
 	Statics: []string{
 		"\n  <nav class=\"lenses\" aria-label=\"Lenses\">\n    <!--f0-->",
@@ -67,7 +89,7 @@ var crestTplIndexPage4 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplIndexPage5 = slot.Template{
+var crestTplIndexPage7 = slot.Template{
 	Fingerprint: "b80acd23b405ca6e",
 	Statics: []string{
 		"\n    <label class=\"search\">\n      <svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-search\"></use></svg>\n      <span class=\"sr-only\">Search <!--f0-->",
@@ -79,7 +101,7 @@ var crestTplIndexPage5 = slot.Template{
 	Names: []string{"", "value", "placeholder"},
 }
 
-var crestTplIndexPage6 = slot.Template{
+var crestTplIndexPage8 = slot.Template{
 	Fingerprint: "9591a1d2b32c2fd0",
 	Statics: []string{
 		"<span class=\"bulk-count mono\"><!--f0-->",
@@ -89,7 +111,7 @@ var crestTplIndexPage6 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplIndexPage7 = slot.Template{
+var crestTplIndexPage9 = slot.Template{
 	Fingerprint: "2cc8fa0701935dd0",
 	Statics: []string{
 		"<button class=\"btn btn-sm btn-link\" type=\"button\" x-on:click=\"selectAll\">Select all <!--f0-->",
@@ -99,7 +121,7 @@ var crestTplIndexPage7 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplIndexPage8 = slot.Template{
+var crestTplIndexPage10 = slot.Template{
 	Fingerprint: "17f17e7c316f7598",
 	Statics: []string{
 		"<button type=\"button\" x-on:click=\"openAction\" data-fa=\"0:class 1:data-key\"",
@@ -111,7 +133,7 @@ var crestTplIndexPage8 = slot.Template{
 	Names: []string{"class", "data-key", ""},
 }
 
-var crestTplIndexPage9 = slot.Template{
+var crestTplIndexPage11 = slot.Template{
 	Fingerprint: "95a9f9c4b27d143b",
 	Statics: []string{
 		"\n    <!--f0-->",
@@ -121,7 +143,7 @@ var crestTplIndexPage9 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplIndexPage10 = slot.Template{
+var crestTplIndexPage12 = slot.Template{
 	Fingerprint: "ce283a618d2ebc14",
 	Statics: []string{
 		"\n  <div class=\"bulk-bar\" role=\"region\" aria-label=\"Selection\">\n    <!--f0-->",
@@ -133,24 +155,25 @@ var crestTplIndexPage10 = slot.Template{
 	Names: []string{"", "", ""},
 }
 
-var crestTplIndexPage11 = slot.Template{
-	Fingerprint: "274a0a027401a257",
+var crestTplIndexPage13 = slot.Template{
+	Fingerprint: "45b4f079a1073621",
 	Statics: []string{
 		"<section class=\"page\" x-data=\"adminIndex\" data-ev=\"index\">\n  <header class=\"page-head\">\n    <div class=\"page-heading\">\n      <div class=\"title-row\"><h1><!--f0-->",
 		"<!--/f0--></h1><!--f1-->",
 		"<!--/f1--></div>\n    </div>\n    <div class=\"page-actions\">\n      <!--f2-->",
 		"<!--/f2-->\n      <!--f3-->",
 		"<!--/f3-->\n    </div>\n  </header>\n  <!--f4-->",
-		"<!--/f4-->\n  <div class=\"toolbar\">\n    <!--f5-->",
-		"<!--/f5-->\n    <!--f6-->",
-		"<!--/f6-->\n  </div>\n  <div class=\"card table-card\">\n    <!--f7-->",
-		"<!--/f7-->\n  </div>\n  <!--f8-->",
-		"<!--/f8-->\n  <!--f9-->",
+		"<!--/f4-->\n  <!--f5-->",
+		"<!--/f5-->\n  <div class=\"toolbar\">\n    <!--f6-->",
+		"<!--/f6-->\n    <!--f7-->",
+		"<!--/f7-->\n  </div>\n  <div class=\"card table-card\">\n    <!--f8-->",
+		"<!--/f8-->\n  </div>\n  <!--f9-->",
 		"<!--/f9-->\n  <!--f10-->",
-		"<!--/f10-->\n</section>\n",
+		"<!--/f10-->\n  <!--f11-->",
+		"<!--/f11-->\n</section>\n",
 	},
-	Kinds: []slot.SlotKind{slot.Text, slot.Block, slot.Block, slot.Block, slot.Block, slot.Block, slot.Component, slot.Component, slot.Block, slot.Component, slot.Component},
-	Names: []string{"", "", "", "", "", "", "", "", "", "", ""},
+	Kinds: []slot.SlotKind{slot.Text, slot.Block, slot.Block, slot.Block, slot.Block, slot.Block, slot.Block, slot.Component, slot.Component, slot.Block, slot.Component, slot.Component},
+	Names: []string{"", "", "", "", "", "", "", "", "", "", "", ""},
 }
 
 func (v *IndexPage) Render(ctx context.Context, crestW io.Writer) error {
@@ -178,6 +201,15 @@ func (v *IndexPage) Render(ctx context.Context, crestW io.Writer) error {
 		crestCW.Raw("</a>")
 	}
 	crestCW.Raw("\n    </div>\n  </header>\n  ")
+	if len(v.Cards) > 0 {
+		crestCW.Raw("\n  <div class=\"widget-grid\">\n    ")
+		for _, w := range v.Cards {
+			_ = w
+			crestCW.Component(ctx, &ui.Widget{Data: w})
+		}
+		crestCW.Raw("\n  </div>\n  ")
+	}
+	crestCW.Raw("\n  ")
 	if len(v.Data.Lenses) > 0 {
 		crestCW.Raw("\n  <nav class=\"lenses\" aria-label=\"Lenses\">\n    ")
 		for i, l := range v.Data.Lenses {
@@ -284,14 +316,44 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[3] = &slot.Rendered{Template: crestTplIndexPage2, Dynamic: crestD1}
 		}
 	}
-	if crestTrack.Dirty("Data") {
+	if crestTrack.Dirty("Cards") {
 		crestD0[4] = nil
-		if len(v.Data.Lenses) > 0 {
+		if len(v.Cards) > 0 {
 			crestD1 := map[int]any{}
 			crestP1 := crestP0 + "4."
 			_ = crestP1
 			{
 				crestL2 := &slot.Keyed{Template: crestTplIndexPage3}
+				for _, w := range v.Cards {
+					crestK2 := crest.Stringify(w.Key)
+					crestP2 := crestP1 + "0.k" + crestK2 + "."
+					_ = crestP2
+					crestD2 := map[int]any{}
+					{
+						crestC := slot.RenderComponent(crestTrack, crestP2+"0.", &ui.Widget{Data: w})
+						if crestC != nil {
+							for k, v := range crestC.Handlers {
+								crestH[k] = v
+							}
+							crestC.Handlers = nil
+						}
+						crestD2[0] = crestC
+					}
+					crestL2.Items = append(crestL2.Items, slot.Item{Key: crestK2, Dynamic: crestD2})
+				}
+				crestD1[0] = crestL2
+			}
+			crestD0[4] = &slot.Rendered{Template: crestTplIndexPage4, Dynamic: crestD1}
+		}
+	}
+	if crestTrack.Dirty("Data") {
+		crestD0[5] = nil
+		if len(v.Data.Lenses) > 0 {
+			crestD1 := map[int]any{}
+			crestP1 := crestP0 + "5."
+			_ = crestP1
+			{
+				crestL2 := &slot.Keyed{Template: crestTplIndexPage5}
 				for i, l := range v.Data.Lenses {
 					crestK2 := crest.Stringify(i)
 					crestP2 := crestP1 + "0.k" + crestK2 + "."
@@ -305,36 +367,24 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				}
 				crestD1[0] = crestL2
 			}
-			crestD0[4] = &slot.Rendered{Template: crestTplIndexPage4, Dynamic: crestD1}
+			crestD0[5] = &slot.Rendered{Template: crestTplIndexPage6, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("Data") {
-		crestD0[5] = nil
+		crestD0[6] = nil
 		if v.Data.Searchable {
 			crestD1 := map[int]any{}
-			crestP1 := crestP0 + "5."
+			crestP1 := crestP0 + "6."
 			_ = crestP1
 			crestD1[0] = crest.Stringify(v.Data.Title)
 			crestD1[1] = crest.AttrValue(v.Data.Search)
 			crestD1[2] = crest.AttrValue(v.Data.SearchPlaceholder)
-			crestD0[5] = &slot.Rendered{Template: crestTplIndexPage5, Dynamic: crestD1}
+			crestD0[6] = &slot.Rendered{Template: crestTplIndexPage7, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("Data") {
 		{
-			crestC := slot.RenderComponent(crestTrack, crestP0+"6.", &FilterBar{D: v.Data})
-			if crestC != nil {
-				for k, v := range crestC.Handlers {
-					crestH[k] = v
-				}
-				crestC.Handlers = nil
-			}
-			crestD0[6] = crestC
-		}
-	}
-	if crestTrack.Dirty("Data") {
-		{
-			crestC := slot.RenderComponent(crestTrack, crestP0+"7.", &DataTable{D: v.Data, Ev: "index"})
+			crestC := slot.RenderComponent(crestTrack, crestP0+"7.", &FilterBar{D: v.Data})
 			if crestC != nil {
 				for k, v := range crestC.Handlers {
 					crestH[k] = v
@@ -345,10 +395,22 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 		}
 	}
 	if crestTrack.Dirty("Data") {
-		crestD0[8] = nil
+		{
+			crestC := slot.RenderComponent(crestTrack, crestP0+"8.", &DataTable{D: v.Data, Ev: "index"})
+			if crestC != nil {
+				for k, v := range crestC.Handlers {
+					crestH[k] = v
+				}
+				crestC.Handlers = nil
+			}
+			crestD0[8] = crestC
+		}
+	}
+	if crestTrack.Dirty("Data") {
+		crestD0[9] = nil
 		if v.Data.SelectedCount > 0 || v.Data.CanSelectAll {
 			crestD1 := map[int]any{}
-			crestP1 := crestP0 + "8."
+			crestP1 := crestP0 + "9."
 			_ = crestP1
 			crestD1[0] = nil
 			if v.Data.SelectedCount > 0 {
@@ -356,7 +418,7 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestP2 := crestP1 + "0."
 				_ = crestP2
 				crestD2[0] = crest.Stringify(v.Data.SelectedText)
-				crestD1[0] = &slot.Rendered{Template: crestTplIndexPage6, Dynamic: crestD2}
+				crestD1[0] = &slot.Rendered{Template: crestTplIndexPage8, Dynamic: crestD2}
 			}
 			crestD1[1] = nil
 			if v.Data.CanSelectAll && v.Data.SelectedCount > 0 {
@@ -364,7 +426,7 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestP2 := crestP1 + "1."
 				_ = crestP2
 				crestD2[0] = crest.Stringify(v.Data.Total)
-				crestD1[1] = &slot.Rendered{Template: crestTplIndexPage7, Dynamic: crestD2}
+				crestD1[1] = &slot.Rendered{Template: crestTplIndexPage9, Dynamic: crestD2}
 			}
 			crestD1[2] = nil
 			if v.Data.SelectedCount > 0 {
@@ -372,7 +434,7 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestP2 := crestP1 + "2."
 				_ = crestP2
 				{
-					crestL3 := &slot.Keyed{Template: crestTplIndexPage8}
+					crestL3 := &slot.Keyed{Template: crestTplIndexPage10}
 					for _, a := range v.Data.BulkActions {
 						crestK3 := crest.Stringify(a.Key)
 						crestP3 := crestP2 + "0.k" + crestK3 + "."
@@ -385,26 +447,14 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 					}
 					crestD2[0] = crestL3
 				}
-				crestD1[2] = &slot.Rendered{Template: crestTplIndexPage9, Dynamic: crestD2}
+				crestD1[2] = &slot.Rendered{Template: crestTplIndexPage11, Dynamic: crestD2}
 			}
-			crestD0[8] = &slot.Rendered{Template: crestTplIndexPage10, Dynamic: crestD1}
+			crestD0[9] = &slot.Rendered{Template: crestTplIndexPage12, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("Modal") {
 		{
-			crestC := slot.RenderComponent(crestTrack, crestP0+"9.", &ActionDialog{M: v.Modal})
-			if crestC != nil {
-				for k, v := range crestC.Handlers {
-					crestH[k] = v
-				}
-				crestC.Handlers = nil
-			}
-			crestD0[9] = crestC
-		}
-	}
-	if crestTrack.Dirty("Runs") {
-		{
-			crestC := slot.RenderComponent(crestTrack, crestP0+"10.", &RunTray{Runs: v.Runs})
+			crestC := slot.RenderComponent(crestTrack, crestP0+"10.", &ActionDialog{M: v.Modal})
 			if crestC != nil {
 				for k, v := range crestC.Handlers {
 					crestH[k] = v
@@ -414,5 +464,17 @@ func (v *IndexPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[10] = crestC
 		}
 	}
-	return slot.Rendered{Template: crestTplIndexPage11, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	if crestTrack.Dirty("Runs") {
+		{
+			crestC := slot.RenderComponent(crestTrack, crestP0+"11.", &RunTray{Runs: v.Runs})
+			if crestC != nil {
+				for k, v := range crestC.Handlers {
+					crestH[k] = v
+				}
+				crestC.Handlers = nil
+			}
+			crestD0[11] = crestC
+		}
+	}
+	return slot.Rendered{Template: crestTplIndexPage13, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

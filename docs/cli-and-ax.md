@@ -12,7 +12,10 @@
 
 ## fletch make
 
-`fletch make module|handler|live|job|command|policy|migration|seeder|email <name...> [--json] [--force]` generates a module or one of its parts and registers it. `make handler` takes `--method` and `--path`. The output lists the files created, the existing files it updated (such as `routes.go`), and the next steps; with `--json` a failure is `{"error":{"code","message","hint"}}`. `make email <name>` writes `ui/emails/<name>.{go,crest}` plus a table-based `ui/emails/layout.{go,crest}` the first time, and compiles them. See [modules.md](modules.md).
+`fletch make module|handler|live|job|command|policy|migration|seeder|email|resource|admin-page <name...> [--json] [--force]` generates a module or one of its parts and registers it. `make handler` takes `--method` and `--path`. The output lists the files created, the existing files it updated (such as `routes.go`), and the next steps; with `--json` a failure is `{"error":{"code","message","hint"}}`. `make email <name>` writes `ui/emails/<name>.{go,crest}` plus a table-based `ui/emails/layout.{go,crest}` the first time, and compiles them. See [modules.md](modules.md).
+
+- `fletch make resource <Name> [--module m] [--table t] [--panel p] [--json]` reads the module's Nock schema and scaffolds `modules/<m>/admin_<table>.go`, `modules/<m>/admin_<table>_test.go`, `AdminResources()` in `modules/<m>/admin.go`, and `bootstrap/admin.go` on first use. It adds `github.com/fletchhq/fletch/admin` and `github.com/fletchhq/fletch/auth/rbac` to `go.mod`. See [admin.md](admin.md).
+- `fletch make admin-page <Name> [--module m] [--panel p] [--record <resource>] [--json]` scaffolds a custom admin `CustomPage`, or a per-record `RecordPage` on `<resource>` with `--record`. See [admin.md](admin.md).
 
 ## fletch dev
 
@@ -149,6 +152,24 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 | W03xx | Templates and plugins, from the Crest compiler; `GO` for Go errors mapped to `.crest` positions; W0343 with `--cold-plugins`; W0314 (warning) payment card fields; W0315 (warning) the standard Alpine build without `'unsafe-eval'` chosen in code, see [alpine.md](alpine.md) |
 | W04xx | Assets: `asset("...")` naming a missing file |
 | W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema; islands (W0501 to W0503). See [modules.md](modules.md) |
+| W07xx | Admin (runs when `go.mod` requires `fletch/admin`): W0700–W0709, every diagnostic links to `Doc: admin`. See table below and [admin.md](admin.md) |
+
+### Admin checks (`W0700`–`W0709`)
+
+When `go.mod` requires `github.com/fletchhq/fletch/admin`, `fletch check` validates panel wiring, schema columns, actions, relations, and security defaults:
+
+| Code | Severity | Checks |
+| --- | --- | --- |
+| `W0700` | error | Field bound to a column missing from `snapshot.json` |
+| `W0701` | warning | `Money` field on a column that is not an integer of minor units |
+| `W0702` | error | Queued action's `JobKind` has no matching `quiver.Handle` |
+| `W0703` | error | Relation or filter targets a resource the panel does not register |
+| `W0704` | warning | `Sensitive` field has no `Can` |
+| `W0705` | info | `Sortable` field's column has no index |
+| `W0706` | error | Resource has no `Key` or no `Title` |
+| `W0707` | error | `RequireTxAudit` used without the panel's `WithTxAudit` |
+| `W0708` | warning | Panel not open to `*` uses `NockRepo` with neither `Scope` nor `Unscoped` |
+| `W0709` | warning | `RecordPage` has no `Can` |
 
 ## fletch db
 
@@ -203,6 +224,7 @@ The disks are read from `config/storage.yaml` (or the `storage:` block of `confi
 ## fletch ax
 
 - `fletch ax inspect storage [--json]`: the configured disks, the default disk, each disk's provider, capabilities (`list`, `copy`, `batch_delete`, `range`, `options`, `meta`, `upload_signer`), and redacted settings. It asks the app when it can be inspected (`"source": "app"`) and reads `config/storage.yaml` otherwise (`"source": "config"`). Signing keys and access keys are never printed. The `storage` entry of `subsystems` carries the same `default` and `disks`.
+- `fletch ax inspect admin [--json]` inspects mounted admin panels: panels, resources, fields, filters, lenses, relations, actions, pages, and dashboard widgets. It builds the app binary and runs it with `--fletch-inspect`, without starting the server; with no app it prints `[]`. `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`), receiving panel metadata from `panel.InspectJSON()`. See [admin.md](admin.md).
 - `fletch ax inspect [subsystems|assets|images|elements|commands|config] --json`: the active providers, asset pipeline, image presets, Crest elements, the app's commands, and its redacted configuration (see [config.md](config.md)). It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
 - `fletch ax sync`: writes the `AGENTS.md` block, `CLAUDE.md` (once), `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`.
 

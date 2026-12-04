@@ -211,6 +211,7 @@ func (p *Panel) enqueueRun(ctx context.Context, args quiver.JobArgs, run RunInfo
 // Enqueue starts a run named label for a custom page and enqueues args
 // for it. Watch it with WatchRun.
 func Enqueue[A quiver.JobArgs](ctx context.Context, label string, args A, opts ...quiver.EnqueueOption) (RunInfo, error) {
+	ctx = adminContext(ctx)
 	p := panelFrom(ctx)
 	if p == nil {
 		return RunInfo{}, errors.New("admin: Enqueue needs a panel request context")

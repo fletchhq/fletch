@@ -30,7 +30,7 @@ import (
 
 // inspectSections are the sections of `fletch ax inspect` that come from
 // the app's report.
-var inspectSections = []string{"subsystems", "routes", "live", "components", "jobs", "pubsub", "storage", "config", "assets", "images", "elements", "commands"}
+var inspectSections = []string{"subsystems", "routes", "live", "components", "jobs", "pubsub", "storage", "config", "assets", "images", "elements", "commands", "admin"}
 
 // axInspectSections are every section of `fletch ax inspect`.
 var axInspectSections = slices.Concat([]string{"all"}, inspectSections, staticSections)
@@ -485,6 +485,8 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 		return rep.Config, nil
 	case "storage":
 		return storageFromReport(rep), nil
+	case "admin":
+		return orEmpty(rep.Admin), nil
 	}
 	return nil, unknownSectionError(section)
 }
@@ -707,6 +709,8 @@ func printSection(w io.Writer, v any) {
 		for _, p := range x.Presets {
 			fmt.Fprintf(w, "preset %s: widths %v %s\n", p.Name, p.Widths, p.Fit)
 		}
+	case []ax.AdminPanelInspect:
+		printAdminInspect(w, x)
 	case []moduleReport, schemaResult:
 		printStaticSection(w, "", x)
 	case jsonRaw:
@@ -829,4 +833,34 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// printAdminInspect prints each panel's resources, pages, and widgets.
+func printAdminInspect(w io.Writer, panels []ax.AdminPanelInspect) {
+	if len(panels) == 0 {
+		fmt.Fprintln(w, "no admin panels")
+		return
+	}
+	for _, p := range panels {
+		fmt.Fprintf(w, "panel %s at %s (access %s)\n", orDash(p.ID), p.Path, orDash(p.Access))
+		for _, r := range p.Resources {
+			var acts []string
+			for _, a := range r.Actions {
+				acts = append(acts, a.Key+"("+a.Mode+")")
+			}
+			fmt.Fprintf(w, "  resource %-20s %-24s %d fields, actions: %s\n", r.Slug, r.Repo, len(r.Fields), orNone(acts))
+			for _, pg := range r.Pages {
+				fmt.Fprintf(w, "    record page %s %s\n", pg.Slug, pg.Path)
+			}
+		}
+		for _, pg := range p.Pages {
+			fmt.Fprintf(w, "  page %-24s %s\n", pg.Slug, pg.Path)
+		}
+		for _, wd := range p.Widgets {
+			fmt.Fprintf(w, "  widget %-22s %s\n", wd.Key, wd.Kind)
+		}
+		for _, d := range p.Diagnostics {
+			fmt.Fprintf(w, "  %s %s: %s\n", d.Severity, d.Code, d.Message)
+		}
+	}
 }

@@ -68,6 +68,11 @@ func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult,
 			Label: am.label, Key: am.key, Resource: m.slug, Row: rt.formatID(id), Destructive: am.destructive,
 		})
 	}
+	for _, pg := range m.pages {
+		if pg.meta.can == "" || rt.p.can(ctx, pg.meta.can) {
+			d.Pages = append(d.Pages, views.Crumb{Label: pg.title, Href: rt.rowPath(id) + "/" + pg.slug})
+		}
+	}
 	return detailResult{data: d, title: d.Title}, nil
 }
 

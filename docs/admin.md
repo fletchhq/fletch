@@ -1,18 +1,20 @@
 # Admin panels
 
-`github.com/fletchhq/fletch/admin` builds back-office panels from typed Go definitions: an index with search, multi-column sort, and pagination; a detail view; and create and edit forms, all Crest + Live pages under a strict CSP. It is an opt-in leaf module. The root `fletch` module never requires it, and its API is not frozen (see `stability.md`).
+`github.com/fletchhq/fletch/admin` builds back-office panels from typed Go definitions. A panel gives you an index with search, multi-column sort, filters, lenses, saved views, column toggles, pagination, and CSV export; a detail view with tabbed relation managers; create and edit forms; typed sync and queued actions; signed-token uploads; pure-SVG dashboard metrics; a `Cmd+K` command palette; and custom pages.
 
-Phase 1 covers panels, resources, the core field kinds, row actions, auth and audit. Relations, filters and lenses, queued actions, uploads, and the command palette come later.
+`admin` is an opt-in leaf module. It requires only other Fletch leaf modules and never pulls in root `github.com/fletchhq/fletch`. It builds pure Go with `CGO_ENABLED=0`, has no Node or npm build step, and ships with committed `*_crest.go` views and components. Its API is unfrozen in v1 (not in `testdata/api_freeze.txt`) and moves into [stability.md](stability.md) after real-world production usage.
 
-## A panel
+## Panels and mounting
+
+Create a panel with `admin.New(id, opts...)`, register resources, and mount it on a Fletch app or a standalone mux:
 
 ```go
 panel := admin.New("admin",
 	admin.WithBrand(admin.Brand{Name: "Meridian Supply"}),
-	admin.WithPolicy(policy),                     // *rbac.Policy, required
-	admin.WithSubject(subjectForUser),            // user ID -> rbac.Subject, required
-	admin.WithTxAudit(admin.SQLAudit),            // audit events commit with the write
-	admin.WithMarkdown(renderMarkdown),           // your sanitizing renderer
+	admin.WithPolicy(policy),           // *rbac.Policy, required
+	admin.WithSubject(subjectForUser),  // func(ctx, userID) (rbac.Subject, error), required
+	admin.WithTxAudit(admin.SQLAudit),  // audit rows commit with the write
+	admin.WithMarkdown(renderMarkdown), // app-supplied sanitizing renderer
 )
 if err := panel.Register(ProductResource(), OrderResource(repo)); err != nil {
 	return err
@@ -22,68 +24,246 @@ if err := fletch.MountAdmin(app, panel); err != nil { // serves /admin
 }
 ```
 
-`fletch.MountAdmin` hands each panel the app's Nock database, audit recorder, authenticator, and Alpine bundle unless the panel was given its own, checks every panel, and mounts nothing if any is misconfigured. It takes panels through a structural interface, so the root module does not depend on `admin`. An app can mount several panels at different paths (`admin.WithPath("/partners")`).
+`fletch.MountAdmin(app, panels...)` connects panels through structural interfaces (`AdminHost` and `AdminPanel`, with `Path`, `Handler`, `Adopt`, and `LiveHandlers()`), keeping root `fletch` free of an `admin` dependency. It hands each panel the app's Nock database, audit recorder, authenticator, and Alpine bundle unless the panel sets its own, validates every panel before mounting anything, and registers each panel's Live handlers with `app` so `App.EvictLiveBinding` ends sessions on logout and graceful shutdown closes them cleanly. Mount multiple panels on one app with `admin.WithPath("/partners")`.
 
-Without Fletch, call `admin.Mount(mux, panels...)` on an `http.ServeMux`: it serves each panel under its path and the Live and Alpine scripts once, however many panels share them. `panel.Routes()` lists one panel's routes for other muxes, and `panel.Mount(r)` serves one panel on a `router.Router`. A standalone panel needs `WithAuth`, a CSRF source (`WithCSRFSecret`, or `WithCSRFToken` from your own middleware), and sends `admin.StrictCSP()` itself.
+### Panel options
 
-Panel pages attach to Live over SSE+POST only, never a WebSocket: every client write is a POST that must carry the page's CSRF token. `WithLiveOptions` passes extra Live options, but the panel's event authorizer, CSRF token, session binding, layout, and transport always win. Live sessions bind to the authenticator's `BindingKey` (as `auth.SessionCookie` has), so logging out ends them; under `MountAdmin` they join the app's Live sessions for `App.EvictLiveBinding` and graceful shutdown.
+| Option | Purpose |
+| --- | --- |
+| `WithPath(path)` | URL prefix for the panel (defaults to `/<id>`) |
+| `WithBrand(admin.Brand{Name: ...})` | Panel display name and brand styling |
+| `WithPolicy(*rbac.Policy)` | Required RBAC policy checked on every request and Live event |
+| `WithSubject(fn)` | Required `func(ctx, userID) (rbac.Subject, error)` resolver |
+| `WithDB(...)` | Nock database for repositories and default `NockState` |
+| `WithAuth(...)` | Authenticator for standalone panels or overrides |
+| `WithAudit(...)` | Audit recorder for standalone panels or overrides |
+| `WithTxAudit(admin.SQLAudit)` | Writes audit records inside the database write transaction |
+| `WithState(StateStore)` | Storage for saved views, column toggles, action runs, and upload ledger |
+| `WithMarkdown(fn)` | App-supplied `func(string) (string, error)` sanitizing renderer for `Markdown` fields |
+| `WithLoginURL(url)` | Redirect target for unauthenticated page requests |
+| `WithCSRFSecret(...)` / `WithCSRFToken(...)` | CSRF source for standalone panels |
+| `WithLiveOptions(...)` | Extra Live options; cannot override the event authorizer, CSRF token, session binding, layout, or SSE+POST transport |
+| `WithDashboard(widgets...)` | Dashboard metrics and widgets |
+| `WithNav(Group(...))` | Navigation groups and ordering |
+| `WithClock(...)` | Clock override for tests |
+| `WithQueue(...)` | Quiver queue for async actions |
+| `WithPubSub(...)` | PubSub backend for live action progress across nodes |
+| `WithStorage(...)` | `storage.Store` for `File` and `Image` fields |
+| `WithImages(...)` | `images.Service` for `Image` fields |
 
-## Resources
+Other panel methods: `panel.Register(resources...) error`, `panel.Permissions() []string` (every permission the panel checks), and `panel.InspectJSON() ([]byte, error)` (panel metadata for `fletch ax inspect admin`).
 
-A resource is a row type, an ID type, a repository, and fields:
+### Standalone mounting
+
+Without Fletch, call `admin.Mount(mux, panels...)` on an `http.ServeMux`. It mounts each panel under its path and serves the shared Live and Alpine scripts once across all panels. For other routers, use `panel.Routes()` or `panel.Mount(r)` on a `router.Router`. A standalone panel must set `WithAuth` and a CSRF source (`WithCSRFSecret` or `WithCSRFToken`), and applies `admin.StrictCSP()`.
+
+### Live transport
+
+Panel pages talk to Live over SSE+POST only, never WebSocket. Every client write is a POST carrying the page's CSRF token. Live sessions bind to the authenticator's `BindingKey` (such as `auth.SessionCookie`), so logging out terminates active Live sessions.
+
+## Resources, repositories, and fields
+
+Define a resource from a Go row struct, an ID type, a repository, and fields:
 
 ```go
 repo := admin.NockRepo[Product](Products, ProductID,
-	admin.Scope(vendorScope),            // added to every query and write
-	admin.Version(ProductUpdatedAt))     // optimistic locking
+	admin.Scope(vendorScope),        // added to every query and write
+	admin.Version(ProductUpdatedAt), // optimistic locking
+)
 
-admin.NewResource("products", repo, admin.Labels("Product", "Products"), admin.InGroup("Catalog")).
+admin.NewResource("products", repo,
+	admin.Labels("Product", "Products"),
+	admin.InGroup("Catalog"),
+	admin.Icon("package"),
+	admin.NavOrder(10),
+).
 	Key(func(p *Product) int64 { return p.ID }).
 	Title(func(p *Product) string { return p.Name }).
 	Fields(
-		admin.Text("name", admin.Get(func(p *Product) string { return p.Name })).Col(ProductName).Required().Sortable().Searchable(),
-		admin.Money("price_cents", admin.Get(func(p *Product) int64 { return p.PriceCents }), "USD").Col(ProductPrice).Min(0),
-		admin.Money("cost_cents", admin.Get(func(p *Product) int64 { return p.CostCents }), "USD").Col(ProductCost).Can("product:see-cost"),
+		admin.Text("name", admin.Get(func(p *Product) string { return p.Name })).
+			Col(ProductName).Required().Sortable().Searchable(),
+		admin.Money("price_cents", admin.Get(func(p *Product) int64 { return p.PriceCents }), "USD").
+			Col(ProductPrice).Min(0),
+		admin.Money("cost_cents", admin.Get(func(p *Product) int64 { return p.CostCents }), "USD").
+			Col(ProductCost).Can("product:see-cost").Sensitive(),
 	)
 ```
 
-`NockRepo` reads and writes through the panel's transaction. With `Version`, the edit form reads the row and its version in one statement, so a save can never pair an old row with a newer version and overwrite another user's commit. Any other store implements `admin.Repository[T, ID]` (`List`, `Find`) and, to be writable, `admin.Writer[T, ID]` (`Create`, `Update`, `Delete`). A repository without `Writer` is read-only: no create, edit, or delete routes.
+A resource builder supports `.Key(fn)`, `.Title(fn)`, `.Fields(...)`, `.Filters(...)`, `.Lenses(...)`, `.Relations(...)`, `.Actions(...)`, `.Pages(...)`, and `.Cards(...)`.
 
-Field kinds: `Text`, `Textarea`, `Markdown`, `Number`, `Money` (integer minor units, exact parsing), `Boolean`, `Toggle`, `Select`, `Status`, `Badge`, `MultiSelect`, `Tags`, `Date`, `DateTime`, `JSON`, `KeyValue`. `Status` is read-only on forms unless `.Editable()`. `DependsOn`, `VisibleWhen`, `OptionsFunc`, and `DefaultFunc` run on the server: a value the current options do not allow never saves.
+Navigation options work on both resources and custom pages: `InGroup(name)`, `Icon(name)`, `NavOrder(n)`, `NavBadge(fn)`, `Hidden()`, and `Can(perm)`. Resources also take `Labels(singular, plural)`.
 
-## Access
+### Repositories
 
-Every request and every Live event is checked in six layers:
+- `admin.NockRepo[T](table, idCol, opts...)` reads and writes through the panel's transaction.
+  - `admin.Scope(fn)` adds a tenant or partner predicate to every query and write.
+  - `admin.Unscoped()` marks a deliberately unscoped `NockRepo` and silences `W0708`.
+  - `admin.Version(col)` turns on optimistic locking. The edit form reads the row and its version column in one statement, so a save cannot pair a stale row with a newer version.
+- Custom repositories implement `admin.Repository[T, ID]` (`List`, `Find`) and, when writable, `admin.Writer[T, ID]` (`Create`, `Update`, `Delete`). A resource whose repository does not implement `Writer` is read-only and exposes no create, edit, or delete routes.
+
+### Field kinds and modifiers
+
+Core field kinds:
+
+- Text and rich input: `Text`, `Textarea`, `Markdown` (rendered via `WithMarkdown`), `JSON`, `KeyValue`
+- Numbers and money: `Number`, `Money` (integer minor units, exact decimal parsing, formatted with `admin.FormatMoney`)
+- Choices and state: `Boolean`, `Toggle`, `Select`, `MultiSelect`, `Tags`, `Status` (read-only on forms unless `.Editable()`), `Badge`
+- Dates: `Date`, `DateTime`
+- Media: `File`, `Image` (see Signed-token uploads below)
+
+Modifiers and server-side hooks:
+
+- `admin.Get(fn)` extracts the field value from the row.
+- `.Col(col)` binds the field to a Nock column for sorting, searching, and persistence.
+- `.Required()`, `.Min(n)`, `.Sortable()`, `.Searchable()` configure validation and index behavior.
+- `.Can(perm)` hides the field completely when unauthorized (never rendered or sent in payloads).
+- `.CanEdit(perm)` makes the field read-only on forms when unauthorized.
+- `.Sensitive()` omits the field from CSV exports and `Cmd+K` global search.
+- `.AuditValues()` records before and after values in audit entries for this field.
+- `.DependsOn(...)`, `.VisibleWhen(...)`, `.OptionsFunc(...)`, and `.DefaultFunc(...)` all run on the server. A submitted value outside the current server-computed options never saves.
+
+## Relations
+
+Register associations on a resource with `.Relations(...)`:
+
+- `BelongsTo` renders an async searchable combobox backed by server-side search. Queries run through the target resource's RBAC policy and data `Scope`.
+- `HasMany`, `HasManyVia`, and `BelongsToMany` render tabbed relation managers on detail views, and on edit views when `.Inline()` is set.
+
+Relation managers support attaching and detaching existing rows, creating child records in a modal with the foreign key locked to the parent, and editing or deleting child rows inline. Every inline save and delete rechecks authorization, parent membership, and audit logging on the server.
+
+## Filters, lenses, saved views, and CSV export
+
+- **Filters**: register composable SQL filters with `.Filters(...)` using `SelectFilter`, `BooleanFilter`, `DateRangeFilter`, or custom filters.
+- **Lenses**: register named preset queries with `.Lenses(...)`.
+- **Saved views and column toggles**: users can save filter/sort combinations and toggle visible columns. Both persist per user in the panel's `StateStore`.
+- **URL round-trip**: active filters, sort order, lens, and page number live in the URL and survive reloads and shared links.
+- **CSV export**: streams formula-safe CSV. Leading `=`, `+`, `-`, `@`, `\t`, and `\r` characters are neutralized to block spreadsheet formula injection. Columns hidden by `Can` or marked `Sensitive` are omitted, and every export writes an audit record.
+
+## Typed actions and async runs
+
+Define typed actions with `Action[T, ID, In]` via `ActionBuilder` and attach them with `.Actions(...)`:
+
+- **Scope**: `.Row()`, `.Bulk()`, or `.Both()`.
+- **Input and confirmation**: typed modal input forms, `.Validate(...)`, `.Confirm(title, body)`, and `.When(...)` per-row availability checks.
+- **Sync execution**: `.Run(...)` executes in a transaction; with `WithTxAudit`, the audit entry commits in the same transaction.
+- **Async execution**: `.Queue(...)` dispatches work to Quiver (`WithQueue`). Pair it with `.JobKind(kind)` to link the action to its `quiver.Handle` for `fletch ax inspect admin` and `W0702` validation.
+
+### Idempotency, transactions, and live progress
+
+Every submission carries an idempotency run ID. Concurrent or repeated submits with the same run ID execute once.
+
+When the Quiver driver supports transactions (`EnqueueTx`), the panel commits the run row, the job enqueue, and the audit entry atomically. With nontransactional queue drivers, the panel rolls back database writes if enqueue fails, and `RunMiddleware` snoozes briefly (up to 5s) when a worker picks up a job before the triggering transaction commits.
+
+Inside a job handler, read run metadata with `RunFrom` / `RunMeta`, enqueue with `Enqueue`, and report live progress with `admin.Progress(ctx, ...)`. Progress updates fan out over `WithPubSub` into `live.Subscribe` (`WatchRun`) to update the run tray and toasts across single or multiple nodes, with automatic polling fallback when PubSub is absent.
+
+Two-person approval workflows (for example, requiring a second operator to approve a payout) are built in application code using `admin`'s policy and action hooks; v1 does not include a built-in two-person approval primitive.
+
+## Signed-token file and image uploads
+
+`File` and `Image` fields render a dropzone UI wired to `WithStorage` (`storage.Store`) and `WithImages` (`images.Service`).
+
+- Direct uploads work with `storage.Memory` and local disks.
+- Presigned exact-size `PUT` uploads work with any `storage.UploadSigner` (such as `storage/s3`).
+
+The browser never chooses or submits arbitrary storage keys. The server issues a signed upload token, validates uploaded magic bytes (rejecting MIME/content mismatches), records the upload in `admin_uploads`, and consumes the ledger entry atomically inside the record-save transaction. Call `SweepUploads` on a schedule to clean up orphaned uploads safely.
+
+When using direct-to-S3 presigned uploads under a strict CSP, call `admin.CSPSources(...)` and include the returned origins in `connect-src`.
+
+## Dashboard widgets and pure-SVG metrics
+
+Attach widgets to the panel dashboard with `WithDashboard(...)`:
+
+- `ValueMetric`: KPI total with period-over-period delta
+- `TrendMetric`: pure-SVG line or bar chart
+- `PartitionMetric`: pure-SVG donut or stacked breakdown
+- `TableWidget`: compact tabular summary
+- `WidgetOf`: custom widget wrapper
+
+Nock query helpers cover common aggregations: `CountOf`, `SumOf`, and `TrendOf`.
+
+Metric options and types: `.Ranges(...)`, `.LowerIsBetter()`, `.Help(...)`, `Range.Previous`, `RangeDef.Resolve`, `Bucket` (`Day`, `Week`, `Month`), and `Tone` (`Neutral`, `Info`).
+
+Charts render on the server as accessible SVG (`role="img"`, `<title>`, `aria-label`) with zero JavaScript charting libraries. Each widget runs in isolation: if one widget query fails, that card shows an error state while the rest of the dashboard still renders. Custom dashboard integrations can hook into `Panel.MountDashboard` and `Panel.DashboardEvent`.
+
+## Global search (`Cmd+K`)
+
+`Panel.MountPalette` and `Panel.PaletteEvent` power the `Cmd+K` Live command palette. A search fans out across registered resources as the current subject under each resource's `Scope` and permissions. Results are capped per resource, queries are rate-limited to 10 per second, and `Sensitive` fields are never searched.
+
+## Custom pages and `admin/ui`
+
+Build bespoke back-office screens with `CustomPage` (standalone panel page) and `RecordPage` (per-record tab or sub-page), or attach extra panels to a resource via `Resource.Pages(...)` and `Resource.Cards(...)`. Pages accept the same navigation options as resources, except `Labels` (`InGroup`, `Icon`, `NavOrder`, `NavBadge`, `Hidden`, `Can`). Set `Can` on every `RecordPage` (missing `Can` triggers `W0709`).
+
+Context helpers available in page handlers and Live callbacks:
+
+- `CurrentRecord`, `CurrentID`, `Actor`
+- `Notify(c *live.Ctx, tone, msg)` (pushes an `admin:toast` notification)
+- `Require` (asserts a permission inside custom handlers)
+
+`admin/ui` exports the Crest components (with committed `*_crest.go` files) used by built-in views: `Card`, `Table`, `Button`, `Field`, `Badge`, `Dialog`, `Toast`, `Pagination`, `EmptyState`, `Stat`, `Widget`, `Chart`, `Sparkline`, and `Progress`.
+
+## Access control
+
+Every HTTP request and every Live event is checked across six layers:
 
 | Layer | Check |
 | --- | --- |
 | Panel | `<id>:access` |
-| Resource | `<kind>:list/view/create/update/delete` |
-| Row | the policy's `RegisterResource` function, with the row |
-| Field | `Can` (never rendered or sent), `CanEdit` |
-| Action | `<kind>:<key>` and `When` |
-| Data scope | `NockRepo` `Scope`, or your repository |
+| Resource | `<kind>:list`, `view`, `create`, `update`, `delete` |
+| Row | Policy's `RegisterResource` check with the loaded row |
+| Field | `Can` (never rendered or sent) and `CanEdit` |
+| Action | `<kind>:<key>` and `.When(...)` |
+| Data scope | `NockRepo` `Scope` or custom repository filter |
 
-Every edit-form event (change, preview, save) re-reads the row through the repository's scope and re-runs the row policy before it does anything. Unauthenticated pages redirect to `WithLoginURL`; other unauthenticated requests get 401. A form that sends a field the subject may not change is refused and audited. `panel.Permissions()` lists every permission the panel checks.
+Every edit-form Live event (change, preview, save) re-reads the row through the repository's scope and re-runs the row policy before acting. Unauthenticated page requests redirect to `WithLoginURL`; other unauthenticated requests return `401`. Submitting a field the subject cannot edit is refused and audited.
 
-## Audit
+## Audit logging
 
-Creates, updates, deletes, and actions are recorded with `audit.Record`: action `admin.<kind>.<verb>`, resource `<kind>/<id>`, the changed field names, and before/after values only for `AuditValues()` fields. Denied attempts are recorded as `denied`: missing panel access (`admin.access`), a resource or row permission (`admin.<kind>.<view>`), a refused form event or field, an action, and a delete. With `WithTxAudit` the event is written in the write's transaction: a failed audit rolls the write back. `admin.SQLAudit` writes the `fletch_audit_log` table of `audit/postgres` (SQLite works too with the same columns).
+Creates, updates, deletes, exports, and actions write an `audit.Record` with action `admin.<kind>.<verb>`, resource `<kind>/<id>`, and the list of changed field names. Before and after values are recorded only for fields marked `.AuditValues()`.
+
+Denied attempts are recorded as `denied`, covering missing panel access (`admin.access`), resource or row denials (`admin.<kind>.<view>`), refused form events or fields, denied actions, and denied deletes.
+
+With `WithTxAudit(admin.SQLAudit)`, the audit row writes inside the mutation's database transaction; if audit fails, the write rolls back. `admin.SQLAudit` targets the `fletch_audit_log` table from `audit/postgres` (SQLite works with the same columns). Marking a panel or action with `RequireTxAudit` without configuring `WithTxAudit` is caught at check time by `W0707`.
 
 ## Panel state
 
-A panel keeps saved views, column choices, action runs, and the upload ledger in a `StateStore` (`WithState`). The default is `admin.NockState` over `WithDB`'s database, else `admin.MemoryState()` (one process only). `NockState` uses the tables in `admin.Tables` (`admin_saved_views`, `admin_column_prefs`, `admin_runs`, `admin_uploads`), a Nock schema: add them to the app's schema so its migrations create them; the panel never runs DDL. `admintest.StateStoreSuite` checks a custom store against the same contract.
+Panels store saved views, column preferences, action runs, and the upload ledger in a `StateStore` (`WithState`). The default is `admin.NockState` backed by `WithDB`, falling back to `admin.MemoryState()` (single process only) when no database is set.
 
-## Custom pages
+`admin.Tables` exports the Nock table definitions for `admin_saved_views`, `admin_column_prefs`, `admin_runs`, and `admin_uploads`. Include `admin.Tables` in your app's Nock schema so `fletch db generate` manages them in normal migrations; `admin` never executes DDL at runtime. Verify custom `StateStore` implementations against `admintest.StateStoreSuite`.
 
-`admin/ui` has the Crest components the views are made of (`Card`, `Table`, `Button`, `Field`, `Badge`, `Dialog`, `Toast`, `Pagination`, `EmptyState`, `Stat`) for pages that need a hand-built layout.
+## Theme, fonts, and strict CSP
 
-## Theme and CSP
+Styles use `--admin-*` CSS custom properties with `light-dark()`, following the OS theme automatically with a per-user light/dark toggle. Brand overrides serve from a hashed `theme.css`. No markup emits inline `style` attributes, and Alpine runs as `@alpinejs/csp`, so the CSP needs neither `'unsafe-eval'` nor `'unsafe-inline'`.
 
-Pages use the `--admin-*` CSS custom properties with `light-dark()`, so they follow the system theme; users can pin light or dark. Brand colors go to a hashed `theme.css`. No markup carries a `style` attribute, and Alpine runs as the CSP build, so the policy needs neither `'unsafe-eval'` nor `'unsafe-inline'`. Inter and JetBrains Mono are embedded as Latin variable woff2 subsets (SIL OFL 1.1) and served next to the stylesheet, so `font-src 'self'` is enough. Under `MountAdmin` the app's `router/secure` middleware sets the policy; `admin.StrictCSP()` is a policy that works.
+Inter and JetBrains Mono ship embedded as local Latin variable `woff2` subsets (SIL OFL 1.1) next to the stylesheet, so `font-src 'self'` works with zero external CDN requests. Under `MountAdmin`, the app's `router/secure` middleware sets the CSP; standalone panels use `admin.StrictCSP()` (plus `admin.CSPSources(...)` in `connect-src` for direct-to-S3 uploads).
 
-## Testing
+## CLI, AX inspection, and `fletch check`
 
-`admin/admintest` runs a panel over HTTP and Live: `admintest.New(t, handler)`, `.As("user")`, `Get`, `Post` (with the CSRF token), and `Live(path).Push(event, payload)`. `admintest.Auth` and `admintest.Subjects` stand in for real sign-in.
+- `fletch make resource <Name> [--module m] [--table t] [--panel p] [--json]` generates a resource and test from your Nock schema (`modules/<m>/admin_<table>.go`, `admin_<table>_test.go`, `AdminResources()` in `modules/<m>/admin.go`, `bootstrap/admin.go` on first use) and adds `admin` and `auth/rbac` to `go.mod`.
+- `fletch make admin-page <Name> [--module m] [--panel p] [--record <resource>] [--json]` scaffolds a custom admin `CustomPage`, or a `RecordPage` on `<resource>` with `--record`.
+- `fletch ax inspect admin [--json]` reports mounted panels, resources, fields, filters, lenses, relations, actions, pages, and widgets. It builds the app binary and runs it with `--fletch-inspect`, without starting the server; with no app it prints `[]`. `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`).
 
-`examples/admin` is a complete back office (Nock products and categories, orders over a hand-written SQL repository) with acceptance tests on SQLite and Postgres and a headless-Chrome CSP test.
+When `go.mod` requires `github.com/fletchhq/fletch/admin`, `fletch check` runs diagnostics `W0700`–`W0709` automatically (every diagnostic links to `Doc: admin`):
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `W0700` | error | Field bound to a column missing from `snapshot.json` |
+| `W0701` | warning | `Money` field bound to a column that is not an integer of minor units |
+| `W0702` | error | Queued action's `JobKind` has no matching `quiver.Handle` |
+| `W0703` | error | Relation or filter targets a resource not registered on the panel |
+| `W0704` | warning | `Sensitive` field has no `Can` permission |
+| `W0705` | info | `Sortable` field's column has no index |
+| `W0706` | error | Resource is missing `Key` or `Title` |
+| `W0707` | error | `RequireTxAudit` used without `WithTxAudit` on the panel |
+| `W0708` | warning | Panel not open to `*` uses `NockRepo` with neither `Scope` nor `Unscoped` |
+| `W0709` | warning | `RecordPage` has no `Can` permission |
+
+## Testing with `admin/admintest`
+
+`admin/admintest` drives a panel over HTTP and Live in-process:
+
+- `admintest.New(t, handler)`, `.As(user)`, `Get`, `Post` (CSRF-aware), `Live(path).Push(event, payload)`, `Submit`, `Click`, and `HandlerRef`.
+- `admintest.Auth` and `admintest.Subjects` replace real authentication in tests.
+- `admintest.StateStoreSuite` tests custom `StateStore` implementations.
+- `admintest.LeakScan` crawls a panel as each configured subject across pages, Live views, `Cmd+K` searches (`Searches`), CSV exports, relations, and custom `Probe`s (`MaxPages` defaults to 400), failing the test if any tenant or partner sentinel value leaks to another subject.
+
+`examples/admin` demonstrates all of these features end to end on SQLite and Postgres 17, including headless Chromium strict-CSP acceptance tests.

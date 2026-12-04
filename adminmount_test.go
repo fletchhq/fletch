@@ -1,12 +1,15 @@
 package fletch
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/live"
 )
@@ -117,5 +120,41 @@ func TestMountAdminJoinsPanelLiveSessionsToTheApp(t *testing.T) {
 	}
 	if n := app.EvictLiveBinding("s1"); n != 1 {
 		t.Fatalf("EvictLiveBinding(s1) = %d, want 1: the panel's Live sessions are not the app's", n)
+	}
+}
+
+type inspectingPanel struct{ fakePanel }
+
+func (p *inspectingPanel) InspectJSON() ([]byte, error) {
+	return []byte(`{"id":"ops","path":"` + p.path + `","access":"ops:access","resources":[{"slug":"orders","repo":"nock:orders","fields":[{"name":"total","column":"orders.total_cents"}]}],"diagnostics":[{"code":"W0708","severity":"warning","message":"unscoped"}]}`), nil
+}
+
+func TestMountAdminInspectReportsEveryPanel(t *testing.T) {
+	var none bytes.Buffer
+	if !New().HandleInspectFlag([]string{"--fletch-inspect", "admin"}, &none) || strings.TrimSpace(none.String()) != "[]" {
+		t.Fatalf("an app without panels: %q", none.String())
+	}
+
+	app := New()
+	if err := MountAdmin(app, &inspectingPanel{fakePanel{path: "/ops"}}, &fakePanel{path: "/admin"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if !app.HandleInspectFlag([]string{"--fletch-inspect=admin"}, &out) {
+		t.Fatal("--fletch-inspect admin was not handled")
+	}
+	var panels []ax.AdminPanelInspect
+	if err := json.Unmarshal(out.Bytes(), &panels); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if len(panels) != 2 || panels[0].Path != "/admin" || panels[0].ID != "" || panels[1].ID != "ops" {
+		t.Fatalf("panels = %+v", panels)
+	}
+	ops := panels[1]
+	if ops.Resources[0].Fields[0].Column != "orders.total_cents" || ops.Diagnostics[0].Code != "W0708" || ops.Resources[0].Actions == nil {
+		t.Fatalf("ops = %+v", ops)
+	}
+	if rep := app.Inspect(); len(rep.Admin) != 2 {
+		t.Fatalf("the report has %d admin panels", len(rep.Admin))
 	}
 }

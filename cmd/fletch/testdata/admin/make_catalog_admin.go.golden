@@ -1,0 +1,19 @@
+package catalog
+
+import (
+	"github.com/fletchhq/fletch/admin"
+	"github.com/fletchhq/fletch/live"
+
+	"example.com/demo/modules/catalog/schema"
+)
+
+// AdminResources are the module's admin resources and pages.
+// bootstrap/admin.go registers them; fletch make resource and fletch make
+// admin-page add to them.
+func AdminResources() []admin.Registrable {
+	categoriesResource := CategoryResource()
+	productsResource := ProductResource(categoriesResource)
+	productsResource.Pages(admin.RecordPage[schema.ProductsRow, int64]("restock", "Restock", func() live.Component { return &RestockPage{res: productsResource} }, admin.Can("catalog:restock")))
+	salesReportPage := admin.CustomPage("sales-report", "Sales report", func() live.Component { return &SalesReportPage{} }, admin.Can("catalog:sales-report"))
+	return []admin.Registrable{productsResource, categoriesResource, salesReportPage}
+}

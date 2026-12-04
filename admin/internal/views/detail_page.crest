@@ -6,6 +6,7 @@
       {if v.Data.Subtitle != ""}<p class="lead">{v.Data.Subtitle}</p>{/if}
     </div>
     <div class="page-actions">
+      {for _, pg := range v.Data.Pages key pg.Href}<a class="btn" href={pg.Href}>{pg.Label}</a>{/for}
       {for _, a := range v.Data.Actions key a.Key}<button type="button" class="btn" class:btn-danger={a.Destructive} data-key={a.Key} data-res={a.Resource} data-row={a.Row} x-on:click="openAction">{a.Label}</button>{/for}
       {if v.Data.DeleteURL != ""}
       <div class="confirm" x-data="adminConfirm">

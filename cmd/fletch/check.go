@@ -101,6 +101,11 @@ func runCheck(ctx context.Context, stderr io.Writer, opts checkOptions) ([]ax.Di
 	diags = append(diags, checkSchemaDrift(".")...)
 	diags = append(diags, checkOpenAPI(".")...)
 	diags = append(diags, checkConfig(".")...)
+	adm, err := checkAdmin(ctx, stderr, tree)
+	if err != nil {
+		return nil, err
+	}
+	diags = append(diags, adm...)
 	islands, err := checkIslands(ctx, ".")
 	if err != nil {
 		return nil, err

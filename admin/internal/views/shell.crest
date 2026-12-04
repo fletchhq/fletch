@@ -48,6 +48,7 @@
         </ol>
       </nav>
       <div class="topbar-end">
+        {if s.PaletteURL != ""}<button type="button" class="search-trigger" x-data="adminPaletteButton" x-on:click="open" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="search-trigger-text">Search…</span><kbd class="kbd">⌘K</kbd></button>{/if}
         <button type="button" class="icon-btn" x-data="adminTheme" x-on:click="cycle" x-bind:title="label" aria-label="Color theme">
           <svg class="icon" aria-hidden="true" x-show="isSystem"><use href="#i-monitor"></use></svg>
           <svg class="icon" aria-hidden="true" x-show="isLight" x-cloak><use href="#i-sun"></use></svg>
@@ -59,6 +60,7 @@
     <main class="content" id="main">
       <slot />
     </main>
+    {if s.PaletteURL != ""}<div data-f-live data-f-endpoint={s.PaletteURL} data-f-transport="sse" data-f-csrf={s.CSRF}></div>{/if}
     <div class="toasts" role="status" aria-live="polite" x-data="adminToasts">
       <template x-for="t in items" x-bind:key="t.id"><div class="admin-toast" x-bind:class="t.cls"><span class="toast-dot" aria-hidden="true"></span><span class="toast-msg" x-text="t.msg"></span><button type="button" class="icon-btn" aria-label="Dismiss" x-on:click="dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div></template>
     </div>

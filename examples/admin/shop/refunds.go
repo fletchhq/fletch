@@ -121,6 +121,7 @@ func refund() admin.ActionDef[Order, string] {
 			return nil
 		}).
 		Confirm("Refund this order?", "The payment gateway returns the money to the buyer.").Destructive().Transactional().
+		JobKind(RefundJob{}.Kind()).
 		Queue(func(ctx context.Context, ids []string, in RefundInput, run admin.RunInfo) (quiver.JobArgs, error) {
 			id := ids[0]
 			ex := admin.Exec(ctx)

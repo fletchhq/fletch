@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/mail"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -144,7 +145,8 @@ type fieldMeta struct {
 	hasDefault             bool
 	computed               bool
 	float                  bool
-	colName                string
+	colName, colTable      string
+	valueType              string
 	target                 func(p *Panel) (resourceRT, error)
 	upload                 *Upload
 	errs                   []error
@@ -195,7 +197,7 @@ type Field[T, V any] struct {
 }
 
 func newField[T, V any](kind, name string, get Getter[T, V], c codec[V]) *Field[T, V] {
-	f := &Field[T, V]{fieldMeta: fieldMeta{name: name, kind: kind, onIndex: true, onDetail: true, onForms: true}, get: get, c: c, maxLen: -1}
+	f := &Field[T, V]{fieldMeta: fieldMeta{name: name, kind: kind, onIndex: true, onDetail: true, onForms: true, valueType: reflect.TypeFor[V]().String()}, get: get, c: c, maxLen: -1}
 	if !validName(name) {
 		f.errs = append(f.errs, fmt.Errorf("field name %q must be lower snake case", name))
 	}
@@ -211,7 +213,7 @@ func validName(s string) bool { return nameRE.MatchString(s) }
 
 // Col binds the field to a column: sorting, searching, and writes use it.
 func (f *Field[T, V]) Col(c nock.Col[V]) *Field[T, V] {
-	f.col, f.colName = c, c.ColumnName()
+	f.col, f.colName, f.colTable = c, c.ColumnName(), c.TableName()
 	f.set = func(v V) nock.Assignment { return c.Set(v) }
 	f.setNull = c.SetNull
 	f.search = c.ContainsFold
@@ -220,7 +222,7 @@ func (f *Field[T, V]) Col(c nock.Col[V]) *Field[T, V] {
 
 // ColJSON binds a list or object field to a column that stores JSON.
 func (f *Field[T, V]) ColJSON(c nock.Col[[]byte]) *Field[T, V] {
-	f.col, f.colName = c, c.ColumnName()
+	f.col, f.colName, f.colTable = c, c.ColumnName(), c.TableName()
 	f.set = func(v V) nock.Assignment {
 		b, err := jsonOf(any(v))
 		if err != nil {

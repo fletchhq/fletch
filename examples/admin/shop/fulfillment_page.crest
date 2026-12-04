@@ -1,0 +1,28 @@
+<section class="page">
+  <header class="page-head">
+    <div class="page-heading">
+      <h1>Fulfillment for #{v.Number}</h1>
+      <p class="lead">{v.Buyer} · {v.Total} · {v.Status}</p>
+    </div>
+  </header>
+  {if v.Error != ""}<div class="alert alert-danger" role="alert"><p>{v.Error}</p></div>{/if}
+  <ui.Card Title="Progress">
+    <div class="card-body">
+      <ui.Progress Label={v.progress().Label} Value={v.progress().Value} Max={v.progress().Max} Note={v.progress().Note} />
+      {if v.CanStart}
+      <form class="inline-form" on:submit={v.Start}>
+        <ui.Field Label="Provider" For="provider"><div class="select-wrap"><select id="provider" name="provider">{for _, p := range v.Providers key p}<option value={p}>{p}</option>{/for}</select><svg class="icon select-ind" aria-hidden="true"><use href="#i-chevrons-up-down"></use></svg></div></ui.Field>
+        <ui.Button Label="Send to provider" Type="submit" Variant="primary" Icon="truck" />
+      </form>
+      {/if}
+      {if v.CanAdvance}
+      <div class="inline-form"><button class="btn" type="button" on:click={v.Advance}>Mark next stage</button></div>
+      {/if}
+    </div>
+  </ui.Card>
+  <ui.Table Columns={fulfillmentCols} Rows={len(v.Rows)} Empty="Not handed to a provider yet." EmptyIcon="truck">
+    {for _, r := range v.Rows key r.ID}
+    <tr><td>{r.Provider}</td><td>{r.Status}</td><td>{r.Created}</td></tr>
+    {/for}
+  </ui.Table>
+</section>

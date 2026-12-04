@@ -95,9 +95,9 @@ var orderStatus = []admin.Option{
 	admin.Opt("refunded", "Refunded").Tone(admin.Danger),
 }
 
-func orderResource(repo *orderRepo, refunds *[]string) *admin.Resource[order, string] {
-	return admin.NewResource("orders", repo, admin.Labels("Order", "Orders"), admin.Icon("receipt"),
-		admin.InGroup("Commerce"), admin.Kind("order"), admin.DefaultSort("placed_at", true), admin.PerPage(10, 5, 10)).
+func orderResource(repo *orderRepo, refunds *[]string, opts ...admin.ResourceOption) *admin.Resource[order, string] {
+	return admin.NewResource("orders", repo, append([]admin.ResourceOption{admin.Labels("Order", "Orders"), admin.Icon("receipt"),
+		admin.InGroup("Commerce"), admin.Kind("order"), admin.DefaultSort("placed_at", true), admin.PerPage(10, 5, 10)}, opts...)...).
 		Key(func(o *order) string { return o.ID }).
 		Title(func(o *order) string { return "#" + o.Number }).
 		Subtitle(func(o *order) string { return o.Buyer }).
@@ -359,6 +359,7 @@ var roles = []rbac.Role{
 	{Name: "ops", Permissions: []rbac.Permission{"admin:access", "order:list", "order:view", "order:refund", "widget:list", "widget:view", "widget:create", "widget:update", "widget:delete"}},
 	{Name: "viewer", Permissions: []rbac.Permission{"admin:access", "order:list", "order:view", "widget:list", "widget:view"}},
 	{Name: "outsider", Permissions: []rbac.Permission{"order:list"}},
+	{Name: "stockist", Permissions: []rbac.Permission{"admin:access", "widget:list", "widget:view"}},
 }
 
 var subjects = map[string]rbac.Subject{
@@ -367,11 +368,19 @@ var subjects = map[string]rbac.Subject{
 	"vera":  {Roles: []string{"viewer"}},
 	"oscar": {Roles: []string{"outsider"}},
 	"pia":   {Roles: []string{"ops"}, Attrs: map[string]any{"partner": "north"}},
+	"nina":  {Roles: []string{"stockist"}},
 }
 
 const csrfSecret = "0123456789abcdef0123456789abcdef"
 
 func newWorld(t *testing.T, opts ...admin.PanelOption) *world {
+	t.Helper()
+	return newWorldWith(t, nil, opts...)
+}
+
+// newWorldWith is newWorld with the registrations of regs instead of the
+// orders and widgets resources.
+func newWorldWith(t *testing.T, regs func(*orderRepo, *store) []admin.Registrable, opts ...admin.PanelOption) *world {
 	t.Helper()
 	pol, err := rbac.NewPolicy(roles...)
 	if err != nil {
@@ -407,7 +416,11 @@ func newWorld(t *testing.T, opts ...admin.PanelOption) *world {
 		admin.WithNav(admin.Group("Commerce", "shopping-cart"), admin.Group("Catalog", "package")),
 	}
 	w.panel = admin.New("admin", append(defaults, opts...)...)
-	if err := w.panel.Register(orderResource(w.orders, &w.refund), widgetResource(w.store)); err != nil {
+	items := []admin.Registrable{orderResource(w.orders, &w.refund), widgetResource(w.store)}
+	if regs != nil {
+		items = regs(w.orders, w.store)
+	}
+	if err := w.panel.Register(items...); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()

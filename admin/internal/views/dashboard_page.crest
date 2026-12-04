@@ -1,0 +1,26 @@
+<section class="page dashboard" x-data="adminDash">
+  <header class="page-head">
+    <div class="page-heading">
+      <h1>{v.Data.Heading}</h1>
+      {if v.Period != ""}<p class="lead">{v.Period}</p>{else if v.Data.Lead != ""}<p class="lead">{v.Data.Lead}</p>{/if}
+    </div>
+    {if len(v.Ranges) > 1}
+    <div class="segmented" role="group" aria-label="Period">
+      {for _, r := range v.Ranges key r.Key}<button type="button" class="seg-btn" class:active={r.Active} aria-pressed={r.Active} data-key={r.Key} x-on:click="pick">{r.Label}</button>{/for}
+    </div>
+    {/if}
+  </header>
+  {if len(v.Widgets) > 0}
+  <div class="widget-grid">
+    {for _, w := range v.Widgets key w.Key}<ui.Widget data={w} />{/for}
+  </div>
+  {else if len(v.Data.Cards) == 0}
+  <div class="card empty"><svg class="icon icon-lg" aria-hidden="true"><use href="#i-inbox"></use></svg><p>Nothing here is available to you yet.</p></div>
+  {else}
+  <ul class="dash-grid">
+    {for i, c := range v.Data.Cards key i}
+    <li><a class="card dash-card" href={c.Href}><span class="dash-icon" aria-hidden="true"><svg class="icon"><use href={"#i-" + c.Icon}></use></svg></span><span class="dash-text"><span class="dash-label">{c.Label}</span>{if c.Description != ""}<span class="dash-desc">{c.Description}</span>{/if}</span><svg class="icon dash-go" aria-hidden="true"><use href="#i-chevron-right"></use></svg></a></li>
+    {/for}
+  </ul>
+  {/if}
+</section>

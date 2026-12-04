@@ -1,0 +1,22 @@
+<section class="page">
+  <header class="page-head">
+    <div class="page-heading">
+      <h1>Settings</h1>
+      <p class="lead">Store details. Every change is audited.</p>
+    </div>
+  </header>
+  <form class="card" on:submit={v.Save}>
+    <div class="form-grid">
+      <ui.Field Label="Store name" For="store_name" Error={v.errorOf("store_name")} Required={true}>
+        <input type="text" id="store_name" name="store_name" value={v.StoreName} disabled={!v.CanEdit}>
+      </ui.Field>
+      <ui.Field Label="Support email" For="support_email" Error={v.errorOf("support_email")} Required={true}>
+        <input id="support_email" name="support_email" type="text" inputmode="email" autocomplete="email" value={v.SupportEmail} disabled={!v.CanEdit}>
+      </ui.Field>
+      <ui.Field Label="Refund window (days)" For="refund_window_days" Error={v.errorOf("refund_window_days")} Help="0 to 365">
+        <input type="text" id="refund_window_days" name="refund_window_days" inputmode="numeric" value={v.RefundWindow} disabled={!v.CanEdit}>
+      </ui.Field>
+    </div>
+    {if v.CanEdit}<div class="form-bar"><ui.Button Label="Save settings" Type="submit" Variant="primary" /></div>{/if}
+  </form>
+</section>
