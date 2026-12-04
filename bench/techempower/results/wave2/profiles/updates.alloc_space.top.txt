@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 05:34:52 MST
+Duration: 8s, Total samples = 5.21GB 
+Showing nodes accounting for 5.02GB, 96.43% of 5.21GB total
+Dropped 73 nodes (cum <= 0.03GB)
+Showing top 30 nodes out of 78
+      flat  flat%   sum%        cum   cum%
+    0.65GB 12.47% 12.47%     0.65GB 12.47%  github.com/jackc/pgx/v5.RowsFromResultReader (inline)
+    0.48GB  9.18% 21.65%     0.48GB  9.18%  github.com/fletchhq/fletch/nock.Select (inline)
+    0.46GB  8.75% 30.41%     0.46GB  8.75%  container/list.(*List).insertValue (inline)
+    0.39GB  7.55% 37.95%     0.39GB  7.55%  github.com/fletchhq/fletch/nock.QueueOne[go.shape.struct { ID int32 "db:\"id\""; Randomnumber int32 "db:\"randomnumber\"" }] (inline)
+    0.31GB  5.91% 43.86%     0.31GB  5.91%  internal/bytealg.MakeNoZero
+    0.27GB  5.12% 48.98%     0.27GB  5.12%  github.com/fletchhq/fletch/nock.(*builder).placeholder
+    0.25GB  4.77% 53.75%     0.91GB 17.52%  github.com/fletchhq/fletch/nock.render
+    0.24GB  4.66% 58.41%     0.24GB  4.66%  github.com/fletchhq/fletch/nock.Col[go.shape.int32].cmp (inline)
+    0.23GB  4.38% 62.79%     1.13GB 21.72%  github.com/fletchhq/fletch/bench/techempower/fletchapp.worldByID (inline)
+    0.17GB  3.31% 66.10%     0.17GB  3.31%  github.com/jackc/pgx/v5/pgproto3.(*Sync).Encode (inline)
+    0.15GB  2.83% 68.93%     0.15GB  2.83%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.WorldTable.AllColumns (inline)
+    0.15GB  2.79% 71.72%     0.15GB  2.79%  github.com/jackc/pgx/v5.(*baseRows).Scan
+    0.14GB  2.76% 74.48%     3.05GB 58.60%  github.com/fletchhq/fletch/nock.SendBatch
+    0.13GB  2.44% 76.92%     0.13GB  2.44%  github.com/fletchhq/fletch/nock/postgres.(*connStmts).prepareChunk
+    0.11GB  2.14% 79.06%     0.11GB  2.14%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Flush
+    0.11GB  2.10% 81.16%     1.07GB 20.52%  github.com/fletchhq/fletch/nock/postgres.scanResult
+    0.09GB  1.81% 82.97%     0.09GB  1.81%  github.com/fletchhq/fletch/bench/techempower/tfb.UpdateArgs
+    0.09GB  1.72% 84.69%     0.09GB  1.72%  strings.(*Builder).WriteByte (inline)
+    0.08GB  1.55% 86.24%     0.30GB  5.68%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*WorldRow).ScanRow
+    0.07GB  1.34% 87.58%     0.07GB  1.34%  github.com/fletchhq/fletch/nock/postgres.(*rowScanner).Columns
+    0.07GB  1.27% 88.85%     0.07GB  1.27%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).RegisterSendingToServer (inline)
+    0.07GB  1.27% 90.11%     0.07GB  1.27%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).registerFlushingBufferOnServer (inline)
+    0.06GB  1.15% 91.27%     0.35GB  6.68%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).PushBackRequestType
+    0.05GB  1.05% 92.32%     0.28GB  5.34%  github.com/jackc/pgx/v5/pgconn.(*pipelineState).PushBackStatementData
+    0.04GB  0.84% 93.16%     0.04GB  0.84%  github.com/fletchhq/fletch/bench/techempower/tfb.DistinctIDs
+    0.04GB  0.72% 93.88%     4.61GB 88.59%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.WorldsByID
+    0.04GB  0.69% 94.58%     0.06GB  1.21%  context.AfterFunc
+    0.04GB  0.68% 95.25%     0.60GB 11.44%  github.com/fletchhq/fletch/nock.(*SelectQuery).ToSQL
+    0.03GB  0.66% 95.91%     0.03GB  0.66%  github.com/fletchhq/fletch/nock.(*SelectQuery).Where (inline)
+    0.03GB  0.52% 96.43%     0.03GB  0.52%  context.(*cancelCtx).propagateCancel

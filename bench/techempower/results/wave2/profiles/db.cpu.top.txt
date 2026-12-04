@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 05:34:04 MST
+Duration: 8.11s, Total samples = 32.56s (401.67%)
+Showing nodes accounting for 31.32s, 96.19% of 32.56s total
+Dropped 277 nodes (cum <= 0.16s)
+Showing top 40 nodes out of 96
+      flat  flat%   sum%        cum   cum%
+    27.02s 82.99% 82.99%     27.02s 82.99%  syscall.rawsyscalln
+     1.73s  5.31% 88.30%      1.74s  5.34%  runtime.kevent
+     1.38s  4.24% 92.54%      1.38s  4.24%  runtime.pthread_cond_wait
+     0.58s  1.78% 94.32%      0.58s  1.78%  runtime.usleep
+     0.30s  0.92% 95.24%      0.30s  0.92%  runtime.pthread_cond_signal
+     0.13s   0.4% 95.64%      0.26s   0.8%  runtime.pcvalue
+     0.03s 0.092% 95.73%      0.17s  0.52%  runtime.(*stkframe).getStackMap
+     0.03s 0.092% 95.82%      0.41s  1.26%  runtime.selectgo
+     0.02s 0.061% 95.88%      0.19s  0.58%  runtime.(*unwinder).next
+     0.01s 0.031% 95.92%     12.29s 37.75%  github.com/fletchhq/fletch.(*App).ServeFast
+     0.01s 0.031% 95.95%     11.97s 36.76%  github.com/fletchhq/fletch/nock.eachSQL
+     0.01s 0.031% 95.98%      2.18s  6.70%  github.com/jackc/pgx/v5/pgconn/internal/bgreader.(*BGReader).Read
+     0.01s 0.031% 96.01%     11.89s 36.52%  github.com/jackc/pgx/v5/pgxpool.(*Pool).Query
+     0.01s 0.031% 96.04%      0.42s  1.29%  golang.org/x/sync/semaphore.(*Weighted).Acquire
+     0.01s 0.031% 96.07%      2.17s  6.66%  internal/poll.(*FD).Read
+     0.01s 0.031% 96.10%      0.22s  0.68%  runtime.adjustframe
+     0.01s 0.031% 96.13%      3.22s  9.89%  runtime.findRunnable
+     0.01s 0.031% 96.16%      0.52s  1.60%  runtime.lock2
+     0.01s 0.031% 96.19%      0.17s  0.52%  runtime.mallocgc
+         0     0% 96.19%     12.12s 37.22%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).db
+         0     0% 96.19%     12.11s 37.19%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.World
+         0     0% 96.19%      7.93s 24.36%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 96.19%     12.33s 37.87%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 96.19%     12.30s 37.78%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 96.19%      5.51s 16.92%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0% 96.19%      7.93s 24.36%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 96.19%     20.35s 62.50%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 96.19%      0.61s  1.87%  github.com/fletchhq/fletch/httpengine.(*poller).apply (inline)
+         0     0% 96.19%      0.61s  1.87%  github.com/fletchhq/fletch/httpengine.(*poller).rearm
+         0     0% 96.19%      2.41s  7.40%  github.com/fletchhq/fletch/httpengine.(*poller).wait
+         0     0% 96.19%      7.41s 22.76%  github.com/fletchhq/fletch/httpengine.(*reactorConn).flush
+         0     0% 96.19%     12.06s 37.04%  github.com/fletchhq/fletch/nock.One[go.shape.struct { ID int32 "db:\"id\""; Randomnumber int32 "db:\"randomnumber\"" }]
+         0     0% 96.19%     12.02s 36.92%  github.com/fletchhq/fletch/nock.each
+         0     0% 96.19%     11.95s 36.70%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+         0     0% 96.19%     12.28s 37.71%  github.com/fletchhq/fletch/router.(*Router).ServeFast
+         0     0% 96.19%     12.16s 37.35%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.struct { ID int32 "json:\"id\""; RandomNumber int32 "json:\"randomNumber\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 96.19%     12.16s 37.35%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 96.19%     11.38s 34.95%  github.com/jackc/pgx/v5.(*Conn).Query
+         0     0% 96.19%     11.27s 34.61%  github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecStatement
+         0     0% 96.19%     11.26s 34.58%  github.com/jackc/pgx/v5/pgconn.(*PgConn).execExtendedSuffix

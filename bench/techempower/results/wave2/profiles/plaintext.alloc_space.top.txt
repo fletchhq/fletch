@@ -1,0 +1,18 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 05:33:45 MST
+Duration: 8s, Total samples = 2.53GB 
+Showing nodes accounting for 2.53GB, 99.94% of 2.53GB total
+Dropped 9 nodes (cum <= 0.01GB)
+      flat  flat%   sum%        cum   cum%
+    2.25GB 88.96% 88.96%     2.25GB 88.96%  github.com/fletchhq/fletch.(*fastScope).Enter
+    0.26GB 10.13% 99.09%     0.26GB 10.13%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+    0.02GB  0.85% 99.94%     0.02GB  0.85%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0% 99.94%     2.51GB 99.11%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 99.94%     0.26GB 10.13%  github.com/fletchhq/fletch/httpengine.(*Context).Path
+         0     0% 99.94%     0.02GB  0.85%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 99.94%     2.51GB 99.11%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 99.94%     2.51GB 99.11%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 99.94%     0.02GB  0.85%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 99.94%     2.51GB 99.11%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 99.94%     2.51GB 99.11%  github.com/fletchhq/fletch/router.(*Router).ServeFast

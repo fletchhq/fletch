@@ -1,0 +1,28 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 05:35:06 MST
+Duration: 8s, Total samples = 984.83MB 
+Showing nodes accounting for 983.67MB, 99.88% of 984.83MB total
+Dropped 6 nodes (cum <= 4.92MB)
+      flat  flat%   sum%        cum   cum%
+  766.15MB 77.80% 77.80%   766.15MB 77.80%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).cachedWorlds
+  128.52MB 13.05% 90.85%   128.52MB 13.05%  github.com/fletchhq/fletch.(*fastScope).Enter
+      23MB  2.34% 93.18%       23MB  2.34%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+      22MB  2.23% 95.41%       22MB  2.23%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+      18MB  1.83% 97.24%       18MB  1.83%  reflect.unsafe_New
+      14MB  1.42% 98.66%   798.15MB 81.04%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.[]github.com/fletchhq/fletch/bench/techempower/tfb.World,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+      12MB  1.22% 99.88%   810.15MB 82.26%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+         0     0% 99.88%       18MB  1.83%  encoding/json.(*Encoder).Encode
+         0     0% 99.88%       18MB  1.83%  encoding/json/v2.MarshalEncode
+         0     0% 99.88%       18MB  1.83%  encoding/json/v2.marshalEncode
+         0     0% 99.88%   961.67MB 97.65%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 99.88%       23MB  2.34%  github.com/fletchhq/fletch/httpengine.(*Context).Path
+         0     0% 99.88%       22MB  2.23%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 99.88%   961.67MB 97.65%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 99.88%   961.67MB 97.65%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 99.88%       22MB  2.23%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 99.88%   961.67MB 97.65%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 99.88%       18MB  1.83%  github.com/fletchhq/fletch/router.(*Ctx).JSON
+         0     0% 99.88%   961.67MB 97.65%  github.com/fletchhq/fletch/router.(*Router).ServeFast
+         0     0% 99.88%       18MB  1.83%  github.com/fletchhq/fletch/router.encodeJSON
+         0     0% 99.88%       18MB  1.83%  reflect.New

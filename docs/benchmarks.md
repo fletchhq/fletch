@@ -71,7 +71,48 @@ FLETCH_BENCH_BINSIZE=1 GOWORK=off CGO_ENABLED=0 go test -run=TestTaskFlowRelease
 
 `bench/techempower` is a separate module that runs the seven TechEmpower Framework Benchmarks workloads (plaintext with 16-deep pipelining, JSON, single query, 20 queries, fortunes, 20 updates, 100 cached worlds) against a Fletch app and against `net/http`, chi, fasthttp, and gnet on the same machine and the same ephemeral `postgres:17-alpine`, then profiles Fletch under each workload. See [its README](../bench/techempower/README.md) to run it.
 
-The baseline in `bench/techempower/results/baseline/` (Apple M5 Pro, 3 rounds, median) has Fletch at 92 to 99% of `net/http` and chi on plaintext, JSON, queries, and updates; 86% on single query and fortunes; and 24% on cached worlds, where every lookup takes the in-memory cache's single mutex. fasthttp and gnet serve pipelined plaintext about 7 times faster than any `net/http` server, which writes each response with its own syscall.
+Three runs so far, on one Apple M5 Pro with the same settings (3 interleaved rounds, medians; 256 connections; plaintext pipelined 16 deep). Each has its tables, raw results, and profile tops under `bench/techempower/results/`:
+
+- **Baseline** (`baseline/`): Fletch on `net/http` before any tuning.
+- **Wave 1** (`wave1/`, see its `comparison.md`): the handler stack: one default middleware with a single per-request allocation, request IDs without `crypto/rand`, a sharded memory cache, pooled JSON and HTML buffers, and pipelined Nock batches.
+- **Wave 2** (`wave2/`, see its `comparison.md`): the server: `fletch.WithFastServer()` and httpengine.
+
+| Workload | Baseline req/s | Wave 1 req/s | Wave 2 req/s | Wave 2 p50 / p99 | Wave 2 vs net/http | vs chi | vs fasthttp | vs gnet |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| plaintext | 285,689 | 298,700 | **1,927,893** | 2.08 / 2.75 ms | 615% | 628% | 97% | 100% |
+| json | 121,301 | 120,787 | **135,274** | 1.84 / 2.39 ms | 109% | 111% | 105% | 111% |
+| db | 67,072 | 76,644 | **77,068** | 3.08 / 4.19 ms | 101% | 100% | 98% | n/a |
+| queries | 3,959 | 30,063 ¹ | **20,536** | 10.09 / 112.20 ms | 488% | 488% | 487% | n/a |
+| fortunes | 65,032 | 73,756 | **76,931** | 3.08 / 4.46 ms | 103% | 103% | 99% | n/a |
+| updates | 3,844 | 21,101 ¹ | **15,656** | 13.76 / 115.34 ms | 389% | 385% | 384% | n/a |
+| cached | 28,935 | 107,771 | **114,501** | 2.20 / 2.82 ms | 99% | 98% | 93% | n/a |
+
+¹ Measured before the Wave 1 QA correction that gave each of the 20 `SELECT`s its own Sync, as TFB requires. With the correction, Wave 1 Fletch (still on `net/http`) measured in the Wave 2 session 20,008 and 14,573 req/s, with the same ~112 ms p99; Wave 2 is 3% and 7% above. Fletch sends those `SELECT`s as one pipelined batch where the reference servers make 20 round trips, so the ratio columns of these two rows compare approaches, not servers.
+
+On macOS the database sits in Docker's VM, whose network caps `/db` and `/fortunes` near 77k req/s for every server. `/json` and `/cached-worlds` keep one request in flight per connection, so latency, not CPU, bounds them.
+
+### The server: httpengine
+
+`httpengine` (`github.com/fletchhq/fletch/httpengine`) is a standalone module with no Fletch dependencies, only `golang.org/x/net/http2/hpack` and `golang.org/x/sys`, and builds with `CGO_ENABLED=0`.
+
+- **HTTP/1.1.** A strict parser works on the connection's read buffer without allocating. Every complete request in a read is served in order and the responses leave in one `write(2)`, flushed early past 64 KiB. The `Date` line is rebuilt once a second and copied. Requests that smuggling relies on are refused before a handler runs: `Content-Length` with `Transfer-Encoding`, differing lengths, obs-fold, bare CR or LF, control bytes, bad field names, bad chunk framing. Header, body, read, header-read, write, and idle limits apply; keep-alive, HTTP/1.0, `HEAD`, `Expect: 100-continue`, chunked bodies both ways, and graceful `Shutdown` work as in `net/http`.
+- **Two paths in.** A `FastHandler` sees each request first on a pooled `Context` (method, path, query, headers, body, and a buffered response) and serves it, or returns false. The request then goes to the `http.Handler` through an adapter with `Flusher`, `Hijacker`, and `ResponseController` deadlines, so SSE and WebSockets work. A fast handler can also ask its `Context` for an `*http.Request` and a `ResponseWriter`, built on demand.
+- **Event loops.** On Linux (epoll, one `SO_REUSEPORT` socket per loop) and macOS (kqueue, one shared socket), event loops read and write the connections whose requests the `FastHandler` finishes without blocking, handing each busy connection to a goroutine for the batch so a slow handler holds up nothing else. A connection that needs blocking I/O (a large or chunked body, 100-continue, an upgrade, HTTP/2, Flush, Hijack, or the `http.Handler`) leaves its loop for a goroutine of its own through `net.FileConn`. Elsewhere, and for TLS, a goroutine per connection serves everything.
+- **HTTP/2.** RFC 9113 frames, HPACK, connection and stream flow control, SETTINGS, PING, RST_STREAM, GOAWAY, and CONTINUATION; over TLS by ALPN and in cleartext by prior knowledge or `Upgrade: h2c`. HTTP/2 requests take the `http.Handler`.
+
+### WithFastServer
+
+```go
+app := fletch.New(
+	fletch.WithFastServer(httpengine.WithServerName("my-app")),
+	fletch.WithRoutes(routes),
+)
+fletch.Run(app)
+```
+
+`ListenAndServe`, `Run`, and `Serve` then use httpengine; without the option they use `net/http` as before. `App.ServeFast` is the app's `FastHandler`: a typed route (`router.GetJSON`, `GetText`, `GetHTML`, and the rest) whose only middleware is the app's default runs through `router.ServeFast` without an `*http.Request`, with the request ID, panic recovery, and request context done by Fletch around it. Everything else, such as Live pages and sockets, SSE, forms, sessions, CSRF, mounts, the health endpoints, or a route with middleware added by `Use`, takes the adapter unchanged. Middleware added with `router.UseFastBypass` keeps a route on the fast path; use it only for middleware whose effect the fast path reproduces. Dev mode serves every request through the adapter, so the request log and dashboard see all of them.
+
+Differences from `net/http` to know about: a fast-path request context ends when the handler returns but is not canceled when the client disconnects mid-request (the adapter's context is, on the goroutine driver), and HTTP/2 has no fast path.
 
 ## Tier 3 TinyGo islands (Phase 4 spike)
 

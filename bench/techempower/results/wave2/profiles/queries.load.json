@@ -1,0 +1,1 @@
+{"url":"http://127.0.0.1:8080/queries?queries=20","connections":256,"pipeline":1,"duration_sec":10.000058709,"requests":201314,"rps":20131.281811257617,"p50_us":10354.688,"p90_us":12451.84,"p99_us":112197.632,"max_us":343932.928,"errors":0,"non_200":0,"bad_body":0,"bytes_read":161765906,"loadgen_cpu_util":0.09497930905264117}

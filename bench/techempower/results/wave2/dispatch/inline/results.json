@@ -1,0 +1,54 @@
+{
+  "fletch": {
+    "db": {
+      "rps": 37096.52948987787,
+      "p50_us": 6422.528,
+      "p99_us": 15728.64,
+      "requests": 185485,
+      "errors": 0,
+      "non_200": 0,
+      "bad_body": 0,
+      "loadgen_cpu_util": 0.16247857255260623
+    },
+    "fortunes": {
+      "rps": 35185.47983897735,
+      "p50_us": 4325.376,
+      "p99_us": 17301.504,
+      "requests": 175930,
+      "errors": 0,
+      "non_200": 0,
+      "bad_body": 0,
+      "loadgen_cpu_util": 0.13478640739862485
+    },
+    "json": {
+      "rps": 143699.4192784998,
+      "p50_us": 1736.704,
+      "p99_us": 2457.6,
+      "requests": 718504,
+      "errors": 0,
+      "non_200": 0,
+      "bad_body": 0,
+      "loadgen_cpu_util": 0.48651942532675363
+    },
+    "plaintext": {
+      "rps": 2192221.9570819675,
+      "p50_us": 1802.24,
+      "p99_us": 2457.6,
+      "requests": 10961136,
+      "errors": 0,
+      "non_200": 0,
+      "bad_body": 0,
+      "loadgen_cpu_util": 0.5121801417366397
+    },
+    "queries": {
+      "rps": 8854.314998576014,
+      "p50_us": 21495.808,
+      "p99_us": 77594.624,
+      "requests": 44272,
+      "errors": 0,
+      "non_200": 0,
+      "bad_body": 0,
+      "loadgen_cpu_util": 0.053173722865593825
+    }
+  }
+}

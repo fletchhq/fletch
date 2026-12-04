@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 05:33:37 MST
+Duration: 8.10s, Total samples = 24.69s (304.70%)
+Showing nodes accounting for 23.92s, 96.88% of 24.69s total
+Dropped 137 nodes (cum <= 0.12s)
+Showing top 40 nodes out of 51
+      flat  flat%   sum%        cum   cum%
+    21.25s 86.07% 86.07%     21.25s 86.07%  syscall.rawsyscalln
+     1.64s  6.64% 92.71%      1.64s  6.64%  runtime.pthread_cond_wait
+     0.62s  2.51% 95.22%      0.62s  2.51%  runtime.pthread_cond_signal
+     0.31s  1.26% 96.48%      0.31s  1.26%  runtime.usleep
+     0.04s  0.16% 96.64%      0.21s  0.85%  github.com/fletchhq/fletch/httpengine.parseRequest
+     0.01s 0.041% 96.68%      0.21s  0.85%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+     0.01s 0.041% 96.72%      8.75s 35.44%  github.com/fletchhq/fletch/httpengine.(*loop).run
+     0.01s 0.041% 96.76%      0.14s  0.57%  github.com/fletchhq/fletch/router.(*Router).ServeFast
+     0.01s 0.041% 96.80%      0.27s  1.09%  runtime.lock2
+     0.01s 0.041% 96.84%      1.60s  6.48%  runtime.notesleep
+     0.01s 0.041% 96.88%      0.15s  0.61%  runtime.stealWork
+         0     0% 96.88%      0.14s  0.57%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 96.88%      8.75s 35.44%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 96.88%      0.45s  1.82%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 96.88%      5.76s 23.33%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0% 96.88%     13.04s 52.81%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 96.88%      0.67s  2.71%  github.com/fletchhq/fletch/httpengine.(*poller).apply (inline)
+         0     0% 96.88%      0.67s  2.71%  github.com/fletchhq/fletch/httpengine.(*poller).rearm
+         0     0% 96.88%      2.96s 11.99%  github.com/fletchhq/fletch/httpengine.(*poller).wait
+         0     0% 96.88%     11.92s 48.28%  github.com/fletchhq/fletch/httpengine.(*reactorConn).flush
+         0     0% 96.88%      3.63s 14.70%  golang.org/x/sys/unix.Kevent
+         0     0% 96.88%      5.72s 23.17%  golang.org/x/sys/unix.Read (inline)
+         0     0% 96.88%     11.92s 48.28%  golang.org/x/sys/unix.Write (inline)
+         0     0% 96.88%      3.63s 14.70%  golang.org/x/sys/unix.kevent
+         0     0% 96.88%      5.72s 23.17%  golang.org/x/sys/unix.read
+         0     0% 96.88%     11.92s 48.28%  golang.org/x/sys/unix.write
+         0     0% 96.88%      0.37s  1.50%  runtime.exitsyscallNoP
+         0     0% 96.88%      1.59s  6.44%  runtime.findRunnable
+         0     0% 96.88%      0.15s  0.61%  runtime.gcBgMarkWorker
+         0     0% 96.88%      0.15s  0.61%  runtime.gcBgMarkWorker.func2
+         0     0% 96.88%      0.15s  0.61%  runtime.gcDrain
+         0     0% 96.88%      0.15s  0.61%  runtime.gcDrainMarkWorkerDedicated (inline)
+         0     0% 96.88%      1.90s  7.70%  runtime.goexit0
+         0     0% 96.88%      0.27s  1.09%  runtime.lock (inline)
+         0     0% 96.88%      0.27s  1.09%  runtime.lockWithRank (inline)
+         0     0% 96.88%      1.60s  6.48%  runtime.mPark (inline)
+         0     0% 96.88%      2.28s  9.23%  runtime.mcall
+         0     0% 96.88%      0.30s  1.22%  runtime.newproc.func1
+         0     0% 96.88%      0.62s  2.51%  runtime.notewakeup
+         0     0% 96.88%      0.21s  0.85%  runtime.osyield (inline)

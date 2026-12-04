@@ -21,7 +21,17 @@ Needs Go, Docker with `postgres:17-alpine`, and curl. `run.sh` builds every bina
 | `profiles/<workload>.cpu.pprof`, `.allocs.pprof` | Fletch under load: CPU, and allocations during the same window (delta profile). Git ignores them; the `.txt` tops below are committed |
 | `profiles/<workload>.*.txt` | `go tool pprof -top` of each: flat CPU, cumulative CPU, `alloc_space`, `alloc_objects` |
 
-Settings are environment variables: `PORT` (8080; TFB requires a 4-digit port), `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`.
+Settings are environment variables: `PORT` (8080; TFB requires a 4-digit port), `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`, `FLETCH_FLAGS` (extra flags for the Fletch binary: `-inline` runs handlers on the event loops, `-reactor=false` uses a goroutine per connection).
+
+## TechEmpower submission
+
+`config.toml` declares the seven tests in TFB's format, and `Dockerfile` builds the Fletch binary with `CGO_ENABLED=0` into a `scratch` image that listens on 8080 and reaches Postgres at `tfb-database`. The suite builds against this checkout's modules, so build it from the repository root:
+
+```sh
+docker build -f bench/techempower/Dockerfile -t fletch-tfb .
+```
+
+In a TFB checkout the two files go in `frameworks/Go/fletch/`, the Dockerfile renamed `fletch.dockerfile`, with `go.mod` pointing at released Fletch modules instead of `../..`.
 
 Microbenchmarks of the Fletch handler stack, without sockets or a database:
 
@@ -34,8 +44,9 @@ GOWORK=off go test -run '^$' -bench . -benchmem .
 | Path | What |
 |---|---|
 | `tfb/` | schema, seed rows (10,000 rows each in `world` and `cached_world`, the 12 official fortunes), types, the `queries`/`count` parsing rule |
-| `fletchapp/` | the Fletch app: `fletch.New` with its default middleware, typed routes (`router.GetText`, `GetJSON`, `GetHTML`), Nock queries (`fletchapp/db`), a Crest template (`fletchapp/views`), and the app's cache |
-| `cmd/fletchapp` | the Fletch server binary (`nock/postgres`) |
+| `fletchapp/` | the Fletch app: `fletch.New` with its default middleware and `WithFastServer`, typed routes (`router.GetText`, `GetJSON`, `GetHTML`) that all run on httpengine's fast path, Nock queries (`fletchapp/db`), a Crest template (`fletchapp/views`), and the app's cache |
+| `cmd/fletchapp` | the Fletch server binary (`nock/postgres`, httpengine) |
+| `config.toml`, `Dockerfile` | the TFB submission files |
 | `refapps/{nethttp,chi,fasthttp}` | references with pgx/v5 (pool) and html/template |
 | `refapps/gnet` | event-loop ceiling: `/plaintext` and `/json` only |
 | `cmd/loadgen` | load generator: raw `net.Conn`, prebuilt pipelined request batch, buffered reads, Content-Length and chunked framing, body check, HDR-style latency histogram, own CPU use |

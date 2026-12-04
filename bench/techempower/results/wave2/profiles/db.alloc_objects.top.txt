@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 05:34:12 MST
+Duration: 8s, Total samples = 23976689 
+Showing nodes accounting for 23957173, 99.92% of 23976689 total
+Dropped 36 nodes (cum <= 119883)
+Showing top 30 nodes out of 76
+      flat  flat%   sum%        cum   cum%
+   1949752  8.13%  8.13%    1949752  8.13%  github.com/fletchhq/fletch/nock.Col[go.shape.int32].cmp (inline)
+   1530810  6.38% 14.52%    2782876 11.61%  context.AfterFunc
+   1409068  5.88% 20.39%    1409068  5.88%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.WorldTable.AllColumns (inline)
+   1294376  5.40% 25.79%    1294376  5.40%  github.com/jackc/pgx/v5.(*baseRows).Scan
+   1252066  5.22% 31.01%    1252066  5.22%  context.(*cancelCtx).propagateCancel
+   1237049  5.16% 36.17%    5993345 25.00%  github.com/fletchhq/fletch/bench/techempower/fletchapp.worldByID (inline)
+   1231227  5.14% 41.31%    4014103 16.74%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+   1196064  4.99% 46.30%   15711834 65.53%  github.com/fletchhq/fletch/nock.One[go.shape.struct { ID int32 "db:\"id\""; Randomnumber int32 "db:\"randomnumber\"" }]
+    851981  3.55% 49.85%     851981  3.55%  github.com/fletchhq/fletch/nock.(*builder).placeholder
+    830141  3.46% 53.31%     830141  3.46%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+    753719  3.14% 56.46%    1310800  5.47%  golang.org/x/sync/semaphore.(*Weighted).Acquire
+    720906  3.01% 59.46%     720906  3.01%  github.com/fletchhq/fletch/nock.(*SelectQuery).Where (inline)
+    688160  2.87% 62.33%   11980193 49.97%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+    688138  2.87% 65.20%    1317331  5.49%  context.WithCancel
+    676570  2.82% 68.02%     676570  2.82%  github.com/fletchhq/fletch/nock.Select (inline)
+    655420  2.73% 70.76%    2109586  8.80%  github.com/fletchhq/fletch/nock.render
+    629193  2.62% 73.38%     629193  2.62%  context.withCancel (inline)
+    617977  2.58% 75.96%     617977  2.58%  context.(*cancelCtx).Done
+    611682  2.55% 78.51%    1929013  8.05%  github.com/fletchhq/fletch.(*requestCtx).cancelable
+    606226  2.53% 81.04%    2474060 10.32%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*WorldRow).ScanRow
+    602185  2.51% 83.55%     602185  2.51%  internal/bytealg.MakeNoZero
+    580082  2.42% 85.97%     580082  2.42%  github.com/fletchhq/fletch.(*fastScope).Enter
+    575418  2.40% 88.37%     575418  2.40%  github.com/jackc/pgx/v5.(*Conn).getRows
+    573458  2.39% 90.76%     573458  2.39%  github.com/fletchhq/fletch/nock/postgres.(*rowScanner).Columns
+    557081  2.32% 93.09%     557081  2.32%  container/list.(*List).insertValue (inline)
+    425991  1.78% 94.86%    2535577 10.58%  github.com/fletchhq/fletch/nock.(*SelectQuery).ToSQL
+    393222  1.64% 96.50%     393222  1.64%  reflect.unsafe_New
+    360453  1.50% 98.01%     360453  1.50%  github.com/jackc/pgx/v5/pgconn.(*PgConn).makeCommandTag (inline)
+    229379  0.96% 98.96%     229379  0.96%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+    229379  0.96% 99.92%   22327780 93.12%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.struct { ID int32 "json:\"id\""; RandomNumber int32 "json:\"randomNumber\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1

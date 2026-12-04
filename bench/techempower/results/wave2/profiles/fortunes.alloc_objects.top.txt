@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 05:34:39 MST
+Duration: 8s, Total samples = 53313205 
+Showing nodes accounting for 53251596, 99.88% of 53313205 total
+Dropped 42 nodes (cum <= 266566)
+Showing top 30 nodes out of 61
+      flat  flat%   sum%        cum   cum%
+  10414009 19.53% 19.53%   26695495 50.07%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }].func1
+   7749868 14.54% 34.07%   16281486 30.54%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*FortuneRow).ScanRow
+   7667828 14.38% 48.45%    8205717 15.39%  github.com/fletchhq/fletch/bench/techempower/fletchapp/views.Fortunes.Render
+   7040628 13.21% 61.66%    7040628 13.21%  github.com/jackc/pgx/v5/pgtype.scanPlanString.Scan
+   2856004  5.36% 67.02%   42445080 79.61%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.Fortunes
+   1389019  2.61% 69.62%    1389019  2.61%  context.(*cancelCtx).propagateCancel
+   1362290  2.56% 72.18%    2751309  5.16%  context.AfterFunc
+   1240588  2.33% 74.50%    3991897  7.49%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+   1223367  2.29% 76.80%   39006149 73.16%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }]
+    983070  1.84% 78.64%    8023698 15.05%  github.com/jackc/pgx/v5.(*baseRows).Scan
+    894148  1.68% 80.32%    1254612  2.35%  golang.org/x/sync/semaphore.(*Weighted).Acquire
+    819213  1.54% 81.86%     819213  1.54%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+    786451  1.48% 83.33%    1704000  3.20%  github.com/fletchhq/fletch.(*requestCtx).cancelable
+    695601  1.30% 84.64%     695601  1.30%  github.com/jackc/pgx/v5.(*Conn).getRows
+    655375  1.23% 85.87%   43100455 80.84%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).fortunes
+    645628  1.21% 87.08%     645628  1.21%  github.com/fletchhq/fletch.(*fastScope).Enter
+    633572  1.19% 88.26%    1162021  2.18%  github.com/fletchhq/fletch/nock.render
+    613296  1.15% 89.41%     613296  1.15%  context.(*cancelCtx).Done
+    600774  1.13% 90.54%   36030928 67.58%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+    589833  1.11% 91.65%    1751854  3.29%  github.com/fletchhq/fletch/nock.(*SelectQuery).ToSQL
+    582927  1.09% 92.74%     582927  1.09%  github.com/fletchhq/fletch/nock.Select (inline)
+    532512     1% 93.74%     532512     1%  github.com/fletchhq/fletch/crest.NewWriter (inline)
+    528449  0.99% 94.73%     528449  0.99%  internal/bytealg.MakeNoZero
+    524327  0.98% 95.72%     524327  0.98%  context.withCancel (inline)
+    507920  0.95% 96.67%     507920  0.95%  github.com/fletchhq/fletch/nock/postgres.(*rowScanner).Columns
+    502454  0.94% 97.61%     502454  0.94%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+    458759  0.86% 98.47%     458759  0.86%  github.com/jackc/pgx/v5/pgconn.(*PgConn).makeCommandTag (inline)
+    393222  0.74% 99.21%     917549  1.72%  context.WithCancel
+    360464  0.68% 99.88%     360464  0.68%  container/list.(*List).insertValue (inline)
+         0     0% 99.88%     360464  0.68%  container/list.(*List).PushBack (inline)

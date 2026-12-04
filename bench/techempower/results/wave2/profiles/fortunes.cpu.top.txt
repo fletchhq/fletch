@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 05:34:31 MST
+Duration: 8.11s, Total samples = 35.76s (441.17%)
+Showing nodes accounting for 34.20s, 95.64% of 35.76s total
+Dropped 285 nodes (cum <= 0.18s)
+Showing top 40 nodes out of 94
+      flat  flat%   sum%        cum   cum%
+    30.09s 84.14% 84.14%     30.09s 84.14%  syscall.rawsyscalln
+     1.64s  4.59% 88.73%      1.64s  4.59%  runtime.kevent
+     1.50s  4.19% 92.93%      1.50s  4.19%  runtime.pthread_cond_wait
+     0.50s  1.40% 94.32%      0.50s  1.40%  runtime.usleep
+     0.24s  0.67% 94.99%      0.24s  0.67%  runtime.pthread_cond_signal
+     0.05s  0.14% 95.13%      0.20s  0.56%  runtime.pcvalue
+     0.03s 0.084% 95.22%     13.47s 37.67%  github.com/fletchhq/fletch/nock.eachSQL
+     0.02s 0.056% 95.27%      0.34s  0.95%  runtime.gcDrain
+     0.01s 0.028% 95.30%     13.85s 38.73%  github.com/fletchhq/fletch.(*App).ServeFast
+     0.01s 0.028% 95.33%     13.43s 37.56%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+     0.01s 0.028% 95.36%     13.03s 36.44%  github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecStatement
+     0.01s 0.028% 95.39%      2.31s  6.46%  github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage
+     0.01s 0.028% 95.41%      0.33s  0.92%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+     0.01s 0.028% 95.44%      2.30s  6.43%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive
+     0.01s 0.028% 95.47%      2.27s  6.35%  github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next
+     0.01s 0.028% 95.50%     10.39s 29.05%  net.(*conn).Write
+     0.01s 0.028% 95.53%      2.79s  7.80%  runtime.findRunnable
+     0.01s 0.028% 95.55%      0.54s  1.51%  runtime.mallocgc
+     0.01s 0.028% 95.58%      1.65s  4.61%  runtime.netpoll
+     0.01s 0.028% 95.61%      0.36s  1.01%  runtime.newstack
+     0.01s 0.028% 95.64%      0.22s  0.62%  runtime.scanSpan
+         0     0% 95.64%      0.27s  0.76%  context.AfterFunc
+         0     0% 95.64%     13.60s 38.03%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).fortunes
+         0     0% 95.64%     13.57s 37.95%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.Fortunes
+         0     0% 95.64%      7.31s 20.44%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 95.64%     13.91s 38.90%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 95.64%     13.89s 38.84%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 95.64%      5.13s 14.35%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+         0     0% 95.64%      7.31s 20.44%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 95.64%     24.06s 67.28%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 95.64%      0.69s  1.93%  github.com/fletchhq/fletch/httpengine.(*poller).apply (inline)
+         0     0% 95.64%      0.69s  1.93%  github.com/fletchhq/fletch/httpengine.(*poller).rearm
+         0     0% 95.64%      2.17s  6.07%  github.com/fletchhq/fletch/httpengine.(*poller).wait
+         0     0% 95.64%      9.46s 26.45%  github.com/fletchhq/fletch/httpengine.(*reactorConn).flush
+         0     0% 95.64%     13.49s 37.72%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }]
+         0     0% 95.64%     13.49s 37.72%  github.com/fletchhq/fletch/nock.each
+         0     0% 95.64%     13.84s 38.70%  github.com/fletchhq/fletch/router.(*Router).ServeFast
+         0     0% 95.64%     13.70s 38.31%  github.com/fletchhq/fletch/router.GetHTML[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 95.64%     13.70s 38.31%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 95.64%     13.08s 36.58%  github.com/jackc/pgx/v5.(*Conn).Query

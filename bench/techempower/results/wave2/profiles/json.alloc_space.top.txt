@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 05:33:58 MST
+Duration: 8s, Total samples = 238.58MB 
+Showing nodes accounting for 236.25MB, 99.02% of 238.58MB total
+Dropped 22 nodes (cum <= 1.19MB)
+Showing top 30 nodes out of 34
+      flat  flat%   sum%        cum   cum%
+  175.03MB 73.36% 73.36%   175.03MB 73.36%  github.com/fletchhq/fletch.(*fastScope).Enter
+   20.50MB  8.59% 81.96%    20.50MB  8.59%  reflect.unsafe_New
+   19.50MB  8.17% 90.13%    19.50MB  8.17%  github.com/fletchhq/fletch/httpengine.(*loop).onReadable
+      16MB  6.71% 96.84%    36.50MB 15.30%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.struct { Message string "json:\"message\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+    3.50MB  1.47% 98.30%     3.50MB  1.47%  github.com/fletchhq/fletch/httpengine.(*Context).splitTarget
+    1.72MB  0.72% 99.02%     1.72MB  0.72%  runtime/pprof.StartCPUProfile
+         0     0% 99.02%    20.50MB  8.59%  encoding/json.(*Encoder).Encode
+         0     0% 99.02%    20.50MB  8.59%  encoding/json/v2.MarshalEncode
+         0     0% 99.02%    20.50MB  8.59%  encoding/json/v2.marshalEncode
+         0     0% 99.02%   215.03MB 90.13%  github.com/fletchhq/fletch.(*App).ServeFast
+         0     0% 99.02%     3.50MB  1.47%  github.com/fletchhq/fletch/httpengine.(*Context).Path
+         0     0% 99.02%    19.50MB  8.17%  github.com/fletchhq/fletch/httpengine.(*Server).serveReactor.func1
+         0     0% 99.02%   215.03MB 90.13%  github.com/fletchhq/fletch/httpengine.(*conn).reactorServe
+         0     0% 99.02%   215.03MB 90.13%  github.com/fletchhq/fletch/httpengine.(*conn).runFast
+         0     0% 99.02%    19.50MB  8.17%  github.com/fletchhq/fletch/httpengine.(*loop).run
+         0     0% 99.02%   215.03MB 90.13%  github.com/fletchhq/fletch/httpengine.(*loop).serveBatch
+         0     0% 99.02%    20.50MB  8.59%  github.com/fletchhq/fletch/router.(*Ctx).JSON
+         0     0% 99.02%   215.03MB 90.13%  github.com/fletchhq/fletch/router.(*Router).ServeFast
+         0     0% 99.02%    36.50MB 15.30%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 99.02%    20.50MB  8.59%  github.com/fletchhq/fletch/router.encodeJSON
+         0     0% 99.02%     4.05MB  1.70%  net/http.(*ServeMux).ServeHTTP
+         0     0% 99.02%     4.05MB  1.70%  net/http.(*conn).serve
+         0     0% 99.02%     4.05MB  1.70%  net/http.HandlerFunc.ServeHTTP
+         0     0% 99.02%     4.05MB  1.70%  net/http.serverHandler.ServeHTTP
+         0     0% 99.02%     2.33MB  0.98%  net/http/pprof.Index
+         0     0% 99.02%     1.72MB  0.72%  net/http/pprof.Profile
+         0     0% 99.02%     2.33MB  0.98%  net/http/pprof.collectProfile
+         0     0% 99.02%     2.33MB  0.98%  net/http/pprof.handler.ServeHTTP
+         0     0% 99.02%     2.33MB  0.98%  net/http/pprof.handler.serveDeltaProfile
+         0     0% 99.02%    20.50MB  8.59%  reflect.New
