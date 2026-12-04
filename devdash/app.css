@@ -289,7 +289,7 @@ body {
 }
 .btn:hover { background: var(--surface-3); }
 .btn[disabled] { opacity: .45; cursor: not-allowed; }
-.btn--primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
+.btn--primary { background: var(--accent-solid); border-color: light-dark(#8A5300, #E6972A); color: var(--on-accent); }
 .btn--primary:hover { filter: brightness(1.08); background: var(--accent-solid); }
 .btn--danger { color: var(--err); }
 .btn--danger:hover { background: var(--pill-err-bg); color: var(--pill-err-fg); border-color: var(--err); }
@@ -326,7 +326,7 @@ body {
   width: 14px; height: 14px; border-radius: var(--r-full);
   background: var(--text-dim); transition: transform var(--dur) var(--ease);
 }
-.switch[aria-checked="true"] { background: var(--accent-solid); border-color: var(--accent-solid); }
+.switch[aria-checked="true"] { background: var(--accent-solid); border-color: light-dark(#8A5300, #E6972A); }
 .switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--on-accent); }
 
 /* --- pills ------------------------------------------------------------ */
@@ -385,7 +385,7 @@ body {
 .tbl td.c-null { font-family: var(--font-mono); font-style: italic; color: var(--syn-null); }
 .tbl td.c-str  { font-family: var(--font-mono); color: var(--syn-string); }
 .tbl td.c-bool { font-family: var(--font-mono); color: var(--syn-bool); }
-.tbl td.c-dim  { color: var(--text-faint); font-family: var(--font-mono); }
+.tbl td.c-dim  { color: var(--text-dim); font-family: var(--font-mono); }
 /* One column per table carries .c-flex: it takes the slack and truncates.
    Every other column is .c-fit, sized to its content. */
 .tbl .c-flex { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -427,7 +427,7 @@ body {
 .subitem:hover { background: var(--surface-2); color: var(--text); }
 .subitem[aria-current="true"] { background: var(--sel); color: var(--accent-ink); box-shadow: inset 2px 0 0 var(--accent); }
 .subitem__n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.subitem__c { font-size: var(--fs-11); color: var(--text-faint); }
+.subitem__c { font-size: var(--fs-11); color: var(--text-dim); }
 .subrail__group { padding: var(--sp-3) var(--sp-2) var(--sp-1); font: 600 var(--fs-11)/1 var(--font-sans); color: var(--text-faint); }
 .pane { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; overflow: hidden; }
 .pane__bar {
@@ -504,8 +504,8 @@ body {
 .mailitem[data-read="true"] .mailitem__dot { background: transparent; }
 .mailitem__subj { font: 500 var(--fs-13)/1.35 var(--font-sans); color: var(--text); }
 .mailitem[data-read="true"] .mailitem__subj { font-weight: 400; color: var(--text-dim); }
-.mailitem__to { font: 400 var(--fs-11)/1.4 var(--font-mono); color: var(--text-faint); }
-.mailitem__t { font: 400 var(--fs-11)/1 var(--font-mono); color: var(--text-faint); align-self: start; }
+.mailitem__to { font: 400 var(--fs-11)/1.4 var(--font-mono); color: var(--text-dim); }
+.mailitem__t { font: 400 var(--fs-11)/1 var(--font-mono); color: var(--text-dim); align-self: start; }
 .mailhead { padding: var(--sp-4); border-bottom: 1px solid var(--line); display: grid; gap: var(--sp-3); background: var(--surface); }
 .mailhead__top { display: flex; align-items: flex-start; gap: var(--sp-3); }
 .mailhead__subj { font: 600 var(--fs-15)/1.3 var(--font-sans); flex: 1; min-width: 0; }
@@ -665,7 +665,7 @@ button.pill[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
 .cmditem[aria-current="true"] { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
 .cmditem[data-daemon="true"] { opacity: .55; }
 .cmditem__top { display: flex; align-items: center; gap: var(--sp-2); font: 500 var(--fs-12)/1.2 var(--font-mono); }
-.cmditem__sum { font: 400 var(--fs-11)/1.35 var(--font-sans); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmditem__sum { font: 400 var(--fs-11)/1.35 var(--font-sans); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane--cmd { grid-template-rows: auto auto minmax(0, 1fr); }
 .flagform {
   display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-2) var(--sp-4);
