@@ -155,7 +155,9 @@ type Handler struct {
 	csrfToken  func(*http.Request) string
 	nonce      func(*http.Request) string
 	endpoint   string
-	devErrors  bool
+	// signalNames reports whether a dead render writes data-f-signals.
+	signalNames func(*http.Request) bool
+	devErrors   bool
 
 	eventLimit int
 	eventPer   time.Duration
@@ -332,6 +334,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.endpoint != "" {
 		body.WriteString(` data-f-endpoint="` + html.EscapeString(h.endpoint) + `"`)
+	}
+	if s != nil && h.signalNames != nil && h.signalNames(r) {
+		if n, ok := s.comp.(slot.SignalNamer); ok {
+			ids := map[string]int{}
+			for id, name := range n.CrestSignalNames() {
+				ids[name] = id
+			}
+			names, _ := json.Marshal(ids)
+			body.WriteString(` data-f-signals="` + html.EscapeString(string(names)) + `"`)
+		}
 	}
 	switch {
 	case h.transport == TransportWebSocket:

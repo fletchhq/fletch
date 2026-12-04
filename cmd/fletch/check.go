@@ -96,6 +96,7 @@ func runCheck(ctx context.Context, stderr io.Writer, opts checkOptions) ([]ax.Di
 	diags = append(diags, checkAuth(tree)...)
 	diags = append(diags, checkAssets(tree)...)
 	diags = append(diags, checkCardFields(tree)...)
+	diags = append(diags, checkAlpineStandard(tree)...)
 	diags = append(diags, checkModules(".")...)
 	diags = append(diags, checkSchemaDrift(".")...)
 	diags = append(diags, checkOpenAPI(".")...)

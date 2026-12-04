@@ -45,6 +45,7 @@ Form field names must be fields of the action's input (W0302).
 - `live.Shared[T]`: state both sides read and write.
 - Templates read and set them as `$name`: `show={$open}`, `on:click={$open = !$open}`, `text={$draft}`, `class:busy={$saving}`.
 - An unknown `$name` is W0303.
+- Alpine.js components can read and write signals with `$fletch.signal("Open")`; see `alpine.md`.
 
 ## Keyed lists
 

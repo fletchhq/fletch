@@ -207,6 +207,14 @@ type SignalSource interface {
 	CrestSignals() []any
 }
 
+// SignalNamer lists the Go field names of a view's signals in signal-id
+// order. Crest generates it for every view with signals; Live can write
+// the names on the live root for client code that addresses a signal by
+// name.
+type SignalNamer interface {
+	CrestSignalNames() []string
+}
+
 // Authorizer must be implemented by every server action input. Embed
 // router.Public (fletch.Public) to allow any caller on purpose.
 type Authorizer interface {

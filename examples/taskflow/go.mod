@@ -33,6 +33,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/fletchhq/fletch/alpine v0.0.0 // indirect
 	github.com/fletchhq/fletch/audit v0.0.0 // indirect
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
 	github.com/fletchhq/fletch/cli v0.0.0 // indirect
@@ -65,6 +66,7 @@ require (
 
 replace (
 	github.com/fletchhq/fletch => ../..
+	github.com/fletchhq/fletch/alpine => ../../alpine
 	github.com/fletchhq/fletch/assets => ../../assets
 	github.com/fletchhq/fletch/assets/pipeline => ../../assets/pipeline
 	github.com/fletchhq/fletch/audit => ../../audit

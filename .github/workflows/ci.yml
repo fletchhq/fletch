@@ -24,6 +24,7 @@ jobs:
           - live
           - live/wasm
           - live/client/sizecheck
+          - alpine
           - assets
           - assets/pipeline
           - images

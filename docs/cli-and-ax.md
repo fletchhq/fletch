@@ -146,7 +146,7 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 | --- | --- |
 | W01xx | Routes: duplicate names, duplicate method and path, invalid patterns |
 | W02xx | Auth: inputs without `Authorize` or `fletch.Public`, `Authorize` that only returns nil |
-| W03xx | Templates and plugins, from the Crest compiler; `GO` for Go errors mapped to `.crest` positions; W0343 with `--cold-plugins` |
+| W03xx | Templates and plugins, from the Crest compiler; `GO` for Go errors mapped to `.crest` positions; W0343 with `--cold-plugins`; W0314 (warning) payment card fields; W0315 (warning) the standard Alpine build without `'unsafe-eval'` chosen in code, see [alpine.md](alpine.md) |
 | W04xx | Assets: `asset("...")` naming a missing file |
 | W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema; islands (W0501 to W0503). See [modules.md](modules.md) |
 

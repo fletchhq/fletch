@@ -108,6 +108,15 @@ func Head(r *http.Request) template.HTML {
 // policy allows it.
 func WithNonce(fn func(*http.Request) string) Option { return func(h *Handler) { h.nonce = fn } }
 
+// WithSignalNames writes data-f-signals, a JSON object from each signal's
+// Go field name to its id, on the live root of every dead render for which
+// fn reports true, when the view implements slot.SignalNamer (Crest
+// generates it). Client code such as the $fletch Alpine plugin uses it to
+// address a signal by name. fletch.WithAlpine turns it on for an app.
+func WithSignalNames(fn func(*http.Request) bool) Option {
+	return func(h *Handler) { h.signalNames = fn }
+}
+
 // WithEndpoint writes data-f-endpoint on the live root, so the runtime
 // attaches to path instead of the page's own URL.
 func WithEndpoint(path string) Option { return func(h *Handler) { h.endpoint = path } }
