@@ -43,7 +43,7 @@ func buildCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	goarch := fl.String("arch", "", "target GOARCH (default the host's)")
 	ldflags := fl.String("ldflags", "", "flags for the Go linker")
 	tags := fl.String("tags", "", "comma-separated Go build tags")
-	skipAssets := fl.Bool("skip-assets", false, "do not build resources/ into public/dist")
+	skipAssets := fl.Bool("skip-assets", false, "do not build resources/, or the app's Vite project, into public/dist")
 	asJSON := fl.Bool("json", false, "print JSON")
 	if err := fl.Parse(interspersed(args, "json", "skip-assets")); err != nil || fl.NArg() > 0 {
 		if *asJSON {
@@ -93,12 +93,23 @@ func buildCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 		res.Codegen = true
 	}
-	if root := assetSourceRoot(); root != "" && !*skipAssets {
+	if !*skipAssets {
 		dist := filepath.Join("public", "dist")
-		if _, err := buildAssets(ctx, root, dist); err != nil {
-			return fail("assets_failed", "assets: "+err.Error(), "fix the asset sources, or pass --skip-assets")
+		vite, err := appVitePipeline(ctx, errOut)
+		if err != nil {
+			return fail("assets_failed", "assets: "+err.Error(), "fix the app so it builds, or pass --skip-assets")
 		}
-		res.Assets = true
+		if vite != nil {
+			if _, err := buildWith(ctx, vite, dist); err != nil {
+				return fail("assets_failed", "assets: "+err.Error(), "fix the Vite project, install its packages, or pass --skip-assets")
+			}
+			res.Assets = true
+		} else if root := assetSourceRoot(); root != "" {
+			if _, err := buildAssets(ctx, root, dist); err != nil {
+				return fail("assets_failed", "assets: "+err.Error(), "fix the asset sources, or pass --skip-assets")
+			}
+			res.Assets = true
+		}
 	}
 
 	if out == "" {

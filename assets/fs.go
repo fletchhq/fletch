@@ -23,6 +23,7 @@ type config struct {
 	viteRoot  string
 	viteFS    fs.FS
 	devServer string
+	runtime   string
 }
 
 // Option configures NewFSResolver, ImportMap, and Vite. Each ignores the

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/assets/pipeline"
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
 )
@@ -161,7 +162,7 @@ func runUpgrade(ctx context.Context, o upgradeOptions, rep *upgradeReport) (int,
 		goModChanged = goModChanged || len(local.Added)+len(local.Updated) > 0
 	}
 
-	editable, generated := scaffoldTargetsFor(m.Name, m.Module, m.SingleConfig)
+	editable, generated := scaffoldTargetsWith(m.Name, m.Module, m.variant())
 	next := m
 	next.Files = map[string]scaffoldBase{}
 	next.FletchVersion = fletch.Version
@@ -551,10 +552,10 @@ func adoptApp(o upgradeOptions, rep *upgradeReport) error {
 		return errors.New("go.mod has no module line")
 	}
 	name := inferAppName(module)
-	single := pathExists("config/app.yaml") && !pathExists("config/database.yaml")
-	m := newScaffoldManifestFor(name, module, o.fletchPath, single)
+	v := adoptVariant()
+	m := newScaffoldManifestWith(name, module, o.fletchPath, v)
 	rep.FromVersion = "(untracked)"
-	editable, _ := scaffoldTargetsFor(name, module, single)
+	editable, _ := scaffoldTargetsWith(name, module, v)
 	for _, p := range slices.Sorted(mapKeys(editable)) {
 		raw, err := os.ReadFile(filepath.FromSlash(p))
 		switch {
@@ -741,3 +742,24 @@ func isLocalPath(s string) bool {
 }
 
 func pathExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+var viteRuntimeRE = regexp.MustCompile(`assets\.ViteRuntime\("(npm|pnpm|bun)"\)`)
+
+// adoptVariant guesses the fletch new flags of an untracked app in the
+// working directory from its files.
+func adoptVariant() scaffoldVariant {
+	v := scaffoldVariant{single: pathExists("config/app.yaml") && !pathExists("config/database.yaml"), js: "esbuild"}
+	assetsGo, _ := os.ReadFile(filepath.Join("bootstrap", "assets.go"))
+	switch {
+	case pathExists(filepath.Join("web", "vite.config.ts")) || strings.Contains(string(assetsGo), "assets.Vite("):
+		v.js = "vite"
+		if m := viteRuntimeRE.FindStringSubmatch(string(assetsGo)); m != nil {
+			v.pm = m[1]
+		} else if v.pm = pipeline.DetectViteRuntime("web"); v.pm == "" {
+			v.pm = "npm"
+		}
+	case strings.Contains(string(assetsGo), "assets.ImportMap("):
+		v.js = "importmap"
+	}
+	return v
+}

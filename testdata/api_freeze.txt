@@ -203,15 +203,20 @@ assets: field Description.Provider string `json:"provider"`
 assets: field Description.SRI string `json:"sri,omitempty"`
 assets: field Description.Settings map[string]string `json:"settings,omitempty"`
 assets: field Description.Transformers []string `json:"transformers,omitempty"`
+assets: field ImportMapTags.Entry string
 assets: field Manifest.Built string `json:"built,omitempty"`
 assets: field Manifest.Entries map[string]Asset `json:"entries"`
+assets: field ViteTags.Entry string
+assets: func FromContext(context.Context) (Resolver, bool)
 assets: func ImportMap(io/fs.FS, ...Option) *ImportMapResolver
+assets: func NewContext(context.Context, Resolver) context.Context
 assets: func NewFSResolver(io/fs.FS, Manifest, ...Option) *FSResolver
 assets: func ReadManifest(io/fs.FS) (Manifest, error)
 assets: func Vite(...Option) *ViteResolver
 assets: func ViteDevServer(string) Option
 assets: func ViteManifest(io/fs.FS) Option
 assets: func ViteRoot(string) Option
+assets: func ViteRuntime(string) Option
 assets: func WithCDN(string) Option
 assets: imethod Resolver.Describe() Description
 assets: imethod Resolver.Handler() net/http.Handler
@@ -229,16 +234,20 @@ assets: method (*ViteResolver) Describe() Description
 assets: method (*ViteResolver) Handler() net/http.Handler
 assets: method (*ViteResolver) Resolve(context.Context, string) (Asset, error)
 assets: method (*ViteResolver) Tags(context.Context, string) (Tag, error)
+assets: method (ImportMapTags) Render(context.Context, io.Writer) error
 assets: method (Tag) Render(context.Context, io.Writer) error
+assets: method (ViteTags) Render(context.Context, io.Writer) error
 assets: type Asset struct
 assets: type Description struct
 assets: type FSResolver struct
 assets: type ImportMapResolver struct
+assets: type ImportMapTags struct
 assets: type Manifest struct
 assets: type Option func(*config)
 assets: type Resolver interface
 assets: type Tag string
 assets: type ViteResolver struct
+assets: type ViteTags struct
 assets: var ErrUnknownAsset error
 assets/pipeline: const Dev Mode = 0
 assets/pipeline: const DevCSS DevEventKind = "css"
@@ -258,6 +267,7 @@ assets/pipeline: field Output.Deps []string
 assets/pipeline: field Output.Files []File
 assets/pipeline: func CSSImports() Transformer
 assets/pipeline: func Copy() Transformer
+assets/pipeline: func DetectViteRuntime(string) string
 assets/pipeline: func ESBuild(string) Transformer
 assets/pipeline: func New(string, ...Option) *Default
 assets/pipeline: func NewVite(string, ...ViteOption) *VitePipeline
@@ -269,6 +279,7 @@ assets/pipeline: func ViteCommand(string, ...string) ViteOption
 assets/pipeline: func ViteDevCommand(string, ...string) ViteOption
 assets/pipeline: func ViteDevLog(io.Writer) ViteOption
 assets/pipeline: func ViteDevServer(string) ViteOption
+assets/pipeline: func ViteRuntime(string) ViteOption
 assets/pipeline: func WithDevDir(string) Option
 assets/pipeline: func WithTransformers(...Transformer) Option
 assets/pipeline: func WithoutTailwind() Option
@@ -288,6 +299,7 @@ assets/pipeline: method (*VitePipeline) Changed(context.Context, []string) ([]De
 assets/pipeline: method (*VitePipeline) Close() error
 assets/pipeline: method (*VitePipeline) DevHandler() net/http.Handler
 assets/pipeline: method (*VitePipeline) Emit(context.Context, string, string, []byte) (assets.Asset, error)
+assets/pipeline: method (*VitePipeline) Root() string
 assets/pipeline: method (*VitePipeline) Start(context.Context) error
 assets/pipeline: method (Mode) String() string
 assets/pipeline: type Default struct
