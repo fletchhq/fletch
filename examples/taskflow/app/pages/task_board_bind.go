@@ -8,18 +8,23 @@ import (
 )
 
 func (in *ToggleTask) Bind(c *router.Ctx) error {
-	if err := c.DecodeJSON(in); err != nil {
-		return err
+	errs := c.Binding()
+	if err := c.DecodeJSON(in); err != nil && errs.Fail(err) {
+		return errs.Err()
 	}
-	return nil
+	return errs.Err()
 }
 
 func (in *NewTask) Bind(c *router.Ctx) error {
+	errs := c.Binding()
 	if err := c.ParseForm(); err != nil {
-		return &router.BindError{Msg: "invalid form body: " + err.Error()}
+		if errs.Fail(&router.BindError{Msg: "invalid form body: " + err.Error()}) {
+			return errs.Err()
+		}
+	} else {
+		if v, ok := c.FormValue("title"); ok {
+			in.Title = v
+		}
 	}
-	if v, ok := c.FormValue("title"); ok {
-		in.Title = v
-	}
-	return nil
+	return errs.Err()
 }

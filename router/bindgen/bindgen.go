@@ -11,9 +11,11 @@
 // query, or form name. Tags are the ones router.BindStruct reads: path,
 // query, form, json, and validate. A form field of type
 // *multipart.FileHeader or []*multipart.FileHeader takes uploaded files,
-// and an input with a MaxFormBytes method parses the form under that
-// limit. The body is decoded as JSON when no field has a form tag and some
-// exported field is not bound from the path or query.
+// and an input that implements router.FormLimiter parses the form under
+// its limit. The body is decoded as JSON when no field has a form tag and
+// some exported field is not bound from the path or query. Bind errors are
+// collected through router.Ctx.Binding, as router.BindStruct collects
+// them.
 package bindgen
 
 import (
@@ -93,11 +95,11 @@ func Files(dir string) (map[string][]byte, error) {
 	}
 	byFile := map[string][]*input{}
 	for _, sd := range p.order {
-		ok, err := l.hasMethod(sd, "Authorize")
+		ok, _, err := l.method(sd, "Authorize")
 		if err != nil {
 			return nil, err
 		}
-		if !ok || p.methods[sd.name]["Bind"] {
+		if !ok || p.methods[sd.name]["Bind"] != nil {
 			continue
 		}
 		in, err := l.input(sd)
@@ -166,7 +168,8 @@ func (l *loader) input(sd *structDecl) (*input, error) {
 			if !goast.IsExported(e.name) {
 				return nil, fmt.Errorf("field %s: promoted through unexported embedded pointer *%s", c.name, e.ref)
 			}
-			if !vis[e] {
+			sel := selectorFor(sd, e, vis)
+			if sel == "" {
 				return nil, fmt.Errorf("field %s: embedded pointer *%s is ambiguous", c.name, e.ref)
 			}
 			typ := e.ref
@@ -174,12 +177,36 @@ func (l *loader) input(sd *structDecl) (*input, error) {
 				in.imports[e.refPkg.name] = e.refPkg.path
 				typ = e.refPkg.name + "." + e.ref
 			}
-			in.allocs = append(in.allocs, [2]string{"in." + e.name, typ})
+			in.allocs = append(in.allocs, [2]string{sel, typ})
 			allocated[e] = true
 		}
 	}
-	in.limit, err = l.hasMethod(sd, "MaxFormBytes")
+	ok, ft, err := l.method(sd, "MaxFormBytes")
+	in.limit = ok && isFormLimiter(ft)
 	return in, err
+}
+
+// selectorFor is the shortest selector of the embedded field e from in:
+// its promoted name when that is unambiguous, else the path from the
+// nearest embedding ancestor that is, such as in.Left.Shared when an outer
+// field named Shared hides the promoted one. It is "" when no ancestor is
+// visible or the path names a field unexported from another package.
+func selectorFor(sd *structDecl, e *cand, vis map[*cand]bool) string {
+	path := []string{}
+	for a := e; a != nil; a = a.parent {
+		owner := sd.pkg
+		if a.parent != nil {
+			owner = a.parent.refPkg
+		}
+		if !goast.IsExported(a.name) && owner != sd.pkg {
+			return ""
+		}
+		path = append([]string{a.name}, path...)
+		if vis[a] {
+			return "in." + strings.Join(path, ".")
+		}
+	}
+	return ""
 }
 
 func bindKeys(tag reflect.StructTag) []string {
@@ -278,15 +305,16 @@ func (g *gen) input(in *input) error {
 			needsBody = true
 		}
 	}
+	g.b.WriteString("errs := c.Binding()\n")
 	if needsBody && !hasForm {
-		g.b.WriteString("if err := c.DecodeJSON(in); err != nil {\nreturn err\n}\n")
+		g.b.WriteString("if err := c.DecodeJSON(in); err != nil && errs.Fail(err) {\nreturn errs.Err()\n}\n")
 	}
 	if hasForm {
 		parse := "c.ParseForm()"
 		if in.limit {
 			parse = "c.ParseFormLimit(in.MaxFormBytes())"
 		}
-		g.b.WriteString("if err := " + parse + "; err != nil {\nreturn &router.BindError{Msg: \"invalid form body: \" + err.Error()}\n}\n")
+		g.b.WriteString("if err := " + parse + "; err != nil {\nif errs.Fail(&router.BindError{Msg: \"invalid form body: \" + err.Error()}) {\nreturn errs.Err()\n}\n} else {\n")
 	}
 	for _, src := range []string{"form", "path", "query"} {
 		for _, f := range in.fields {
@@ -298,13 +326,16 @@ func (g *gen) input(in *input) error {
 				return err
 			}
 		}
+		if src == "form" && hasForm {
+			g.b.WriteString("}\n")
+		}
 	}
 	for _, f := range in.fields {
 		if err := g.validate(f); err != nil {
 			return err
 		}
 	}
-	g.b.WriteString("return nil\n}\n")
+	g.b.WriteString("return errs.Err()\n}\n")
 	return nil
 }
 
@@ -351,12 +382,13 @@ func (g *gen) bindField(src, tag string, f field) error {
 	all := map[string]string{"query": "c.QueryAll", "form": "c.FormAll"}[src]
 	numeric := elem != "string" && elem != "bool"
 	if slice {
-		fmt.Fprintf(&g.b, "if vs := %s(%s); len(vs) > 0 {\n%s = make(%s, 0, len(vs))\nfor _, v := range vs {\n%s", all, key, dst, f.typ, clean)
-		if elem != "string" {
-			g.b.WriteString("if v == \"\" {\ncontinue\n}\n")
+		if elem == "string" {
+			fmt.Fprintf(&g.b, "if vs := %s(%s); len(vs) > 0 {\n%s = make(%s, 0, len(vs))\nfor _, v := range vs {\n%s%s = append(%s, v)\n}\n}\n", all, key, dst, f.typ, clean, dst, dst)
+			return nil
 		}
-		g.parse(name, elem, func(val string) string { return dst + " = append(" + dst + ", " + val + ")" })
-		g.b.WriteString("}\n}\n")
+		fmt.Fprintf(&g.b, "if vs := %s(%s); len(vs) > 0 {\ns, good := make(%s, 0, len(vs)), true\nfor _, v := range vs {\n%sif v == \"\" {\ncontinue\n}\n", all, key, f.typ, clean)
+		g.parse(name, elem, true, func(val string) string { return "s = append(s, " + val + ")" })
+		fmt.Fprintf(&g.b, "}\nif good {\n%s = s\n}\n}\n", dst)
 		return nil
 	}
 	switch {
@@ -371,40 +403,53 @@ func (g *gen) bindField(src, tag string, f field) error {
 	}
 	if numeric && src != "path" {
 		g.b.WriteString("if v != \"\" {\n")
-		g.parse(name, elem, func(val string) string { return dst + " = " + val })
+		g.parse(name, elem, false, func(val string) string { return dst + " = " + val })
 		g.b.WriteString("}\n")
 	} else {
-		g.parse(name, elem, func(val string) string { return dst + " = " + val })
+		g.parse(name, elem, false, func(val string) string { return dst + " = " + val })
 	}
 	g.b.WriteString("}\n")
 	return nil
 }
 
 // parse writes code that converts the string v to typ and stores it with
-// set.
-func (g *gen) parse(name, typ string, set func(string) string) {
-	fail := func(msg string) string {
-		return fmt.Sprintf("if err != nil {\nreturn &router.BindError{Field: %q, Msg: %q}\n}\n", name, msg)
-	}
+// set. On a parse error it records the error and, inside a slice loop,
+// leaves the loop with good set to false.
+func (g *gen) parse(name, typ string, inLoop bool, set func(string) string) {
 	if typ == "string" {
 		g.b.WriteString(set("v") + "\n")
 		return
 	}
-	if typ == "bool" {
-		g.b.WriteString("x, err := router.ParseBool(v)\n" + fail("must be true or false") + set("x") + "\n")
-		return
-	}
-	g.imports["strconv"] = true
+	var conv, msg, val string
 	switch {
+	case typ == "bool":
+		conv, msg, val = "router.ParseBool(v)", "must be true or false", "x"
 	case intBits[typ] > 0:
-		fmt.Fprintf(&g.b, "x, err := strconv.ParseInt(v, 10, %d)\n%s%s\n", intBits[typ], fail("must be an integer"), set(typ+"(x)"))
+		conv, msg, val = fmt.Sprintf("strconv.ParseInt(v, 10, %d)", intBits[typ]), "must be an integer", typ+"(x)"
 	case uintBits[typ] > 0:
-		fmt.Fprintf(&g.b, "x, err := strconv.ParseUint(v, 10, %d)\n%s%s\n", uintBits[typ], fail("must be a non-negative integer"), set(typ+"(x)"))
+		conv, msg, val = fmt.Sprintf("strconv.ParseUint(v, 10, %d)", uintBits[typ]), "must be a non-negative integer", typ+"(x)"
 	default:
-		fmt.Fprintf(&g.b, "x, err := strconv.ParseFloat(v, %d)\n%s%s\n", floatBits[typ], fail("must be a number"), set(typ+"(x)"))
+		conv, msg, val = fmt.Sprintf("strconv.ParseFloat(v, %d)", floatBits[typ]), "must be a number", typ+"(x)"
 	}
+	if typ != "bool" {
+		g.imports["strconv"] = true
+	}
+	leave := ""
+	if inLoop {
+		leave = "good = false\nbreak\n"
+	}
+	fmt.Fprintf(&g.b, "x, err := %s\nif err != nil {\n%s%s} else {\n%s\n}\n", conv, failStmt(name, msg), leave, set(val))
 }
 
+// failStmt records a field error and returns when binding stops.
+func failStmt(field, msg string) string {
+	return fmt.Sprintf("if errs.Fail(&router.BindError{Field: %q, Msg: %q}) {\nreturn errs.Err()\n}\n", field, msg)
+}
+
+// validate writes the checks of f's validate rules in their order, as
+// router.BindStruct runs them: the first failing rule is reported, a rule
+// after omitempty is skipped for a zero value, and a field that already
+// failed to bind is not validated.
 func (g *gen) validate(f field) error {
 	tag := f.tag.Get("validate")
 	if tag == "" {
@@ -429,18 +474,24 @@ func (g *gen) validate(f field) error {
 	case file:
 		zero = x + " == nil"
 	}
-	fail := func(msg string) string {
-		return fmt.Sprintf("return &router.BindError{Field: %q, Msg: %q}\n", name, msg)
-	}
-	var checks strings.Builder
+	type check struct{ cond, msg string }
+	var checks []check
 	omit := false
+	add := func(cond, msg string) {
+		if omit {
+			cond = "!(" + zero + ") && " + cond
+		}
+		checks = append(checks, check{cond, msg})
+	}
 	for _, part := range strings.Split(tag, ",") {
 		rule, arg, _ := strings.Cut(strings.TrimSpace(part), "=")
 		switch rule {
 		case "omitempty":
 			omit = true
 		case "required":
-			fmt.Fprintf(&g.b, "if %s {\n%s}\n", zero, fail("is required"))
+			if !omit {
+				add(zero, "is required")
+			}
 		case "min", "max":
 			if file && !slice {
 				return fmt.Errorf("field %s: validate %s is not supported on %s", f.name, rule, f.typ)
@@ -455,7 +506,7 @@ func (g *gen) validate(f field) error {
 			if rule == "max" {
 				op, word = ">", "at most"
 			}
-			fmt.Fprintf(&checks, "if %s %s %s {\n%s}\n", size, op, arg, fail("must be "+word+" "+arg+unit))
+			add(size+" "+op+" "+arg, "must be "+word+" "+arg+unit)
 		case "oneof":
 			vals := strings.Fields(arg)
 			if slice || file || len(vals) == 0 {
@@ -471,18 +522,21 @@ func (g *gen) validate(f field) error {
 				}
 				cmp = append(cmp, x+" == "+lit)
 			}
-			fmt.Fprintf(&checks, "if !(%s) {\n%s}\n", strings.Join(cmp, " || "), fail("must be one of "+strings.Join(vals, ", ")))
+			add("!("+strings.Join(cmp, " || ")+")", "must be one of "+strings.Join(vals, ", "))
 		default:
 			return fmt.Errorf("field %s: unknown validate rule %q; supported: required, omitempty, min, max, oneof", f.name, rule)
 		}
 	}
-	if checks.Len() == 0 {
+	if len(checks) == 0 {
 		return nil
 	}
-	if omit {
-		fmt.Fprintf(&g.b, "if !(%s) {\n%s}\n", zero, checks.String())
-		return nil
+	fmt.Fprintf(&g.b, "if !errs.Failed(%q) {\n", name)
+	for i, c := range checks {
+		if i > 0 {
+			g.b.WriteString("} else ")
+		}
+		fmt.Fprintf(&g.b, "if %s {\n%s", c.cond, failStmt(name, c.msg))
 	}
-	g.b.WriteString(checks.String())
+	g.b.WriteString("}\n}\n")
 	return nil
 }

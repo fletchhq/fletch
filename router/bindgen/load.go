@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,13 +29,14 @@ type loader struct {
 	modRoot, modPath string
 	pkgs             map[string]*pkg
 	cands            map[*structDecl][]*cand
+	names            map[string]string
 }
 
 type pkg struct {
 	path, name string
 	structs    map[string]*structDecl
 	order      []*structDecl
-	methods    map[string]map[string]bool
+	methods    map[string]map[string]*goast.FuncType
 }
 
 type structDecl struct {
@@ -42,7 +44,10 @@ type structDecl struct {
 	name    string
 	file    string
 	imports map[string]string
-	fields  []*goast.Field
+	// plain are the paths the file imports without a name, whose package
+	// name may differ from the last path element.
+	plain  []string
+	fields []*goast.Field
 }
 
 // cand is a field of a struct or of a struct it embeds, at its promotion
@@ -67,7 +72,7 @@ func newLoader(dir string) (*loader, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &loader{fset: token.NewFileSet(), dir: abs, pkgs: map[string]*pkg{}, cands: map[*structDecl][]*cand{}}
+	l := &loader{fset: token.NewFileSet(), dir: abs, pkgs: map[string]*pkg{}, cands: map[*structDecl][]*cand{}, names: map[string]string{}}
 	for d := abs; ; d = filepath.Dir(d) {
 		if b, err := os.ReadFile(filepath.Join(d, "go.mod")); err == nil {
 			l.modRoot, l.modPath = d, moduleLine(b)
@@ -103,7 +108,7 @@ func (l *loader) load(dir, path string) (*pkg, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pkg{path: path, structs: map[string]*structDecl{}, methods: map[string]map[string]bool{}}
+	p := &pkg{path: path, structs: map[string]*structDecl{}, methods: map[string]map[string]*goast.FuncType{}}
 	l.pkgs[dir] = p
 	for _, fp := range paths {
 		if strings.HasSuffix(fp, "_test.go") || isGenerated(fp) {
@@ -118,11 +123,14 @@ func (l *loader) load(dir, path string) (*pkg, error) {
 		}
 		p.name = f.Name.Name
 		imports := map[string]string{}
+		var plain []string
 		for _, im := range f.Imports {
 			ip, _ := strconv.Unquote(im.Path.Value)
 			name := ip[strings.LastIndex(ip, "/")+1:]
 			if im.Name != nil {
 				name = im.Name.Name
+			} else {
+				plain = append(plain, ip)
 			}
 			imports[name] = ip
 		}
@@ -131,9 +139,9 @@ func (l *loader) load(dir, path string) (*pkg, error) {
 			case *goast.FuncDecl:
 				if r := recvName(d); r != "" {
 					if p.methods[r] == nil {
-						p.methods[r] = map[string]bool{}
+						p.methods[r] = map[string]*goast.FuncType{}
 					}
-					p.methods[r][d.Name.Name] = true
+					p.methods[r][d.Name.Name] = d.Type
 				}
 			case *goast.GenDecl:
 				for _, s := range d.Specs {
@@ -145,7 +153,7 @@ func (l *loader) load(dir, path string) (*pkg, error) {
 					if !ok {
 						continue
 					}
-					sd := &structDecl{pkg: p, name: ts.Name.Name, file: fp, imports: imports, fields: st.Fields.List}
+					sd := &structDecl{pkg: p, name: ts.Name.Name, file: fp, imports: imports, plain: plain, fields: st.Fields.List}
 					p.structs[sd.name] = sd
 					p.order = append(p.order, sd)
 				}
@@ -170,6 +178,57 @@ func (l *loader) importDir(path string) (string, error) {
 		return "", err
 	}
 	return bp.Dir, nil
+}
+
+// importPath finds the import of sd's file that name refers to: a named
+// import, else a plain import whose package declares that name, which need
+// not be the last element of its path. Plain imports whose last element is
+// another name are only read when none matches.
+func (l *loader) importPath(sd *structDecl, name string) (string, error) {
+	p := sd.imports[name]
+	if p != "" && !slices.Contains(sd.plain, p) {
+		return p, nil
+	}
+	if p != "" {
+		n, err := l.pkgName(p)
+		if err != nil {
+			return "", err
+		}
+		if n == name {
+			return p, nil
+		}
+	}
+	for _, q := range sd.plain {
+		if q == p {
+			continue
+		}
+		if n, err := l.pkgName(q); err == nil && n == name {
+			return q, nil
+		}
+	}
+	return "", nil
+}
+
+// pkgName is the name the package at an import path declares.
+func (l *loader) pkgName(path string) (string, error) {
+	if n, ok := l.names[path]; ok {
+		return n, nil
+	}
+	n := path[strings.LastIndex(path, "/")+1:]
+	if path == routerPath || path == fletchPath {
+		return n, nil
+	}
+	dir, err := l.importDir(path)
+	if err != nil {
+		return "", err
+	}
+	if dir != "" {
+		if bp, _ := build.ImportDir(dir, 0); bp != nil && bp.Name != "" {
+			n = bp.Name
+		}
+	}
+	l.names[path] = n
+	return n, nil
 }
 
 // embedded resolves the type named by an embedded field of sd.
@@ -200,8 +259,11 @@ func (l *loader) embedded(sd *structDecl, e goast.Expr) (c *cand, err error) {
 		if !ok || generic {
 			return c, nil
 		}
-		path, ok := sd.imports[x.Name]
-		if !ok {
+		path, err := l.importPath(sd, x.Name)
+		if err != nil {
+			return nil, fmt.Errorf("embedded %s.%s: %w", x.Name, e.Sel.Name, err)
+		}
+		if path == "" {
 			return c, nil
 		}
 		if path == routerPath || path == fletchPath {
@@ -317,34 +379,52 @@ func visible(cs []*cand) map[*cand]bool {
 	return out
 }
 
-// hasMethod reports whether *sd has method m, declared on sd or promoted
-// unambiguously from an embedded type.
-func (l *loader) hasMethod(sd *structDecl, m string) (bool, error) {
-	if sd.pkg.methods[sd.name][m] {
-		return true, nil
+// method finds method m of *sd, declared on sd or promoted unambiguously
+// from an embedded type, and its signature, which is nil for
+// router.Public's Authorize.
+func (l *loader) method(sd *structDecl, m string) (bool, *goast.FuncType, error) {
+	if ft := sd.pkg.methods[sd.name][m]; ft != nil {
+		return true, ft, nil
 	}
 	cs, err := l.fields(sd)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	best, n, isMethod := -1, 0, false
-	consider := func(depth int, method bool) {
+	best, n := -1, 0
+	var win *cand
+	consider := func(depth int, c *cand) {
 		switch {
 		case best < 0 || depth < best:
-			best, n, isMethod = depth, 1, method
+			best, n, win = depth, 1, c
 		case depth == best:
 			n++
 		}
 	}
 	for _, c := range cs {
 		if c.name == m {
-			consider(c.depth, false)
+			consider(c.depth, nil)
 		}
-		if c.embedded && (c.public && m == "Authorize" || c.refPkg != nil && c.refPkg.methods[c.ref][m]) {
-			consider(c.depth+1, true)
+		if c.embedded && (c.public && m == "Authorize" || c.refPkg != nil && c.refPkg.methods[c.ref][m] != nil) {
+			consider(c.depth+1, c)
 		}
 	}
-	return n == 1 && isMethod, nil
+	if n != 1 || win == nil {
+		return false, nil, nil
+	}
+	if win.refPkg == nil {
+		return true, nil, nil
+	}
+	return true, win.refPkg.methods[win.ref][m], nil
+}
+
+// isFormLimiter reports whether ft is router.FormLimiter's
+// MaxFormBytes() int64.
+func isFormLimiter(ft *goast.FuncType) bool {
+	if ft == nil || ft.Params.NumFields() != 0 || ft.Results.NumFields() != 1 {
+		return false
+	}
+	id, ok := ft.Results.List[0].Type.(*goast.Ident)
+	return ok && id.Name == "int64"
 }
 
 // hasBuildTag reports whether f has a //go:build line, which marks build

@@ -316,30 +316,14 @@ func tagName(f reflect.StructField) string {
 }
 
 func (b *binder) bind(c *Ctx, in any, v reflect.Value) error {
-	var first *BindError
-	// fail records e and reports whether binding stops. On a form or page
-	// route whose input embeds FormErrors, binding goes on to collect every
-	// field error.
-	fail := func(e *BindError) bool {
-		if first == nil {
-			first = e
-		}
-		if !c.collectBind {
-			return true
-		}
-		c.bindErrs = append(c.bindErrs, e)
-		return false
-	}
+	errs := c.Binding()
 	if len(b.form) == 0 {
-		if err := c.DecodeJSON(in); err != nil {
-			var be *BindError
-			if !errors.As(err, &be) || fail(be) {
-				return err
-			}
+		if err := c.DecodeJSON(in); err != nil && errs.Fail(err) {
+			return errs.Err()
 		}
 	} else if err := c.ParseFormLimit(formLimit(in)); err != nil {
-		if fail(&BindError{Msg: "invalid form body: " + err.Error()}) {
-			return first
+		if errs.Fail(&BindError{Msg: "invalid form body: " + err.Error()}) {
+			return errs.Err()
 		}
 	} else {
 		for _, f := range b.form {
@@ -348,41 +332,74 @@ func (b *binder) bind(c *Ctx, in any, v reflect.Value) error {
 				continue
 			}
 			if err := setValues(fieldAt(v, f.index), c.FormAll(f.name), f.trim); err != nil {
-				if fail(&BindError{Field: f.name, Msg: err.Error()}) {
-					return first
+				if errs.Fail(&BindError{Field: f.name, Msg: err.Error()}) {
+					return errs.Err()
 				}
 			}
 		}
 	}
 	for _, f := range b.path {
 		if err := setScalar(fieldAt(v, f.index), c.Param(f.name)); err != nil {
-			if fail(&BindError{Field: f.name, Msg: err.Error()}) {
-				return first
+			if errs.Fail(&BindError{Field: f.name, Msg: err.Error()}) {
+				return errs.Err()
 			}
 		}
 	}
 	for _, f := range b.query {
 		if err := setValues(fieldAt(v, f.index), c.QueryAll(f.name), f.trim); err != nil {
-			if fail(&BindError{Field: f.name, Msg: err.Error()}) {
-				return first
+			if errs.Fail(&BindError{Field: f.name, Msg: err.Error()}) {
+				return errs.Err()
 			}
 		}
 	}
 	for _, f := range b.validated {
-		if c.hasBindErr(f.name) {
+		if errs.Failed(f.name) {
 			continue
 		}
 		if msg := check(fieldAt(v, f.index), f.rules); msg != "" {
-			if fail(&BindError{Field: f.name, Msg: msg}) {
-				return first
+			if errs.Fail(&BindError{Field: f.name, Msg: msg}) {
+				return errs.Err()
 			}
 		}
 	}
-	if first != nil {
-		return first
-	}
-	return nil
+	return errs.Err()
 }
+
+// Binding collects the errors of one Bind call. BindStruct and generated
+// Bind methods use it so they stop or go on alike: binding stops at the
+// first error, except on a form or page route whose input embeds
+// FormErrors, where it goes on to collect every field error.
+type Binding struct {
+	c     *Ctx
+	first error
+}
+
+// Binding starts collecting the errors of a Bind call.
+func (c *Ctx) Binding() Binding {
+	c.check()
+	return Binding{c: c}
+}
+
+// Fail records err and reports whether Bind stops and returns Err. Only a
+// *BindError lets binding go on.
+func (b *Binding) Fail(err error) bool {
+	if b.first == nil {
+		b.first = err
+	}
+	var be *BindError
+	if !b.c.collectBind || !errors.As(err, &be) {
+		return true
+	}
+	b.c.bindErrs = append(b.c.bindErrs, be)
+	return false
+}
+
+// Failed reports whether a collected error names field, whose validation
+// is then skipped.
+func (b *Binding) Failed(field string) bool { return b.c.hasBindErr(field) }
+
+// Err is the first error recorded, or nil.
+func (b *Binding) Err() error { return b.first }
 
 // setValues sets a scalar from the first value or a slice from all of them;
 // no values leaves the field unchanged. HTML forms send "" for a blank input,

@@ -87,7 +87,7 @@ type UploadPhoto struct {
 func (UploadPhoto) MaxFormBytes() int64 { return 5 << 20 }
 ```
 
-- The form body, files included, is limited to 1 MiB. An input with `MaxFormBytes() int64` (`router.FormLimiter`) raises the limit for its route; parts past 32 MiB go to temporary files. A body over the limit is a bind error.
+- The form body, files included, is limited to 1 MiB. An input with `MaxFormBytes() int64` (`router.FormLimiter`) raises the limit for its route (zero or less keeps 1 MiB); parts past 32 MiB go to temporary files. A body over the limit is a bind error.
 - No file leaves the field nil. `validate:"required"` reports a missing file; `min` and `max` count the files of a slice.
 - A request that is not `multipart/form-data` binds its other form fields and leaves file fields nil.
 - `c.FormFile(name)` and `c.FormFiles(name)` read uploads in a hand-written `Bind` after `c.ParseForm` or `c.ParseFormLimit`.

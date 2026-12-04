@@ -149,11 +149,14 @@ func (c *Ctx) ParseForm() error {
 }
 
 // ParseFormLimit is ParseForm with a body limit of maxBytes, for uploads
-// larger than 1 MiB. Multipart files past 32 MiB spill to temporary files.
-// Call it in a Bind method before BindStruct, which then reuses the parsed
-// form.
+// larger than 1 MiB; a limit of zero or less is the default 1 MiB.
+// Multipart files past 32 MiB spill to temporary files. Call it in a Bind
+// method before BindStruct, which then reuses the parsed form.
 func (c *Ctx) ParseFormLimit(maxBytes int64) error {
 	c.check()
+	if maxBytes <= 0 {
+		maxBytes = maxBodyBytes
+	}
 	if c.r.PostForm != nil {
 		return nil
 	}
