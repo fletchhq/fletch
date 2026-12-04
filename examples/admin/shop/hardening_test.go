@@ -239,3 +239,76 @@ func TestVersionedEditWithProjectedBaseQuery(t *testing.T) {
 		}
 	})
 }
+
+type aliasedProduct struct {
+	ProductKey int64
+	Name       string
+	UpdatedAt  nock.Time
+}
+
+func aliasedPanel(t *testing.T, db nock.DB) http.Handler {
+	t.Helper()
+	role := rbac.Role{Name: "admin", Permissions: []rbac.Permission{"admin:access", "product:list", "product:view", "product:update"}}
+	pol, err := rbac.NewPolicy(role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := admin.New("admin", admin.WithDB(db), admin.WithPolicy(pol), admin.WithAuth(admintest.Auth()),
+		admin.WithCSRFSecret([]byte(csrfSecret)),
+		admin.WithSubject(admintest.Subjects(map[string]rbac.Subject{"ada": {Roles: []string{"admin"}}})))
+	repo := admin.NockRepo[aliasedProduct](shop.Products, shop.ProductID,
+		admin.Version(shop.ProductUpdatedAt),
+		admin.BaseQuery(func(context.Context) *nock.SelectQuery {
+			return nock.Select(nock.As(shop.ProductID, "product_key"), shop.ProductName, shop.ProductUpdatedAt).From(shop.Products)
+		}))
+	res := admin.NewResource("products", repo, admin.Kind("product")).
+		Key(func(x *aliasedProduct) int64 { return x.ProductKey }).
+		Title(func(x *aliasedProduct) string { return x.Name }).
+		Fields(admin.Text("name", admin.Get(func(x *aliasedProduct) string { return x.Name })).Col(shop.ProductName))
+	if err := p.Register(res); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := admin.Mount(mux, p); err != nil {
+		t.Fatal(err)
+	}
+	return mux
+}
+
+func TestVersionedEditWithAliasedPKBaseQuery(t *testing.T) {
+	backends(t, func(t *testing.T, e *env) {
+		c := admintest.New(t, aliasedPanel(t, e.db)).As("ada")
+		wantStatus(t, c.Get("/admin/products/1/edit"), http.StatusOK)
+		before := e.scalar(`SELECT updated_at FROM products WHERE id = 1`)
+		f := c.Live("/admin/products/1/edit").Push("form.save", map[string]any{"name": "Aliased"})
+		if f.Redirect == "" {
+			t.Fatalf("the save did not redirect: %.800s", f.Raw)
+		}
+		if got := e.scalar(`SELECT name FROM products WHERE id = 1`); got != "Aliased" {
+			t.Fatalf("name = %q, want Aliased", got)
+		}
+		if after := e.scalar(`SELECT updated_at FROM products WHERE id = 1`); after == before {
+			t.Fatal("the save did not advance the version column")
+		}
+		wantStatus(t, c.Get("/admin/products/999999/edit"), http.StatusNotFound)
+	})
+}
+
+func TestAliasedPKFormLoadReadsRowAndVersionTogether(t *testing.T) {
+	backends(t, func(t *testing.T, e *env) {
+		racy := &racyDB{DB: e.db, std: e.sql, d: e.d}
+		c := admintest.New(t, aliasedPanel(t, racy)).As("ada")
+		racy.arm()
+		l := c.Live("/admin/products/1/edit")
+		if strings.Contains(l.HTML, "Theirs") {
+			t.Fatal("the racing write landed before the form read the row")
+		}
+		f := l.Push("form.save", map[string]any{"name": "Mine"})
+		if !strings.Contains(f.Raw, "changed by someone else") {
+			t.Fatalf("a save over a newer commit was not refused: %.600s", f.Raw)
+		}
+		if got := e.scalar(`SELECT name FROM products WHERE id = 1`); got != "Theirs" {
+			t.Fatalf("the save overwrote the newer commit: %q", got)
+		}
+	})
+}
