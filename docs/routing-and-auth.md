@@ -68,7 +68,7 @@ app := fletch.New(
 
 `fletch.WithRouterOptions(opts ...router.Option)` may be given more than once; options apply in order. With `router.New` directly, pass the same options to it.
 
-`fletch.New` installs a reporter that logs every 5xx a typed route returns through `slog` at error level, with `method`, `path`, `status`, `request_id`, and `error`. 4xx answers are not logged. Pass `router.WithErrorReporter(fn)` in `WithRouterOptions` to replace it; `router.ReportedStatus(ctx)` gives the status inside `fn`.
+`fletch.New` installs a reporter that logs every 5xx *error* a typed handler returns through `slog` at error level, with `method`, `path`, `status`, `request_id`, and `error`. 4xx answers are not logged, and neither is an explicit `PageResult{Status: 503}` returned with a nil error: that is not an error, so the reporter is not invoked. Pass `router.WithErrorReporter(fn)` in `WithRouterOptions` to replace it; `router.ReportedStatus(ctx)` gives the status inside `fn`.
 
 `WithErrorPage` renders HTML errors for `GetPage` and the form routes, and handler errors of `GetHTML`. It gets the original error: do not show it for a 5xx. A nil page, or one that fails to render, falls back to plain text. JSON routes answer `{"error": "..."}` with the same status. 5xx errors go to `WithErrorReporter`.
 

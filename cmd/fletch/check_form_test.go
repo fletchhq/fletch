@@ -129,3 +129,80 @@ func TestCheckGroupRootRoutes(t *testing.T) {
 		t.Errorf("W0103 at lines %v, want [16 17]", lines)
 	}
 }
+
+const groupFlowSrc = `package main
+
+import (
+	"github.com/fletchhq/fletch/router"
+)
+
+type server struct{ admin *router.Router }
+
+func mountAdmin(g *router.Router) {
+	router.GetPage(g, "admin.index", "", adminIndex)
+}
+
+func adminGroup(r *router.Router) *router.Router { return r.Group("/admin2") }
+
+func routes(r *router.Router, s *server) {
+	mountAdmin(r.Group("/admin"))
+	g := adminGroup(r)
+	router.GetPage(g, "admin2.index", "", adminIndex)
+	s.admin = r.Group("/staff")
+	router.GetPage(s.admin, "staff.index", "", adminIndex)
+}
+`
+
+const groupShadowSrc = `package main
+
+import (
+	"github.com/fletchhq/fletch/router"
+)
+
+func routes(r *router.Router, dyn string) {
+	{
+		r := r.Group(dyn)
+		_ = r
+	}
+	router.GetPage(r, "root", "", page)
+}
+
+func dupes(r *router.Router, dyn string) {
+	router.GetPage(r, "dupe", "/a", page)
+	d := r.Group(dyn)
+	router.GetPage(d, "dupe", "/b", page)
+}
+`
+
+func checkSrc(t *testing.T, src string) []int {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/routes.go", []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	tree, err := scanTree(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []int
+	for _, d := range checkRoutes(tree) {
+		out = append(out, d.Line)
+		t.Logf("%s line %d", d.Code, d.Line)
+	}
+	return out
+}
+
+func TestCheckGroupFlowAcrossBoundaries(t *testing.T) {
+	if got := checkSrc(t, groupFlowSrc); len(got) != 0 {
+		t.Errorf("unexpected diagnostics at lines %v", got)
+	}
+}
+
+func TestCheckShadowedGroupAndDynamicNames(t *testing.T) {
+	// line 12: outer root router with "" still reports; line 18: duplicate
+	// name under a dynamic group still reports.
+	if got := checkSrc(t, groupShadowSrc); !slices.Equal(got, []int{12, 18}) {
+		t.Errorf("diagnostic lines %v, want [12 18]", got)
+	}
+}
