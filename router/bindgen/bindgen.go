@@ -182,7 +182,7 @@ func (l *loader) input(sd *structDecl) (*input, error) {
 		}
 	}
 	ok, ft, err := l.method(sd, "MaxFormBytes")
-	in.limit = ok && isFormLimiter(ft)
+	in.limit = ok && l.isFormLimiter(ft)
 	return in, err
 }
 

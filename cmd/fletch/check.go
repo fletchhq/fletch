@@ -781,24 +781,32 @@ const publicKey = "\x00Public"
 // promotesAuthorize reports whether the type keyed key has an Authorize
 // method, declared or promoted by Go's rules: the shallowest embedding
 // depth that has one wins, and two at that depth, the same type reached
-// twice included, are ambiguous and promote none.
+// twice included, are ambiguous and promote none. A type reached twice
+// reaches everything it embeds twice too.
 func promotesAuthorize(key string, types map[string]*inputType, declared map[string]bool) (ok, ambiguous bool) {
 	if declared[key] {
 		return true, false
 	}
+	type reach struct {
+		key string
+		n   int
+	}
 	seen := map[string]bool{key: true}
-	level := types[key].embeds
+	var level []reach
+	for _, k := range types[key].embeds {
+		level = append(level, reach{k, 1})
+	}
 	for len(level) > 0 {
 		count := map[string]int{}
 		var order []string
-		for _, k := range level {
-			if count[k] == 0 {
-				order = append(order, k)
+		for _, r := range level {
+			if count[r.key] == 0 {
+				order = append(order, r.key)
 			}
-			count[k]++
+			count[r.key] = min(count[r.key]+r.n, 2)
 		}
 		n := 0
-		var next []string
+		var next []reach
 		for _, k := range order {
 			if seen[k] {
 				continue
@@ -809,7 +817,9 @@ func promotesAuthorize(key string, types map[string]*inputType, declared map[str
 				continue
 			}
 			if it := types[k]; it != nil {
-				next = append(next, it.embeds...)
+				for _, e := range it.embeds {
+					next = append(next, reach{e, count[k]})
+				}
 			}
 		}
 		if n > 0 {

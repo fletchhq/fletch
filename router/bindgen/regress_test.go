@@ -258,3 +258,108 @@ func TestGenerateRegressions(t *testing.T) {
 		t.Fatalf("%v\n%s\n%s", err, out, code)
 	}
 }
+
+const unitsGo = `package units
+
+type Bytes = int64
+
+type Size = Bytes
+
+type Distinct int64
+`
+
+const limitsGo = `package limits
+
+import (
+	"github.com/fletchhq/fletch/router"
+	"qa.invalid/app/units"
+)
+
+type Bytes = int64
+
+type MyInt int
+
+type LocalAlias struct {
+	router.Public
+	Name string ` + "`form:\"name\"`" + `
+}
+
+func (LocalAlias) MaxFormBytes() Bytes { return 8 }
+
+type ImportedAlias struct {
+	router.Public
+	Name string ` + "`form:\"name\"`" + `
+}
+
+func (ImportedAlias) MaxFormBytes() units.Size { return 8 }
+
+type DistinctLocal struct {
+	router.Public
+	Name string ` + "`form:\"name\"`" + `
+}
+
+func (DistinctLocal) MaxFormBytes() MyInt { return 8 }
+
+type DistinctImported struct {
+	router.Public
+	Name string ` + "`form:\"name\"`" + `
+}
+
+func (DistinctImported) MaxFormBytes() units.Distinct { return 8 }
+
+var (
+	_ router.FormLimiter = LocalAlias{}
+	_ router.FormLimiter = ImportedAlias{}
+)
+`
+
+func TestFormLimitThroughAliases(t *testing.T) {
+	routerDir, _ := filepath.Abs("..")
+	mod := t.TempDir()
+	for name, src := range map[string]string{
+		"go.mod":           "module qa.invalid/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/router v0.0.0\n\nreplace github.com/fletchhq/fletch/router => " + routerDir + "\n",
+		"units/units.go":   unitsGo,
+		"limits/limits.go": limitsGo,
+	} {
+		p := filepath.Join(mod, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Generate(filepath.Join(mod, "limits")); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(mod, "limits", "limits_bind.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := string(src)
+	body := func(name string) string {
+		i := strings.Index(code, "func (in *"+name+") Bind(")
+		if i < 0 {
+			t.Fatalf("no binder for %s:\n%s", name, code)
+		}
+		rest := code[i:]
+		if j := strings.Index(rest[1:], "\nfunc "); j >= 0 {
+			rest = rest[:j+1]
+		}
+		return rest
+	}
+	for _, name := range []string{"LocalAlias", "ImportedAlias"} {
+		if !strings.Contains(body(name), "c.ParseFormLimit(in.MaxFormBytes())") {
+			t.Errorf("%s: MaxFormBytes returning an alias of int64 must set the form limit:\n%s", name, body(name))
+		}
+	}
+	for _, name := range []string{"DistinctLocal", "DistinctImported"} {
+		if b := body(name); strings.Contains(b, "MaxFormBytes") || !strings.Contains(b, "c.ParseForm()") {
+			t.Errorf("%s: a distinct type is not a FormLimiter:\n%s", name, b)
+		}
+	}
+	cmd := exec.Command("go", "vet", "./...")
+	cmd.Dir = mod
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, code)
+	}
+}

@@ -30,6 +30,9 @@ type loader struct {
 	pkgs             map[string]*pkg
 	cands            map[*structDecl][]*cand
 	names            map[string]string
+	// scopes holds, for each method signature, the package and imports of
+	// the file that declares it.
+	scopes map[*goast.FuncType]*structDecl
 }
 
 type pkg struct {
@@ -37,6 +40,14 @@ type pkg struct {
 	structs    map[string]*structDecl
 	order      []*structDecl
 	methods    map[string]map[string]*goast.FuncType
+	aliases    map[string]alias
+	defined    map[string]bool
+}
+
+// alias is a type alias declaration and the file scope its type is read in.
+type alias struct {
+	typ   goast.Expr
+	scope *structDecl
 }
 
 type structDecl struct {
@@ -72,7 +83,7 @@ func newLoader(dir string) (*loader, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &loader{fset: token.NewFileSet(), dir: abs, pkgs: map[string]*pkg{}, cands: map[*structDecl][]*cand{}, names: map[string]string{}}
+	l := &loader{fset: token.NewFileSet(), dir: abs, pkgs: map[string]*pkg{}, cands: map[*structDecl][]*cand{}, names: map[string]string{}, scopes: map[*goast.FuncType]*structDecl{}}
 	for d := abs; ; d = filepath.Dir(d) {
 		if b, err := os.ReadFile(filepath.Join(d, "go.mod")); err == nil {
 			l.modRoot, l.modPath = d, moduleLine(b)
@@ -108,7 +119,7 @@ func (l *loader) load(dir, path string) (*pkg, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pkg{path: path, structs: map[string]*structDecl{}, methods: map[string]map[string]*goast.FuncType{}}
+	p := &pkg{path: path, structs: map[string]*structDecl{}, methods: map[string]map[string]*goast.FuncType{}, aliases: map[string]alias{}, defined: map[string]bool{}}
 	l.pkgs[dir] = p
 	for _, fp := range paths {
 		if strings.HasSuffix(fp, "_test.go") || isGenerated(fp) {
@@ -134,6 +145,7 @@ func (l *loader) load(dir, path string) (*pkg, error) {
 			}
 			imports[name] = ip
 		}
+		scope := &structDecl{pkg: p, file: fp, imports: imports, plain: plain}
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *goast.FuncDecl:
@@ -142,12 +154,20 @@ func (l *loader) load(dir, path string) (*pkg, error) {
 						p.methods[r] = map[string]*goast.FuncType{}
 					}
 					p.methods[r][d.Name.Name] = d.Type
+					l.scopes[d.Type] = scope
 				}
 			case *goast.GenDecl:
 				for _, s := range d.Specs {
 					ts, ok := s.(*goast.TypeSpec)
 					if !ok {
 						continue
+					}
+					if ts.Assign.IsValid() {
+						if ts.TypeParams == nil {
+							p.aliases[ts.Name.Name] = alias{typ: ts.Type, scope: scope}
+						}
+					} else {
+						p.defined[ts.Name.Name] = true
 					}
 					st, ok := ts.Type.(*goast.StructType)
 					if !ok {
@@ -418,13 +438,54 @@ func (l *loader) method(sd *structDecl, m string) (bool, *goast.FuncType, error)
 }
 
 // isFormLimiter reports whether ft is router.FormLimiter's
-// MaxFormBytes() int64.
-func isFormLimiter(ft *goast.FuncType) bool {
+// MaxFormBytes() int64, the result written as int64 or as an alias of it.
+func (l *loader) isFormLimiter(ft *goast.FuncType) bool {
 	if ft == nil || ft.Params.NumFields() != 0 || ft.Results.NumFields() != 1 {
 		return false
 	}
-	id, ok := ft.Results.List[0].Type.(*goast.Ident)
-	return ok && id.Name == "int64"
+	scope := l.scopes[ft]
+	if scope == nil {
+		return false
+	}
+	return l.isInt64(scope, ft.Results.List[0].Type, 0)
+}
+
+// isInt64 reports whether e, read in scope, denotes int64 itself, following
+// type aliases in its package and in packages it imports. A defined type
+// such as type Bytes int64 is distinct and is not int64.
+func (l *loader) isInt64(scope *structDecl, e goast.Expr, hops int) bool {
+	if hops > 32 {
+		return false
+	}
+	switch e := e.(type) {
+	case *goast.ParenExpr:
+		return l.isInt64(scope, e.X, hops+1)
+	case *goast.Ident:
+		if a, ok := scope.pkg.aliases[e.Name]; ok {
+			return l.isInt64(a.scope, a.typ, hops+1)
+		}
+		return e.Name == "int64" && !scope.pkg.defined[e.Name]
+	case *goast.SelectorExpr:
+		x, ok := e.X.(*goast.Ident)
+		if !ok {
+			return false
+		}
+		path, err := l.importPath(scope, x.Name)
+		if err != nil || path == "" {
+			return false
+		}
+		dir, err := l.importDir(path)
+		if err != nil || dir == "" {
+			return false
+		}
+		p, err := l.load(dir, path)
+		if err != nil {
+			return false
+		}
+		a, ok := p.aliases[e.Sel.Name]
+		return ok && l.isInt64(a.scope, a.typ, hops+1)
+	}
+	return false
 }
 
 // hasBuildTag reports whether f has a //go:build line, which marks build
