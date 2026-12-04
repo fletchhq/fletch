@@ -55,15 +55,15 @@ var crestTplFormPage3 = slot.Template{
 }
 
 var crestTplFormPage4 = slot.Template{
-	Fingerprint: "d125776fa74b838a",
+	Fingerprint: "2c0055a9c2394bb6",
 	Statics: []string{
 		"<section class=\"page\">\n  <header class=\"page-head\">\n    <div class=\"page-heading\">\n      <h1><!--f0-->",
 		"<!--/f0--></h1>\n      <!--f1-->",
 		"<!--/f1-->\n    </div>\n  </header>\n  <!--f2-->",
-		"<!--/f2-->\n  <form class=\"card form\" x-data=\"adminForm\" x-on:submit.prevent=\"save\" x-on:change=\"changed\" x-on:input=\"typed\" novalidate>\n    <div class=\"card-head\"><h2 class=\"card-title\">Details</h2></div>\n    <div class=\"form-grid\">\n      <!--f3-->",
+		"<!--/f2-->\n  <div class=\"form-scope\" x-data=\"adminForm\" x-on:submit.prevent=\"save\" x-on:change=\"changed\" x-on:input=\"typed\">\n  <form class=\"card form\" novalidate>\n    <div class=\"card-head\"><h2 class=\"card-title\">Details</h2></div>\n    <div class=\"form-grid\">\n      <!--f3-->",
 		"<!--/f3-->\n    </div>\n    <footer class=\"form-bar\">\n      <p class=\"dirty\" id=\"admin-dirty\" data-f-ignore><span class=\"dirty-note\" x-show=\"dirty\" x-cloak><span class=\"dirty-dot\" aria-hidden=\"true\"></span><span x-text=\"dirtyText\"></span></span></p>\n      <a class=\"btn\" data-fa=\"4:href\"",
 		">Cancel</a>\n      <button class=\"btn btn-primary\" type=\"submit\" x-bind:disabled=\"saving\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-check\"></use></svg><!--f5-->",
-		"<!--/f5--></button>\n    </footer>\n  </form>\n</section>\n",
+		"<!--/f5--></button>\n    </footer>\n  </form>\n  </div>\n</section>\n",
 	},
 	Kinds: []slot.SlotKind{slot.Text, slot.Block, slot.Block, slot.List, slot.Attr, slot.Text},
 	Names: []string{"", "", "", "", "href", ""},
@@ -91,7 +91,7 @@ func (v *FormPage) Render(ctx context.Context, crestW io.Writer) error {
 		}
 		crestCW.Raw("</div>")
 	}
-	crestCW.Raw("\n  <form class=\"card form\" x-data=\"adminForm\" x-on:submit.prevent=\"save\" x-on:change=\"changed\" x-on:input=\"typed\" novalidate>\n    <div class=\"card-head\"><h2 class=\"card-title\">Details</h2></div>\n    <div class=\"form-grid\">\n      ")
+	crestCW.Raw("\n  <div class=\"form-scope\" x-data=\"adminForm\" x-on:submit.prevent=\"save\" x-on:change=\"changed\" x-on:input=\"typed\">\n  <form class=\"card form\" novalidate>\n    <div class=\"card-head\"><h2 class=\"card-title\">Details</h2></div>\n    <div class=\"form-grid\">\n      ")
 	for _, f := range v.Data.Fields {
 		_ = f
 		crestCW.Component(ctx, &FieldInput{F: f})
@@ -100,7 +100,7 @@ func (v *FormPage) Render(ctx context.Context, crestW io.Writer) error {
 	crestCW.Attr("href", v.Data.CancelURL)
 	crestCW.Raw(">Cancel</a>\n      <button class=\"btn btn-primary\" type=\"submit\" x-bind:disabled=\"saving\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-check\"></use></svg>")
 	crestCW.Text(v.Data.SubmitLabel)
-	crestCW.Raw("</button>\n    </footer>\n  </form>\n</section>\n")
+	crestCW.Raw("</button>\n    </footer>\n  </form>\n  </div>\n</section>\n")
 	return crestCW.Err()
 }
 

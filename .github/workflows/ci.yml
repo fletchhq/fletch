@@ -84,6 +84,7 @@ jobs:
           - examples/standalone-crest
           - examples/standalone-live
           - examples/crestshot
+          - examples/admin
           - examples/taskflow
           - examples/taskflow/tools/buildassets
           - .
@@ -125,6 +126,18 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go build ./cmd/crest
+      - name: Admin Crest output is current
+        if: matrix.module == 'admin'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          (cd crest/tools && go run ./cmd/crest gen ../../admin/internal/views ../../admin/ui)
+          if [ -n "$(git status --porcelain --untracked-files=all -- admin)" ]; then
+            echo "generated admin Crest output differs from the committed files; run crest gen and commit the result" >&2
+            git status --short -- admin >&2
+            git diff -- admin >&2
+            exit 1
+          fi
       - name: Crest output is current
         if: matrix.module == 'examples/taskflow'
         working-directory: examples/taskflow
@@ -415,6 +428,7 @@ jobs:
           - router/ratelimit/postgres
           - nock/postgres
           - data/postgres
+          - examples/admin
     env:
       POSTGRES_DSN: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable
       FLETCH_TEST_POSTGRES_DSN: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable
@@ -425,6 +439,9 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: false
+      - name: Module mode for unpublished modules
+        if: startsWith(matrix.module, 'examples/')
+        run: echo GOWORK=off >> "$GITHUB_ENV"
       - name: Test (pure Go, Postgres 17)
         working-directory: ${{ matrix.module }}
         env:

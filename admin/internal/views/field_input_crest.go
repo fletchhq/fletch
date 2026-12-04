@@ -90,7 +90,7 @@ var crestTplFieldInput5 = slot.Template{
 }
 
 var crestTplFieldInput6 = slot.Template{
-	Fingerprint: "ec9079270c2af7b0",
+	Fingerprint: "8a1cee5879b6b7f7",
 	Statics: []string{
 		"\n  <div class=\"md-edit\" data-f-ignore x-data=\"adminMarkdown\" data-fa=\"0:id 1:data-field\"",
 		"",
@@ -100,7 +100,7 @@ var crestTplFieldInput6 = slot.Template{
 		"",
 		"",
 		"><!--f7-->",
-		"<!--/f7--></textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak x-html=\"html\"></div>\n  </div>\n  ",
+		"<!--/f7--></textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak></div>\n  </div>\n  ",
 	},
 	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Text},
 	Names: []string{"id", "data-field", "id", "name", "rows", "placeholder", "aria-invalid", ""},
@@ -308,7 +308,7 @@ var crestTplFieldInput22 = slot.Template{
 }
 
 var crestTplFieldInput23 = slot.Template{
-	Fingerprint: "6168ef163e7ede55",
+	Fingerprint: "18e662c17edddbb4",
 	Statics: []string{
 		"\n  <label class=\"label\" data-fa=\"0:for\"",
 		"><!--f1-->",
@@ -324,7 +324,7 @@ var crestTplFieldInput23 = slot.Template{
 }
 
 var crestTplFieldInput24 = slot.Template{
-	Fingerprint: "e363e066f7b4754a",
+	Fingerprint: "0c38f1b1a3a54029",
 	Statics: []string{
 		"<div data-fa=\"0:class 1:data-field 2:data-dep\"",
 		"",
@@ -408,7 +408,7 @@ func (f FieldInput) Render(ctx context.Context, crestW io.Writer) error {
 			crestCW.Attr("aria-invalid", f.F.Error != "")
 			crestCW.Raw(">")
 			crestCW.Text(f.F.Value)
-			crestCW.Raw("</textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak x-html=\"html\"></div>\n  </div>\n  ")
+			crestCW.Raw("</textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak></div>\n  </div>\n  ")
 		} else if f.F.Kind == "keyvalue" {
 			crestCW.Raw("\n  <div class=\"kv-edit\" data-f-ignore x-data=\"adminKeyValue\"")
 			crestCW.Attr("id", f.F.ID+"-kv")

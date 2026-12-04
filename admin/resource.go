@@ -24,6 +24,7 @@ type resourceMeta struct {
 	defaultSort      string
 	defaultDesc      bool
 	requireTxAudit   bool
+	txActions        []string
 	idParse          func(string) (any, error)
 	idFormat         func(any) string
 	errs             []error
@@ -198,8 +199,8 @@ func (r *Resource[T, ID]) register(p *Panel) (resourceRT, error) {
 			errs = append(errs, fmt.Errorf("action key %q is taken", am.key))
 		}
 		keys[am.key] = true
-		if am.transactional && p.txFn == nil && p.db == nil {
-			errs = append(errs, fmt.Errorf("action %q is Transactional but the panel has no WithDB or WithTx", am.key))
+		if am.transactional {
+			rt.m.txActions = append(rt.m.txActions, am.key)
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

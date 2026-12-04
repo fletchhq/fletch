@@ -294,6 +294,11 @@ func (p *Panel) validate() error {
 		if rt.info().requireTxAudit && p.txRec == nil {
 			errs = append(errs, fmt.Errorf("resource %q requires WithTxAudit", rt.info().slug))
 		}
+		for _, key := range rt.info().txActions {
+			if !p.hasTx() {
+				errs = append(errs, fmt.Errorf("resource %q: action %q is Transactional but the panel has no WithDB or WithTx", rt.info().slug, key))
+			}
+		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("admin: panel %q: %w", p.id, err)

@@ -49,7 +49,7 @@ body.admin {
 }
 a { color: inherit; }
 button, input, select, textarea { font: inherit; color: inherit; }
-.mono, code, pre, .k-mono, .k-num, .k-money, .k-date { font-family: var(--admin-font-mono); font-variant-numeric: tabular-nums; }
+.mono, code, pre, :is(.k-mono, .k-num, .k-money, .k-date):not(.field), .field:is(.k-mono, .k-num, .k-money, .k-date) input { font-family: var(--admin-font-mono); font-variant-numeric: tabular-nums; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .admin-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .icon { width: 16px; height: 16px; flex: none; vertical-align: -3px; }

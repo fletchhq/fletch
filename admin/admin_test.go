@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/fletchhq/fletch/admin"
+	"github.com/fletchhq/fletch/admin/admintest"
 	"github.com/fletchhq/fletch/audit"
 	"github.com/fletchhq/fletch/auth/rbac"
 )
@@ -507,5 +508,18 @@ func TestTxHelpers(t *testing.T) {
 	}
 	if !errors.Is(admin.ErrNotFound, admin.ErrNotFound) {
 		t.Fatal("ErrNotFound")
+	}
+}
+
+func TestTransactionalActionIsCheckedWhenMounted(t *testing.T) {
+	pol, _ := rbac.NewPolicy(roles...)
+	void := admin.Action[order, string, struct{}]("void", "Void").Transactional().
+		Run(func(context.Context, []*order, struct{}, admin.RunInfo) (admin.Result, error) { return nil, nil })
+	p := admin.New("admin", admin.WithPolicy(pol), admin.WithSubject(admintest.Subjects(subjects)), admin.WithAuth(admintest.Auth()))
+	if err := p.Register(orderResource(&orderRepo{}, new([]string)).Actions(void)); err != nil {
+		t.Fatalf("Register before the host hands over a database: %v", err)
+	}
+	if err := p.Adopt(nil); err == nil || !strings.Contains(err.Error(), `action "void" is Transactional`) {
+		t.Fatalf("Adopt with no transaction runner: %v", err)
 	}
 }

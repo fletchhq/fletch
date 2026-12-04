@@ -15,7 +15,7 @@
   <div class="md-edit" id={f.F.ID + "-md"} data-f-ignore x-data="adminMarkdown" data-field={f.F.Name}>
     <div class="tabs" role="tablist"><button type="button" class="tab" role="tab" x-bind:aria-selected="writing" x-on:click="write">Write</button><button type="button" class="tab" role="tab" x-bind:aria-selected="previewing" x-on:click="preview">Preview</button></div>
     <textarea id={f.F.ID} name={f.F.Name} rows={f.F.Rows} placeholder={f.F.Placeholder} x-show="writing" aria-invalid={f.F.Error != ""}>{f.F.Value}</textarea>
-    <div class="prose md-preview" x-show="previewing" x-cloak x-html="html"></div>
+    <div class="prose md-preview" x-show="previewing" x-cloak></div>
   </div>
   {else if f.F.Kind == "keyvalue"}
   <div class="kv-edit" id={f.F.ID + "-kv"} data-f-ignore x-data="adminKeyValue" data-value={f.F.Value}>

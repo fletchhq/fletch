@@ -117,6 +117,8 @@
       };
     });
 
+    // adminForm sits on a wrapper, not the <form>: a control named
+    // "attributes" would shadow form.attributes and hide its directives.
     Alpine.data("adminForm", function () {
       return {
         saving: false,
@@ -130,14 +132,14 @@
         },
         recount: function () {
           var names = {};
-          this.$el.querySelectorAll("input[name], select[name], textarea[name]").forEach(function (el) {
+          this.$root.querySelectorAll("input[name], select[name], textarea[name]").forEach(function (el) {
             if (controlChanged(el)) names[el.name] = true;
           });
           this.count = Object.keys(names).length;
         },
         changed: function (e) {
           this.recount();
-          if (e.target.closest && e.target.closest("[data-dep]")) this.$fletch.push("form.change", formObject(this.$el));
+          if (e.target.closest && e.target.closest("[data-dep]")) this.$fletch.push("form.change", formObject(this.$root.querySelector("form")));
         },
         typed: function (e) {
           this.recount();
@@ -146,14 +148,14 @@
           var self = this;
           window.clearTimeout(this.timer);
           this.timer = window.setTimeout(function () {
-            self.$fletch.push("form.change", formObject(self.$el));
+            self.$fletch.push("form.change", formObject(self.$root.querySelector("form")));
           }, 300);
         },
         save: function () {
           var self = this;
           if (this.saving) return;
           this.saving = true;
-          this.$fletch.call("form.save", formObject(this.$el)).then(
+          this.$fletch.call("form.save", formObject(this.$root.querySelector("form"))).then(
             function () {
               self.saving = false;
             },
@@ -198,9 +200,9 @@
         tags: [],
         draft: "",
         init: function () {
-          this.name = this.$el.getAttribute("data-name") || "";
+          this.name = this.$root.getAttribute("data-name") || "";
           try {
-            var v = JSON.parse(this.$el.getAttribute("data-values") || "[]");
+            var v = JSON.parse(this.$root.getAttribute("data-values") || "[]");
             if (Array.isArray(v)) this.tags = v.filter(function (s) { return typeof s === "string"; });
           } catch (e) {}
         },
@@ -212,7 +214,7 @@
           });
           this.draft = "";
           this.$nextTick(function () {
-            self.$el.dispatchEvent(new Event("change", { bubbles: true }));
+            self.$root.dispatchEvent(new Event("change", { bubbles: true }));
           });
         },
         back: function () {
@@ -232,7 +234,7 @@
         init: function () {
           var self = this;
           try {
-            var v = JSON.parse(this.$el.getAttribute("data-value") || "{}");
+            var v = JSON.parse(this.$root.getAttribute("data-value") || "{}");
             if (v && typeof v === "object" && !Array.isArray(v)) {
               Object.keys(v).sort().forEach(function (k) {
                 self.rows.push({ id: ++self.seq, k: k, v: String(v[k]) });
@@ -262,24 +264,25 @@
     Alpine.data("adminMarkdown", function () {
       return {
         writing: true,
-        html: "",
         get previewing() {
           return !this.writing;
         },
         init: function () {
           var self = this;
-          var field = this.$el.getAttribute("data-field");
+          var field = this.$root.getAttribute("data-field");
           this.$fletch.on("admin:preview", function (d) {
-            if (d && d.field === field && typeof d.html === "string") self.html = d.html;
+            var out = self.$root.querySelector(".md-preview");
+            // The CSP build has no x-html; the server sends the app renderer's sanitized HTML.
+            if (out && d && d.field === field && typeof d.html === "string") out.innerHTML = d.html;
           });
         },
         write: function () {
           this.writing = true;
         },
         preview: function () {
-          var area = this.$el.querySelector("textarea");
+          var area = this.$root.querySelector("textarea");
           this.writing = false;
-          this.$fletch.push("form.preview", { field: this.$el.getAttribute("data-field"), text: area ? area.value : "" });
+          this.$fletch.push("form.preview", { field: this.$root.getAttribute("data-field"), text: area ? area.value : "" });
         },
       };
     });
