@@ -1,0 +1,24 @@
+package bootstrap
+
+import (
+	"os"
+
+	"github.com/fletchhq/fletch/assets"
+)
+
+// viteDevServer is where fletch dev runs Vite; server.origin in
+// web/vite.config.ts names the same address.
+const viteDevServer = "http://localhost:5173"
+
+// assetResolver serves the Vite project in web/. Under fletch dev, and
+// before the first fletch assets build, pages load web/src from the Vite
+// dev server with hot reload; otherwise they load the fingerprinted build
+// in public/dist. fletch dev and fletch build run Vite with {{pm}}.
+func assetResolver() assets.Resolver {
+	opts := []assets.Option{assets.ViteRoot("web"), assets.ViteRuntime("{{pm}}")}
+	dist := os.DirFS("public/dist")
+	if _, err := assets.ReadManifest(dist); err == nil && os.Getenv("FLETCH_DEV") != "1" {
+		return assets.Vite(append(opts, assets.ViteManifest(dist))...)
+	}
+	return assets.Vite(append(opts, assets.ViteDevServer(viteDevServer))...)
+}

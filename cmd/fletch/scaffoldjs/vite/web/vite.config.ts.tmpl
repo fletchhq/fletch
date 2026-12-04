@@ -1,0 +1,16 @@
+import { defineConfig } from "vite";
+
+// fletch dev runs vite here with --port 5173, and fletch build runs vite
+// build with the output flags Fletch needs. The layout loads src/main.ts
+// with <assets.ViteTags entry="src/main.ts" />.
+export default defineConfig({
+  server: {
+    // Asset URLs in CSS and modules point at Vite, not at the app's port.
+    origin: "http://localhost:5173",
+  },
+  build: {
+    rollupOptions: {
+      input: "src/main.ts",
+    },
+  },
+});

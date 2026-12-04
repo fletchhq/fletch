@@ -18,7 +18,7 @@ import (
 )
 
 const newUsage = `usage:
-  fletch new <name|path> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config]`
+  fletch new <name|path> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config] [--js esbuild|importmap|vite] [--pm npm|pnpm|bun]`
 
 var appNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
@@ -29,8 +29,25 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	module := fl.String("module", "", "Go module path (default <name>)")
 	fletchPath := fl.String("fletch-path", "", "a local Fletch checkout: replace every Fletch module with it")
 	single := fl.Bool("single-config", false, "write one config/app.yaml with every section instead of one file per section")
+	js := fl.String("js", "esbuild", "front end: esbuild (bundled by Fletch, no Node), importmap (unbundled ES modules, no Node), or vite (a Vite project in web/, needs Node or Bun)")
+	pm := fl.String("pm", "", "with --js vite: the package manager that runs Vite, npm, pnpm, or bun (default npm)")
 	if err := fl.Parse(interspersed(args, "single-config")); err != nil || fl.NArg() != 1 {
 		fmt.Fprintln(stderr, newUsage)
+		return 2
+	}
+	v := scaffoldVariant{single: *single, js: *js, pm: *pm}
+	if !slices.Contains(jsModes, v.js) {
+		fmt.Fprintf(stderr, "fletch new: --js %q: use one of %s\n", v.js, strings.Join(jsModes, ", "))
+		return 2
+	}
+	switch {
+	case v.pm != "" && v.js != "vite":
+		fmt.Fprintln(stderr, "fletch new: --pm applies only to --js vite")
+		return 2
+	case v.js == "vite" && v.pm == "":
+		v.pm = "npm"
+	case v.pm != "" && !slices.Contains(packageManagers, v.pm):
+		fmt.Fprintf(stderr, "fletch new: --pm %q: use one of %s\n", v.pm, strings.Join(packageManagers, ", "))
 		return 2
 	}
 	name := fl.Arg(0)
@@ -63,7 +80,7 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fletch new: %s exists and is not empty\n", *dir)
 		return 1
 	}
-	files, err := scaffoldFilesFor(name, *module, *fletchPath, *single)
+	files, err := scaffoldFilesWith(name, *module, *fletchPath, v)
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch new:", err)
 		return 1
@@ -79,7 +96,7 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	if err := writeScaffoldManifest(*dir, newScaffoldManifestFor(name, *module, *fletchPath, *single)); err != nil {
+	if err := writeScaffoldManifest(*dir, newScaffoldManifestWith(name, *module, *fletchPath, v)); err != nil {
 		fmt.Fprintln(stderr, "fletch new:", err)
 		return 1
 	}
@@ -91,6 +108,9 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		count += len(wrote)
 	}
 	fmt.Fprintf(stdout, "created %s (%d files)\n", filepath.ToSlash(*dir), count)
+	if v.js == "vite" {
+		fmt.Fprintf(stdout, "front end: cd %s && %s install\n", filepath.ToSlash(filepath.Join(*dir, "web")), v.pm)
+	}
 	if *fletchPath == "" {
 		fmt.Fprintf(stdout, "next: cd %s && go get github.com/fletchhq/fletch@latest && go mod tidy && fletch dev\n", filepath.ToSlash(*dir))
 	} else {
@@ -108,16 +128,21 @@ func scaffoldFiles(name, module, fletchPath string) ([]scaffoldFile, error) {
 // scaffoldFilesFor is scaffoldFiles with the one-file config layout when
 // single is set.
 func scaffoldFilesFor(name, module, fletchPath string, single bool) ([]scaffoldFile, error) {
+	return scaffoldFilesWith(name, module, fletchPath, scaffoldVariant{single: single})
+}
+
+// scaffoldFilesWith is scaffoldFiles for the variant v.
+func scaffoldFilesWith(name, module, fletchPath string, v scaffoldVariant) ([]scaffoldFile, error) {
 	gomod, gosum, err := scaffoldGoMod(module, fletchPath)
 	if err != nil {
 		return nil, err
 	}
-	r := strings.NewReplacer("{{name}}", name, "{{module}}", module)
+	r := scaffoldReplacer(name, module, v)
 	files := []scaffoldFile{{"go.mod", gomod}}
 	if gosum != "" {
 		files = append(files, scaffoldFile{"go.sum", gosum})
 	}
-	for _, t := range scaffoldTemplatesFor(single) {
+	for _, t := range scaffoldTemplatesWith(v) {
 		files = append(files, scaffoldFile{strings.ReplaceAll(t.path, "{{name}}", name), r.Replace(t.content)})
 	}
 	return files, nil
@@ -276,17 +301,93 @@ func scaffoldTemplatesFor(single bool) []scaffoldFile {
 	return out
 }
 
-func loadScaffoldTemplates() []scaffoldFile {
+// scaffoldVariant is what the fletch new flags change about the files:
+// the config layout, the front end, and Vite's package manager.
+type scaffoldVariant struct {
+	single bool
+	// js is "esbuild" (or ""), "importmap", or "vite".
+	js string
+	// pm is "npm", "pnpm", or "bun" with js "vite", else "".
+	pm string
+}
+
+var (
+	jsModes         = []string{"esbuild", "importmap", "vite"}
+	packageManagers = []string{"npm", "pnpm", "bun"}
+)
+
+//go:embed all:scaffoldjs
+var scaffoldJSFS embed.FS
+
+// scaffoldJS are the files of each opt-in front end, under scaffoldjs/<js>:
+// each replaces the default file at its path or adds one.
+var scaffoldJS = map[string][]scaffoldFile{
+	"importmap": loadTemplates(scaffoldJSFS, "scaffoldjs/importmap"),
+	"vite":      loadTemplates(scaffoldJSFS, "scaffoldjs/vite"),
+}
+
+// scaffoldJSRemoved are the default files a front end has no use for.
+var scaffoldJSRemoved = map[string][]string{
+	"importmap": {"resources/js/app.js"},
+	"vite":      {"resources/css/app.css", "resources/js/app.js"},
+}
+
+// scaffoldJSIgnored are the .gitignore lines a front end adds.
+var scaffoldJSIgnored = map[string]string{
+	"vite": "web/node_modules/\nweb/dist/\n",
+}
+
+func scaffoldReplacer(name, module string, v scaffoldVariant) *strings.Replacer {
+	return strings.NewReplacer("{{name}}", name, "{{module}}", module, "{{pm}}", v.pm)
+}
+
+// scaffoldTemplatesWith is scaffoldTemplatesFor with the front end of v.
+func scaffoldTemplatesWith(v scaffoldVariant) []scaffoldFile {
+	base := scaffoldTemplatesFor(v.single)
+	overlay := scaffoldJS[v.js]
+	if len(overlay) == 0 {
+		return base
+	}
+	replaced := map[string]string{}
+	for _, t := range overlay {
+		replaced[t.path] = t.content
+	}
+	out := make([]scaffoldFile, 0, len(base)+len(overlay))
+	for _, t := range base {
+		switch c, ok := replaced[t.path]; {
+		case slices.Contains(scaffoldJSRemoved[v.js], t.path):
+		case ok:
+			out = append(out, scaffoldFile{t.path, c})
+			delete(replaced, t.path)
+		case t.path == ".gitignore":
+			out = append(out, scaffoldFile{t.path, t.content + scaffoldJSIgnored[v.js]})
+		default:
+			out = append(out, t)
+		}
+	}
+	for _, t := range overlay {
+		if _, ok := replaced[t.path]; ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func loadScaffoldTemplates() []scaffoldFile { return loadTemplates(scaffoldFS, "scaffold") }
+
+// loadTemplates reads every file under dir in fsys, named by its path
+// below dir minus its .tmpl suffix.
+func loadTemplates(fsys embed.FS, dir string) []scaffoldFile {
 	var out []scaffoldFile
-	err := fs.WalkDir(scaffoldFS, "scaffold", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		b, err := scaffoldFS.ReadFile(p)
+		b, err := fsys.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		rel := strings.TrimSuffix(strings.TrimPrefix(p, "scaffold/"), ".tmpl")
+		rel := strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl")
 		out = append(out, scaffoldFile{rel, string(b)})
 		return nil
 	})

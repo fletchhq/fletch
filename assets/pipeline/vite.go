@@ -29,6 +29,7 @@ type viteConfig struct {
 	devCommand []string
 	devServer  string
 	devLog     io.Writer
+	runtime    string
 }
 
 // ViteOption configures NewVite.
@@ -50,8 +51,7 @@ func ViteDevServer(baseURL string) ViteOption {
 
 // ViteDevCommand replaces the command Start runs, such as
 // ViteDevCommand("npx", "vite"). The pipeline appends --port with the dev
-// server's port and --strictPort. Default: root/node_modules/.bin/vite, or
-// vite from PATH.
+// server's port and --strictPort. Default: Vite as ViteRuntime describes.
 func ViteDevCommand(name string, args ...string) ViteOption {
 	return func(c *viteConfig) { c.devCommand = append([]string{name}, args...) }
 }
@@ -60,6 +60,36 @@ func ViteDevCommand(name string, args ...string) ViteOption {
 // discarded.
 func ViteDevLog(w io.Writer) ViteOption {
 	return func(c *viteConfig) { c.devLog = w }
+}
+
+// ViteRuntime picks the package manager that runs Vite when no ViteCommand
+// or ViteDevCommand is set: "npm" runs root/node_modules/.bin/vite, else
+// npx --no vite; "pnpm" runs pnpm exec vite; "bun" runs bun x --bun vite,
+// on Bun, so Node need not be installed. The default, "", is
+// DetectViteRuntime(root), and with no lockfile root/node_modules/.bin/vite,
+// else vite from PATH.
+func ViteRuntime(name string) ViteOption {
+	return func(c *viteConfig) { c.runtime = name }
+}
+
+// viteRuntimes are the names ViteRuntime accepts.
+var viteRuntimes = []string{"npm", "pnpm", "bun"}
+
+// DetectViteRuntime names the package manager whose lockfile is in root:
+// "bun" for bun.lock or bun.lockb, "pnpm" for pnpm-lock.yaml, "npm" for
+// package-lock.json, checked in that order, or "" for none.
+func DetectViteRuntime(root string) string {
+	for _, l := range []struct{ file, runtime string }{
+		{"bun.lock", "bun"},
+		{"bun.lockb", "bun"},
+		{"pnpm-lock.yaml", "pnpm"},
+		{"package-lock.json", "npm"},
+	} {
+		if st, err := os.Stat(filepath.Join(root, l.file)); err == nil && !st.IsDir() {
+			return l.runtime
+		}
+	}
+	return ""
 }
 
 // VitePipeline is the build half of assets.Vite: it runs vite build and
@@ -71,6 +101,7 @@ type VitePipeline struct {
 	devCommand []string
 	devServer  string
 	devLog     io.Writer
+	runtime    string
 
 	startTimeout time.Duration
 	devMu        sync.Mutex
@@ -83,9 +114,8 @@ type VitePipeline struct {
 var _ Pipeline = (*VitePipeline)(nil)
 
 // NewVite returns the Vite pipeline for the Vite project in root, such as
-// "web". By default it runs root/node_modules/.bin/vite, or vite from PATH,
-// with the build subcommand. Plugin artifacts from Emit are kept in
-// root/gen.
+// "web". By default it runs Vite as ViteRuntime describes, with the build
+// subcommand. Plugin artifacts from Emit are kept in root/gen.
 func NewVite(root string, opts ...ViteOption) *VitePipeline {
 	cfg := viteConfig{devServer: "http://localhost:5173"}
 	for _, o := range opts {
@@ -93,9 +123,12 @@ func NewVite(root string, opts ...ViteOption) *VitePipeline {
 	}
 	return &VitePipeline{
 		root: root, command: cfg.command, devCommand: cfg.devCommand,
-		devServer: cfg.devServer, devLog: cfg.devLog, startTimeout: 30 * time.Second,
+		devServer: cfg.devServer, devLog: cfg.devLog, runtime: cfg.runtime, startTimeout: 30 * time.Second,
 	}
 }
+
+// Root is the Vite project directory NewVite was given.
+func (p *VitePipeline) Root() string { return p.root }
 
 // Build implements Pipeline. Files Vite writes under assets/ are written to
 // dst without that prefix, so the URL /assets/<name> that Vite's own code
@@ -200,7 +233,11 @@ func (p *VitePipeline) Build(ctx context.Context, dst string) (*assets.Manifest,
 func (p *VitePipeline) run(ctx context.Context, outDir string) error {
 	command := p.command
 	if len(command) == 0 {
-		command = []string{p.viteBinary(), "build"}
+		vite, err := p.viteCommand()
+		if err != nil {
+			return fmt.Errorf("pipeline: vite build: %w", err)
+		}
+		command = append(vite, "build")
 	}
 	args := append(command[1:len(command):len(command)],
 		"--outDir", outDir, "--emptyOutDir", "--manifest", "--base", "/", "--assetsDir", viteAssetsDir)
@@ -214,16 +251,53 @@ func (p *VitePipeline) run(ctx context.Context, outDir string) error {
 	return nil
 }
 
-// viteBinary prefers the project's own Vite. The path is absolute because
-// cmd.Dir would otherwise change what a relative path names.
-func (p *VitePipeline) viteBinary() string {
+// viteCommand is the command that runs Vite, without a subcommand, for the
+// runtime set or detected. It fails when the runtime's binary is not
+// installed, so the error names the fix instead of an exec failure.
+func (p *VitePipeline) viteCommand() ([]string, error) {
+	runtime := p.runtime
+	if runtime == "" {
+		runtime = DetectViteRuntime(p.root)
+	}
+	var command []string
+	switch runtime {
+	case "":
+		if local := p.localVite(); local != "" {
+			return []string{local}, nil
+		}
+		if _, err := exec.LookPath("vite"); err != nil {
+			return nil, fmt.Errorf("no %s and no vite on PATH: install the packages in %s, or choose a runtime with assets.ViteRuntime", filepath.Join(p.root, "node_modules", ".bin", "vite"), p.root)
+		}
+		return []string{"vite"}, nil
+	case "npm":
+		if local := p.localVite(); local != "" {
+			return []string{local}, nil
+		}
+		command = []string{"npx", "--no", "vite"}
+	case "pnpm":
+		command = []string{"pnpm", "exec", "vite"}
+	case "bun":
+		command = []string{"bun", "x", "--bun", "vite"}
+	default:
+		return nil, fmt.Errorf("unknown runtime %q: use one of %s", runtime, strings.Join(viteRuntimes, ", "))
+	}
+	if _, err := exec.LookPath(command[0]); err != nil {
+		return nil, fmt.Errorf("runtime %s needs %s on PATH: %w; install it, or choose another runtime with assets.ViteRuntime", runtime, command[0], err)
+	}
+	return command, nil
+}
+
+// localVite is the project's own Vite binary, or "" when it is not
+// installed. The path is absolute because cmd.Dir would otherwise change
+// what a relative path names.
+func (p *VitePipeline) localVite() string {
 	local, err := filepath.Abs(filepath.Join(p.root, "node_modules", ".bin", "vite"))
 	if err == nil {
 		if found, err := exec.LookPath(local); err == nil {
 			return found
 		}
 	}
-	return "vite"
+	return ""
 }
 
 type viteChunk struct {
@@ -320,7 +394,9 @@ func (p *VitePipeline) Start(ctx context.Context) error {
 
 	command := p.devCommand
 	if len(command) == 0 {
-		command = []string{p.viteBinary()}
+		if command, err = p.viteCommand(); err != nil {
+			return fmt.Errorf("pipeline: vite dev server: %w", err)
+		}
 	}
 	args := append(command[1:len(command):len(command)], "--port", port, "--strictPort")
 	runCtx, cancel := context.WithCancel(ctx)

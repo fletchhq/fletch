@@ -663,6 +663,7 @@ func renderEnvMiddleware(a assets.Resolver, i images.Service) func(http.Handler)
 func withRenderEnv(ctx context.Context, env *renderEnv) context.Context {
 	ctx = context.WithValue(ctx, renderEnvKey{}, env)
 	ctx = imgrt.WithService(ctx, env.images)
+	ctx = assets.NewContext(ctx, env.assets)
 	return crest.WithAssetResolver(ctx, crest.AssetResolverFunc(func(logical string) string {
 		if asset, err := env.assets.Resolve(ctx, logical); err == nil && asset.URL != "" {
 			return asset.URL

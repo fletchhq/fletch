@@ -32,7 +32,9 @@ import (
 
 const usage = `usage:
   fletch new <name> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]
-                                           write a runnable app (--single-config: one config/app.yaml)
+             [--js esbuild|importmap|vite] [--pm npm|pnpm|bun]
+                                           write a runnable app (--single-config: one config/app.yaml;
+                                           --js: the front end, default esbuild; --pm: what runs Vite)
   fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
                                            3-way merge the app's scaffold files with this Fletch's templates
   fletch mod sync [--dir <app>] [--dry-run] [--json]

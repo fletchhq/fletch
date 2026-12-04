@@ -35,6 +35,11 @@ func ViteDevServer(baseURL string) Option {
 	return func(c *config) { c.devServer = strings.TrimRight(baseURL, "/") }
 }
 
+// ViteRuntime names the package manager that runs Vite for the CLI's dev
+// server and build: "npm", "pnpm", or "bun". The default, "", picks one
+// from the lockfile in the Vite root. The CLI reads it from Describe.
+func ViteRuntime(name string) Option { return func(c *config) { c.runtime = name } }
+
 // ViteResolver is the Resolver for apps whose front end is a Vite project.
 type ViteResolver struct {
 	cfg  config
@@ -149,6 +154,9 @@ func (r *ViteResolver) Describe() Description {
 	d := Description{Provider: "vite", Settings: map[string]string{}, CDN: redactCDN(r.cfg.cdn)}
 	if r.cfg.viteRoot != "" {
 		d.Settings["root"] = r.cfg.viteRoot
+	}
+	if r.cfg.runtime != "" {
+		d.Settings["runtime"] = r.cfg.runtime
 	}
 	if r.dev() {
 		d.Settings["mode"] = "dev"

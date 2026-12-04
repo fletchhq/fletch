@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{a.Title}</title>
+  <link rel="stylesheet" href={asset("css/app.css")}>
+  <assets.ImportMapTags entry="app/main" />
+  <slot name="head" />
+</head>
+<body>
+  <partials.Nav title={a.Title} />
+  <main class="shell"><slot /></main>
+  <slot name="scripts" />
+</body>
+</html>

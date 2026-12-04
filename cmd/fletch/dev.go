@@ -260,6 +260,9 @@ func selectAssetPipelineAt(info ax.SubsystemInfo, srcRoot string, viteOpts ...pi
 		if ds := info.Settings["dev_server"]; ds != "" && ds != "[redacted]" {
 			opts = append(opts, pipeline.ViteDevServer(ds))
 		}
+		if rt := info.Settings["runtime"]; rt != "" {
+			opts = append(opts, pipeline.ViteRuntime(rt))
+		}
 		root := info.Settings["root"]
 		if root == "" {
 			root = "."
