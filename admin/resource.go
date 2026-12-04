@@ -1,0 +1,355 @@
+package admin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/fletchhq/fletch/auth/rbac"
+)
+
+type resourceMeta struct {
+	slug, kind       string
+	singular, plural string
+	icon, group      string
+	navOrder         int
+	hidden           bool
+	badge            func(context.Context) (BadgeValue, error)
+	perPage          int
+	perChoices       []int
+	defaultSort      string
+	defaultDesc      bool
+	requireTxAudit   bool
+	idParse          func(string) (any, error)
+	idFormat         func(any) string
+	errs             []error
+}
+
+// Labels sets the singular and plural names, such as "Product", "Products".
+func Labels(singular, plural string) ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.singular, m.plural = singular, plural })
+}
+
+// Icon names the sidebar icon: package, receipt, users, shopping-cart,
+// tag, folder, file-text, box, settings, inbox, layout-dashboard, or a
+// symbol added with WithIcons.
+func Icon(name string) ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.icon = name })
+}
+
+// Kind sets the rbac kind, the part before the colon in "product:update".
+// Default: the slug without a trailing s.
+func Kind(kind string) ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.kind = kind })
+}
+
+// PerPage sets the default page size and the choices offered.
+func PerPage(n int, choices ...int) ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.perPage, m.perChoices = n, choices })
+}
+
+// DefaultSort orders the index by a Sortable field when the URL names none.
+func DefaultSort(key string, desc bool) ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.defaultSort, m.defaultDesc = key, desc })
+}
+
+// RequireTxAudit refuses to register the resource on a panel without
+// WithTxAudit, so its writes and their audit events commit together.
+func RequireTxAudit() ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.requireTxAudit = true })
+}
+
+// IDCodec parses and formats IDs of a type other than string, int, int32,
+// and int64.
+func IDCodec(parse func(string) (any, error), format func(any) string) ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.idParse, m.idFormat = parse, format })
+}
+
+// Registrable is something a Panel can register: a resource.
+type Registrable interface {
+	register(p *Panel) (resourceRT, error)
+}
+
+// Resource is a typed admin resource over rows of type T keyed by ID.
+type Resource[T any, ID comparable] struct {
+	meta     resourceMeta
+	repo     Repository[T, ID]
+	key      func(*T) ID
+	title    func(*T) string
+	subtitle func(*T) string
+	fields   []FieldDef[T]
+	actions  []ActionDef[T, ID]
+}
+
+var slugRE = nameRE
+
+// NewResource defines a resource served at /<panel>/<slug>.
+func NewResource[T any, ID comparable](slug string, repo Repository[T, ID], opts ...ResourceOption) *Resource[T, ID] {
+	r := &Resource[T, ID]{meta: resourceMeta{slug: slug, perPage: 25, perChoices: []int{10, 25, 50, 100}}, repo: repo}
+	for _, o := range opts {
+		o.applyResource(&r.meta)
+	}
+	if r.meta.kind == "" {
+		r.meta.kind = strings.TrimSuffix(slug, "s")
+	}
+	if r.meta.plural == "" {
+		r.meta.plural = humanize(slug)
+	}
+	if r.meta.singular == "" {
+		r.meta.singular = humanize(r.meta.kind)
+	}
+	if r.meta.icon == "" {
+		r.meta.icon = "box"
+	}
+	return r
+}
+
+// Key reads the row's ID. Required.
+func (r *Resource[T, ID]) Key(fn func(*T) ID) *Resource[T, ID] { r.key = fn; return r }
+
+// Title is the row's display name. Required.
+func (r *Resource[T, ID]) Title(fn func(*T) string) *Resource[T, ID] { r.title = fn; return r }
+
+// Subtitle is shown under the title on the detail view.
+func (r *Resource[T, ID]) Subtitle(fn func(*T) string) *Resource[T, ID] { r.subtitle = fn; return r }
+
+// Fields sets the resource's fields, in display order.
+func (r *Resource[T, ID]) Fields(fs ...FieldDef[T]) *Resource[T, ID] {
+	r.fields = append(r.fields, fs...)
+	return r
+}
+
+// Actions adds row actions, shown on the detail view.
+func (r *Resource[T, ID]) Actions(as ...ActionDef[T, ID]) *Resource[T, ID] {
+	r.actions = append(r.actions, as...)
+	return r
+}
+
+func (r *Resource[T, ID]) register(p *Panel) (resourceRT, error) {
+	m := r.meta
+	var errs []error
+	errs = append(errs, m.errs...)
+	if !slugRE.MatchString(m.slug) || m.slug == "pages" {
+		errs = append(errs, fmt.Errorf("slug %q must be lower snake case and not \"pages\"", m.slug))
+	}
+	if r.repo == nil {
+		errs = append(errs, errors.New("no repository"))
+	}
+	if r.key == nil {
+		errs = append(errs, errors.New("Key is required"))
+	}
+	if r.title == nil {
+		errs = append(errs, errors.New("Title is required"))
+	}
+	if m.perPage < 1 || m.perPage > 100 {
+		errs = append(errs, fmt.Errorf("PerPage %d must be between 1 and 100", m.perPage))
+	}
+	if !slices.Contains(m.perChoices, m.perPage) {
+		m.perChoices = append(slices.Clone(m.perChoices), m.perPage)
+		slices.Sort(m.perChoices)
+	}
+	if m.requireTxAudit && p.txRec == nil {
+		errs = append(errs, errors.New("RequireTxAudit needs a panel WithTxAudit"))
+	}
+	rt := &resRT[T, ID]{r: r, m: m, p: p, byName: map[string]FieldDef[T]{}, deps: map[string]bool{}}
+	rt.writer, _ = r.repo.(Writer[T, ID])
+	_, rt.nockBacked = r.repo.(nockRepo)
+	if err := rt.initIDCodec(); err != nil {
+		errs = append(errs, err)
+	}
+	for _, f := range r.fields {
+		fm := f.meta()
+		errs = append(errs, fm.errs...)
+		if _, dup := rt.byName[fm.name]; dup {
+			errs = append(errs, fmt.Errorf("duplicate field %q", fm.name))
+		}
+		rt.byName[fm.name] = f
+		if fm.sensitive && fm.auditValues {
+			errs = append(errs, fmt.Errorf("field %q is both Sensitive and AuditValues", fm.name))
+		}
+		for _, o := range fm.opts {
+			if !o.tone.valid() {
+				errs = append(errs, fmt.Errorf("field %q: option %q has an unknown tone", fm.name, o.Value))
+			}
+		}
+	}
+	for _, f := range r.fields {
+		for _, d := range f.meta().dependsOn {
+			if _, ok := rt.byName[d]; !ok {
+				errs = append(errs, fmt.Errorf("field %q depends on unknown field %q", f.meta().name, d))
+			}
+			rt.deps[d] = true
+		}
+	}
+	if m.defaultSort != "" {
+		if f, ok := rt.byName[m.defaultSort]; !ok || !f.meta().sortable {
+			errs = append(errs, fmt.Errorf("DefaultSort %q is not a Sortable field", m.defaultSort))
+		}
+	}
+	keys := map[string]bool{}
+	for _, a := range r.actions {
+		am := a.actionMeta()
+		errs = append(errs, am.errs...)
+		if keys[am.key] || slices.Contains([]string{"list", "view", "create", "update", "delete"}, am.key) {
+			errs = append(errs, fmt.Errorf("action key %q is taken", am.key))
+		}
+		keys[am.key] = true
+		if am.transactional && p.txFn == nil && p.db == nil {
+			errs = append(errs, fmt.Errorf("action %q is Transactional but the panel has no WithDB or WithTx", am.key))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("resource %q: %w", m.slug, err)
+	}
+	return rt, nil
+}
+
+// resourceRT is a registered resource with its types erased, so the panel
+// and the views handle every resource alike.
+type resourceRT interface {
+	info() *resourceMeta
+	writable() bool
+	permissions() []rbac.Permission
+	index(ctx context.Context, q indexQuery) indexResult
+	detail(ctx context.Context, rawID string) (detailResult, error)
+	openForm(ctx context.Context, rawID string) (formHandle, error)
+	deleteRow(ctx context.Context, rawID string) error
+	runAction(ctx context.Context, rawID, key string) (Result, error)
+}
+
+type nockRepo interface {
+	versionOf(ctx context.Context, id any) (any, bool, error)
+}
+
+type resRT[T any, ID comparable] struct {
+	r          *Resource[T, ID]
+	m          resourceMeta
+	p          *Panel
+	writer     Writer[T, ID]
+	nockBacked bool
+	parseID    func(string) (ID, error)
+	formatID   func(ID) string
+	byName     map[string]FieldDef[T]
+	deps       map[string]bool
+}
+
+func (rt *resRT[T, ID]) info() *resourceMeta { return &rt.m }
+func (rt *resRT[T, ID]) writable() bool      { return rt.writer != nil }
+
+func (rt *resRT[T, ID]) perm(verb string) rbac.Permission {
+	return rbac.Permission(rt.m.kind + ":" + verb)
+}
+
+func (rt *resRT[T, ID]) permissions() []rbac.Permission {
+	perms := []rbac.Permission{rt.perm("list"), rt.perm("view")}
+	if rt.writer != nil {
+		perms = append(perms, rt.perm("create"), rt.perm("update"), rt.perm("delete"))
+	}
+	for _, f := range rt.r.fields {
+		if c := f.meta().can; c != "" {
+			perms = append(perms, c)
+		}
+		if c := f.meta().canEdit; c != "" {
+			perms = append(perms, c)
+		}
+	}
+	for _, a := range rt.r.actions {
+		perms = append(perms, a.actionMeta().perm(rt.m.kind))
+	}
+	return perms
+}
+
+func (rt *resRT[T, ID]) initIDCodec() error {
+	if rt.m.idParse != nil && rt.m.idFormat != nil {
+		parse, format := rt.m.idParse, rt.m.idFormat
+		rt.parseID = func(s string) (ID, error) {
+			v, err := parse(s)
+			if err != nil {
+				var zero ID
+				return zero, err
+			}
+			id, ok := v.(ID)
+			if !ok {
+				return id, fmt.Errorf("IDCodec parsed %T, not the resource's ID type", v)
+			}
+			return id, nil
+		}
+		rt.formatID = func(id ID) string { return format(id) }
+		return nil
+	}
+	var zero ID
+	switch any(zero).(type) {
+	case string, int, int32, int64:
+	default:
+		return fmt.Errorf("ID type %T needs IDCodec", zero)
+	}
+	rt.parseID = func(s string) (ID, error) {
+		var id ID
+		var err error
+		switch p := any(&id).(type) {
+		case *string:
+			*p = s
+		case *int:
+			*p, err = strconv.Atoi(s)
+		case *int32:
+			var n int64
+			n, err = strconv.ParseInt(s, 10, 32)
+			*p = int32(n)
+		case *int64:
+			*p, err = strconv.ParseInt(s, 10, 64)
+		}
+		if err != nil || s == "" {
+			return id, ErrNotFound
+		}
+		return id, nil
+	}
+	rt.formatID = func(id ID) string {
+		switch x := any(id).(type) {
+		case string:
+			return x
+		case int:
+			return strconv.Itoa(x)
+		case int32:
+			return strconv.FormatInt(int64(x), 10)
+		case int64:
+			return strconv.FormatInt(x, 10)
+		}
+		return ""
+	}
+	return nil
+}
+
+func (rt *resRT[T, ID]) basePath() string { return rt.p.path + "/" + rt.m.slug }
+
+func (rt *resRT[T, ID]) rowPath(id ID) string {
+	return rt.basePath() + "/" + url.PathEscape(rt.formatID(id))
+}
+
+// find loads a row through the repository, which applies its scope.
+func (rt *resRT[T, ID]) find(ctx context.Context, rawID string) (ID, *T, error) {
+	id, err := rt.parseID(rawID)
+	if err != nil {
+		return id, nil, ErrNotFound
+	}
+	row, err := rt.r.repo.Find(ctx, id)
+	if err != nil {
+		if isNotFound(err) {
+			return id, nil, ErrNotFound
+		}
+		return id, nil, err
+	}
+	return id, &row, nil
+}
+
+func (rt *resRT[T, ID]) canSee(ctx context.Context, f FieldDef[T]) bool {
+	c := f.meta().can
+	return c == "" || rt.p.can(ctx, c)
+}
+
+func (rt *resRT[T, ID]) env(detail bool) *renderEnv {
+	return &renderEnv{tz: rt.p.tz, moneyFn: rt.p.money, markdown: rt.p.markdown, detail: detail}
+}

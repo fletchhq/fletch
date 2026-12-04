@@ -1,0 +1,102 @@
+package admin
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/fletchhq/fletch/admin/internal/views"
+	"github.com/fletchhq/fletch/audit"
+	"github.com/fletchhq/fletch/nock"
+)
+
+type detailResult struct {
+	data  views.Detail
+	title string
+}
+
+func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult, error) {
+	if err := rt.p.require(ctx, rt.perm("view"), nil); err != nil {
+		return detailResult{}, err
+	}
+	id, row, err := rt.find(ctx, rawID)
+	if err != nil {
+		return detailResult{}, err
+	}
+	if err := rt.p.require(ctx, rt.perm("view"), row); err != nil {
+		return detailResult{}, err
+	}
+	m := &rt.m
+	d := views.Detail{
+		Title:     rt.r.title(row),
+		Singular:  strings.ToLower(m.singular),
+		BackHref:  rt.basePath(),
+		BackLabel: m.plural,
+	}
+	if rt.r.subtitle != nil {
+		d.Subtitle = rt.r.subtitle(row)
+	}
+	env := rt.env(true)
+	for _, f := range rt.r.fields {
+		fm := f.meta()
+		if !fm.onDetail || !rt.canSee(ctx, f) {
+			continue
+		}
+		d.Fields = append(d.Fields, views.DetailField{
+			Label: fm.displayLabel(),
+			Cell:  f.cell(ctx, env, row),
+			Wide:  fm.kind == kindMarkdown || fm.kind == kindTextarea || fm.kind == kindJSON || fm.kind == kindKeyValue,
+		})
+	}
+	if rt.writer != nil {
+		if rt.p.require(ctx, rt.perm("update"), row) == nil {
+			d.EditURL = rt.rowPath(id) + "/edit"
+		}
+		if rt.p.require(ctx, rt.perm("delete"), row) == nil {
+			d.DeleteURL = rt.rowPath(id) + "/delete"
+		}
+	}
+	for _, a := range rt.r.actions {
+		am := a.actionMeta()
+		if rt.p.require(ctx, am.perm(m.kind), row) != nil || !a.available(ctx, row) {
+			continue
+		}
+		d.Actions = append(d.Actions, views.ActionButton{
+			Label:       am.label,
+			URL:         rt.rowPath(id) + "/actions/" + am.key,
+			Confirm:     am.confirm,
+			Destructive: am.destructive,
+		})
+	}
+	return detailResult{data: d, title: d.Title}, nil
+}
+
+// errStillReferenced means a delete hit a foreign key.
+var errStillReferenced = errors.New("admin: the record is still referenced")
+
+func (rt *resRT[T, ID]) deleteRow(ctx context.Context, rawID string) error {
+	p, kind := rt.p, rt.m.kind
+	ev := audit.Event{Action: "admin." + kind + ".delete", Resource: kind + "/" + rawID, Metadata: map[string]any{"panel": p.id}}
+	if rt.writer == nil {
+		return ErrNotFound
+	}
+	if err := p.require(ctx, rt.perm("delete"), nil); err != nil {
+		p.recordDenied(ctx, ev)
+		return err
+	}
+	id, row, err := rt.find(ctx, rawID)
+	if err != nil {
+		return err
+	}
+	ev.Resource = kind + "/" + rt.formatID(id)
+	if err := p.require(ctx, rt.perm("delete"), row); err != nil {
+		p.recordDenied(ctx, ev)
+		return err
+	}
+	ev.Outcome = audit.Success
+	err = p.mutate(ctx, &ev, func(ctx context.Context) error { return rt.writer.Delete(ctx, id) })
+	if errors.Is(err, nock.ErrForeignKey) {
+		return errStillReferenced
+	}
+	return err
+}

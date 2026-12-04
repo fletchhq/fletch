@@ -1,0 +1,474 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"html"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/fletchhq/fletch/admin/internal/views"
+	"github.com/fletchhq/fletch/audit"
+	"github.com/fletchhq/fletch/nock"
+)
+
+// errRejectedField is returned when a form submission names a field the
+// subject cannot edit: hidden by Can, read-only, or unknown.
+var errRejectedField = errors.New("admin: the submission included a field that cannot be edited")
+
+type formHandle interface {
+	data(ctx context.Context) views.FormData
+	change(ctx context.Context, payload map[string][]string)
+	save(ctx context.Context, payload map[string][]string) (redirect string, err error)
+	preview(ctx context.Context, field, text string) (string, bool)
+}
+
+type fieldMode int
+
+const (
+	modeHidden fieldMode = iota
+	modeReadOnly
+	modeEditable
+)
+
+type formState[T any, ID comparable] struct {
+	rt       *resRT[T, ID]
+	create   bool
+	id       ID
+	row      *T
+	version  any
+	draft    map[string][]string
+	defaults map[string][]string
+	errs     map[string]string
+	notes    map[string]string
+	formErr  string
+	reload   string
+}
+
+func (rt *resRT[T, ID]) openForm(ctx context.Context, rawID string) (formHandle, error) {
+	if rt.writer == nil {
+		return nil, ErrNotFound
+	}
+	st := &formState[T, ID]{rt: rt, create: rawID == "", draft: map[string][]string{}, defaults: map[string][]string{}, errs: map[string]string{}, notes: map[string]string{}}
+	if st.create {
+		if err := rt.p.require(ctx, rt.perm("create"), nil); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := rt.p.require(ctx, rt.perm("update"), nil); err != nil {
+			return nil, err
+		}
+		id, row, err := rt.find(ctx, rawID)
+		if err != nil {
+			return nil, err
+		}
+		if err := rt.p.require(ctx, rt.perm("update"), row); err != nil {
+			return nil, err
+		}
+		st.id, st.row = id, row
+		if vr, ok := rt.r.repo.(nockRepo); ok {
+			v, has, err := vr.versionOf(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if has {
+				st.version = v
+			}
+		}
+	}
+	env := rt.env(false)
+	for _, f := range rt.r.fields {
+		if fm := f.meta(); fm.onForms && !fm.computed && !st.create {
+			st.draft[fm.name] = f.formRaw(env, st.row)
+		}
+	}
+	st.reconcile(ctx, true)
+	return st, nil
+}
+
+func (st *formState[T, ID]) values(env *renderEnv) Values {
+	vals := Values{m: map[string]formValue{}}
+	for _, f := range st.rt.r.fields {
+		name := f.meta().name
+		if raw, ok := st.draft[name]; ok {
+			if v, null, err := f.decode(env, raw); err == nil {
+				vals.m[name] = formValue{v: v, null: null}
+			}
+			continue
+		}
+		if st.row != nil {
+			v, ok := f.rowValue(st.row)
+			vals.m[name] = formValue{v: v, null: !ok}
+		}
+	}
+	return vals
+}
+
+func (st *formState[T, ID]) mode(ctx context.Context, f FieldDef[T], vals Values) fieldMode {
+	rt, fm := st.rt, f.meta()
+	if !fm.onForms || fm.computed || !rt.canSee(ctx, f) || !f.visibleWhen(ctx, vals) {
+		return modeHidden
+	}
+	ro := f.readOnlyFor(ctx, st.row) ||
+		(fm.canEdit != "" && !rt.p.can(ctx, fm.canEdit)) ||
+		(fm.createOnly && !st.create) ||
+		(fm.kind == kindStatus && !fm.editable) ||
+		(rt.nockBacked && !f.hasAssign())
+	if ro {
+		if st.create {
+			return modeHidden
+		}
+		return modeReadOnly
+	}
+	return modeEditable
+}
+
+func listKind(kind string) bool {
+	switch kind {
+	case kindBoolean, kindToggle, kindMultiSelect, kindTags:
+		return true
+	}
+	return false
+}
+
+// reconcile re-runs OptionsFunc and DefaultFunc after the draft changed: a
+// value no longer among its options is cleared with a note, and a default
+// the user has not overridden follows its inputs.
+func (st *formState[T, ID]) reconcile(ctx context.Context, clearStale bool) {
+	env := st.rt.env(false)
+	for range 2 {
+		vals := st.values(env)
+		for _, f := range st.rt.r.fields {
+			fm := f.meta()
+			if st.mode(ctx, f, vals) != modeEditable {
+				continue
+			}
+			if fm.hasOptionsFunc && clearStale {
+				opts, err := f.options(ctx, vals)
+				if err != nil {
+					continue
+				}
+				cur := st.draft[fm.name]
+				kept := slices.DeleteFunc(slices.Clone(cur), func(v string) bool {
+					o, ok := findOption(opts, v)
+					return v != "" && (!ok || o.disabled)
+				})
+				if len(kept) < len(cur) {
+					st.draft[fm.name] = kept
+					st.notes[fm.name] = "The previous choice is no longer available and was cleared."
+					vals = st.values(env)
+				}
+			}
+			if st.create && fm.hasDefault {
+				d, _ := f.defaultRaw(ctx, env, vals)
+				cur, prev := st.draft[fm.name], st.defaults[fm.name]
+				if len(cur) == 0 || slices.Equal(cur, prev) {
+					st.draft[fm.name] = d
+				}
+				st.defaults[fm.name] = d
+				vals = st.values(env)
+			}
+		}
+	}
+}
+
+// apply merges submitted values into the draft for the fields that are
+// editable once the submitted values are taken into account; anything else
+// submitted is dropped. Absent checkboxes mean unchecked. A change clears
+// choices that left their options; a save keeps them so validation fails.
+func (st *formState[T, ID]) apply(ctx context.Context, payload map[string][]string, clearStale bool) {
+	merged := maps.Clone(st.draft)
+	for k, v := range payload {
+		if _, ok := st.rt.byName[k]; ok {
+			merged[k] = v
+		}
+	}
+	saved := st.draft
+	st.draft = merged
+	vals := st.values(st.rt.env(false))
+	st.draft = saved
+	for _, f := range st.rt.r.fields {
+		name := f.meta().name
+		if st.mode(ctx, f, vals) != modeEditable {
+			continue
+		}
+		if raw, ok := payload[name]; ok {
+			st.draft[name] = raw
+			delete(st.notes, name)
+		} else if listKind(f.meta().kind) {
+			st.draft[name] = nil
+		}
+	}
+	st.reconcile(ctx, clearStale)
+}
+
+func (st *formState[T, ID]) change(ctx context.Context, payload map[string][]string) {
+	st.apply(ctx, payload, true)
+}
+
+// rejectedKeys lists submitted names that are not editable fields, judged
+// with the submitted values, since VisibleWhen may depend on them.
+func (st *formState[T, ID]) rejectedKeys(ctx context.Context, payload map[string][]string) []string {
+	saved := st.draft
+	st.draft = maps.Clone(saved)
+	for k, v := range payload {
+		if _, ok := st.rt.byName[k]; ok {
+			st.draft[k] = v
+		}
+	}
+	vals := st.values(st.rt.env(false))
+	st.draft = saved
+	var out []string
+	for k := range payload {
+		f, ok := st.rt.byName[k]
+		if !ok || st.mode(ctx, f, vals) != modeEditable {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]string) (string, error) {
+	rt, p := st.rt, st.rt.p
+	verb := "update"
+	if st.create {
+		verb = "create"
+	}
+	resource := rt.m.kind
+	if !st.create {
+		resource += "/" + rt.formatID(st.id)
+	}
+	deny := func(err error, meta map[string]any) (string, error) {
+		meta["panel"] = p.id
+		p.recordDenied(ctx, audit.Event{Action: "admin." + rt.m.kind + "." + verb, Resource: resource, Metadata: meta})
+		return "", err
+	}
+	if st.create {
+		if err := p.require(ctx, rt.perm("create"), nil); err != nil {
+			return deny(err, map[string]any{})
+		}
+	} else {
+		_, row, err := rt.find(ctx, rt.formatID(st.id))
+		if err != nil {
+			if isNotFound(err) {
+				st.formErr = "This " + strings.ToLower(rt.m.singular) + " no longer exists."
+				return "", nil
+			}
+			return "", err
+		}
+		if err := p.require(ctx, rt.perm("update"), row); err != nil {
+			return deny(err, map[string]any{})
+		}
+	}
+	if bad := st.rejectedKeys(ctx, payload); len(bad) > 0 {
+		st.formErr = "The form sent a field you cannot change. Reload the page and try again."
+		return deny(errRejectedField, map[string]any{"rejected": bad})
+	}
+	st.apply(ctx, payload, false)
+
+	env := rt.env(false)
+	vals := st.values(env)
+	var ch Changes
+	errs := &FieldErrors{}
+	for _, f := range rt.r.fields {
+		fm := f.meta()
+		if st.mode(ctx, f, vals) != modeEditable {
+			continue
+		}
+		raw := st.draft[fm.name]
+		v, null, err := f.decode(env, raw)
+		if err != nil {
+			errs.Add(fm.name, err.Error())
+			continue
+		}
+		empty := len(raw) == 0 || strings.TrimSpace(strings.Join(raw, "")) == ""
+		if st.create {
+			if empty && !null && !listKind(fm.kind) {
+				if fm.required {
+					errs.Add(fm.name, "is required")
+				}
+				continue
+			}
+		}
+		if err := f.check(ctx, v, null, vals); err != nil {
+			errs.Add(fm.name, err.Error())
+			continue
+		}
+		if !st.create {
+			if ov, ok := f.rowValue(st.row); f.equal(v, null, ov, !ok) {
+				continue
+			}
+		}
+		ch.set(fm.name, changeValue{v: v, null: null, assign: f.assignment})
+	}
+	st.errs = errs.Fields()
+	st.formErr, st.reload = "", ""
+	if errs.Len() > 0 {
+		st.formErr = "Check the highlighted fields."
+		return "", nil
+	}
+	if !st.create && ch.Len() == 0 {
+		return rt.rowPath(st.id) + "?n=unchanged", nil
+	}
+	ch.version = st.version
+
+	meta := map[string]any{"panel": p.id, "changed": ch.Names()}
+	before, after := map[string]any{}, map[string]any{}
+	for _, name := range ch.Names() {
+		f := rt.byName[name]
+		if !f.meta().auditValues || f.meta().sensitive {
+			continue
+		}
+		cv := ch.vals[name]
+		after[name] = f.auditValue(cv.v, cv.null)
+		if st.row != nil {
+			ov, ok := f.rowValue(st.row)
+			before[name] = f.auditValue(ov, !ok)
+		}
+	}
+	if len(after) > 0 {
+		meta["after"] = after
+		if !st.create {
+			meta["before"] = before
+		}
+	}
+	ev := audit.Event{Action: "admin." + rt.m.kind + "." + verb, Resource: resource, Outcome: audit.Success, Metadata: meta}
+	id := st.id
+	err := p.mutate(ctx, &ev, func(ctx context.Context) error {
+		if st.create {
+			newID, err := rt.writer.Create(ctx, ch)
+			if err != nil {
+				return err
+			}
+			id = newID
+			ev.Resource = rt.m.kind + "/" + rt.formatID(newID)
+			return nil
+		}
+		return rt.writer.Update(ctx, st.id, ch)
+	})
+	if err != nil {
+		st.mapSaveError(ctx, err)
+		return "", nil
+	}
+	notice := "updated"
+	if st.create {
+		notice = "created"
+	}
+	return rt.rowPath(id) + "?n=" + notice, nil
+}
+
+func (st *formState[T, ID]) mapSaveError(ctx context.Context, err error) {
+	rt := st.rt
+	noun := strings.ToLower(rt.m.singular)
+	var fe *FieldErrors
+	switch {
+	case errors.Is(err, ErrConflict):
+		st.formErr = "This " + noun + " was changed by someone else after you opened it. Your edits were not saved; reload to see the latest version."
+		st.reload = rt.rowPath(st.id) + "/edit"
+	case errors.As(err, &fe):
+		st.errs = fe.Fields()
+		st.formErr = "Check the highlighted fields."
+	case errors.Is(err, nock.ErrUniqueViolation):
+		for _, f := range rt.r.fields {
+			if f.meta().unique {
+				st.errs[f.meta().name] = "is already taken"
+				st.formErr = "Check the highlighted fields."
+				return
+			}
+		}
+		st.formErr = "A " + noun + " with these values already exists."
+	case errors.Is(err, nock.ErrForeignKey):
+		st.formErr = "This " + noun + " refers to a record that does not exist."
+	case isNotFound(err):
+		st.formErr = "This " + noun + " no longer exists."
+	default:
+		slog.ErrorContext(ctx, "admin: save failed", "resource", rt.m.slug, "err", err)
+		st.formErr = "Could not save this " + noun + ". Try again."
+	}
+}
+
+func (st *formState[T, ID]) data(ctx context.Context) views.FormData {
+	rt := st.rt
+	m := &rt.m
+	d := views.FormData{Singular: m.singular, Error: st.formErr, ReloadURL: st.reload}
+	if st.create {
+		d.Title, d.SubmitLabel, d.CancelURL = "New "+m.singular, "Create "+m.singular, rt.basePath()
+	} else {
+		d.Title, d.SubmitLabel, d.CancelURL = "Edit "+m.singular, "Save changes", rt.rowPath(st.id)
+		d.Subtitle = rt.r.title(st.row)
+	}
+	env := rt.env(false)
+	vals := st.values(env)
+	for _, f := range rt.r.fields {
+		fm := f.meta()
+		mode := st.mode(ctx, f, vals)
+		if mode == modeHidden {
+			continue
+		}
+		ff := views.FormField{
+			Name: fm.name, ID: "f-" + fm.name, Label: fm.displayLabel(), Help: fm.help, Placeholder: fm.ph,
+			Kind: fm.kind, Required: fm.required, Error: st.errs[fm.name], Note: st.notes[fm.name],
+			Dep: rt.deps[fm.name], Rows: fm.rows,
+		}
+		if mode == modeReadOnly {
+			ff.ReadOnly = true
+			ff.Display = f.cell(ctx, rt.env(true), st.row)
+			if ff.Display.Kind == "html" {
+				ff.Display = views.Cell{Kind: "pre", Text: html.UnescapeString(first(f.formRaw(env, st.row)))}
+			}
+			d.Fields = append(d.Fields, ff)
+			continue
+		}
+		raw := st.draft[fm.name]
+		ff.Value, ff.Values = first(raw), raw
+		switch fm.kind {
+		case kindSelect, kindStatus, kindMultiSelect:
+			opts, err := f.options(ctx, vals)
+			if err != nil {
+				ff.Note = "Choices could not be loaded."
+			}
+			for _, o := range opts {
+				ff.Options = append(ff.Options, views.FormOption{Value: o.Value, Label: o.Label, Selected: slices.Contains(raw, o.Value), Disabled: o.disabled})
+			}
+		case kindToggle, kindBoolean:
+			ff.Checked = first(raw) == "true"
+		case kindTags:
+			b, _ := json.Marshal(append([]string{}, raw...))
+			ff.Value = string(b)
+		case kindMoney:
+			ff.Prefix, ff.Suffix = strings.TrimSpace(currencySymbol[fm.currency]), fm.currency
+			if ff.Prefix == "" {
+				ff.Prefix = fm.currency
+				ff.Suffix = ""
+			}
+		case kindNumber:
+			ff.InputMode, ff.Suffix = "numeric", fm.suffix
+			if fm.float {
+				ff.InputMode = "decimal"
+			}
+		}
+		d.Fields = append(d.Fields, ff)
+	}
+	return d
+}
+
+func (st *formState[T, ID]) preview(ctx context.Context, field, text string) (string, bool) {
+	f, ok := st.rt.byName[field]
+	if !ok || f.meta().kind != kindMarkdown || !st.rt.canSee(ctx, f) || len(text) > 1<<20 {
+		return "", false
+	}
+	if md := st.rt.p.markdown; md != nil {
+		if c, err := md(ctx, text); err == nil && c != nil {
+			var buf bytes.Buffer
+			if c.Render(ctx, &buf) == nil {
+				return buf.String(), true
+			}
+		}
+	}
+	return `<p class="pre">` + html.EscapeString(text) + `</p>`, true
+}

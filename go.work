@@ -2,6 +2,7 @@ go 1.27
 
 use (
 	.
+	./admin
 	./alpine
 	./assets
 	./assets/pipeline
@@ -69,6 +70,7 @@ use (
 // each released version back at the workspace copy.
 replace (
 	github.com/fletchhq/fletch v0.1.0 => ./
+	github.com/fletchhq/fletch/admin v0.1.0 => ./admin
 	github.com/fletchhq/fletch/alpine v0.1.0 => ./alpine
 	github.com/fletchhq/fletch/assets v0.1.0 => ./assets
 	github.com/fletchhq/fletch/assets/pipeline v0.1.0 => ./assets/pipeline

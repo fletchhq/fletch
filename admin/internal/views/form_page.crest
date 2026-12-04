@@ -1,0 +1,20 @@
+<section class="page">
+  <header class="page-head">
+    <div class="page-heading">
+      <h1>{v.Data.Title}</h1>
+      {if v.Data.Subtitle != ""}<p class="lead">{v.Data.Subtitle}</p>{/if}
+    </div>
+  </header>
+  {if v.Data.Error != ""}<div class="alert alert-danger" role="alert"><svg class="icon" aria-hidden="true"><use href="#i-circle-alert"></use></svg><p>{v.Data.Error}</p>{if v.Data.ReloadURL != ""}<a class="btn btn-sm" href={v.Data.ReloadURL}>Reload</a>{/if}</div>{/if}
+  <form class="card form" x-data="adminForm" x-on:submit.prevent="save" x-on:change="changed" x-on:input="typed" novalidate>
+    <div class="card-head"><h2 class="card-title">Details</h2></div>
+    <div class="form-grid">
+      {for _, f := range v.Data.Fields key f.Name}<FieldInput f={f} />{/for}
+    </div>
+    <footer class="form-bar">
+      <p class="dirty" id="admin-dirty" data-f-ignore><span class="dirty-note" x-show="dirty" x-cloak><span class="dirty-dot" aria-hidden="true"></span><span x-text="dirtyText"></span></span></p>
+      <a class="btn" href={v.Data.CancelURL}>Cancel</a>
+      <button class="btn btn-primary" type="submit" x-bind:disabled="saving"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>{v.Data.SubmitLabel}</button>
+    </footer>
+  </form>
+</section>

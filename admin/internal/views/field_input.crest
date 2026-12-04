@@ -1,0 +1,71 @@
+<div class={"field k-" + f.F.Kind} class:wide={f.F.Wide} class:has-error={f.F.Error != ""} data-field={f.F.Name} data-dep={f.F.Dep}>
+  {if (f.F.Kind == "toggle" || f.F.Kind == "boolean") && !f.F.ReadOnly}
+  <label class="switch-row" for={f.F.ID}>
+    <span class="switch-text"><span class="label-text">{f.F.Label}</span>{if f.F.Help != ""}<span class="help">{f.F.Help}</span>{/if}</span>
+    <input type="checkbox" class={"input-" + f.F.Kind} id={f.F.ID} name={f.F.Name} value="true" checked={f.F.Checked} aria-invalid={f.F.Error != ""}>
+  </label>
+  {if f.F.Error != ""}<p class="error" id={f.F.ID + "-err"}>{f.F.Error}</p>{/if}
+  {else}
+  <label class="label" for={f.F.ID}>{f.F.Label}{if f.F.Required}<span class="req" aria-hidden="true">*</span>{/if}</label>
+  {if f.F.ReadOnly}
+  <div class="readonly" id={f.F.ID}><CellView c={f.F.Display} /></div>
+  {else if f.F.Kind == "textarea" || f.F.Kind == "json"}
+  <textarea id={f.F.ID} name={f.F.Name} rows={f.F.Rows} placeholder={f.F.Placeholder} class:mono={f.F.Kind == "json"} spellcheck={f.F.Kind != "json"} aria-invalid={f.F.Error != ""}>{f.F.Value}</textarea>
+  {else if f.F.Kind == "markdown"}
+  <div class="md-edit" id={f.F.ID + "-md"} data-f-ignore x-data="adminMarkdown" data-field={f.F.Name}>
+    <div class="tabs" role="tablist"><button type="button" class="tab" role="tab" x-bind:aria-selected="writing" x-on:click="write">Write</button><button type="button" class="tab" role="tab" x-bind:aria-selected="previewing" x-on:click="preview">Preview</button></div>
+    <textarea id={f.F.ID} name={f.F.Name} rows={f.F.Rows} placeholder={f.F.Placeholder} x-show="writing" aria-invalid={f.F.Error != ""}>{f.F.Value}</textarea>
+    <div class="prose md-preview" x-show="previewing" x-cloak x-html="html"></div>
+  </div>
+  {else if f.F.Kind == "keyvalue"}
+  <div class="kv-edit" id={f.F.ID + "-kv"} data-f-ignore x-data="adminKeyValue" data-value={f.F.Value}>
+    <input type="hidden" name={f.F.Name} x-bind:value="json">
+    <template x-for="row in rows" x-bind:key="row.id">
+      <div class="kv-edit-row"><input type="text" class="mono" aria-label="Key" placeholder="key" x-model="row.k" x-on:input="sync"><input type="text" aria-label="Value" placeholder="value" x-model="row.v" x-on:input="sync"><button type="button" class="icon-btn" aria-label="Remove row" x-on:click="remove"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+    </template>
+    <button type="button" class="btn btn-sm btn-dashed" x-on:click="add"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Add row</button>
+  </div>
+  {else if f.F.Kind == "select" || f.F.Kind == "status"}
+  <div class="select-wrap">
+    <select id={f.F.ID} name={f.F.Name} aria-invalid={f.F.Error != ""}>
+      {if !f.F.Required}<option value="">None</option>{/if}
+      {for _, o := range f.F.Options key o.Value}<option value={o.Value} selected={o.Selected} disabled={o.Disabled}>{o.Label}</option>{/for}
+    </select>
+    <svg class="icon select-ind" aria-hidden="true"><use href="#i-chevrons-up-down"></use></svg>
+  </div>
+  {else if f.F.Kind == "multiselect"}
+  <fieldset class="checks" id={f.F.ID}>
+    <legend class="sr-only">{f.F.Label}</legend>
+    {for _, o := range f.F.Options key o.Value}<label class="check"><input type="checkbox" name={f.F.Name} value={o.Value} checked={o.Selected} disabled={o.Disabled}><span>{o.Label}</span></label>{/for}
+  </fieldset>
+  {else if f.F.Kind == "tags"}
+  <div class="tags" id={f.F.ID + "-tags"} data-f-ignore x-data="adminTags" data-name={f.F.Name} data-values={f.F.Value}>
+    <template x-for="t in tags" x-bind:key="t"><span class="chip">
+      <input type="hidden" x-bind:name="name" x-bind:value="t">
+      <span x-text="t"></span><button type="button" class="chip-x" aria-label="Remove tag" x-on:click="remove"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
+    </span></template>
+    <input type="text" id={f.F.ID} class="tags-input" placeholder={f.F.Placeholder} x-model="draft" x-on:keydown.enter.prevent="add" x-on:keydown.comma.prevent="add" x-on:keydown.backspace="back" x-on:blur="add">
+  </div>
+  {else if f.F.Kind == "money"}
+  <div class="affix">
+    <span class="affix-pre">{f.F.Prefix}</span>
+    <input type="text" id={f.F.ID} name={f.F.Name} value={f.F.Value} inputmode="decimal" class="mono num" autocomplete="off" aria-invalid={f.F.Error != ""}>
+    <span class="affix-post mono">{f.F.Suffix}</span>
+  </div>
+  {else if f.F.Kind == "number"}
+  <div class="affix" class:no-post={f.F.Suffix == ""}>
+    <input type="text" id={f.F.ID} name={f.F.Name} value={f.F.Value} inputmode={f.F.InputMode} class="mono num" autocomplete="off" placeholder={f.F.Placeholder} aria-invalid={f.F.Error != ""}>
+    {if f.F.Suffix != ""}<span class="affix-post">{f.F.Suffix}</span>{/if}
+  </div>
+  {else if f.F.Kind == "date"}
+  <input type="date" id={f.F.ID} name={f.F.Name} value={f.F.Value} class="mono" aria-invalid={f.F.Error != ""}>
+  {else if f.F.Kind == "datetime"}
+  <input type="datetime-local" id={f.F.ID} name={f.F.Name} value={f.F.Value} class="mono" aria-invalid={f.F.Error != ""}>
+  {else}
+  <input type="text" id={f.F.ID} name={f.F.Name} value={f.F.Value} placeholder={f.F.Placeholder} autocomplete="off" aria-invalid={f.F.Error != ""}>
+  {/if}
+  {if f.F.Help != ""}<p class="help">{f.F.Help}</p>{/if}
+  {if f.F.Note != ""}<p class="note">{f.F.Note}</p>{/if}
+  {if f.F.Error != ""}<p class="error" id={f.F.ID + "-err"}>{f.F.Error}</p>{/if}
+  {/if}
+</div>
