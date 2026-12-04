@@ -224,7 +224,60 @@ func TestNewImportMapScaffold(t *testing.T) {
 	if len(rep.Updated)+len(rep.Added)+len(rep.Merged)+len(rep.Conflicts)+len(rep.NeedsReview) != 0 {
 		t.Fatalf("upgrade of a fresh import map app plans changes: %+v", rep)
 	}
+
+	writeFiles(t, map[string]string{"bootstrap/devsource_test.go": importMapDevSourceTest})
+	if out := goIn(t, ".", "test", "-count=1", "-run", "TestImportMapDevServesSources", "./bootstrap"); !strings.Contains(out, "ok  \texample.com/imap/bootstrap") {
+		t.Fatalf("the dev resolver test did not run:\n%s", out)
+	}
 }
+
+// importMapDevSourceTest runs inside the scaffolded import map app, after
+// fletch assets build wrote public/dist: in dev mode the resolver serves
+// resources/app/main.js as it is now, not the build.
+const importMapDevSourceTest = `package bootstrap
+
+import (
+	"context"
+	"io"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestImportMapDevServesSources(t *testing.T) {
+	t.Chdir("..")
+	if _, err := os.Stat("public/dist/manifest.json"); err != nil {
+		t.Fatal("no production build to shadow the sources")
+	}
+	prod, err := assetResolver().Resolve(context.Background(), "app/main.js")
+	if err != nil || prod.URL == "/assets/app/main.js" {
+		t.Fatalf("outside dev mode the resolver does not serve the build: %+v %v", prod, err)
+	}
+
+	t.Setenv("FLETCH_DEV", "1")
+	orig, err := os.ReadFile("resources/app/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.WriteFile("resources/app/main.js", orig, 0o644) })
+	r := assetResolver()
+	a, err := r.Resolve(context.Background(), "app/main.js")
+	if err != nil || a.URL != "/assets/app/main.js" {
+		t.Fatalf("dev Resolve = %+v %v, want the source", a, err)
+	}
+	const edited = "console.log(\"edited in dev\")\n"
+	if err := os.WriteFile("resources/app/main.js", []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", a.URL, nil))
+	body, _ := io.ReadAll(rec.Body)
+	if rec.Code != 200 || !strings.Contains(string(body), "edited in dev") {
+		t.Fatalf("GET %s = %d %q, want the edited source", a.URL, rec.Code, body)
+	}
+}
+`
 
 const fakeViteBuildScript = `#!/bin/sh
 printf '%s\n' "$(basename "$0") $*" >> "$FLETCH_FAKE_RUNTIME_LOG"

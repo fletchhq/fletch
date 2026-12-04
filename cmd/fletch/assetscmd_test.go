@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/fletchhq/fletch/assets"
+	"github.com/fletchhq/fletch/assets/pipeline"
 )
 
 var fingerprintedRE = regexp.MustCompile(`^app\.[0-9a-f]{8}\.(css|js)$`)
@@ -85,5 +87,61 @@ func TestAssetsBuildFlagsAndRefusals(t *testing.T) {
 	var m assets.Manifest
 	if err := json.Unmarshal([]byte(out), &m); err != nil || m.Entries["css/site.css"].URL == "" || !fileExists("dist/manifest.json") {
 		t.Fatalf("--json: %v\n%s", err, out)
+	}
+}
+
+// TestFailedViteBuildKeepsTheLastGoodBuild: when vite build fails, the
+// previous public/dist is left as it was, with no staging directory behind.
+func TestFailedViteBuildKeepsTheLastGoodBuild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake vite is a shell script")
+	}
+	t.Chdir(t.TempDir())
+	bin := t.TempDir()
+	okVite := filepath.Join(bin, "vite-ok")
+	failVite := filepath.Join(bin, "vite-fail")
+	if err := os.WriteFile(okVite, []byte(fakeViteBuildScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(failVite, []byte("#!/bin/sh\necho 'vite: syntax error' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLETCH_FAKE_RUNTIME_LOG", filepath.Join(t.TempDir(), "runtime.log"))
+	out := filepath.Join("public", "dist")
+
+	if _, err := buildWith(t.Context(), pipeline.NewVite(".", pipeline.ViteCommand(okVite)), out); err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(filepath.Join(out, assets.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := buildWith(t.Context(), pipeline.NewVite(".", pipeline.ViteCommand(failVite)), out); err == nil {
+		t.Fatal("a failed vite build returned no error")
+	}
+	after, err := os.ReadFile(filepath.Join(out, assets.ManifestFile))
+	if err != nil || string(after) != string(good) {
+		t.Fatalf("the failed build changed public/dist/manifest.json: %v\n%s", err, after)
+	}
+	for _, f := range []string{"main-AbC1.js", "main-DeF2.css", assets.ViteManifestFile} {
+		if _, err := os.Stat(filepath.Join(out, f)); err != nil {
+			t.Errorf("the failed build removed public/dist/%s", f)
+		}
+	}
+	if left, _ := os.ReadDir("public"); len(left) != 1 {
+		t.Errorf("public/ holds more than dist after the failed build: %v", left)
+	}
+
+	if _, err := buildWith(t.Context(), pipeline.NewVite(".", pipeline.ViteCommand(okVite)), out); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(out); err != nil {
+		t.Error(err)
+	} else if fi.Mode().Perm() != 0o755 {
+		t.Errorf("rebuilt public/dist has mode %v, want 0755", fi.Mode().Perm())
+	}
+	if left, _ := os.ReadDir("public"); len(left) != 1 {
+		t.Errorf("public/ holds more than dist after a rebuild: %v", left)
 	}
 }

@@ -15,11 +15,12 @@ import (
 // instead of a bundle: each .js file outside resources/js, which esbuild
 // bundles, is a module of its own, imported by its path without the
 // extension, such as "app/greet". It serves the fingerprinted files that
-// fletch assets build wrote to public/dist, and before the first build the
-// sources in resources/ under their own names.
+// fletch assets build wrote to public/dist; in dev mode (FLETCH_DEV=1),
+// or before the first build, the sources in resources/ under their own
+// names, so an edit shows on the next refresh.
 func assetResolver() assets.Resolver {
 	dist := os.DirFS("public/dist")
-	if _, err := assets.ReadManifest(dist); err == nil {
+	if _, err := assets.ReadManifest(dist); err == nil && os.Getenv("FLETCH_DEV") != "1" {
 		return assets.ImportMap(dist)
 	}
 	src := os.DirFS("resources")

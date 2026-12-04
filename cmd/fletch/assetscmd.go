@@ -78,14 +78,39 @@ func buildAssets(ctx context.Context, src, out string) (*assets.Manifest, error)
 }
 
 // buildWith runs p into out. A previous build in out, recognized by its
-// manifest, is replaced so old fingerprints do not pile up.
+// manifest, is replaced so old fingerprints do not pile up, but only once
+// p has built into a staging directory beside it: a failed build leaves
+// the last good build in place.
 func buildWith(ctx context.Context, p pipeline.Pipeline, out string) (*assets.Manifest, error) {
-	if _, err := os.Stat(filepath.Join(out, assets.ManifestFile)); err == nil {
-		if err := os.RemoveAll(out); err != nil {
-			return nil, err
-		}
+	if _, err := os.Stat(filepath.Join(out, assets.ManifestFile)); err != nil {
+		return p.Build(ctx, out)
 	}
-	return p.Build(ctx, out)
+	parent, base := filepath.Split(filepath.Clean(out))
+	if parent == "" {
+		parent = "."
+	}
+	stage, err := os.MkdirTemp(parent, "."+base+".build-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(stage)
+	if err := os.Chmod(stage, 0o755); err != nil {
+		return nil, err
+	}
+	m, err := p.Build(ctx, stage)
+	if err != nil {
+		return nil, err
+	}
+	old := stage + ".old"
+	if err := os.Rename(out, old); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(stage, out); err != nil {
+		os.Rename(old, out)
+		return nil, err
+	}
+	os.RemoveAll(old)
+	return m, nil
 }
 
 // appVitePipeline returns the Vite build half, with the root and runtime
