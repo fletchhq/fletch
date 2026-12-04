@@ -273,8 +273,38 @@ function scan(first, stop) {
   return slots;
 }
 
+// When the page loads Alpine.js, patches keep its components in step:
+// destroyTree runs before Live removes an element, and initTree on what a
+// frame inserted runs before the frame's pushed events are emitted. Alpine's
+// own MutationObserver would do both only after the frame.
+// kept holds the data-f-ignore elements keepIgnored puts back, which keep
+// their Alpine state; added holds the elements inserted since the last
+// apply.
+let kept = null;
+const added = [];
+
+function keptWalk(el, fn) {
+  if (kept?.has(el)) return;
+  fn(el);
+  for (let c = el.firstElementChild; c; c = c.nextElementSibling) keptWalk(c, fn);
+}
+
+function teardown(n) {
+  if (n.nodeType === ELEMENT) globalThis.Alpine?.destroyTree(n, keptWalk);
+}
+
+function discard(n) {
+  teardown(n);
+  n.remove();
+}
+
+function initAdded() {
+  const A = globalThis.Alpine;
+  for (const n of added.splice(0)) if (A && n.isConnected) A.initTree(n);
+}
+
 function clear(open, close) {
-  while (open.nextSibling !== close) open.nextSibling.remove();
+  while (open.nextSibling !== close) discard(open.nextSibling);
 }
 
 // keepIgnored runs render, then puts back every data-f-ignore element with
@@ -283,17 +313,24 @@ function clear(open, close) {
 function keepIgnored(container, render) {
   const old = new Map();
   for (const el of container.querySelectorAll("[data-f-ignore][id]")) old.set(el.id, el);
-  render();
+  kept = new Set(old.values());
+  try {
+    render();
+  } finally {
+    kept = null;
+  }
   if (!old.size) return;
   for (const el of container.querySelectorAll("[data-f-ignore][id]")) {
     const prev = old.get(el.id);
     if (prev && prev !== el) el.replaceWith(prev);
   }
+  for (const el of old.values()) if (!el.isConnected) teardown(el);
 }
 
 function insertHTML(before, html) {
   const t = document.createElement("template");
   t.innerHTML = html;
+  added.push(...t.content.children);
   before.parentNode.insertBefore(t.content, before);
 }
 
@@ -400,7 +437,7 @@ export function patcher(tpls) {
       if (e) patchScope(scan(r.open.nextSibling, r.close), e);
       next.push(r);
     }
-    old.forEach((r, j) => { if (!used.has(j)) for (const n of rangeNodes(r)) n.remove(); });
+    old.forEach((r, j) => { if (!used.has(j)) for (const n of rangeNodes(r)) discard(n); });
     let cursor = s.open.nextSibling;
     for (const r of next) {
       if (r.html) insertHTML(cursor, r.html);
@@ -413,10 +450,16 @@ export function patcher(tpls) {
   return function apply(root, d, fp) {
     if (d.p) Object.assign(tpls, d.p);
     if (d.fp && tpls[d.fp] && (d.fp !== fp || d.p && d.p[d.fp])) {
-      keepIgnored(root, () => { root.innerHTML = renderScope(tpls, d.fp, d); });
+      keepIgnored(root, () => {
+        for (const n of root.childNodes) teardown(n);
+        root.innerHTML = renderScope(tpls, d.fp, d);
+        added.push(...root.children);
+      });
+      initAdded();
       return d.fp;
     }
     patchScope(scan(root.firstChild, null), d);
+    initAdded();
     return d.fp || fp;
   };
 }
@@ -473,6 +516,7 @@ export function boot(root) {
     if (name in el && typeof el[name] === "boolean") el[name] = !!v;
   };
   const pushers = [];
+  const watchers = new Set();
   const bindings = () => {
     for (const el of root.querySelectorAll("[data-f-show],[data-f-text],[data-f-attr],[data-f-bind]")) {
       if (el.parentElement?.closest("[data-f-ignore]")) continue;
@@ -489,6 +533,7 @@ export function boot(root) {
       }
     }
     for (const push of pushers) push();
+    for (const fn of watchers) fn();
   };
   const live = new Map();
   const hooks = () => {
@@ -505,7 +550,7 @@ export function boot(root) {
       const off = [];
       h = Object.assign(Object.create(def), {
         el,
-        pushEvent: (n, p) => send({ t: "push", ref: ++st.ref, n, p }),
+        pushEvent,
         handleEvent: (n, fn) => {
           const l = (e) => fn(e.detail);
           root.addEventListener("fletch:event:" + n, l);
@@ -524,6 +569,10 @@ export function boot(root) {
     }
   };
   rescans.add(hooks);
+  const pushEvent = (n, p) => {
+    send({ t: "push", ref: ++st.ref, n, p });
+    return st.ref;
+  };
   const emit = (events) => {
     for (const [n, p] of events || []) root.dispatchEvent(new CustomEvent("fletch:event:" + n, { detail: p, bubbles: true }));
   };
@@ -555,7 +604,18 @@ export function boot(root) {
     for (const [r, p] of pending) if (p.acked && r !== ref) pending.delete(r);
   };
 
+  // calls holds the resolve and reject of each root.fletch.call by ref.
+  const calls = new Map();
+  const settleCall = (ref, i, v) => {
+    const c = calls.get(ref);
+    if (c) {
+      calls.delete(ref);
+      c[i](v);
+    }
+  };
+
   const fail = (e) => {
+    settleCall(e.ref, 1, e.d);
     const p = pending.get(e.ref);
     if (p) {
       rollback(sig, p.snap, p.server);
@@ -584,6 +644,7 @@ export function boot(root) {
         hooks();
         emit(f.e);
         if (f.err) fail({ t: "err", ref: f.ref, d: f.err });
+        else settleCall(f.ref, 0);
         break;
       }
       case "redirect":
@@ -740,6 +801,21 @@ export function boot(root) {
     } else go();
   }
   hooks();
+  // root.fletch is the API of this root for scripts beside the runtime,
+  // such as the $fletch Alpine plugin: sig is the signal store by id, set
+  // writes one signal and re-runs bindings, watch(fn) calls fn after every
+  // bindings run until the returned function is called, push sends a named
+  // event to HandleEvent, and call does too and returns a Promise that
+  // settles with the server's answer. Fletch.onBoot functions get each root
+  // once its API is set.
+  root.fletch = {
+    sig,
+    push: (n, p) => { pushEvent(n, p); },
+    call: (n, p) => new Promise((resolve, reject) => calls.set(pushEvent(n, p), [resolve, reject])),
+    set: (id, v) => { sig[id] = v; bindings(); },
+    watch: (fn) => (watchers.add(fn), () => watchers.delete(fn)),
+  };
+  for (const fn of (Fletch.onBoot ||= new Set())) fn(root);
   if (!st.sid && !endpoint) return st;
   setInterval(() => send({ t: "ping" }), 25000);
   connect();

@@ -17,6 +17,7 @@ import (
 //	{"t":"evt","ref":4,"h":"3.k2.h0"}
 //	{"t":"evt","ref":5,"h":"h3","form":{"title":"Fix login"},"sig":{"1":true},
 //	 "state":{"0":""}}
+//	{"t":"push","ref":6,"n":"checkout.done","p":{"id":7}}
 //	{"t":"ping"}
 //
 // A join carries the client's signals and named form values; a remounted
@@ -26,7 +27,8 @@ import (
 // them, so it carries the server's values wherever they differ. "state"
 // holds the client's other signals; its values of the view's Shared
 // signals join "sig", so a Shared signal a local op changed is re-asserted
-// too. Local signals in "state" are ignored.
+// too. Local signals in "state" are ignored. A push (a hook's pushEvent or
+// $fletch.push) names an event and its payload for the view's HandleEvent.
 //
 // Server to client: mount, diff, resume, err, pong. Envelope keys: t type,
 // seq server sequence, ref the client event ref, d payload. A mount's
