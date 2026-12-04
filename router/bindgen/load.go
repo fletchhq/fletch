@@ -1,0 +1,384 @@
+package bindgen
+
+import (
+	"bytes"
+	"fmt"
+	goast "go/ast"
+	"go/build"
+	"go/parser"
+	"go/printer"
+	"go/token"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+)
+
+const (
+	routerPath = "github.com/fletchhq/fletch/router"
+	fletchPath = "github.com/fletchhq/fletch"
+)
+
+// loader parses the package being generated and, on demand, the packages
+// whose structs its inputs embed.
+type loader struct {
+	fset             *token.FileSet
+	dir              string
+	modRoot, modPath string
+	pkgs             map[string]*pkg
+	cands            map[*structDecl][]*cand
+}
+
+type pkg struct {
+	path, name string
+	structs    map[string]*structDecl
+	order      []*structDecl
+	methods    map[string]map[string]bool
+}
+
+type structDecl struct {
+	pkg     *pkg
+	name    string
+	file    string
+	imports map[string]string
+	fields  []*goast.Field
+}
+
+// cand is a field of a struct or of a struct it embeds, at its promotion
+// depth, as reflect.VisibleFields walks them.
+type cand struct {
+	name     string
+	depth    int
+	embedded bool
+	ptr      bool
+	typ      string
+	tag      reflect.StructTag
+	parent   *cand
+	// For an embedded field: the package and type it names, and whether it
+	// is router.Public.
+	refPkg *pkg
+	ref    string
+	public bool
+}
+
+func newLoader(dir string) (*loader, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	l := &loader{fset: token.NewFileSet(), dir: abs, pkgs: map[string]*pkg{}, cands: map[*structDecl][]*cand{}}
+	for d := abs; ; d = filepath.Dir(d) {
+		if b, err := os.ReadFile(filepath.Join(d, "go.mod")); err == nil {
+			l.modRoot, l.modPath = d, moduleLine(b)
+			break
+		}
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	return l, nil
+}
+
+func moduleLine(gomod []byte) string {
+	for _, line := range strings.Split(string(gomod), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+			mod := strings.TrimSpace(rest)
+			if u, err := strconv.Unquote(mod); err == nil {
+				mod = u
+			}
+			return mod
+		}
+	}
+	return ""
+}
+
+// load parses the Go files of dir, skipping tests, generated binders, and
+// build hosts such as fletch.plugins.go.
+func (l *loader) load(dir, path string) (*pkg, error) {
+	if p, ok := l.pkgs[dir]; ok {
+		return p, nil
+	}
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	p := &pkg{path: path, structs: map[string]*structDecl{}, methods: map[string]map[string]bool{}}
+	l.pkgs[dir] = p
+	for _, fp := range paths {
+		if strings.HasSuffix(fp, "_test.go") || isGenerated(fp) {
+			continue
+		}
+		f, err := parser.ParseFile(l.fset, fp, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		if f.Name.Name == "main" && hasBuildTag(f) {
+			continue
+		}
+		p.name = f.Name.Name
+		imports := map[string]string{}
+		for _, im := range f.Imports {
+			ip, _ := strconv.Unquote(im.Path.Value)
+			name := ip[strings.LastIndex(ip, "/")+1:]
+			if im.Name != nil {
+				name = im.Name.Name
+			}
+			imports[name] = ip
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *goast.FuncDecl:
+				if r := recvName(d); r != "" {
+					if p.methods[r] == nil {
+						p.methods[r] = map[string]bool{}
+					}
+					p.methods[r][d.Name.Name] = true
+				}
+			case *goast.GenDecl:
+				for _, s := range d.Specs {
+					ts, ok := s.(*goast.TypeSpec)
+					if !ok {
+						continue
+					}
+					st, ok := ts.Type.(*goast.StructType)
+					if !ok {
+						continue
+					}
+					sd := &structDecl{pkg: p, name: ts.Name.Name, file: fp, imports: imports, fields: st.Fields.List}
+					p.structs[sd.name] = sd
+					p.order = append(p.order, sd)
+				}
+			}
+		}
+	}
+	return p, nil
+}
+
+// importDir finds the directory of an import path: under the module root
+// when the path is in the module, else through go/build. Standard library
+// packages have no route input fields and are not loaded.
+func (l *loader) importDir(path string) (string, error) {
+	if l.modPath != "" && (path == l.modPath || strings.HasPrefix(path, l.modPath+"/")) {
+		return filepath.Join(l.modRoot, filepath.FromSlash(strings.TrimPrefix(path, l.modPath))), nil
+	}
+	if first, _, _ := strings.Cut(path, "/"); !strings.Contains(first, ".") {
+		return "", nil
+	}
+	bp, err := build.Import(path, l.dir, build.FindOnly)
+	if err != nil {
+		return "", err
+	}
+	return bp.Dir, nil
+}
+
+// embedded resolves the type named by an embedded field of sd.
+func (l *loader) embedded(sd *structDecl, e goast.Expr) (c *cand, err error) {
+	c = &cand{embedded: true}
+	if s, ok := e.(*goast.StarExpr); ok {
+		c.ptr, e = true, s.X
+	}
+	generic := false
+	switch g := e.(type) {
+	case *goast.IndexExpr:
+		generic, e = true, g.X
+	case *goast.IndexListExpr:
+		generic, e = true, g.X
+	}
+	switch e := e.(type) {
+	case *goast.Ident:
+		c.name, c.ref, c.refPkg = e.Name, e.Name, sd.pkg
+		if generic {
+			c.refPkg = nil
+		}
+		if e.Name == "Public" && sd.pkg.structs["Public"] == nil {
+			c.public = true
+		}
+	case *goast.SelectorExpr:
+		c.name, c.ref = e.Sel.Name, e.Sel.Name
+		x, ok := e.X.(*goast.Ident)
+		if !ok || generic {
+			return c, nil
+		}
+		path, ok := sd.imports[x.Name]
+		if !ok {
+			return c, nil
+		}
+		if path == routerPath || path == fletchPath {
+			c.public = e.Sel.Name == "Public"
+			return c, nil
+		}
+		dir, err := l.importDir(path)
+		if err != nil {
+			return nil, fmt.Errorf("embedded %s.%s: %w", x.Name, e.Sel.Name, err)
+		}
+		if dir == "" {
+			return c, nil
+		}
+		if c.refPkg, err = l.load(dir, path); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// fields lists the fields of sd and of the structs it embeds, depth first
+// in declaration order.
+func (l *loader) fields(sd *structDecl) ([]*cand, error) {
+	if cs, ok := l.cands[sd]; ok {
+		return cs, nil
+	}
+	var out []*cand
+	if err := l.walk(sd, 0, nil, map[*structDecl]bool{}, &out); err != nil {
+		return nil, err
+	}
+	l.cands[sd] = out
+	return out, nil
+}
+
+func (l *loader) walk(sd *structDecl, depth int, parent *cand, onPath map[*structDecl]bool, out *[]*cand) error {
+	onPath[sd] = true
+	defer delete(onPath, sd)
+	for _, fl := range sd.fields {
+		var tag reflect.StructTag
+		if fl.Tag != nil {
+			v, _ := strconv.Unquote(fl.Tag.Value)
+			tag = reflect.StructTag(v)
+		}
+		if len(fl.Names) == 0 {
+			c, err := l.embedded(sd, fl.Type)
+			if err != nil {
+				return fmt.Errorf("%s: %w", sd.name, err)
+			}
+			c.depth, c.tag, c.parent = depth, tag, parent
+			*out = append(*out, c)
+			if c.refPkg == nil {
+				continue
+			}
+			if next := c.refPkg.structs[c.ref]; next != nil && !onPath[next] {
+				if err := l.walk(next, depth+1, c, onPath, out); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		typ := fieldType(l.fset, sd, fl.Type)
+		for _, n := range fl.Names {
+			*out = append(*out, &cand{name: n.Name, depth: depth, typ: typ, tag: tag, parent: parent})
+		}
+	}
+	return nil
+}
+
+// fieldType prints a field type, naming the multipart file types the same
+// way whatever the file imports mime/multipart as.
+func fieldType(fset *token.FileSet, sd *structDecl, e goast.Expr) string {
+	slice := ""
+	if a, ok := e.(*goast.ArrayType); ok && a.Len == nil {
+		slice, e = "[]", a.Elt
+	}
+	if s, ok := e.(*goast.StarExpr); ok {
+		if sel, ok := s.X.(*goast.SelectorExpr); ok && sel.Sel.Name == "FileHeader" {
+			if x, ok := sel.X.(*goast.Ident); ok && sd.imports[x.Name] == "mime/multipart" {
+				return slice + fileType
+			}
+		}
+	}
+	return slice + printExpr(fset, e)
+}
+
+const fileType = "*multipart.FileHeader"
+
+// visible keeps the candidates that Go promotes: the shallowest of each
+// name, and none of a name that is ambiguous at its shallowest depth.
+func visible(cs []*cand) map[*cand]bool {
+	byName := map[string][]*cand{}
+	for _, c := range cs {
+		byName[c.name] = append(byName[c.name], c)
+	}
+	out := map[*cand]bool{}
+	for _, group := range byName {
+		min := group[0].depth
+		for _, c := range group {
+			if c.depth < min {
+				min = c.depth
+			}
+		}
+		var top []*cand
+		for _, c := range group {
+			if c.depth == min {
+				top = append(top, c)
+			}
+		}
+		if len(top) == 1 {
+			out[top[0]] = true
+		}
+	}
+	return out
+}
+
+// hasMethod reports whether *sd has method m, declared on sd or promoted
+// unambiguously from an embedded type.
+func (l *loader) hasMethod(sd *structDecl, m string) (bool, error) {
+	if sd.pkg.methods[sd.name][m] {
+		return true, nil
+	}
+	cs, err := l.fields(sd)
+	if err != nil {
+		return false, err
+	}
+	best, n, isMethod := -1, 0, false
+	consider := func(depth int, method bool) {
+		switch {
+		case best < 0 || depth < best:
+			best, n, isMethod = depth, 1, method
+		case depth == best:
+			n++
+		}
+	}
+	for _, c := range cs {
+		if c.name == m {
+			consider(c.depth, false)
+		}
+		if c.embedded && (c.public && m == "Authorize" || c.refPkg != nil && c.refPkg.methods[c.ref][m]) {
+			consider(c.depth+1, true)
+		}
+	}
+	return n == 1 && isMethod, nil
+}
+
+// hasBuildTag reports whether f has a //go:build line, which marks build
+// hosts such as fletch.plugins.go.
+func hasBuildTag(f *goast.File) bool {
+	for _, cg := range f.Comments {
+		if cg.Pos() > f.Package {
+			break
+		}
+		for _, c := range cg.List {
+			if strings.HasPrefix(c.Text, "//go:build") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func recvName(d *goast.FuncDecl) string {
+	if d.Recv == nil || len(d.Recv.List) == 0 {
+		return ""
+	}
+	t := d.Recv.List[0].Type
+	if s, ok := t.(*goast.StarExpr); ok {
+		t = s.X
+	}
+	if id, ok := t.(*goast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+func printExpr(fset *token.FileSet, e goast.Expr) string {
+	var b bytes.Buffer
+	printer.Fprint(&b, fset, e)
+	return b.String()
+}
