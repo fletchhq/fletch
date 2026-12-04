@@ -10,6 +10,7 @@ import (
 	"github.com/fletchhq/fletch/admin"
 	"github.com/fletchhq/fletch/auth/rbac"
 	"github.com/fletchhq/fletch/crest"
+	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/nock"
 )
 
@@ -22,11 +23,17 @@ var Roles = []rbac.Role{
 		"product:adjust-stock", "product:export",
 		"category:list", "category:view", "category:create", "category:update",
 		"coa_lot:list", "coa_lot:view", "coa_lot:create", "coa_lot:update", "coa_lot:delete", "coa_lot:publish",
-		"order:list", "order:view", "order:refund", "order:export", "order_line:list", "order_line:view",
+		"order:list", "order:view", "order:refund", "order:void", "order:fulfill", "order:export", "order_line:list", "order_line:view",
+		"plan:list", "plan:view", "partner:list", "partner:view", "partner:create", "partner:update",
+		"payout:list", "payout:view", "payout:create", "payout:approve", "payout_line:list", "payout_line:view",
+		"settings:view", "settings:update",
 	}},
 	{Name: "clerk", Permissions: []rbac.Permission{
 		"admin:access", "product:list", "product:view", "coa_lot:list", "coa_lot:view",
-		"order:list", "order:view", "order_line:list", "order_line:view",
+		"order:list", "order:view", "order_line:list", "order_line:view", "settings:view",
+	}},
+	{Name: "partner", Permissions: []rbac.Permission{
+		"admin:access", "order:list", "order:view", "payout_line:list", "payout_line:view", "partner:list", "partner:view",
 	}},
 	{Name: "customer", Permissions: []rbac.Permission{"product:list"}},
 }
@@ -89,19 +96,34 @@ func NewPanel(db *sql.DB, d nock.Dialect, opts ...admin.PanelOption) (*admin.Pan
 		admin.WithPolicy(pol),
 		admin.WithTxAudit(admin.SQLAudit),
 		admin.WithMarkdown(Markdown),
-		admin.WithNav(admin.Group("Catalog", "package"), admin.Group("Commerce", "shopping-cart")),
+		admin.WithNav(admin.Group("Catalog", "package"), admin.Group("Commerce", "shopping-cart"), admin.Group("Partners", "handshake")),
+		Dashboard(),
 	}
 	p := admin.New("admin", append(base, opts...)...)
 	cats, lots := CategoryResource(), LotResource()
 	products := ProductResource(cats, lots).Actions(archive(), adjustStock())
 	lotFields(lots, products)
 	lines := OrderLineResource(OrderLineRepo{DB: db, Dialect: d})
+	orders := OrderResource(OrderRepo{DB: db, Dialect: d}, lines).Actions(voidOrder())
+	orders.Pages(admin.RecordPage[Order, string]("fulfillment", "Fulfillment", func() live.Component { return &FulfillmentPage{orders: orders} },
+		admin.Icon("truck"), admin.Can("order:fulfill")))
+	plans, payoutLines := PlanResource(), PayoutLineResource()
+	partners := PartnerResource(plans, payoutLines)
+	payoutLineFields(payoutLines, partners)
 	if err := p.Register(
 		products,
 		cats,
 		lots,
-		OrderResource(OrderRepo{DB: db, Dialect: d}, lines),
+		orders,
 		lines,
+		partners,
+		plans,
+		PayoutRunResource(payoutLines),
+		payoutLines,
+		admin.CustomPage("commission-run", "New commission run", func() live.Component { return &CommissionRunPage{} },
+			admin.InGroup("Partners"), admin.Icon("wallet"), admin.Can("payout:create")),
+		admin.CustomPage("settings", "Settings", func() live.Component { return &SettingsPage{} },
+			admin.Icon("settings"), admin.Can("settings:view"), admin.NavOrder(100)),
 	); err != nil {
 		return nil, err
 	}

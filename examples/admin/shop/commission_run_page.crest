@@ -1,0 +1,30 @@
+<section class="page">
+  <header class="page-head">
+    <div class="page-heading">
+      <h1>New commission run</h1>
+      <p class="lead">Preview a period, then create a run. A second person approves it on the payout run.</p>
+    </div>
+  </header>
+  {if v.Error != ""}<div class="alert alert-danger" role="alert"><p>{v.Error}</p></div>{/if}
+  <ui.Card Title="Period">
+    <form class="toolbar" on:submit={v.Preview}>
+      <label class="label" for="period"><span class="label-text">Period</span></label>
+      <select id="period" name="period">
+        {for _, p := range v.Periods key p}<option value={p} selected={p == v.Period}>{p}</option>{/for}
+      </select>
+      <ui.Button Label="Preview" Type="submit" Icon="search" />
+    </form>
+  </ui.Card>
+  {if v.Total != ""}
+  <ui.Table Columns={previewCols} Rows={len(v.Rows)} Empty="No active partners.">
+    {for _, r := range v.Rows key r.Partner}
+    <tr><td>{r.Partner}</td><td class="num">{r.Orders}</td><td class="num">{r.Amount}</td><td>{r.Hold}</td></tr>
+    {/for}
+  </ui.Table>
+  <form class="form-bar" on:submit={v.Create}>
+    <input type="hidden" name="period" value={v.Period}>
+    <span class="mono">Total {v.Total}</span>
+    <ui.Button Label="Create run for approval" Type="submit" Variant="primary" Icon="wallet" />
+  </form>
+  {/if}
+</section>

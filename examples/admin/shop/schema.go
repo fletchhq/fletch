@@ -179,7 +179,7 @@ func Migrate(ctx context.Context, db *sql.DB, d nock.Dialect) error {
 	if err != nil {
 		return err
 	}
-	for _, stmt := range strings.Split(Schema(d)+";"+state, ";") {
+	for _, stmt := range strings.Split(Schema(d)+";"+bioTideSchema(d)+";"+state, ";") {
 		if strings.TrimSpace(stmt) == "" {
 			continue
 		}
@@ -216,7 +216,8 @@ func AdminTablesDDL(d nock.Dialect) (string, error) {
 
 // Seed inserts three categories, four products with their category links
 // and certificate-of-analysis lots, and 23 orders, each with one line, split
-// between the north and south partners.
+// between the north and south partners, then the BioTide partners, plans,
+// a paid November payout run, and settings.
 func Seed(ctx context.Context, db nock.DB) error {
 	for _, c := range [][2]string{{"fasteners", "Fasteners"}, {"tools", "Tools"}, {"supplies", "Supplies"}} {
 		if _, err := nock.Exec(ctx, db, nock.Insert(Categories).Values(CategorySlug.Set(c[0]), CategoryName.Set(c[1]))); err != nil {
@@ -284,5 +285,5 @@ func Seed(ctx context.Context, db nock.DB) error {
 			return err
 		}
 	}
-	return nil
+	return SeedBioTide(ctx, db)
 }
