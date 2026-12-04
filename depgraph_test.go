@@ -119,11 +119,11 @@ func TestIslandSDKIsTinyGoSafe(t *testing.T) {
 	}
 }
 
-// TestNoCrossFletchLeaves: images, auth, quiver, data, and config import no other
-// Fletch module, tests included. They may use their own pure-Go external
-// dependencies (x/crypto, x/image, and so on).
+// TestNoCrossFletchLeaves: images, auth, quiver, data, config, and httpengine
+// import no other Fletch module, tests included. They may use their own
+// pure-Go external dependencies (x/crypto, x/image, x/net, x/sys, and so on).
 func TestNoCrossFletchLeaves(t *testing.T) {
-	for _, dir := range []string{"images", "auth", "quiver", "data", "config"} {
+	for _, dir := range []string{"images", "auth", "quiver", "data", "config", "httpengine"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			for _, m := range requiredModules(t, dir) {

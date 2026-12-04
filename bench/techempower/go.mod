@@ -16,6 +16,7 @@ replace (
 	github.com/fletchhq/fletch/crest/tools => ../../crest/tools
 	github.com/fletchhq/fletch/data => ../../data
 	github.com/fletchhq/fletch/data/sqlite => ../../data/sqlite
+	github.com/fletchhq/fletch/httpengine => ../../httpengine
 	github.com/fletchhq/fletch/images => ../../images
 	github.com/fletchhq/fletch/live => ../../live
 	github.com/fletchhq/fletch/mail => ../../mail

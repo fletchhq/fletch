@@ -21,6 +21,7 @@ jobs:
           - crest
           - crest/tools
           - router
+          - httpengine
           - live
           - live/wasm
           - live/client/sizecheck

@@ -30,6 +30,7 @@ require (
 	github.com/fletchhq/fletch/ax v0.0.0 // indirect
 	github.com/fletchhq/fletch/cli v0.0.0 // indirect
 	github.com/fletchhq/fletch/config v0.0.0 // indirect
+	github.com/fletchhq/fletch/httpengine v0.0.0 // indirect
 	github.com/fletchhq/fletch/quiver/sqlite v0.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -41,6 +42,7 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
@@ -66,6 +68,7 @@ replace (
 	github.com/fletchhq/fletch/data => ../data
 	github.com/fletchhq/fletch/data/postgres => ../data/postgres
 	github.com/fletchhq/fletch/data/sqlite => ../data/sqlite
+	github.com/fletchhq/fletch/httpengine => ../httpengine
 	github.com/fletchhq/fletch/images => ../images
 	github.com/fletchhq/fletch/live => ../live
 	github.com/fletchhq/fletch/mail => ../mail
