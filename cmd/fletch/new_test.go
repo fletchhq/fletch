@@ -3,13 +3,16 @@ package main
 import (
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
 )
 
@@ -99,7 +102,7 @@ func TestNewScaffoldsABuildableTestableApp(t *testing.T) {
 		t.Errorf("fletch.plugins.go is not build-tagged:\n%s", b)
 	}
 	mod, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
-	for _, want := range []string{"module example.com/demo", "github.com/fletchhq/fletch => " + filepath.ToSlash(root), "github.com/fletchhq/fletch/quiver/sqlite => " + filepath.ToSlash(root) + "/quiver/sqlite", "github.com/fletchhq/fletch/nock/sqlite => " + filepath.ToSlash(root) + "/nock/sqlite", "github.com/fletchhq/fletch/data/postgres => " + filepath.ToSlash(root) + "/data/postgres", "github.com/fletchhq/fletch/config v0.0.0", "github.com/fletchhq/fletch/config => " + filepath.ToSlash(root) + "/config"} {
+	for _, want := range []string{"module example.com/demo", "github.com/fletchhq/fletch => " + filepath.ToSlash(root), "github.com/fletchhq/fletch/quiver/sqlite => " + filepath.ToSlash(root) + "/quiver/sqlite", "github.com/fletchhq/fletch/nock/sqlite => " + filepath.ToSlash(root) + "/nock/sqlite", "github.com/fletchhq/fletch/data/postgres => " + filepath.ToSlash(root) + "/data/postgres", "github.com/fletchhq/fletch/config v" + fletch.Version, "github.com/fletchhq/fletch/config => " + filepath.ToSlash(root) + "/config"} {
 		if !strings.Contains(string(mod), want) {
 			t.Errorf("go.mod lacks %q:\n%s", want, mod)
 		}
@@ -433,5 +436,58 @@ func TestNewInfersTheNameFromAPath(t *testing.T) {
 	_, errOut, code = runCLI(t, "new", filepath.Join(dir, "Bad_Name"))
 	if code != 2 || !strings.Contains(errOut, "--dir") {
 		t.Errorf("bad path name: exit %d %q", code, errOut)
+	}
+}
+
+func TestScaffoldModulesMatchImports(t *testing.T) {
+	subs, err := discoverFletchSubmodules(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mods := []string{fletchModule}
+	for _, s := range subs {
+		mods = append(mods, s.Module)
+	}
+	importRE := regexp.MustCompile(`"(github\.com/fletchhq/fletch(?:/[^"]*)?)"`)
+	want := map[string]bool{}
+	for _, single := range []bool{false, true} {
+		for _, js := range jsModes {
+			for _, f := range scaffoldTemplatesWith(scaffoldVariant{single: single, js: js}) {
+				if !strings.HasSuffix(f.path, ".go") {
+					continue
+				}
+				for _, m := range importRE.FindAllStringSubmatch(f.content, -1) {
+					owner := ""
+					for _, mod := range mods {
+						if (m[1] == mod || strings.HasPrefix(m[1], mod+"/")) && len(mod) > len(owner) {
+							owner = mod
+						}
+					}
+					want[owner] = true
+				}
+			}
+		}
+	}
+	got := map[string]bool{}
+	for _, m := range scaffoldModules {
+		got[m] = true
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("scaffoldModules = %v, the scaffold imports from %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+}
+
+func TestNewGoModRequiresRelease(t *testing.T) {
+	mod, _, err := scaffoldGoMod("example.com/demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(mod, "replace") || strings.Contains(mod, "v0.0.0") {
+		t.Errorf("go.mod has a replace or v0.0.0:\n%s", mod)
+	}
+	for _, m := range scaffoldModules {
+		if !strings.Contains(mod, "\t"+m+" v"+fletch.Version+"\n") {
+			t.Errorf("go.mod does not require %s v%s:\n%s", m, fletch.Version, mod)
+		}
 	}
 }

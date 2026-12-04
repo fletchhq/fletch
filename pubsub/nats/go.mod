@@ -3,7 +3,7 @@ module github.com/fletchhq/fletch/pubsub/nats
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/pubsub v0.0.0
+	github.com/fletchhq/fletch/pubsub v0.1.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
 )
@@ -20,5 +20,3 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 )
-
-replace github.com/fletchhq/fletch/pubsub => ../

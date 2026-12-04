@@ -11,7 +11,8 @@ import (
 
 // The module graph rules of the blueprint (3.1), checked
 // with the go command in module mode so go.work cannot hide a missing or
-// forbidden requirement.
+// forbidden requirement. Fletch modules resolve from this checkout through
+// localModFile.
 
 const root = "github.com/fletchhq/fletch"
 
@@ -23,7 +24,7 @@ type listedPkg struct {
 
 func goCmd(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("go", args...)
+	cmd := exec.Command("go", append([]string{args[0], "-modfile=" + localModFile(t, dir)}, args[1:]...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	out, err := cmd.Output()

@@ -7,8 +7,10 @@ on:
 permissions:
   contents: read
 
-env:
-  GOWORK: "off"
+# Published modules require each other at the release version with no
+# replace; go.work (with its versioned replaces) resolves them from this
+# checkout. Unpublished modules (examples, bench/techempower, the *check
+# modules) are outside go.work and run with GOWORK=off.
 
 jobs:
   test:
@@ -90,6 +92,12 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: false
+      - name: Module mode for unpublished modules
+        run: |
+          case "${{ matrix.module }}" in
+            examples/*|bench/techempower|auth/dbcheck|cache/sqlitecheck|live/client/sizecheck)
+              echo GOWORK=off >> "$GITHUB_ENV" ;;
+          esac
       - name: Test (pure Go)
         working-directory: ${{ matrix.module }}
         env:
@@ -198,6 +206,12 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: false
+      - name: Module mode for unpublished modules
+        run: |
+          case "${{ matrix.module }}" in
+            examples/*|bench/techempower|auth/dbcheck|cache/sqlitecheck|live/client/sizecheck)
+              echo GOWORK=off >> "$GITHUB_ENV" ;;
+          esac
       - name: Remove node, npm, and npx from PATH
         run: |
           for bin in node npm npx; do
@@ -313,6 +327,8 @@ jobs:
   standalone-guard:
     name: standalone modules do not depend on the root module
     runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
     strategy:
       fail-fast: false
       matrix:
@@ -333,6 +349,20 @@ jobs:
             echo "root module found in ${{ matrix.module }}" >&2
             exit 1
           fi
+
+  release-readiness:
+    name: published modules are release-ready
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: No replace, one version, go.work coverage, license files
+        run: |
+          v=$(awk '$1 == "github.com/fletchhq/fletch/crest" {print $2; exit}' go.mod)
+          scripts/release-tags.sh --check "$v"
 
   router-fletchdebug:
     name: router (fletchdebug tag)

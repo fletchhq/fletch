@@ -9,7 +9,13 @@ Website: **[fletch.page](https://fletch.page)** · Documentation: **[fletch.page
 ```sh
 go install github.com/fletchhq/fletch/cmd/fletch@latest
 fletch new shop && cd shop     # a runnable app: modules, config, migrations, tests, AGENTS.md
+go mod tidy                    # fetch Fletch modules and populate go.sum
 fletch dev                     # rebuilds on save, CSS swap, error overlay, dev dashboard
+```
+
+When you are ready to ship a single `CGO_ENABLED=0` binary (stop `fletch dev` first):
+
+```sh
 fletch build -o bin/shop       # fletch gen, assets, then a CGO_ENABLED=0 binary
 ```
 
@@ -122,12 +128,15 @@ fletch docs                    # list the bundled docs; fletch docs show <topic>
 ## Development
 
 ```sh
-CGO_ENABLED=0 go test -race ./... && go vet ./...                          # workspace (go.work)
-GOWORK=off CGO_ENABLED=0 go test -race ./... && GOWORK=off go vet ./...    # meta-module alone
+CGO_ENABLED=0 go test -race ./... && go vet ./...    # workspace (go.work), from any module directory
 ```
 
-`examples/` is outside `go.work`, so each example builds as a standalone consumer.
+Every published `go.mod` requires its sibling Fletch modules at the release version, with no `replace`, so `go install ...@<version>` and apps resolve the published modules. `go.work` points the workspace at this checkout instead. The module-graph tests (`depgraph_test.go`) and the API freeze check each module alone in module mode, against this checkout.
+
+`examples/`, `bench/techempower`, `auth/dbcheck`, `cache/sqlitecheck`, and `live/client/sizecheck` are not published. They are outside `go.work`, keep local `replace` directives, and build with `GOWORK=off` as standalone consumers.
+
+Releases tag the root module `vX.Y.Z` and every published submodule `<dir>/vX.Y.Z`; `scripts/release-tags.sh` lists them.
 
 ## License
 
-MIT or Apache-2.0, at your option.
+MIT or Apache-2.0, at your option: [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE).

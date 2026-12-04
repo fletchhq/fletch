@@ -31,6 +31,7 @@ use (
 	./httpengine
 	./images
 	./images/prewarm
+	./images/vips
 	./live
 	./live/wasm
 	./mail
@@ -50,15 +51,81 @@ use (
 	./pubsub/sns
 	./quiver
 	./quiver/goqite
-	./quiver/sqlite
 	./quiver/postgres
+	./quiver/sqlite
 	./quiver/sqs
 	./router
 	./router/ratelimit/postgres
 	./router/ratelimit/redis
 	./storage
-	./storage/s3
 	./storage/blob
+	./storage/s3
 	./storage/variants
 	./testkit
+)
+
+// Until a version is published, the go command still reads its go.mod
+// for a workspace module required at that version. These replaces point
+// each released version back at the workspace copy.
+replace (
+	github.com/fletchhq/fletch v0.1.0 => ./
+	github.com/fletchhq/fletch/alpine v0.1.0 => ./alpine
+	github.com/fletchhq/fletch/assets v0.1.0 => ./assets
+	github.com/fletchhq/fletch/assets/pipeline v0.1.0 => ./assets/pipeline
+	github.com/fletchhq/fletch/audit v0.1.0 => ./audit
+	github.com/fletchhq/fletch/audit/postgres v0.1.0 => ./audit/postgres
+	github.com/fletchhq/fletch/auth v0.1.0 => ./auth
+	github.com/fletchhq/fletch/auth/apikey v0.1.0 => ./auth/apikey
+	github.com/fletchhq/fletch/auth/jwt v0.1.0 => ./auth/jwt
+	github.com/fletchhq/fletch/auth/oauth v0.1.0 => ./auth/oauth
+	github.com/fletchhq/fletch/auth/oidc v0.1.0 => ./auth/oidc
+	github.com/fletchhq/fletch/auth/rbac v0.1.0 => ./auth/rbac
+	github.com/fletchhq/fletch/auth/redis v0.1.0 => ./auth/redis
+	github.com/fletchhq/fletch/ax v0.1.0 => ./ax
+	github.com/fletchhq/fletch/billing/stripe v0.1.0 => ./billing/stripe
+	github.com/fletchhq/fletch/cache v0.1.0 => ./cache
+	github.com/fletchhq/fletch/cache/postgres v0.1.0 => ./cache/postgres
+	github.com/fletchhq/fletch/cache/redis v0.1.0 => ./cache/redis
+	github.com/fletchhq/fletch/cli v0.1.0 => ./cli
+	github.com/fletchhq/fletch/config v0.1.0 => ./config
+	github.com/fletchhq/fletch/config/aws v0.1.0 => ./config/aws
+	github.com/fletchhq/fletch/crest v0.1.0 => ./crest
+	github.com/fletchhq/fletch/crest/tools v0.1.0 => ./crest/tools
+	github.com/fletchhq/fletch/data v0.1.0 => ./data
+	github.com/fletchhq/fletch/data/postgres v0.1.0 => ./data/postgres
+	github.com/fletchhq/fletch/data/sqlite v0.1.0 => ./data/sqlite
+	github.com/fletchhq/fletch/httpengine v0.1.0 => ./httpengine
+	github.com/fletchhq/fletch/images v0.1.0 => ./images
+	github.com/fletchhq/fletch/images/prewarm v0.1.0 => ./images/prewarm
+	github.com/fletchhq/fletch/images/vips v0.1.0 => ./images/vips
+	github.com/fletchhq/fletch/live v0.1.0 => ./live
+	github.com/fletchhq/fletch/live/wasm v0.1.0 => ./live/wasm
+	github.com/fletchhq/fletch/mail v0.1.0 => ./mail
+	github.com/fletchhq/fletch/mail/postmark v0.1.0 => ./mail/postmark
+	github.com/fletchhq/fletch/mail/resend v0.1.0 => ./mail/resend
+	github.com/fletchhq/fletch/mail/ses v0.1.0 => ./mail/ses
+	github.com/fletchhq/fletch/nock v0.1.0 => ./nock
+	github.com/fletchhq/fletch/nock/postgres v0.1.0 => ./nock/postgres
+	github.com/fletchhq/fletch/nock/sqlite v0.1.0 => ./nock/sqlite
+	github.com/fletchhq/fletch/obs v0.1.0 => ./obs
+	github.com/fletchhq/fletch/pdf v0.1.0 => ./pdf
+	github.com/fletchhq/fletch/pubsub v0.1.0 => ./pubsub
+	github.com/fletchhq/fletch/pubsub/nats v0.1.0 => ./pubsub/nats
+	github.com/fletchhq/fletch/pubsub/pgnotify v0.1.0 => ./pubsub/pgnotify
+	github.com/fletchhq/fletch/pubsub/postgres v0.1.0 => ./pubsub/postgres
+	github.com/fletchhq/fletch/pubsub/redis v0.1.0 => ./pubsub/redis
+	github.com/fletchhq/fletch/pubsub/sns v0.1.0 => ./pubsub/sns
+	github.com/fletchhq/fletch/quiver v0.1.0 => ./quiver
+	github.com/fletchhq/fletch/quiver/goqite v0.1.0 => ./quiver/goqite
+	github.com/fletchhq/fletch/quiver/postgres v0.1.0 => ./quiver/postgres
+	github.com/fletchhq/fletch/quiver/sqlite v0.1.0 => ./quiver/sqlite
+	github.com/fletchhq/fletch/quiver/sqs v0.1.0 => ./quiver/sqs
+	github.com/fletchhq/fletch/router v0.1.0 => ./router
+	github.com/fletchhq/fletch/router/ratelimit/postgres v0.1.0 => ./router/ratelimit/postgres
+	github.com/fletchhq/fletch/router/ratelimit/redis v0.1.0 => ./router/ratelimit/redis
+	github.com/fletchhq/fletch/storage v0.1.0 => ./storage
+	github.com/fletchhq/fletch/storage/blob v0.1.0 => ./storage/blob
+	github.com/fletchhq/fletch/storage/s3 v0.1.0 => ./storage/s3
+	github.com/fletchhq/fletch/storage/variants v0.1.0 => ./storage/variants
+	github.com/fletchhq/fletch/testkit v0.1.0 => ./testkit
 )

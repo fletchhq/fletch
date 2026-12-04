@@ -248,7 +248,16 @@ var apiEnv = []string{"GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64
 // compiled export data, so type-checking resolves inferred var types,
 // constant values, and embedded interfaces the way the compiler does.
 var exportData = sync.OnceValues(func() (map[string]string, error) {
-	args := []string{"list", "-export", "-deps", "-f", "{{.ImportPath}}\t{{.Export}}"}
+	tmp, err := os.MkdirTemp("", "fletch-api-freeze-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	modFile, err := writeLocalModFile(".", tmp)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"list", "-modfile=" + modFile, "-export", "-deps", "-f", "{{.ImportPath}}\t{{.Export}}"}
 	for _, p := range frozenPackages {
 		args = append(args, root+"/"+p)
 	}

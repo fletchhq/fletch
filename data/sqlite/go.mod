@@ -3,7 +3,7 @@ module github.com/fletchhq/fletch/data/sqlite
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/data v0.0.0
+	github.com/fletchhq/fletch/data v0.1.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -18,5 +18,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/fletchhq/fletch/data => ../

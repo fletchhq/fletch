@@ -112,7 +112,7 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "front end: cd %s && %s install\n", filepath.ToSlash(filepath.Join(*dir, "web")), v.pm)
 	}
 	if *fletchPath == "" {
-		fmt.Fprintf(stdout, "next: cd %s && go get github.com/fletchhq/fletch@latest && go mod tidy && fletch dev\n", filepath.ToSlash(*dir))
+		fmt.Fprintf(stdout, "next: cd %s && go mod tidy && fletch dev\n", filepath.ToSlash(*dir))
 	} else {
 		fmt.Fprintf(stdout, "next: cd %s && fletch dev   (go test ./... runs the tests)\n", filepath.ToSlash(*dir))
 	}
@@ -156,6 +156,11 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "module %s\n\ngo %s\n", module, scaffoldGoVersion)
 	if fletchPath == "" {
+		fmt.Fprint(&b, "\nrequire (\n")
+		for _, m := range scaffoldModules {
+			fmt.Fprintf(&b, "\t%s v%s\n", m, fletch.Version)
+		}
+		fmt.Fprint(&b, ")\n")
 		return b.String(), "", nil
 	}
 	root, err := filepath.Abs(fletchPath)
@@ -192,7 +197,7 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 	})
 	for _, m := range []string{"github.com/fletchhq/fletch", "github.com/fletchhq/fletch/testkit"} {
 		if !have[m] {
-			requires = append(requires, m+" v0.0.0")
+			requires = append(requires, m+" v"+fletch.Version)
 		}
 	}
 	fmt.Fprint(&b, "\nrequire (\n")
@@ -214,10 +219,21 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 		seen[f[0]] = true
 		fmt.Fprintf(&b, "\t%s => %s\n", f[0], target)
 	}
-	if !seen["github.com/fletchhq/fletch/testkit"] {
-		if _, err := os.Stat(filepath.Join(root, "testkit", "go.mod")); err == nil {
-			fmt.Fprintf(&b, "\tgithub.com/fletchhq/fletch/testkit => %s\n", filepath.ToSlash(filepath.Join(root, "testkit")))
+	subs, err := discoverFletchSubmodules(root)
+	if err != nil {
+		return "", "", err
+	}
+	realRoot := root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		realRoot = r
+	}
+	for _, s := range subs {
+		rel, err := filepath.Rel(realRoot, s.Dir)
+		if err != nil || seen[s.Module] {
+			continue
 		}
+		seen[s.Module] = true
+		fmt.Fprintf(&b, "\t%s => %s\n", s.Module, filepath.ToSlash(filepath.Join(root, rel)))
 	}
 	fmt.Fprint(&b, ")\n")
 	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
@@ -266,6 +282,22 @@ func goModDirectives(mod string) (requires, replaces []string) {
 }
 
 const scaffoldGoVersion = "1.27"
+
+// scaffoldModules are the Fletch modules the scaffold imports, required at
+// this release when no checkout is given.
+var scaffoldModules = []string{
+	"github.com/fletchhq/fletch",
+	"github.com/fletchhq/fletch/assets",
+	"github.com/fletchhq/fletch/cli",
+	"github.com/fletchhq/fletch/config",
+	"github.com/fletchhq/fletch/crest",
+	"github.com/fletchhq/fletch/nock",
+	"github.com/fletchhq/fletch/nock/postgres",
+	"github.com/fletchhq/fletch/nock/sqlite",
+	"github.com/fletchhq/fletch/router",
+	"github.com/fletchhq/fletch/storage",
+	"github.com/fletchhq/fletch/testkit",
+}
 
 //go:embed all:scaffold
 var scaffoldFS embed.FS

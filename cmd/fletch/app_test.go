@@ -23,16 +23,13 @@ func fletchApp(t *testing.T, files map[string]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	subs, err := discoverFletchSubmodules(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gomod := "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch v0.0.0\n\nreplace github.com/fletchhq/fletch => " + root + "\n"
-	for line := range strings.Lines(string(rootMod)) {
-		f := strings.Fields(line)
-		if len(f) == 3 && f[1] == "=>" && strings.HasPrefix(f[2], "./") {
-			gomod += "replace " + f[0] + " => " + filepath.Join(root, filepath.FromSlash(f[2])) + "\n"
-		}
+	for _, s := range subs {
+		gomod += "replace " + s.Module + " => " + s.Dir + "\n"
 	}
 	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
 	if err != nil {

@@ -6,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.3
 	github.com/aws/smithy-go v1.28.11
-	github.com/fletchhq/fletch/quiver v0.0.0
+	github.com/fletchhq/fletch/quiver v0.1.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -24,5 +24,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/fletchhq/fletch/quiver => ../

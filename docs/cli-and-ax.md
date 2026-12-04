@@ -4,7 +4,7 @@
 
 ## fletch new
 
-`fletch new <name|path> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]` writes a runnable modular monolith (see [modules.md](modules.md)). A path such as `./shop` or `/tmp/shop` names the app after its last element and creates it there; use `--dir` when that element is not a valid name. The scaffold includes `AGENTS.md`, `CLAUDE.md`, skills, and `.mcp.json` (what `fletch ax sync` writes), so agents can work in it at once. It ends with `next: cd <dir> && fletch dev`; `go test ./...` runs the tests.
+`fletch new <name|path> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]` writes a runnable modular monolith (see [modules.md](modules.md)). A path such as `./shop` or `/tmp/shop` names the app after its last element and creates it there; use `--dir` when that element is not a valid name. The scaffold includes `AGENTS.md`, `CLAUDE.md`, skills, and `.mcp.json` (what `fletch ax sync` writes), so agents can work in it at once. It prints the next step (`cd <dir> && go mod tidy && fletch dev`); `go test ./...` runs the tests.
 
 ## fletch build
 
@@ -60,7 +60,7 @@ Addresses are printed as URLs a terminal can open: `:8080`, `0.0.0.0:8080`, and 
 `serve` starts with a banner:
 
 ```
-  fletch 0.1.0-dev  shop  dev  ready in 38 ms
+  fletch 0.1.0  shop  dev  ready in 38 ms
 
   ➜ App:        http://localhost:8080
   ➜ Network:    http://192.168.1.20:8080

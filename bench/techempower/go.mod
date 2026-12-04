@@ -34,13 +34,13 @@ replace (
 replace github.com/fletchhq/fletch => ../..
 
 require (
-	github.com/fletchhq/fletch v0.0.0-00010101000000-000000000000
-	github.com/fletchhq/fletch/cache v0.0.0
-	github.com/fletchhq/fletch/crest v0.0.0
-	github.com/fletchhq/fletch/httpengine v0.0.0
-	github.com/fletchhq/fletch/nock v0.0.0
-	github.com/fletchhq/fletch/nock/postgres v0.0.0
-	github.com/fletchhq/fletch/router v0.0.0
+	github.com/fletchhq/fletch v0.1.0
+	github.com/fletchhq/fletch/cache v0.1.0
+	github.com/fletchhq/fletch/crest v0.1.0
+	github.com/fletchhq/fletch/httpengine v0.1.0
+	github.com/fletchhq/fletch/nock v0.1.0
+	github.com/fletchhq/fletch/nock/postgres v0.1.0
+	github.com/fletchhq/fletch/router v0.1.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/panjf2000/gnet/v2 v2.10.0
@@ -49,21 +49,21 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.15 // indirect
-	github.com/fletchhq/fletch/alpine v0.0.0 // indirect
-	github.com/fletchhq/fletch/assets v0.0.0 // indirect
-	github.com/fletchhq/fletch/audit v0.0.0 // indirect
-	github.com/fletchhq/fletch/auth v0.0.0 // indirect
-	github.com/fletchhq/fletch/ax v0.0.0 // indirect
-	github.com/fletchhq/fletch/cli v0.0.0 // indirect
-	github.com/fletchhq/fletch/config v0.0.0 // indirect
-	github.com/fletchhq/fletch/data v0.0.0 // indirect
-	github.com/fletchhq/fletch/images v0.0.0 // indirect
-	github.com/fletchhq/fletch/live v0.0.0 // indirect
-	github.com/fletchhq/fletch/mail v0.0.0 // indirect
-	github.com/fletchhq/fletch/pubsub v0.0.0 // indirect
-	github.com/fletchhq/fletch/quiver v0.0.0 // indirect
-	github.com/fletchhq/fletch/quiver/sqlite v0.0.0 // indirect
-	github.com/fletchhq/fletch/storage v0.0.0 // indirect
+	github.com/fletchhq/fletch/alpine v0.1.0 // indirect
+	github.com/fletchhq/fletch/assets v0.1.0 // indirect
+	github.com/fletchhq/fletch/audit v0.1.0 // indirect
+	github.com/fletchhq/fletch/auth v0.1.0 // indirect
+	github.com/fletchhq/fletch/ax v0.1.0 // indirect
+	github.com/fletchhq/fletch/cli v0.1.0 // indirect
+	github.com/fletchhq/fletch/config v0.1.0 // indirect
+	github.com/fletchhq/fletch/data v0.1.0 // indirect
+	github.com/fletchhq/fletch/images v0.1.0 // indirect
+	github.com/fletchhq/fletch/live v0.1.0 // indirect
+	github.com/fletchhq/fletch/mail v0.1.0 // indirect
+	github.com/fletchhq/fletch/pubsub v0.1.0 // indirect
+	github.com/fletchhq/fletch/quiver v0.1.0 // indirect
+	github.com/fletchhq/fletch/quiver/sqlite v0.1.0 // indirect
+	github.com/fletchhq/fletch/storage v0.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect

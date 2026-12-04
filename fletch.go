@@ -55,7 +55,7 @@ import (
 )
 
 // Version is the Fletch version reported by fletch ax inspect.
-const Version = "0.1.0-dev"
+const Version = "0.1.0"
 
 type (
 	// Ctx is the per-request context of a route handler.

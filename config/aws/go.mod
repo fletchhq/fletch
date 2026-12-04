@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.3
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.3
-	github.com/fletchhq/fletch/config v0.0.0
+	github.com/fletchhq/fletch/config v0.1.0
 )
 
 require (
@@ -15,5 +15,3 @@ require (
 	github.com/aws/smithy-go v1.28.11 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
-
-replace github.com/fletchhq/fletch/config => ../

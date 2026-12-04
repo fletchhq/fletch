@@ -26,7 +26,7 @@ func TestCLILSPReadsPluginSpecs(t *testing.T) {
 	}
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
-		"go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch/crest v0.0.0\n\tgithub.com/fletchhq/fletch/crest/tools v0.0.0\n)\n\n" +
+		"go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch/crest v0.1.0\n\tgithub.com/fletchhq/fletch/crest/tools v0.1.0\n)\n\n" +
 			"replace github.com/fletchhq/fletch/crest => " + crestDir + "\n\nreplace github.com/fletchhq/fletch/crest/tools => " + tools + "\n",
 		"crest.plugins.go": "//go:build crestbuild\n\npackage main\n\nimport (\n\t\"example.com/app/shots\"\n\t\"github.com/fletchhq/fletch/crest/tools/compilerhost\"\n)\n\nfunc main() { compilerhost.Main(compilerhost.Elements(shots.New())) }\n",
 		"shots/shots.go":   strings.Replace(shot, "VERSION", "1", 1),

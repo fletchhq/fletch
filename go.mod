@@ -5,32 +5,32 @@ go 1.27
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.15
-	github.com/fletchhq/fletch/alpine v0.0.0
-	github.com/fletchhq/fletch/assets v0.0.0
-	github.com/fletchhq/fletch/assets/pipeline v0.0.0
-	github.com/fletchhq/fletch/audit v0.0.0
-	github.com/fletchhq/fletch/auth v0.0.0
-	github.com/fletchhq/fletch/ax v0.0.0
-	github.com/fletchhq/fletch/cache v0.0.0
-	github.com/fletchhq/fletch/cli v0.0.0
-	github.com/fletchhq/fletch/config v0.0.0
-	github.com/fletchhq/fletch/crest v0.0.0
-	github.com/fletchhq/fletch/crest/tools v0.0.0
-	github.com/fletchhq/fletch/data v0.0.0
-	github.com/fletchhq/fletch/data/sqlite v0.0.0
-	github.com/fletchhq/fletch/httpengine v0.0.0
-	github.com/fletchhq/fletch/images v0.0.0
-	github.com/fletchhq/fletch/live v0.0.0
-	github.com/fletchhq/fletch/mail v0.0.0
-	github.com/fletchhq/fletch/nock v0.0.0
-	github.com/fletchhq/fletch/nock/postgres v0.0.0
-	github.com/fletchhq/fletch/nock/sqlite v0.0.0
-	github.com/fletchhq/fletch/pubsub v0.0.0
-	github.com/fletchhq/fletch/quiver v0.0.0
-	github.com/fletchhq/fletch/quiver/sqlite v0.0.0
-	github.com/fletchhq/fletch/router v0.0.0
-	github.com/fletchhq/fletch/storage v0.0.0
-	github.com/fletchhq/fletch/storage/s3 v0.0.0
+	github.com/fletchhq/fletch/alpine v0.1.0
+	github.com/fletchhq/fletch/assets v0.1.0
+	github.com/fletchhq/fletch/assets/pipeline v0.1.0
+	github.com/fletchhq/fletch/audit v0.1.0
+	github.com/fletchhq/fletch/auth v0.1.0
+	github.com/fletchhq/fletch/ax v0.1.0
+	github.com/fletchhq/fletch/cache v0.1.0
+	github.com/fletchhq/fletch/cli v0.1.0
+	github.com/fletchhq/fletch/config v0.1.0
+	github.com/fletchhq/fletch/crest v0.1.0
+	github.com/fletchhq/fletch/crest/tools v0.1.0
+	github.com/fletchhq/fletch/data v0.1.0
+	github.com/fletchhq/fletch/data/sqlite v0.1.0
+	github.com/fletchhq/fletch/httpengine v0.1.0
+	github.com/fletchhq/fletch/images v0.1.0
+	github.com/fletchhq/fletch/live v0.1.0
+	github.com/fletchhq/fletch/mail v0.1.0
+	github.com/fletchhq/fletch/nock v0.1.0
+	github.com/fletchhq/fletch/nock/postgres v0.1.0
+	github.com/fletchhq/fletch/nock/sqlite v0.1.0
+	github.com/fletchhq/fletch/pubsub v0.1.0
+	github.com/fletchhq/fletch/quiver v0.1.0
+	github.com/fletchhq/fletch/quiver/sqlite v0.1.0
+	github.com/fletchhq/fletch/router v0.1.0
+	github.com/fletchhq/fletch/storage v0.1.0
+	github.com/fletchhq/fletch/storage/s3 v0.1.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -57,33 +57,4 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
-)
-
-replace (
-	github.com/fletchhq/fletch/alpine => ./alpine
-	github.com/fletchhq/fletch/assets => ./assets
-	github.com/fletchhq/fletch/assets/pipeline => ./assets/pipeline
-	github.com/fletchhq/fletch/audit => ./audit
-	github.com/fletchhq/fletch/auth => ./auth
-	github.com/fletchhq/fletch/ax => ./ax
-	github.com/fletchhq/fletch/cache => ./cache
-	github.com/fletchhq/fletch/cli => ./cli
-	github.com/fletchhq/fletch/config => ./config
-	github.com/fletchhq/fletch/crest => ./crest
-	github.com/fletchhq/fletch/crest/tools => ./crest/tools
-	github.com/fletchhq/fletch/data => ./data
-	github.com/fletchhq/fletch/data/sqlite => ./data/sqlite
-	github.com/fletchhq/fletch/httpengine => ./httpengine
-	github.com/fletchhq/fletch/images => ./images
-	github.com/fletchhq/fletch/live => ./live
-	github.com/fletchhq/fletch/mail => ./mail
-	github.com/fletchhq/fletch/nock => ./nock
-	github.com/fletchhq/fletch/nock/postgres => ./nock/postgres
-	github.com/fletchhq/fletch/nock/sqlite => ./nock/sqlite
-	github.com/fletchhq/fletch/pubsub => ./pubsub
-	github.com/fletchhq/fletch/quiver => ./quiver
-	github.com/fletchhq/fletch/quiver/sqlite => ./quiver/sqlite
-	github.com/fletchhq/fletch/router => ./router
-	github.com/fletchhq/fletch/storage => ./storage
-	github.com/fletchhq/fletch/storage/s3 => ./storage/s3
 )

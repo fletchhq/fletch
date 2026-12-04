@@ -3,7 +3,7 @@ module github.com/fletchhq/fletch/cache/sqlitecheck
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/cache v0.0.0
+	github.com/fletchhq/fletch/cache v0.1.0
 	modernc.org/sqlite v1.64.0
 )
 

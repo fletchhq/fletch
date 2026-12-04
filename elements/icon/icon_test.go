@@ -2,6 +2,7 @@ package icon_test
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -289,21 +290,38 @@ func main() {
 	}
 }
 
-// appGoMod requires the local fletch module and repeats its replace
-// directives with absolute paths, since replaces do not carry over.
+// appGoMod requires the local fletch module and replaces every Fletch
+// module of the checkout with its directory.
 func appGoMod(t *testing.T, root string) string {
 	t.Helper()
-	src, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	var b strings.Builder
+	b.WriteString("module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch v0.0.0\n\tgithub.com/fletchhq/fletch/crest v0.0.0\n)\n\nreplace (\n")
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if name := d.Name(); p != root && (name == "testdata" || name == "examples" || name == "bench" || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != "go.mod" {
+			return nil
+		}
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(string(src)) {
+			if f := strings.Fields(line); len(f) == 2 && f[0] == "module" && strings.HasPrefix(f[1], "github.com/fletchhq/fletch") {
+				b.WriteString("\t" + f[1] + " => " + filepath.Dir(p) + "\n")
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	var b strings.Builder
-	b.WriteString("module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch v0.0.0\n\tgithub.com/fletchhq/fletch/crest v0.0.0\n)\n\nreplace (\n\tgithub.com/fletchhq/fletch => " + root + "\n")
-	for _, line := range strings.Split(string(src), "\n") {
-		mod, path, ok := strings.Cut(strings.TrimSpace(line), " => ./")
-		if ok {
-			b.WriteString("\t" + mod + " => " + filepath.Join(root, filepath.FromSlash(path)) + "\n")
-		}
 	}
 	b.WriteString(")\n")
 	return b.String()
