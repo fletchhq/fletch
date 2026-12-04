@@ -59,17 +59,45 @@ func TestJSONInvalidRawWritesNothing(t *testing.T) {
 
 func TestHTTPDate(t *testing.T) {
 	v := HTTPDate()
-	if len(v) != 1 {
-		t.Fatalf("got %v", v)
-	}
-	at, err := http.ParseTime(v[0])
+	at, err := http.ParseTime(v)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if d := time.Since(at); d < -time.Second || d > 2*time.Second {
-		t.Fatalf("date %s is %v from now", v[0], d)
+		t.Fatalf("date %s is %v from now", v, d)
 	}
-	if again := HTTPDate(); &again[0] != &v[0] && again[0] == v[0] {
-		t.Fatal("same second formatted twice")
+}
+
+func TestContentTypeNotShared(t *testing.T) {
+	type out struct {
+		OK bool `json:"ok"`
+	}
+	for _, tc := range []struct {
+		name  string
+		route func(*Router)
+		want  string
+	}{
+		{"json", func(r *Router) {
+			GetJSON(r, "j", "/", func(*Ctx, *publicIn) (out, error) { return out{true}, nil })
+		}, "application/json"},
+		{"text", func(r *Router) {
+			GetText(r, "t", "/", func(*Ctx, *publicIn) (string, error) { return "hi", nil })
+		}, "text/plain; charset=utf-8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, second := New(), New()
+			tc.route(first)
+			tc.route(second)
+			w := httptest.NewRecorder()
+			first.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+			w.Header()["Content-Type"][0] = "application/vnd.qa+json"
+			for _, r := range []*Router{first, second} {
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+				if got := w.Header().Get("Content-Type"); got != tc.want {
+					t.Fatalf("content type %q leaked from another response, want %q", got, tc.want)
+				}
+			}
+		})
 	}
 }

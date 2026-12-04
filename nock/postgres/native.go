@@ -89,51 +89,6 @@ func (r execResult) LastInsertId() (int64, error) {
 
 func (r execResult) RowsAffected() (int64, error) { return int64(r), nil }
 
-// RunBatch implements nock.BatchRunner: it pipelines the statements on one
-// pool connection with pgx.Batch, so n queries cost one round trip. It
-// runs outside a transaction, on the primary.
-func (d *DB) RunBatch(ctx context.Context, stmts []nock.BatchStatement) error {
-	var b pgx.Batch
-	for _, st := range stmts {
-		b.Queue(st.SQL, st.Args...)
-	}
-	q, release, err := d.acquire(ctx, d.pool)
-	if err != nil {
-		return d.NormalizeError(err)
-	}
-	defer release()
-	br := q.SendBatch(ctx, &b)
-	for _, st := range stmts {
-		if err := scanBatch(br, st); err != nil {
-			br.Close()
-			return d.NormalizeError(err)
-		}
-	}
-	return d.NormalizeError(br.Close())
-}
-
-func scanBatch(br pgx.BatchResults, st nock.BatchStatement) error {
-	rows, err := br.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	s := &rowScanner{rows: rows}
-	for rows.Next() {
-		if err := st.Scan(s); err != nil {
-			return err
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if st.Done != nil {
-		return st.Done()
-	}
-	return nil
-}
-
 // rowScanner is a nock.RowScanner over pgx rows.
 type rowScanner struct {
 	rows pgx.Rows

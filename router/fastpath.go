@@ -9,17 +9,6 @@ import (
 	"time"
 )
 
-// Shared header values for the content types typed routes answer with.
-// Assigning one skips Header.Set's allocation. net/http copies the handler's
-// header map before writing it, and each slice has length and capacity 1,
-// so an Add on the same key appends to a new array: nothing writes into
-// these.
-var (
-	ctJSON = []string{"application/json"}
-	ctText = []string{"text/plain; charset=utf-8"}
-	ctHTML = []string{"text/html; charset=utf-8"}
-)
-
 const maxPooledBuffer = 64 << 10
 
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
@@ -90,21 +79,20 @@ var httpDate atomic.Pointer[dateValue]
 
 type dateValue struct {
 	unix int64
-	val  []string
+	val  string
 }
 
 // HTTPDate returns the current time formatted for the Date header
 // (http.TimeFormat), computed at most once per second for the whole process.
-// The slice is shared: assign it to a header map, never write into it.
 // net/http writes its own Date header without allocating, so this is for
 // servers and adapters that do not.
-func HTTPDate() []string {
+func HTTPDate() string {
 	now := time.Now()
 	sec := now.Unix()
 	if d := httpDate.Load(); d != nil && d.unix == sec {
 		return d.val
 	}
-	d := &dateValue{unix: sec, val: []string{now.UTC().Format(http.TimeFormat)}}
+	d := &dateValue{unix: sec, val: now.UTC().Format(http.TimeFormat)}
 	httpDate.Store(d)
 	return d.val
 }

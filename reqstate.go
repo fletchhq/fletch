@@ -105,9 +105,7 @@ func (st *requestState) finish(r *http.Request, w http.ResponseWriter, redact bo
 	if st.w.streamID >= 0 {
 		st.w.set.remove(st.w.streamID)
 	}
-	if c := st.ctx.child.Load(); c != nil {
-		c.cancel()
-	}
+	st.ctx.end()
 	if v == nil {
 		return
 	}
@@ -128,6 +126,14 @@ func (st *requestState) finish(r *http.Request, w http.ResponseWriter, redact bo
 	}
 }
 
+// closedCh is the Done channel of a request context whose handler has
+// returned before anything asked for Done.
+var closedCh = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
 type cancelChild struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -145,6 +151,17 @@ type requestCtx struct {
 	id     string
 	r      *http.Request
 	child  atomic.Pointer[cancelChild]
+	ended  atomic.Bool
+}
+
+// end marks the request finished, as net/http cancels a request context once
+// ServeHTTP returns. A child made concurrently with end is canceled by
+// whichever of end and cancelable sees the other's write.
+func (c *requestCtx) end() {
+	c.ended.Store(true)
+	if ch := c.child.Load(); ch != nil {
+		ch.cancel()
+	}
 }
 
 func (c *requestCtx) cancelable() *cancelChild {
@@ -154,6 +171,9 @@ func (c *requestCtx) cancelable() *cancelChild {
 	ctx, cancel := context.WithCancel(c.parent)
 	ch := &cancelChild{ctx: ctx, cancel: cancel}
 	if c.child.CompareAndSwap(nil, ch) {
+		if c.ended.Load() {
+			cancel()
+		}
 		return ch
 	}
 	cancel()
@@ -164,11 +184,19 @@ func (c *requestCtx) cancel() { c.cancelable().cancel() }
 
 func (c *requestCtx) Deadline() (time.Time, bool) { return c.parent.Deadline() }
 
-func (c *requestCtx) Done() <-chan struct{} { return c.cancelable().ctx.Done() }
+func (c *requestCtx) Done() <-chan struct{} {
+	if c.child.Load() == nil && c.ended.Load() {
+		return closedCh
+	}
+	return c.cancelable().ctx.Done()
+}
 
 func (c *requestCtx) Err() error {
 	if ch := c.child.Load(); ch != nil {
 		return ch.ctx.Err()
+	}
+	if c.ended.Load() {
+		return context.Canceled
 	}
 	return c.parent.Err()
 }

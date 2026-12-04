@@ -157,7 +157,7 @@ func GetHTML[In any, P interface {
 			c.Error(http.StatusInternalServerError, "internal server error")
 			return
 		}
-		c.w.Header()["Content-Type"] = ctHTML
+		c.w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		c.w.WriteHeader(http.StatusOK)
 		c.w.Write(b.Bytes())
 	})

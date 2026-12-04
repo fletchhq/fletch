@@ -107,3 +107,43 @@ func TestStreamCanceledAtShutdownOnly(t *testing.T) {
 		t.Fatal("stream not canceled")
 	}
 }
+
+func TestRequestCtxCanceledAfterServeHTTP(t *testing.T) {
+	var captured context.Context
+	app := New(WithRoutes(func(r *router.Router) {
+		r.Handle(http.MethodGet, "/c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			captured = r.Context()
+		}))
+	}))
+	get(app, "/c")
+	select {
+	case <-captured.Done():
+	default:
+		t.Fatal("Done is open after ServeHTTP returned")
+	}
+	if err := captured.Err(); err != context.Canceled {
+		t.Fatalf("Err after ServeHTTP = %v, want context.Canceled", err)
+	}
+	derived, cancel := context.WithCancel(captured)
+	defer cancel()
+	if derived.Err() != context.Canceled {
+		t.Fatalf("context derived after the request ended: %v", derived.Err())
+	}
+}
+
+func TestRequestCtxDoneRacingEnd(t *testing.T) {
+	for range 200 {
+		rc := &requestCtx{parent: context.Background(), static: context.Background()}
+		got := make(chan (<-chan struct{}))
+		go func() { got <- rc.Done() }()
+		rc.end()
+		select {
+		case <-<-got:
+		case <-time.After(time.Second):
+			t.Fatal("Done taken while the request ended never closed")
+		}
+		if rc.Err() != context.Canceled {
+			t.Fatalf("Err = %v", rc.Err())
+		}
+	}
+}

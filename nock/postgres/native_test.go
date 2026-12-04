@@ -3,8 +3,10 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/nock/postgres"
@@ -74,7 +76,7 @@ func TestNativeQueriesAndBatch(t *testing.T) {
 	}
 }
 
-func TestStdDBKeepsIdleConnections(t *testing.T) {
+func TestStdDBReusesPoolConnections(t *testing.T) {
 	dsn := testDB(t)
 	ctx := context.Background()
 	db := must(postgres.Open(ctx, dsn, postgres.WithMaxConns(16)))
@@ -96,8 +98,8 @@ func TestStdDBKeepsIdleConnections(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	if s := std.Stats(); s.MaxIdleClosed != 0 {
-		t.Fatalf("database/sql closed %d connections for the idle limit", s.MaxIdleClosed)
+	if n := db.Pool().Stat().NewConnsCount(); n > 16 {
+		t.Fatalf("the pool opened %d connections for 16 concurrent database/sql queries", n)
 	}
 }
 
@@ -123,5 +125,92 @@ func TestTracerSkipsUnobservedDatabase(t *testing.T) {
 	defer mu.Unlock()
 	if len(seen) != 1 || seen[0].SQL != "SELECT 1" || seen[0].Caller == "" {
 		t.Fatalf("events = %+v", seen)
+	}
+}
+
+func TestStdDBDoesNotHoldNativeConnections(t *testing.T) {
+	dsn := testDB(t)
+	ctx := context.Background()
+	db := must(postgres.Open(ctx, dsn, postgres.WithMaxConns(1)))
+	defer db.Close()
+	if err := db.StdDB().PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if idle := db.StdDB().Stats().Idle; idle != 0 {
+		t.Fatalf("database/sql keeps %d idle pool connections", idle)
+	}
+	qctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	n, err := nock.Scalar[int](qctx, db, nock.Raw("SELECT 1"))
+	if err != nil || n != 1 {
+		t.Fatalf("native query after StdDB use: %d, %v", n, err)
+	}
+}
+
+func TestBatchStatementsRunAsIfSentAlone(t *testing.T) {
+	dsn := testDB(t)
+	ctx := context.Background()
+	db := must(postgres.Open(ctx, dsn, postgres.WithMaxConns(1)))
+	defer db.Close()
+
+	txid := nock.Raw("SELECT txid_current()::bigint")
+	scanInt := func(dst *int64) func(nock.RowScanner) error {
+		return func(r nock.RowScanner) error { return r.Scan(dst) }
+	}
+	var b nock.Batch
+	var x, y int64
+	b.Queue(txid, scanInt(&x))
+	b.Queue(txid, scanInt(&y))
+	if err := nock.SendBatch(ctx, db, &b); err != nil {
+		t.Fatal(err)
+	}
+	if x == y {
+		t.Fatalf("both batch statements ran in transaction %d", x)
+	}
+
+	must(db.ExecContext(ctx, `CREATE TABLE t (v integer NOT NULL)`))
+	var w nock.Batch
+	noRows := func(nock.RowScanner) error { return nil }
+	w.Queue(nock.Raw("INSERT INTO t VALUES (1)"), noRows)
+	w.Queue(nock.Raw("SELECT 1 / (SELECT count(*) - 1 FROM t)"), noRows)
+	w.Queue(nock.Raw("INSERT INTO t VALUES (2)"), noRows)
+	err := nock.SendBatch(ctx, db, &w)
+	var pg interface{ SQLState() string }
+	if !errors.As(err, &pg) || pg.SQLState() != "22012" {
+		t.Fatalf("batch error = %v, want division_by_zero", err)
+	}
+	if n := must(nock.Scalar[int](ctx, db, nock.Raw("SELECT count(*) FROM t"))); n != 2 {
+		t.Fatalf("%d rows survived a failed batch statement, want both inserts", n)
+	}
+}
+
+func TestBatchStatementCacheEvicts(t *testing.T) {
+	dsn := testDB(t)
+	ctx := context.Background()
+	db := must(postgres.Open(ctx, dsn, postgres.WithMaxConns(1)))
+	defer db.Close()
+	for i := range 300 {
+		var b nock.Batch
+		var got int
+		nock.QueueOne(&b, nock.Raw(fmt.Sprintf("SELECT %d", i)), &got)
+		if err := nock.SendBatch(ctx, db, &b); err != nil || got != i {
+			t.Fatalf("batch %d: %d, %v", i, got, err)
+		}
+	}
+	n := must(nock.Scalar[int](ctx, db, nock.Raw("SELECT count(*) FROM pg_prepared_statements WHERE name LIKE 'nock_batch_%'")))
+	if n > 256 {
+		t.Fatalf("%d batch statements prepared on one connection", n)
+	}
+	must(db.ExecContext(ctx, "DEALLOCATE ALL"))
+	var b nock.Batch
+	var got int
+	nock.QueueOne(&b, nock.Raw("SELECT 299"), &got)
+	if err := nock.SendBatch(ctx, db, &b); err == nil {
+		t.Log("statement survived DEALLOCATE ALL")
+	}
+	b = nock.Batch{}
+	nock.QueueOne(&b, nock.Raw("SELECT 299"), &got)
+	if err := nock.SendBatch(ctx, db, &b); err != nil || got != 299 {
+		t.Fatalf("batch after DEALLOCATE ALL and one failure: %d, %v", got, err)
 	}
 }

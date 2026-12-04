@@ -87,7 +87,7 @@ func (c *Ctx) JSON(status int, v any) error {
 	if err != nil {
 		return err
 	}
-	c.w.Header()["Content-Type"] = ctJSON
+	c.w.Header().Set("Content-Type", "application/json")
 	c.w.WriteHeader(status)
 	_, err = c.w.Write(b)
 	e.release()
@@ -261,7 +261,7 @@ func (c *Ctx) DecodeJSON(v any) error {
 // Text writes s as text/plain with the given status.
 func (c *Ctx) Text(status int, s string) error {
 	c.check()
-	c.w.Header()["Content-Type"] = ctText
+	c.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	c.w.WriteHeader(status)
 	_, err := io.WriteString(c.w, s)
 	return err

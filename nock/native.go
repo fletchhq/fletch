@@ -87,15 +87,19 @@ func QueueAll[T any](b *Batch, q Query, dst *[]T) {
 }
 
 // BatchRunner is implemented by executors that send a whole batch in one
-// round trip, such as nock/postgres's DB, which pipelines it with pgx.
+// round trip, such as nock/postgres's DB. A BatchRunner must run each
+// statement as if it were sent alone: on Postgres, a Sync after each one, so
+// no two share an implicit transaction.
 type BatchRunner interface {
 	RunBatch(ctx context.Context, stmts []BatchStatement) error
 }
 
-// SendBatch runs the queries of b in order and stops at the first error.
+// SendBatch runs the queries of b in order and returns the first error.
 // An executor that implements BatchRunner gets them in one round trip; any
-// other runs them one at a time. Each query is still its own statement: a
-// batch saves round trips, not statements.
+// other runs them one at a time and stops at the first error. A BatchRunner
+// has already sent the later queries, so they still run. Each query is still
+// its own statement: a batch saves round trips, not statements or
+// transactions.
 func SendBatch(ctx context.Context, ex Executor, b *Batch) error {
 	if len(b.items) == 0 {
 		return nil
