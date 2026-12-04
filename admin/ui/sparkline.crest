@@ -1,0 +1,1 @@
+<svg class={s.class()} viewBox="0 0 120 28" width="120" height="28" role="img" aria-label={s.Label} focusable="false"><title>{s.Label}</title><polyline points={s.points()} fill="none" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"></polyline></svg>

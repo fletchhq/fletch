@@ -7,6 +7,7 @@ import (
 	"html"
 	"html/template"
 
+	"github.com/fletchhq/fletch/admin/ui"
 	"github.com/fletchhq/fletch/crest"
 	"github.com/fletchhq/fletch/live"
 )
@@ -49,6 +50,8 @@ type Shell struct {
 	UserInitials string
 	UserRole     string
 	Notice       string
+	PaletteURL   string
+	CSRF         string
 	Logo         crest.Component
 	Alpine       crest.Component
 	Sprite       crest.Component
@@ -94,6 +97,7 @@ type IndexPage struct {
 	Data    IndexData
 	Modal   ActionModal
 	Runs    []RunItem
+	Cards   []ui.WidgetData
 }
 
 // IndexData is what the table shows.
@@ -314,6 +318,7 @@ type Detail struct {
 	DeleteURL       string
 	CSRF            string
 	Actions         []ActionButton
+	Pages           []Crumb
 	Fields          []DetailField
 }
 
@@ -405,4 +410,76 @@ func (v *FormPage) HandleEvent(c *live.Ctx, name string, payload json.RawMessage
 
 func (v *FormPage) Head() template.HTML {
 	return template.HTML("<title>" + html.EscapeString(v.Data.Title) + "</title>")
+}
+
+// DashboardBackend serves a DashboardPage.
+type DashboardBackend interface {
+	MountDashboard(c *live.Ctx, v *DashboardPage) error
+	DashboardEvent(c *live.Ctx, v *DashboardPage, name string, payload json.RawMessage) error
+}
+
+// DashboardPage is the panel's Live overview: its widgets under a range
+// selector, or links to its resources when it has no widgets.
+type DashboardPage struct {
+	Backend DashboardBackend
+	State   any
+	Data    Dashboard
+	Ranges  []RangeTab
+	Period  string
+	Widgets []ui.WidgetData
+}
+
+// RangeTab is one period of the dashboard's range selector.
+type RangeTab struct {
+	Key, Label string
+	Active     bool
+}
+
+func (v *DashboardPage) Mount(c *live.Ctx) error { return v.Backend.MountDashboard(c, v) }
+
+func (v *DashboardPage) HandleEvent(c *live.Ctx, name string, payload json.RawMessage) error {
+	return v.Backend.DashboardEvent(c, v, name, payload)
+}
+
+func (v *DashboardPage) Head() template.HTML {
+	return template.HTML("<title>" + html.EscapeString(v.Data.Heading) + "</title>")
+}
+
+// PaletteBackend serves a Palette.
+type PaletteBackend interface {
+	MountPalette(c *live.Ctx, v *Palette) error
+	PaletteEvent(c *live.Ctx, v *Palette, name string, payload json.RawMessage) error
+}
+
+// Palette is the Cmd+K search dialog, a Live root embedded in the shell.
+type Palette struct {
+	Backend PaletteBackend
+	State   any
+	Data    PaletteData
+}
+
+// PaletteData is what the palette shows for a query.
+type PaletteData struct {
+	Query  string
+	Note   string
+	Empty  bool
+	Groups []PaletteGroup
+}
+
+// PaletteGroup is the results of one resource, or the matching pages.
+type PaletteGroup struct {
+	Key, Label string
+	Items      []PaletteItem
+}
+
+// PaletteItem is one result.
+type PaletteItem struct {
+	Title, Subtitle string
+	Href, Icon      string
+}
+
+func (v *Palette) Mount(c *live.Ctx) error { return v.Backend.MountPalette(c, v) }
+
+func (v *Palette) HandleEvent(c *live.Ctx, name string, payload json.RawMessage) error {
+	return v.Backend.PaletteEvent(c, v, name, payload)
 }

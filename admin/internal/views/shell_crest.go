@@ -190,6 +190,15 @@ var crestTplShell16 = slot.Template{
 }
 
 var crestTplShell17 = slot.Template{
+	Fingerprint: "7fd3f02169aceb12",
+	Statics: []string{
+		"<button class=\"search-trigger\" type=\"button\" x-data=\"adminPaletteButton\" x-on:click=\"open\" aria-haspopup=\"dialog\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-search\"></use></svg><span class=\"search-trigger-text\">Search…</span><kbd class=\"kbd\">⌘K</kbd></button>",
+	},
+	Kinds: []slot.SlotKind{},
+	Names: []string{},
+}
+
+var crestTplShell18 = slot.Template{
 	Fingerprint: "a946ec4dbd1da1ab",
 	Statics: []string{
 		"<div class=\"notice\" role=\"status\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-check\"></use></svg><!--f0-->",
@@ -199,7 +208,7 @@ var crestTplShell17 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplShell18 = slot.Template{
+var crestTplShell19 = slot.Template{
 	Fingerprint: "5fc7fbd127cf4c6a",
 	Statics: []string{
 		"",
@@ -208,8 +217,19 @@ var crestTplShell18 = slot.Template{
 	Names: []string{},
 }
 
-var crestTplShell19 = slot.Template{
-	Fingerprint: "b6b875ef15f33d8c",
+var crestTplShell20 = slot.Template{
+	Fingerprint: "d3259f673dac9e8f",
+	Statics: []string{
+		"<div data-f-live data-f-transport=\"sse\" data-fa=\"0:data-f-endpoint 1:data-f-csrf\"",
+		"",
+		"></div>",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Attr},
+	Names: []string{"data-f-endpoint", "data-f-csrf"},
+}
+
+var crestTplShell21 = slot.Template{
+	Fingerprint: "7dd36ef6473a09b8",
 	Statics: []string{
 		"<!doctype html>\n<html lang=\"en\" data-fa=\"0:data-admin-panel 1:data-theme 2:data-density\"",
 		"",
@@ -228,12 +248,14 @@ var crestTplShell19 = slot.Template{
 		"<!--/f13--></span></span>\n    </a>\n    <nav class=\"nav\" aria-label=\"Main\">\n      <!--f14-->",
 		"<!--/f14-->\n    </nav>\n    <!--f15-->",
 		"<!--/f15-->\n  </aside>\n  <div class=\"main\">\n    <header class=\"topbar\">\n      <button class=\"icon-btn nav-toggle\" type=\"button\" x-on:click=\"toggleNav\" aria-controls=\"admin-sidebar\" aria-label=\"Toggle navigation\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-panel-left\"></use></svg></button>\n      <nav class=\"crumbs\" aria-label=\"Breadcrumb\">\n        <ol>\n          <!--f16-->",
-		"<!--/f16-->\n        </ol>\n      </nav>\n      <div class=\"topbar-end\">\n        <button class=\"icon-btn\" type=\"button\" x-data=\"adminTheme\" x-on:click=\"cycle\" x-bind:title=\"label\" aria-label=\"Color theme\">\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isSystem\"><use href=\"#i-monitor\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isLight\" x-cloak><use href=\"#i-sun\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isDark\" x-cloak><use href=\"#i-moon\"></use></svg>\n        </button>\n      </div>\n    </header>\n    <!--f17-->",
-		"<!--/f17-->\n    <main class=\"content\" id=\"main\">\n      <!--f18-->",
-		"<!--/f18-->\n    </main>\n    <div class=\"toasts\" role=\"status\" aria-live=\"polite\" x-data=\"adminToasts\">\n      <template x-for=\"t in items\" x-bind:key=\"t.id\"><div class=\"admin-toast\" x-bind:class=\"t.cls\"><span class=\"toast-dot\" aria-hidden=\"true\"></span><span class=\"toast-msg\" x-text=\"t.msg\"></span><button class=\"icon-btn\" type=\"button\" aria-label=\"Dismiss\" x-on:click=\"dismiss\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-x\"></use></svg></button></div></template>\n    </div>\n  </div>\n</div>\n</body>\n</html>\n",
+		"<!--/f16-->\n        </ol>\n      </nav>\n      <div class=\"topbar-end\">\n        <!--f17-->",
+		"<!--/f17-->\n        <button class=\"icon-btn\" type=\"button\" x-data=\"adminTheme\" x-on:click=\"cycle\" x-bind:title=\"label\" aria-label=\"Color theme\">\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isSystem\"><use href=\"#i-monitor\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isLight\" x-cloak><use href=\"#i-sun\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isDark\" x-cloak><use href=\"#i-moon\"></use></svg>\n        </button>\n      </div>\n    </header>\n    <!--f18-->",
+		"<!--/f18-->\n    <main class=\"content\" id=\"main\">\n      <!--f19-->",
+		"<!--/f19-->\n    </main>\n    <!--f20-->",
+		"<!--/f20-->\n    <div class=\"toasts\" role=\"status\" aria-live=\"polite\" x-data=\"adminToasts\">\n      <template x-for=\"t in items\" x-bind:key=\"t.id\"><div class=\"admin-toast\" x-bind:class=\"t.cls\"><span class=\"toast-dot\" aria-hidden=\"true\"></span><span class=\"toast-msg\" x-text=\"t.msg\"></span><button class=\"icon-btn\" type=\"button\" aria-label=\"Dismiss\" x-on:click=\"dismiss\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-x\"></use></svg></button></div></template>\n    </div>\n  </div>\n</div>\n</body>\n</html>\n",
 	},
-	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Text, slot.Block, slot.List, slot.Attr, slot.Attr, slot.Component, slot.Component, slot.Attr, slot.Block, slot.Text, slot.Text, slot.List, slot.Block, slot.List, slot.Block, slot.Component},
-	Names: []string{"data-admin-panel", "data-theme", "data-density", "", "", "", "src", "nonce", "", "", "href", "", "", "", "", "", "", "", ""},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Text, slot.Block, slot.List, slot.Attr, slot.Attr, slot.Component, slot.Component, slot.Attr, slot.Block, slot.Text, slot.Text, slot.List, slot.Block, slot.List, slot.Block, slot.Block, slot.Component, slot.Block},
+	Names: []string{"data-admin-panel", "data-theme", "data-density", "", "", "", "src", "nonce", "", "", "href", "", "", "", "", "", "", "", "", "", ""},
 }
 
 func (s Shell) Render(ctx context.Context, crestW io.Writer) error {
@@ -352,7 +374,11 @@ func (s Shell) Render(ctx context.Context, crestW io.Writer) error {
 		}
 		crestCW.Raw("</li>\n          ")
 	}
-	crestCW.Raw("\n        </ol>\n      </nav>\n      <div class=\"topbar-end\">\n        <button class=\"icon-btn\" type=\"button\" x-data=\"adminTheme\" x-on:click=\"cycle\" x-bind:title=\"label\" aria-label=\"Color theme\">\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isSystem\"><use href=\"#i-monitor\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isLight\" x-cloak><use href=\"#i-sun\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isDark\" x-cloak><use href=\"#i-moon\"></use></svg>\n        </button>\n      </div>\n    </header>\n    ")
+	crestCW.Raw("\n        </ol>\n      </nav>\n      <div class=\"topbar-end\">\n        ")
+	if s.PaletteURL != "" {
+		crestCW.Raw("<button class=\"search-trigger\" type=\"button\" x-data=\"adminPaletteButton\" x-on:click=\"open\" aria-haspopup=\"dialog\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-search\"></use></svg><span class=\"search-trigger-text\">Search…</span><kbd class=\"kbd\">⌘K</kbd></button>")
+	}
+	crestCW.Raw("\n        <button class=\"icon-btn\" type=\"button\" x-data=\"adminTheme\" x-on:click=\"cycle\" x-bind:title=\"label\" aria-label=\"Color theme\">\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isSystem\"><use href=\"#i-monitor\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isLight\" x-cloak><use href=\"#i-sun\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isDark\" x-cloak><use href=\"#i-moon\"></use></svg>\n        </button>\n      </div>\n    </header>\n    ")
 	if s.Notice != "" {
 		crestCW.Raw("<div class=\"notice\" role=\"status\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-check\"></use></svg>")
 		crestCW.TextString(s.Notice)
@@ -362,7 +388,14 @@ func (s Shell) Render(ctx context.Context, crestW io.Writer) error {
 	if s.Children != nil {
 		crestCW.Component(ctx, s.Children)
 	}
-	crestCW.Raw("\n    </main>\n    <div class=\"toasts\" role=\"status\" aria-live=\"polite\" x-data=\"adminToasts\">\n      <template x-for=\"t in items\" x-bind:key=\"t.id\"><div class=\"admin-toast\" x-bind:class=\"t.cls\"><span class=\"toast-dot\" aria-hidden=\"true\"></span><span class=\"toast-msg\" x-text=\"t.msg\"></span><button class=\"icon-btn\" type=\"button\" aria-label=\"Dismiss\" x-on:click=\"dismiss\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-x\"></use></svg></button></div></template>\n    </div>\n  </div>\n</div>\n</body>\n</html>\n")
+	crestCW.Raw("\n    </main>\n    ")
+	if s.PaletteURL != "" {
+		crestCW.Raw("<div data-f-live data-f-transport=\"sse\"")
+		crestCW.Attr("data-f-endpoint", s.PaletteURL)
+		crestCW.Attr("data-f-csrf", s.CSRF)
+		crestCW.Raw("></div>")
+	}
+	crestCW.Raw("\n    <div class=\"toasts\" role=\"status\" aria-live=\"polite\" x-data=\"adminToasts\">\n      <template x-for=\"t in items\" x-bind:key=\"t.id\"><div class=\"admin-toast\" x-bind:class=\"t.cls\"><span class=\"toast-dot\" aria-hidden=\"true\"></span><span class=\"toast-msg\" x-text=\"t.msg\"></span><button class=\"icon-btn\" type=\"button\" aria-label=\"Dismiss\" x-on:click=\"dismiss\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-x\"></use></svg></button></div></template>\n    </div>\n  </div>\n</div>\n</body>\n</html>\n")
 	return crestCW.Err()
 }
 
@@ -583,31 +616,48 @@ func (s Shell) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[16] = crestL1
 		}
 	}
-	if crestTrack.Dirty("Notice") {
+	if crestTrack.Dirty("PaletteURL") {
 		crestD0[17] = nil
+		if s.PaletteURL != "" {
+			crestD0[17] = &slot.Rendered{Template: crestTplShell17}
+		}
+	}
+	if crestTrack.Dirty("Notice") {
+		crestD0[18] = nil
 		if s.Notice != "" {
 			crestD1 := map[int]any{}
-			crestP1 := crestP0 + "17."
+			crestP1 := crestP0 + "18."
 			_ = crestP1
 			crestD1[0] = s.Notice
-			crestD0[17] = &slot.Rendered{Template: crestTplShell17, Dynamic: crestD1}
+			crestD0[18] = &slot.Rendered{Template: crestTplShell18, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("Children") {
 		if s.Children != nil {
 			{
-				crestC := slot.RenderComponent(crestTrack, crestP0+"18.", s.Children)
+				crestC := slot.RenderComponent(crestTrack, crestP0+"19.", s.Children)
 				if crestC != nil {
 					for k, v := range crestC.Handlers {
 						crestH[k] = v
 					}
 					crestC.Handlers = nil
 				}
-				crestD0[18] = crestC
+				crestD0[19] = crestC
 			}
 		} else {
-			crestD0[18] = &slot.Rendered{Template: crestTplShell18}
+			crestD0[19] = &slot.Rendered{Template: crestTplShell19}
 		}
 	}
-	return slot.Rendered{Template: crestTplShell19, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	if crestTrack.Dirty("CSRF", "PaletteURL") {
+		crestD0[20] = nil
+		if s.PaletteURL != "" {
+			crestD1 := map[int]any{}
+			crestP1 := crestP0 + "20."
+			_ = crestP1
+			crestD1[0] = crest.AttrValue(s.PaletteURL)
+			crestD1[1] = crest.AttrValue(s.CSRF)
+			crestD0[20] = &slot.Rendered{Template: crestTplShell20, Dynamic: crestD1}
+		}
+	}
+	return slot.Rendered{Template: crestTplShell21, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

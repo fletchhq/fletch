@@ -24,6 +24,17 @@ var crestTplDetailPage0 = slot.Template{
 }
 
 var crestTplDetailPage1 = slot.Template{
+	Fingerprint: "902dfc635fac4caf",
+	Statics: []string{
+		"<a class=\"btn\" data-fa=\"0:href\"",
+		"><!--f1-->",
+		"<!--/f1--></a>",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Text},
+	Names: []string{"href", ""},
+}
+
+var crestTplDetailPage2 = slot.Template{
 	Fingerprint: "747b025b5fcad40a",
 	Statics: []string{
 		"<button type=\"button\" x-on:click=\"openAction\" data-fa=\"0:class 1:data-key 2:data-res 3:data-row\"",
@@ -37,7 +48,7 @@ var crestTplDetailPage1 = slot.Template{
 	Names: []string{"class", "data-key", "data-res", "data-row", ""},
 }
 
-var crestTplDetailPage2 = slot.Template{
+var crestTplDetailPage3 = slot.Template{
 	Fingerprint: "d119219bf9321c99",
 	Statics: []string{
 		"\n      <div class=\"confirm\" x-data=\"adminConfirm\">\n        <button class=\"btn\" type=\"button\" x-show=\"idle\" x-on:click=\"ask\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-trash-2\"></use></svg>Delete</button>\n        <form class=\"confirm-box\" method=\"post\" x-show=\"asking\" x-cloak data-fa=\"0:action\"",
@@ -49,7 +60,7 @@ var crestTplDetailPage2 = slot.Template{
 	Names: []string{"action", "value", ""},
 }
 
-var crestTplDetailPage3 = slot.Template{
+var crestTplDetailPage4 = slot.Template{
 	Fingerprint: "d6a228e0fa16c9f7",
 	Statics: []string{
 		"<a class=\"btn btn-primary\" data-fa=\"0:href\"",
@@ -57,16 +68,6 @@ var crestTplDetailPage3 = slot.Template{
 	},
 	Kinds: []slot.SlotKind{slot.Attr},
 	Names: []string{"href"},
-}
-
-var crestTplDetailPage4 = slot.Template{
-	Fingerprint: "2ad03160ba590ed5",
-	Statics: []string{
-		"<!--f0-->",
-		"<!--/f0-->",
-	},
-	Kinds: []slot.SlotKind{slot.Component},
-	Names: []string{""},
 }
 
 var crestTplDetailPage5 = slot.Template{
@@ -80,6 +81,16 @@ var crestTplDetailPage5 = slot.Template{
 }
 
 var crestTplDetailPage6 = slot.Template{
+	Fingerprint: "2ad03160ba590ed5",
+	Statics: []string{
+		"<!--f0-->",
+		"<!--/f0-->",
+	},
+	Kinds: []slot.SlotKind{slot.Component},
+	Names: []string{""},
+}
+
+var crestTplDetailPage7 = slot.Template{
 	Fingerprint: "f7cece563c6dbe37",
 	Statics: []string{
 		"\n      <div data-fa=\"0:class\"",
@@ -91,8 +102,8 @@ var crestTplDetailPage6 = slot.Template{
 	Names: []string{"class", "", ""},
 }
 
-var crestTplDetailPage7 = slot.Template{
-	Fingerprint: "f41f0ec873c017ce",
+var crestTplDetailPage8 = slot.Template{
+	Fingerprint: "ebe549916479f2e5",
 	Statics: []string{
 		"<section class=\"page\" x-data=\"adminIndex\" data-ev=\"rel\">\n  <a class=\"back\" data-fa=\"0:href\"",
 		"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-arrow-left\"></use></svg><!--f1-->",
@@ -101,14 +112,15 @@ var crestTplDetailPage7 = slot.Template{
 		"<!--/f3-->\n    </div>\n    <div class=\"page-actions\">\n      <!--f4-->",
 		"<!--/f4-->\n      <!--f5-->",
 		"<!--/f5-->\n      <!--f6-->",
-		"<!--/f6-->\n    </div>\n  </header>\n  <div class=\"card\">\n    <div class=\"card-head\"><h2 class=\"card-title\">Details</h2></div>\n    <dl class=\"fields\">\n      <!--f7-->",
-		"<!--/f7-->\n    </dl>\n  </div>\n  <!--f8-->",
-		"<!--/f8-->\n  <!--f9-->",
+		"<!--/f6-->\n      <!--f7-->",
+		"<!--/f7-->\n    </div>\n  </header>\n  <div class=\"card\">\n    <div class=\"card-head\"><h2 class=\"card-title\">Details</h2></div>\n    <dl class=\"fields\">\n      <!--f8-->",
+		"<!--/f8-->\n    </dl>\n  </div>\n  <!--f9-->",
 		"<!--/f9-->\n  <!--f10-->",
-		"<!--/f10-->\n</section>\n",
+		"<!--/f10-->\n  <!--f11-->",
+		"<!--/f11-->\n</section>\n",
 	},
-	Kinds: []slot.SlotKind{slot.Attr, slot.Text, slot.Text, slot.Block, slot.List, slot.Block, slot.Block, slot.List, slot.Component, slot.Component, slot.Component},
-	Names: []string{"href", "", "", "", "", "", "", "", "", "", ""},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Text, slot.Text, slot.Block, slot.List, slot.List, slot.Block, slot.Block, slot.List, slot.Component, slot.Component, slot.Component},
+	Names: []string{"href", "", "", "", "", "", "", "", "", "", "", ""},
 }
 
 func (v *DetailPage) Render(ctx context.Context, crestW io.Writer) error {
@@ -126,6 +138,15 @@ func (v *DetailPage) Render(ctx context.Context, crestW io.Writer) error {
 		crestCW.Raw("</p>")
 	}
 	crestCW.Raw("\n    </div>\n    <div class=\"page-actions\">\n      ")
+	for _, pg := range v.Data.Pages {
+		_ = pg
+		crestCW.Raw("<a class=\"btn\"")
+		crestCW.Attr("href", pg.Href)
+		crestCW.Raw(">")
+		crestCW.Text(pg.Label)
+		crestCW.Raw("</a>")
+	}
+	crestCW.Raw("\n      ")
 	for _, a := range v.Data.Actions {
 		_ = a
 		crestCW.Raw("<button type=\"button\" x-on:click=\"openAction\"")
@@ -207,9 +228,24 @@ func (v *DetailPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 	if crestTrack.Dirty("Data") {
 		{
 			crestL1 := &slot.Keyed{Template: crestTplDetailPage1}
+			for _, pg := range v.Data.Pages {
+				crestK1 := crest.Stringify(pg.Href)
+				crestP1 := crestP0 + "4.k" + crestK1 + "."
+				_ = crestP1
+				crestD1 := map[int]any{}
+				crestD1[0] = crest.AttrValue(pg.Href)
+				crestD1[1] = crest.Stringify(pg.Label)
+				crestL1.Items = append(crestL1.Items, slot.Item{Key: crestK1, Dynamic: crestD1})
+			}
+			crestD0[4] = crestL1
+		}
+	}
+	if crestTrack.Dirty("Data") {
+		{
+			crestL1 := &slot.Keyed{Template: crestTplDetailPage2}
 			for _, a := range v.Data.Actions {
 				crestK1 := crest.Stringify(a.Key)
-				crestP1 := crestP0 + "4.k" + crestK1 + "."
+				crestP1 := crestP0 + "5.k" + crestK1 + "."
 				_ = crestP1
 				crestD1 := map[int]any{}
 				crestD1[0] = crest.AttrValue(crest.ClassList("btn", crest.ClassIf(a.Destructive, "btn-danger")))
@@ -219,37 +255,37 @@ func (v *DetailPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestD1[4] = crest.Stringify(a.Label)
 				crestL1.Items = append(crestL1.Items, slot.Item{Key: crestK1, Dynamic: crestD1})
 			}
-			crestD0[4] = crestL1
-		}
-	}
-	if crestTrack.Dirty("Data") {
-		crestD0[5] = nil
-		if v.Data.DeleteURL != "" {
-			crestD1 := map[int]any{}
-			crestP1 := crestP0 + "5."
-			_ = crestP1
-			crestD1[0] = crest.AttrValue(v.Data.DeleteURL)
-			crestD1[1] = crest.AttrValue(v.Data.CSRF)
-			crestD1[2] = crest.Stringify(v.Data.Singular)
-			crestD0[5] = &slot.Rendered{Template: crestTplDetailPage2, Dynamic: crestD1}
+			crestD0[5] = crestL1
 		}
 	}
 	if crestTrack.Dirty("Data") {
 		crestD0[6] = nil
-		if v.Data.EditURL != "" {
+		if v.Data.DeleteURL != "" {
 			crestD1 := map[int]any{}
 			crestP1 := crestP0 + "6."
 			_ = crestP1
-			crestD1[0] = crest.AttrValue(v.Data.EditURL)
+			crestD1[0] = crest.AttrValue(v.Data.DeleteURL)
+			crestD1[1] = crest.AttrValue(v.Data.CSRF)
+			crestD1[2] = crest.Stringify(v.Data.Singular)
 			crestD0[6] = &slot.Rendered{Template: crestTplDetailPage3, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("Data") {
+		crestD0[7] = nil
+		if v.Data.EditURL != "" {
+			crestD1 := map[int]any{}
+			crestP1 := crestP0 + "7."
+			_ = crestP1
+			crestD1[0] = crest.AttrValue(v.Data.EditURL)
+			crestD0[7] = &slot.Rendered{Template: crestTplDetailPage4, Dynamic: crestD1}
+		}
+	}
+	if crestTrack.Dirty("Data") {
 		{
-			crestL1 := &slot.Keyed{Template: crestTplDetailPage6}
+			crestL1 := &slot.Keyed{Template: crestTplDetailPage7}
 			for i, f := range v.Data.Fields {
 				crestK1 := crest.Stringify(i)
-				crestP1 := crestP0 + "7.k" + crestK1 + "."
+				crestP1 := crestP0 + "8.k" + crestK1 + "."
 				_ = crestP1
 				crestD1 := map[int]any{}
 				crestD1[0] = crest.AttrValue(crest.ClassList("field-row", crest.ClassIf(f.Wide, "wide")))
@@ -269,7 +305,7 @@ func (v *DetailPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 						}
 						crestD2[0] = crestC
 					}
-					crestD1[2] = &slot.Rendered{Template: crestTplDetailPage4, Dynamic: crestD2}
+					crestD1[2] = &slot.Rendered{Template: crestTplDetailPage5, Dynamic: crestD2}
 				} else {
 					crestD2 := map[int]any{}
 					crestP2 := crestP1 + "2."
@@ -284,28 +320,16 @@ func (v *DetailPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 						}
 						crestD2[0] = crestC
 					}
-					crestD1[2] = &slot.Rendered{Template: crestTplDetailPage5, Dynamic: crestD2}
+					crestD1[2] = &slot.Rendered{Template: crestTplDetailPage6, Dynamic: crestD2}
 				}
 				crestL1.Items = append(crestL1.Items, slot.Item{Key: crestK1, Dynamic: crestD1})
 			}
-			crestD0[7] = crestL1
+			crestD0[8] = crestL1
 		}
 	}
 	if crestTrack.Dirty("R") {
 		{
-			crestC := slot.RenderComponent(crestTrack, crestP0+"8.", &RelationManager{R: v.R})
-			if crestC != nil {
-				for k, v := range crestC.Handlers {
-					crestH[k] = v
-				}
-				crestC.Handlers = nil
-			}
-			crestD0[8] = crestC
-		}
-	}
-	if crestTrack.Dirty("Modal") {
-		{
-			crestC := slot.RenderComponent(crestTrack, crestP0+"9.", &ActionDialog{M: v.Modal})
+			crestC := slot.RenderComponent(crestTrack, crestP0+"9.", &RelationManager{R: v.R})
 			if crestC != nil {
 				for k, v := range crestC.Handlers {
 					crestH[k] = v
@@ -315,9 +339,9 @@ func (v *DetailPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[9] = crestC
 		}
 	}
-	if crestTrack.Dirty("Runs") {
+	if crestTrack.Dirty("Modal") {
 		{
-			crestC := slot.RenderComponent(crestTrack, crestP0+"10.", &RunTray{Runs: v.Runs})
+			crestC := slot.RenderComponent(crestTrack, crestP0+"10.", &ActionDialog{M: v.Modal})
 			if crestC != nil {
 				for k, v := range crestC.Handlers {
 					crestH[k] = v
@@ -327,5 +351,17 @@ func (v *DetailPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[10] = crestC
 		}
 	}
-	return slot.Rendered{Template: crestTplDetailPage7, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	if crestTrack.Dirty("Runs") {
+		{
+			crestC := slot.RenderComponent(crestTrack, crestP0+"11.", &RunTray{Runs: v.Runs})
+			if crestC != nil {
+				for k, v := range crestC.Handlers {
+					crestH[k] = v
+				}
+				crestC.Handlers = nil
+			}
+			crestD0[11] = crestC
+		}
+	}
+	return slot.Rendered{Template: crestTplDetailPage8, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

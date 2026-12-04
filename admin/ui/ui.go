@@ -7,7 +7,12 @@
 //	<ui.Card Title="Revenue"><ui.Stat Label="Today" Value={v.Today} /></ui.Card>
 package ui
 
-import "github.com/fletchhq/fletch/crest"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/fletchhq/fletch/crest"
+)
 
 // Card is a raised panel with an optional uppercase title and actions.
 type Card struct {
@@ -132,4 +137,141 @@ func (b Button) kind() string {
 		return "button"
 	}
 	return b.Type
+}
+
+// Widget renders one dashboard widget: a figure, a chart, or a table, in a
+// card. Fill Data with admin.WidgetOf on a custom page.
+type Widget struct {
+	Data WidgetData
+}
+
+// WidgetData is what a Widget shows. Kind is value, trend, partition, or
+// table; Error replaces the body when the widget failed to load.
+type WidgetData struct {
+	Key       string
+	Kind      string
+	Title     string
+	Note      string
+	Badge     string
+	Width     int
+	Href      string
+	LinkLabel string
+	Value     string
+	Delta     string
+	DeltaTone string
+	DeltaIcon string
+	Compare   string
+	Chart     crest.Component
+	Legend    []LegendItem
+	Columns   []Column
+	Rows      []WidgetRow
+	Data      []DataRow
+	Empty     string
+	Error     string
+}
+
+// LegendItem is one series of a partition chart. Class picks its color,
+// such as "series-1" or "tone-warning".
+type LegendItem struct {
+	Label, Value, Share, Class string
+}
+
+// WidgetRow is one row of a table widget.
+type WidgetRow struct {
+	Cells []WidgetCell
+}
+
+// WidgetCell is one cell of a table widget, linked when Href is set.
+type WidgetCell struct {
+	Text    string
+	Href    string
+	Numeric bool
+}
+
+// DataRow is one labeled value of a chart's data table, which screen
+// readers and the "Show data" disclosure read.
+type DataRow struct {
+	Label, Value string
+}
+
+// Chart holds a rendered SVG chart.
+type Chart struct {
+	Body crest.Component
+}
+
+func (w Widget) class() string {
+	c := "card widget widget-" + w.Data.Kind
+	if n := w.Data.Width; n >= 1 && n <= 4 {
+		c += " span-" + strconv.Itoa(n)
+	}
+	return c
+}
+
+func (w Widget) headID() string { return "w-" + w.Data.Key + "-title" }
+
+func (w Widget) linkLabel() string {
+	if w.Data.LinkLabel != "" {
+		return w.Data.LinkLabel
+	}
+	return "View all"
+}
+
+func (w Widget) deltaClass() string { return "widget-delta mono " + tone(w.Data.DeltaTone) }
+
+// Sparkline is a small line chart of Points, oldest first.
+type Sparkline struct {
+	Label  string
+	Points []int64
+	Tone   string
+}
+
+const sparkW, sparkH = 120, 28
+
+func (s Sparkline) class() string { return "sparkline " + tone(s.Tone) }
+
+// points maps the values into the sparkline's viewBox, keeping a 2px
+// margin so the stroke is never clipped.
+func (s Sparkline) points() string {
+	if len(s.Points) == 0 {
+		return ""
+	}
+	lo, hi := s.Points[0], s.Points[0]
+	for _, v := range s.Points {
+		lo, hi = min(lo, v), max(hi, v)
+	}
+	var b strings.Builder
+	for i, v := range s.Points {
+		x := float64(sparkW) / 2
+		if len(s.Points) > 1 {
+			x = float64(i) * sparkW / float64(len(s.Points)-1)
+		}
+		y := float64(sparkH) / 2
+		if hi > lo {
+			y = 2 + (sparkH-4)*(1-float64(v-lo)/float64(hi-lo))
+		}
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(strconv.FormatFloat(x, 'f', 1, 64) + "," + strconv.FormatFloat(y, 'f', 1, 64))
+	}
+	return b.String()
+}
+
+// Progress is a labeled progress bar. Max 0 shows a busy bar.
+type Progress struct {
+	Label string
+	Value int
+	Max   int
+	Note  string
+	Tone  string
+}
+
+func (p Progress) class() string { return "progress-field " + tone(p.Tone) }
+
+func (p Progress) percent() string {
+	if p.Max <= 0 {
+		return ""
+	}
+	v := min(max(p.Value, 0), p.Max)
+	return strconv.Itoa(v*100/p.Max) + "%"
 }

@@ -169,6 +169,9 @@ func (p *Panel) MountIndex(c *live.Ctx, v *views.IndexPage) error {
 	st := &indexSession{res: rt.res, q: parseIndexQuery(r.URL.Query()), selected: map[string]bool{}}
 	v.State = st
 	st.render(r.Context(), v)
+	if cards := p.visibleMetrics(r.Context(), rt.res.info().cards); len(cards) > 0 {
+		v.Cards = p.computeWidgets(r.Context(), cards, "")
+	}
 	return nil
 }
 

@@ -10,16 +10,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fletchhq/fletch/admin/internal/views"
 	"github.com/fletchhq/fletch/auth/rbac"
 )
 
 type resourceMeta struct {
 	slug, kind       string
 	singular, plural string
-	icon, group      string
-	navOrder         int
-	hidden           bool
-	badge            func(context.Context) (BadgeValue, error)
+	navMeta
 	perPage          int
 	perChoices       []int
 	defaultSort      string
@@ -29,6 +27,9 @@ type resourceMeta struct {
 	queuedActions    []string
 	idParse          func(string) (any, error)
 	idFormat         func(any) string
+	cards            []*Metric
+	globalSearch     int
+	pages            []*pageDef
 	errs             []error
 }
 
@@ -40,8 +41,8 @@ func Labels(singular, plural string) ResourceOption {
 // Icon names the sidebar icon: package, receipt, users, shopping-cart,
 // tag, folder, file-text, box, settings, inbox, layout-dashboard, or a
 // symbol added with WithIcons.
-func Icon(name string) ResourceOption {
-	return resourceOptionFunc(func(m *resourceMeta) { m.icon = name })
+func Icon(name string) NavItemOption {
+	return navOpt(func(m *navMeta) { m.icon = name })
 }
 
 // Kind sets the rbac kind, the part before the colon in "product:update".
@@ -72,7 +73,8 @@ func IDCodec(parse func(string) (any, error), format func(any) string) ResourceO
 	return resourceOptionFunc(func(m *resourceMeta) { m.idParse, m.idFormat = parse, format })
 }
 
-// Registrable is something a Panel can register: a resource.
+// Registrable is something a Panel can register: a resource or a custom
+// page.
 type Registrable interface {
 	register(p *Panel) (resourceRT, error)
 }
@@ -318,6 +320,9 @@ type resourceRT interface {
 	fieldForColumn(col string) string
 	actionLabel(key string) string
 	canUpdate(ctx context.Context, rawID string) bool
+	paletteSearchable(ctx context.Context) bool
+	paletteSearch(ctx context.Context, term string) ([]views.PaletteItem, error)
+	recordPage(slug string) *pageDef
 }
 
 func (rt *resRT[T, ID]) canUpdate(ctx context.Context, rawID string) bool {
@@ -379,6 +384,16 @@ func (rt *resRT[T, ID]) permissions() []rbac.Permission {
 	}
 	for _, a := range rt.r.actions {
 		perms = append(perms, a.actionMeta().perm(rt.m.kind))
+	}
+	for _, d := range rt.m.pages {
+		if d.meta.can != "" {
+			perms = append(perms, d.meta.can)
+		}
+	}
+	for _, m := range rt.m.cards {
+		if m.can != "" {
+			perms = append(perms, m.can)
+		}
 	}
 	return perms
 }

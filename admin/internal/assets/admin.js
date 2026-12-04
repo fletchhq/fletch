@@ -444,6 +444,86 @@
       };
     });
 
+    // adminDash switches the dashboard's period.
+    Alpine.data("adminDash", function () {
+      return {
+        init: function () {
+          this.$fletch.on("admin:url", function (d) {
+            if (d && typeof d.url === "string" && d.url.charAt(0) === "/" && d.url.charAt(1) !== "/") window.history.replaceState(null, "", d.url);
+          });
+        },
+        pick: function (e) {
+          this.$fletch.push("dash.range", { key: e.currentTarget.getAttribute("data-key") });
+        },
+      };
+    });
+
+    Alpine.data("adminPaletteButton", function () {
+      return {
+        open: function () {
+          window.dispatchEvent(new CustomEvent("admin-palette"));
+        },
+      };
+    });
+
+    // adminPalette is the Cmd+K dialog. The server renders the results;
+    // arrow keys move a highlight over them and Enter follows it.
+    Alpine.data("adminPalette", function () {
+      return {
+        open: false,
+        active: -1,
+        show: function () {
+          var self = this;
+          this.back = document.activeElement;
+          this.open = true;
+          this.active = -1;
+          this.$nextTick(function () {
+            self.$refs.q.focus();
+            self.$refs.q.select();
+          });
+        },
+        hide: function () {
+          this.open = false;
+          if (this.back && this.back.focus) this.back.focus();
+        },
+        toggle: function () {
+          if (this.open) this.hide();
+          else this.show();
+        },
+        search: function () {
+          this.active = -1;
+          this.$fletch.push("palette.search", { q: this.$refs.q.value });
+        },
+        items: function () {
+          return this.$root.querySelectorAll(".palette-item");
+        },
+        mark: function () {
+          var items = this.items();
+          for (var i = 0; i < items.length; i++) {
+            var on = i === this.active;
+            items[i].classList.toggle("is-active", on);
+            items[i].setAttribute("aria-selected", on ? "true" : "false");
+            if (on) items[i].scrollIntoView({ block: "nearest" });
+          }
+        },
+        next: function () {
+          var n = this.items().length;
+          if (n) this.active = (this.active + 1) % n;
+          this.mark();
+        },
+        prev: function () {
+          var n = this.items().length;
+          if (n) this.active = (this.active - 1 + n) % n;
+          this.mark();
+        },
+        go: function () {
+          var items = this.items();
+          var el = items[this.active >= 0 ? this.active : 0];
+          if (el) window.location.assign(el.getAttribute("href"));
+        },
+      };
+    });
+
     // adminRuns polls the server for runs in progress, for nodes whose
     // broker does not reach the worker.
     Alpine.data("adminRuns", function () {

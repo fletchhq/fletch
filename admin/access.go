@@ -105,6 +105,7 @@ func (p *Panel) require(ctx context.Context, perm rbac.Permission, row any) erro
 // Require checks perm for the subject of a panel request, for custom code
 // such as action inputs.
 func Require(ctx context.Context, perm rbac.Permission) error {
+	ctx = adminContext(ctx)
 	p := panelFrom(ctx)
 	if p == nil {
 		return rbac.ErrUnauthenticated
@@ -114,7 +115,7 @@ func Require(ctx context.Context, perm rbac.Permission) error {
 
 // Actor returns the ID of the subject acting in ctx.
 func Actor(ctx context.Context) string {
-	s, _ := rbac.SubjectFrom(ctx)
+	s, _ := rbac.SubjectFrom(adminContext(ctx))
 	return s.ID
 }
 
@@ -198,8 +199,11 @@ func (p *Panel) authorizeEvent(ctx context.Context, s *live.Session, ev live.Eve
 	rt, _ := r.Context().Value(routeKey).(route)
 	actx := rbac.WithSubject(context.WithValue(ctx, panelKey, p), subj)
 	actx = audit.WithActor(actx, subj.ID)
-	perm := rt.perm()
-	if !p.policy.Can(subj.Roles, p.access) || perm == "" || !p.policy.Can(subj.Roles, perm) {
+	perms, ok := rt.perms()
+	for _, perm := range perms {
+		ok = ok && p.policy.Can(subj.Roles, perm)
+	}
+	if !p.policy.Can(subj.Roles, p.access) || !ok {
 		p.recordDenied(actx, audit.Event{Action: "admin.event", Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "event": ev.Push}})
 		return &live.EventRejection{Code: live.CodeEventRejected, Message: "forbidden"}
 	}

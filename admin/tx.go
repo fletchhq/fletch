@@ -40,6 +40,7 @@ func CurrentTx(ctx context.Context) any { return ctx.Value(txKey) }
 // transaction when it is a nock executor, else the panel's WithDB database.
 // It is nil outside a panel request or without either.
 func Exec(ctx context.Context) nock.Executor {
+	ctx = adminContext(ctx)
 	if ex, ok := CurrentTx(ctx).(nock.Executor); ok {
 		return ex
 	}
@@ -52,6 +53,7 @@ func Exec(ctx context.Context) nock.Executor {
 // Tx runs fn in the panel's transaction, or in the current one when ctx is
 // already inside a write; Audit calls with the returned ctx join it.
 func Tx(ctx context.Context, fn func(ctx context.Context, tx any) error) error {
+	ctx = adminContext(ctx)
 	if tx := CurrentTx(ctx); tx != nil {
 		return fn(ctx, tx)
 	}
@@ -173,6 +175,7 @@ func (p *Panel) recordFailure(ctx context.Context, ev audit.Event) {
 // Audit records an event for custom pages and hooks; inside a write or
 // Tx it joins the transaction when the panel has WithTxAudit.
 func Audit(ctx context.Context, action, resource string, meta map[string]any) error {
+	ctx = adminContext(ctx)
 	p := panelFrom(ctx)
 	if p == nil {
 		return errors.New("admin: Audit needs a panel request context")

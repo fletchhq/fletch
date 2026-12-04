@@ -8,6 +8,11 @@
       {if v.Data.CreateURL != ""}<a class="btn btn-primary" href={v.Data.CreateURL}><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>{v.Data.CreateLabel}</a>{/if}
     </div>
   </header>
+  {if len(v.Cards) > 0}
+  <div class="widget-grid">
+    {for _, w := range v.Cards key w.Key}<ui.Widget data={w} />{/for}
+  </div>
+  {/if}
   {if len(v.Data.Lenses) > 0}
   <nav class="lenses" aria-label="Lenses">
     {for i, l := range v.Data.Lenses key i}<button type="button" class="lens" class:active={l.Active} aria-pressed={l.Active} data-key={l.Key} x-on:click="lens">{l.Label}</button>{/for}

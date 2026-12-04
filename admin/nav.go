@@ -35,26 +35,49 @@ type resourceOptionFunc func(*resourceMeta)
 
 func (f resourceOptionFunc) applyResource(m *resourceMeta) { f(m) }
 
+// navMeta is how a resource or a custom page appears in the sidebar.
+type navMeta struct {
+	icon, group string
+	navOrder    int
+	hidden      bool
+	badge       func(context.Context) (BadgeValue, error)
+}
+
+// NavItemOption configures how a resource or a custom page appears in the
+// sidebar.
+type NavItemOption interface {
+	ResourceOption
+	PageOption
+}
+
+type navOpt func(*navMeta)
+
+func (f navOpt) applyResource(m *resourceMeta) { f(&m.navMeta) }
+func (f navOpt) applyPage(m *pageMeta)         { f(&m.navMeta) }
+
 type navOrder int
 
 func (n navOrder) applyGroup(g *NavGroup)        { g.order = int(n) }
 func (n navOrder) applyResource(m *resourceMeta) { m.navOrder = int(n) }
+func (n navOrder) applyPage(m *pageMeta)         { m.navOrder = int(n) }
 
 // NavOrder sorts sidebar groups and items; lower comes first.
 func NavOrder(n int) interface {
 	NavOption
 	ResourceOption
+	PageOption
 } {
 	return navOrder(n)
 }
 
-// InGroup puts a resource in the sidebar group with this label.
-func InGroup(label string) ResourceOption {
-	return resourceOptionFunc(func(m *resourceMeta) { m.group = label })
+// InGroup puts a resource or a page in the sidebar group with this label.
+func InGroup(label string) NavItemOption {
+	return navOpt(func(m *navMeta) { m.group = label })
 }
 
-// Hidden leaves a resource out of the sidebar; it stays reachable by URL.
-func Hidden() ResourceOption { return resourceOptionFunc(func(m *resourceMeta) { m.hidden = true }) }
+// Hidden leaves a resource or a page out of the sidebar; it stays reachable
+// by URL.
+func Hidden() NavItemOption { return navOpt(func(m *navMeta) { m.hidden = true }) }
 
 // BadgeValue is the count or label a NavBadge shows beside a sidebar item.
 type BadgeValue struct {
@@ -64,8 +87,14 @@ type BadgeValue struct {
 
 // NavBadge computes a sidebar badge on each page render, within a 250ms
 // budget. Results are cached per resource and role set for 30s.
-func NavBadge(fn func(ctx context.Context) (BadgeValue, error)) ResourceOption {
-	return resourceOptionFunc(func(m *resourceMeta) { m.badge = fn })
+func NavBadge(fn func(ctx context.Context) (BadgeValue, error)) NavItemOption {
+	return navOpt(func(m *navMeta) { m.badge = fn })
+}
+
+// badgeItem is a sidebar entry that may have a badge.
+type badgeItem struct {
+	key string
+	fn  func(context.Context) (BadgeValue, error)
 }
 
 const badgeBudget = 250 * time.Millisecond
@@ -85,7 +114,7 @@ type badgeCache struct {
 
 // get returns the badges of items keyed by slug, computing missing ones
 // concurrently. A slow or failing badge yields nothing and is logged once.
-func (c *badgeCache) get(ctx context.Context, roles []string, items []resourceRT) map[string]BadgeValue {
+func (c *badgeCache) get(ctx context.Context, roles []string, items []badgeItem) map[string]BadgeValue {
 	out := map[string]BadgeValue{}
 	sorted := slices.Clone(roles)
 	slices.Sort(sorted)
@@ -100,19 +129,18 @@ func (c *badgeCache) get(ctx context.Context, roles []string, items []resourceRT
 	if c.m == nil {
 		c.m, c.logged = map[string]badgeEntry{}, map[string]bool{}
 	}
-	for _, rt := range items {
-		fn := rt.info().badge
-		if fn == nil {
+	for _, it := range items {
+		if it.fn == nil {
 			continue
 		}
-		key := rt.info().slug + "|" + roleKey
+		key := it.key + "|" + roleKey
 		if e, ok := c.m[key]; ok && now.Before(e.exp) {
 			if e.ok {
-				out[rt.info().slug] = e.v
+				out[it.key] = e.v
 			}
 			continue
 		}
-		jobs = append(jobs, job{key, rt.info().slug, fn})
+		jobs = append(jobs, job{key, it.key, it.fn})
 	}
 	c.mu.Unlock()
 	if len(jobs) == 0 {
