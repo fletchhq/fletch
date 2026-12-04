@@ -1,0 +1,34 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 03:50:18 MST
+Duration: 8s, Total samples = 6.68GB 
+Showing nodes accounting for 6.64GB, 99.40% of 6.68GB total
+Dropped 38 nodes (cum <= 0.03GB)
+      flat  flat%   sum%        cum   cum%
+    1.42GB 21.27% 21.27%     1.42GB 21.27%  net/http.(*Request).WithContext (partial-inline)
+    1.11GB 16.62% 37.89%     2.75GB 41.14%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+    1.04GB 15.63% 53.52%     1.04GB 15.63%  net/textproto.readMIMEHeader
+    0.93GB 13.96% 67.48%     0.93GB 13.96%  net/http.Header.Clone (inline)
+    0.69GB 10.39% 77.87%     2.09GB 31.28%  net/http.readRequestLimit
+    0.60GB  9.03% 86.90%     2.91GB 43.57%  net/http.(*conn).readRequest
+    0.30GB  4.53% 91.43%     0.30GB  4.53%  net/url.parse
+    0.18GB  2.71% 94.14%     0.18GB  2.71%  context.withCancel (inline)
+    0.17GB  2.54% 96.68%     0.17GB  2.54%  net.(*conn).Read
+    0.10GB  1.48% 98.16%     0.10GB  1.48%  context.WithValue
+    0.05GB  0.72% 98.88%     0.05GB  0.72%  net/textproto.(*Reader).ReadLine (inline)
+    0.03GB  0.52% 99.40%     0.22GB  3.23%  context.WithCancel
+         0     0% 99.40%     3.56GB 53.35%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 99.40%     0.93GB 13.96%  github.com/fletchhq/fletch.(*respWriter).WriteHeader
+         0     0% 99.40%     0.93GB 13.96%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 99.40%     0.93GB 13.96%  github.com/fletchhq/fletch/router.(*Ctx).Text
+         0     0% 99.40%     3.56GB 53.35%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 99.40%     3.56GB 53.33%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 99.40%     0.93GB 13.96%  github.com/fletchhq/fletch/router.(*state).freeze.func1.1
+         0     0% 99.40%     0.93GB 13.96%  github.com/fletchhq/fletch/router.addText[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 99.40%     0.93GB 13.96%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 99.40%     6.51GB 97.46%  net/http.(*conn).serve
+         0     0% 99.40%     0.17GB  2.54%  net/http.(*connReader).backgroundRead
+         0     0% 99.40%     0.93GB 13.96%  net/http.(*response).WriteHeader
+         0     0% 99.40%     3.56GB 53.38%  net/http.HandlerFunc.ServeHTTP
+         0     0% 99.40%     3.56GB 53.38%  net/http.serverHandler.ServeHTTP
+         0     0% 99.40%     0.30GB  4.53%  net/url.ParseRequestURI

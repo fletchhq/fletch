@@ -161,12 +161,12 @@ if [ "$PROFILE" = 1 ] && [[ " $SERVERS " == *" fletch "* ]]; then
 	stop_server
 fi
 
-header="# TechEmpower baseline
+header="# TechEmpower run: $(basename "$OUT")
 
 - Host: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m), $(getconf _NPROCESSORS_ONLN) CPUs, $(go version | cut -d' ' -f3-)
 - Postgres: postgres:17-alpine in Docker $(docker version -f '{{.Server.Version}}' 2>/dev/null), tmpfs data, reached via $pg_route, pool $TFB_POOL per server
 - Load: $ROUNDS rounds (median shown), $CONNS connections, $WARMUP warmup, $DURATION measured; plaintext pipelined 16 deep; queries=20, updates=20, count=100
 - GOMAXPROCS: server $SERVER_PROCS, loadgen $LOADGEN_PROCS
-- Commit: $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain -- . ../..)" ] || echo ', with uncommitted changes')"
+- Commit: $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain -- . ../.. ':!results')" ] || echo ', with uncommitted changes')"
 "$BIN/report" -dir "$OUT" -header "$header"
 echo "results: $OUT"

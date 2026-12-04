@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 03:51:40 MST
+Duration: 8s, Total samples = 5.64GB 
+Showing nodes accounting for 5.60GB, 99.34% of 5.64GB total
+Dropped 50 nodes (cum <= 0.03GB)
+Showing top 30 nodes out of 34
+      flat  flat%   sum%        cum   cum%
+    2.76GB 48.98% 48.98%     2.76GB 48.98%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).cachedWorlds
+    0.52GB  9.20% 58.17%     0.52GB  9.20%  net/http.(*Request).WithContext (partial-inline)
+    0.43GB  7.63% 65.80%     4.17GB 73.89%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+    0.38GB  6.70% 72.50%     0.38GB  6.70%  net/textproto.readMIMEHeader
+    0.35GB  6.27% 78.77%     0.35GB  6.27%  net/http.Header.Clone (inline)
+    0.29GB  5.15% 83.93%     0.29GB  5.15%  net/url.parseQuery
+    0.25GB  4.49% 88.42%     0.78GB 13.82%  net/http.readRequestLimit
+    0.22GB  3.86% 92.28%     1.07GB 18.95%  net/http.(*conn).readRequest
+    0.11GB  1.96% 94.24%     0.11GB  1.96%  net/url.parse
+    0.08GB  1.38% 95.62%     0.08GB  1.38%  net.(*conn).Read
+    0.06GB  1.01% 96.63%     0.06GB  1.01%  context.withCancel (inline)
+    0.04GB  0.74% 97.36%     0.04GB  0.74%  context.WithValue
+    0.04GB  0.65% 98.01%     0.04GB  0.65%  net/textproto.(*Reader).ReadLine (inline)
+    0.03GB  0.57% 98.58%     0.32GB  5.72%  net/url.ParseQuery (inline)
+    0.02GB  0.33% 98.91%     3.15GB 55.89%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.[]uint8,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    0.01GB  0.23% 99.14%     3.49GB 61.84%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    0.01GB   0.2% 99.34%     0.07GB  1.21%  context.WithCancel
+         0     0% 99.34%     4.48GB 79.41%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 99.34%     0.35GB  6.27%  github.com/fletchhq/fletch.(*respWriter).WriteHeader
+         0     0% 99.34%     0.32GB  5.72%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*CountInput).Bind
+         0     0% 99.34%     3.49GB 61.84%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 99.34%     0.37GB  6.58%  github.com/fletchhq/fletch/router.(*Ctx).JSON
+         0     0% 99.34%     0.32GB  5.72%  github.com/fletchhq/fletch/router.(*Ctx).Query
+         0     0% 99.34%     0.32GB  5.72%  github.com/fletchhq/fletch/router.(*Ctx).QueryAll (inline)
+         0     0% 99.34%     4.48GB 79.41%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 99.34%     4.48GB 79.40%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 99.34%     3.49GB 61.84%  github.com/fletchhq/fletch/router.(*state).freeze.func1.1
+         0     0% 99.34%     5.56GB 98.62%  net/http.(*conn).serve
+         0     0% 99.34%     0.08GB  1.38%  net/http.(*connReader).backgroundRead
+         0     0% 99.34%     0.35GB  6.27%  net/http.(*response).WriteHeader

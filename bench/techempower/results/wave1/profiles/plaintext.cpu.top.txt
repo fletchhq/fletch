@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:50:10 MST
+Duration: 8.10s, Total samples = 35.26s (435.22%)
+Showing nodes accounting for 34.04s, 96.54% of 35.26s total
+Dropped 257 nodes (cum <= 0.18s)
+Showing top 40 nodes out of 63
+      flat  flat%   sum%        cum   cum%
+    28.16s 79.86% 79.86%     28.16s 79.86%  syscall.rawsyscalln
+     2.08s  5.90% 85.76%      2.08s  5.90%  runtime.kevent
+     1.94s  5.50% 91.26%      1.94s  5.50%  runtime.usleep
+     0.88s  2.50% 93.76%      0.88s  2.50%  runtime.pthread_cond_wait
+     0.43s  1.22% 94.98%      0.43s  1.22%  runtime.pthread_cond_signal
+     0.23s  0.65% 95.63%      0.23s  0.65%  runtime.pthread_kill
+     0.16s  0.45% 96.09%      0.20s  0.57%  runtime.tryDeferToSpanScan
+     0.05s  0.14% 96.23%      0.19s  0.54%  runtime.scanObject
+     0.02s 0.057% 96.28%      2.06s  5.84%  runtime.netpoll
+     0.02s 0.057% 96.34%      1.57s  4.45%  runtime.stealWork
+     0.01s 0.028% 96.37%      1.20s  3.40%  bufio.(*Reader).Peek
+     0.01s 0.028% 96.40%     25.53s 72.40%  net.(*conn).Write
+     0.01s 0.028% 96.43%      0.18s  0.51%  net/http.(*chunkWriter).writeHeader
+     0.01s 0.028% 96.45%      0.34s  0.96%  net/http.(*conn).readRequest
+     0.01s 0.028% 96.48%      0.23s  0.65%  net/http.readRequestLimit
+     0.01s 0.028% 96.51%      4.75s 13.47%  runtime.findRunnable
+     0.01s 0.028% 96.54%         5s 14.18%  runtime.mcall
+         0     0% 96.54%      1.19s  3.37%  bufio.(*Reader).fill
+         0     0% 96.54%     25.71s 72.92%  bufio.(*Writer).Flush
+         0     0% 96.54%      2.69s  7.63%  internal/poll.(*FD).Read
+         0     0% 96.54%     25.52s 72.38%  internal/poll.(*FD).Write
+         0     0% 96.54%     28.18s 79.92%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 96.54%      2.74s  7.77%  net.(*conn).Read
+         0     0% 96.54%      2.69s  7.63%  net.(*netFD).Read
+         0     0% 96.54%     25.52s 72.38%  net.(*netFD).Write
+         0     0% 96.54%      0.18s  0.51%  net/http.(*chunkWriter).Write
+         0     0% 96.54%     27.52s 78.05%  net/http.(*conn).serve
+         0     0% 96.54%      1.19s  3.37%  net/http.(*connReader).Read
+         0     0% 96.54%      1.57s  4.45%  net/http.(*connReader).backgroundRead
+         0     0% 96.54%     25.74s 73.00%  net/http.(*response).finishRequest
+         0     0% 96.54%     25.53s 72.40%  net/http.checkConnErrorWriter.Write
+         0     0% 96.54%      0.40s  1.13%  runtime.gcBgMarkWorker
+         0     0% 96.54%      0.60s  1.70%  runtime.gcBgMarkWorker.func2
+         0     0% 96.54%      0.58s  1.64%  runtime.gcDrain
+         0     0% 96.54%      0.48s  1.36%  runtime.gcDrainMarkWorkerDedicated (inline)
+         0     0% 96.54%      0.19s  0.54%  runtime.goschedImpl
+         0     0% 96.54%      0.44s  1.25%  runtime.lock (inline)
+         0     0% 96.54%      0.44s  1.25%  runtime.lock2
+         0     0% 96.54%      0.44s  1.25%  runtime.lockWithRank (inline)
+         0     0% 96.54%      0.84s  2.38%  runtime.mPark (inline)

@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:50:37 MST
+Duration: 8.10s, Total samples = 38.92s (480.27%)
+Showing nodes accounting for 37.38s, 96.04% of 38.92s total
+Dropped 315 nodes (cum <= 0.19s)
+Showing top 40 nodes out of 86
+      flat  flat%   sum%        cum   cum%
+    30.83s 79.21% 79.21%     30.83s 79.21%  syscall.rawsyscalln
+     2.02s  5.19% 84.40%      2.03s  5.22%  runtime.kevent
+     1.89s  4.86% 89.26%      1.89s  4.86%  runtime.usleep
+     1.75s  4.50% 93.76%      1.75s  4.50%  runtime.pthread_cond_wait
+     0.76s  1.95% 95.71%      0.76s  1.95%  runtime.pthread_cond_signal
+     0.04s   0.1% 95.81%      0.26s  0.67%  runtime.mallocgc
+     0.03s 0.077% 95.89%      0.87s  2.24%  runtime.stealWork
+     0.02s 0.051% 95.94%      0.84s  2.16%  runtime.runqgrab
+     0.01s 0.026% 95.97%      8.76s 22.51%  net/http.(*response).finishRequest
+     0.01s 0.026% 95.99%      1.24s  3.19%  runtime.lock2
+     0.01s 0.026% 96.02%      0.22s  0.57%  runtime.markroot
+     0.01s 0.026% 96.04%      6.36s 16.34%  runtime.schedule
+         0     0% 96.04%      7.18s 18.45%  bufio.(*Reader).Peek
+         0     0% 96.04%      7.18s 18.45%  bufio.(*Reader).fill
+         0     0% 96.04%      8.74s 22.46%  bufio.(*Writer).Flush
+         0     0% 96.04%     11.38s 29.24%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+         0     0% 96.04%     11.42s 29.34%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 96.04%     11.28s 28.98%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).db
+         0     0% 96.04%     11.28s 28.98%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.World
+         0     0% 96.04%     11.35s 29.16%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 96.04%     11.24s 28.88%  github.com/fletchhq/fletch/nock.One[go.shape.struct { ID int32 "db:\"id\""; Randomnumber int32 "db:\"randomnumber\"" }]
+         0     0% 96.04%     11.24s 28.88%  github.com/fletchhq/fletch/nock.each
+         0     0% 96.04%     11.24s 28.88%  github.com/fletchhq/fletch/nock.eachSQL
+         0     0% 96.04%     11.24s 28.88%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+         0     0% 96.04%     11.42s 29.34%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 96.04%     11.38s 29.24%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 96.04%     11.35s 29.16%  github.com/fletchhq/fletch/router.(*state).freeze.func1.1
+         0     0% 96.04%     11.35s 29.16%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.struct { ID int32 "json:\"id\""; RandomNumber int32 "json:\"randomNumber\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 96.04%     11.35s 29.16%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 96.04%     10.94s 28.11%  github.com/jackc/pgx/v5.(*Conn).Query
+         0     0% 96.04%     10.88s 27.95%  github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecStatement
+         0     0% 96.04%     10.81s 27.77%  github.com/jackc/pgx/v5/pgconn.(*PgConn).execExtendedSuffix
+         0     0% 96.04%      8.88s 22.82%  github.com/jackc/pgx/v5/pgconn.(*PgConn).flushWithPotentialWriteReadDeadlock
+         0     0% 96.04%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage
+         0     0% 96.04%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*PgConn).receiveMessage
+         0     0% 96.04%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).readUntilRowDescription
+         0     0% 96.04%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).receiveMessage
+         0     0% 96.04%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn/internal/bgreader.(*BGReader).Read
+         0     0% 96.04%      8.85s 22.74%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Flush
+         0     0% 96.04%      1.93s  4.96%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive

@@ -1,0 +1,68 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:50:10 MST
+Duration: 8.10s, Total samples = 35.26s (435.22%)
+Showing nodes accounting for 34.03s, 96.51% of 35.26s total
+Dropped 257 nodes (cum <= 0.18s)
+Showing top 60 nodes out of 63
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     28.18s 79.92%  internal/poll.ignoringEINTRIO (inline)
+         0     0%     0%     28.18s 79.92%  syscall.syscall
+         0     0%     0%     28.18s 79.92%  syscall.syscalln
+    28.16s 79.86% 79.86%     28.16s 79.86%  syscall.rawsyscalln
+         0     0% 79.86%     27.52s 78.05%  net/http.(*conn).serve
+         0     0% 79.86%     25.74s 73.00%  net/http.(*response).finishRequest
+         0     0% 79.86%     25.71s 72.92%  bufio.(*Writer).Flush
+     0.01s 0.028% 79.89%     25.53s 72.40%  net.(*conn).Write
+         0     0% 79.89%     25.53s 72.40%  net/http.checkConnErrorWriter.Write
+         0     0% 79.89%     25.52s 72.38%  internal/poll.(*FD).Write
+         0     0% 79.89%     25.52s 72.38%  net.(*netFD).Write
+         0     0% 79.89%     25.51s 72.35%  syscall.Write (inline)
+         0     0% 79.89%     25.51s 72.35%  syscall.write
+     0.01s 0.028% 79.92%         5s 14.18%  runtime.mcall
+         0     0% 79.92%         5s 14.18%  runtime.schedule
+         0     0% 79.92%      4.82s 13.67%  runtime.park_m
+     0.01s 0.028% 79.95%      4.75s 13.47%  runtime.findRunnable
+         0     0% 79.95%      2.74s  7.77%  net.(*conn).Read
+         0     0% 79.95%      2.69s  7.63%  internal/poll.(*FD).Read
+         0     0% 79.95%      2.69s  7.63%  net.(*netFD).Read
+         0     0% 79.95%      2.67s  7.57%  syscall.Read (inline)
+         0     0% 79.95%      2.67s  7.57%  syscall.read
+     2.08s  5.90% 85.85%      2.08s  5.90%  runtime.kevent
+     0.02s 0.057% 85.90%      2.06s  5.84%  runtime.netpoll
+     1.94s  5.50% 91.41%      1.94s  5.50%  runtime.usleep
+         0     0% 91.41%      1.57s  4.45%  net/http.(*connReader).backgroundRead
+     0.02s 0.057% 91.46%      1.57s  4.45%  runtime.stealWork
+         0     0% 91.46%      1.54s  4.37%  runtime.runqgrab
+         0     0% 91.46%      1.54s  4.37%  runtime.runqsteal
+     0.01s 0.028% 91.49%      1.20s  3.40%  bufio.(*Reader).Peek
+         0     0% 91.49%      1.19s  3.37%  bufio.(*Reader).fill
+         0     0% 91.49%      1.19s  3.37%  net/http.(*connReader).Read
+         0     0% 91.49%      1.19s  3.37%  runtime.systemstack
+     0.88s  2.50% 93.99%      0.88s  2.50%  runtime.pthread_cond_wait
+         0     0% 93.99%      0.88s  2.50%  runtime.semasleep
+         0     0% 93.99%      0.84s  2.38%  runtime.mPark (inline)
+         0     0% 93.99%      0.84s  2.38%  runtime.notesleep
+         0     0% 93.99%      0.84s  2.38%  runtime.stopm
+         0     0% 93.99%      0.60s  1.70%  runtime.gcBgMarkWorker.func2
+         0     0% 93.99%      0.58s  1.64%  runtime.gcDrain
+         0     0% 93.99%      0.48s  1.36%  runtime.gcDrainMarkWorkerDedicated (inline)
+         0     0% 93.99%      0.45s  1.28%  runtime.semawakeup
+         0     0% 93.99%      0.44s  1.25%  runtime.lock (partial-inline)
+         0     0% 93.99%      0.44s  1.25%  runtime.lock2
+         0     0% 93.99%      0.44s  1.25%  runtime.lockWithRank (inline)
+         0     0% 93.99%      0.43s  1.22%  runtime.notewakeup
+     0.43s  1.22% 95.21%      0.43s  1.22%  runtime.pthread_cond_signal
+         0     0% 95.21%      0.42s  1.19%  runtime.wakep
+         0     0% 95.21%      0.40s  1.13%  runtime.gcBgMarkWorker
+         0     0% 95.21%      0.40s  1.13%  runtime.osyield (inline)
+         0     0% 95.21%      0.38s  1.08%  runtime.startm
+     0.01s 0.028% 95.24%      0.34s  0.96%  net/http.(*conn).readRequest
+         0     0% 95.24%      0.25s  0.71%  runtime.resetspinning
+     0.01s 0.028% 95.26%      0.23s  0.65%  net/http.readRequestLimit
+         0     0% 95.26%      0.23s  0.65%  runtime.preemptM
+     0.23s  0.65% 95.92%      0.23s  0.65%  runtime.pthread_kill
+         0     0% 95.92%      0.23s  0.65%  runtime.signalM (inline)
+     0.16s  0.45% 96.37%      0.20s  0.57%  runtime.tryDeferToSpanScan
+         0     0% 96.37%      0.19s  0.54%  runtime.goschedImpl
+     0.05s  0.14% 96.51%      0.19s  0.54%  runtime.scanObject
