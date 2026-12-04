@@ -9,6 +9,13 @@ These docs ship with the `github.com/fletchhq/fletch` module, so the copy in you
 
 | Doc | Covers |
 | --- | --- |
+| `quickstart.md` | Build a first feature end to end: module, Nock schema, typed form route, Crest view, test |
+| `project-structure.md` | The modular monolith layout, top-level directories, and what `fletch check` enforces |
+| `forms-and-uploads.md` | Typed binding for path, query, form, JSON and multipart inputs, validation, file uploads |
+| `emails-and-mailers.md` | `mail`: the `Mailer` interface, Crest-rendered HTML, retries, the in-memory outbox and Mail panel |
+| `alpine-and-live.md` | Alpine.js with Live: the `alpine` package, the `$fletch` bridge, CSP builds |
+| `nock.md` | Nock database toolkit guide: schema DSL, migration generator, migrator, typed query builder |
+| `deployment.md` | Production builds, graceful shutdown, readiness probes, migration locking, workers |
 | `crest-templates.md` | `.crest` syntax, expressions, control flow, components, slots |
 | `live-components.md` | Live pages: Mount, actions, signals, forms, recovery |
 | `alpine.md` | Opt-in Alpine.js: `fletch.WithAlpine`, `<f:alpine />`, CSP and standard builds, the `$fletch` Live bridge |
