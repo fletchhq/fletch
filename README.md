@@ -2,6 +2,8 @@
 
 Fletch is an all-Go full-stack web framework. Crest (`.crest` files) is its HTML-first template language. Everything builds with `CGO_ENABLED=0` and needs no Node.
 
+Website: **[fletch.page](https://fletch.page)** · Documentation: **[fletch.page/docs](https://fletch.page/docs)**
+
 ## Quick start
 
 ```sh
