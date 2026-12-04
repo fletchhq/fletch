@@ -66,7 +66,7 @@ func StateStoreSuite(t *testing.T, newStore func(t *testing.T) admin.StateStore)
 
 	t.Run("runs", func(t *testing.T) {
 		s := newStore(t)
-		r, created, err := s.BeginRun(ctx, admin.RunRecord{ID: "run_1", Panel: "admin", Resource: "orders", Action: "refund", Subject: "ada", Progress: admin.Progress{Total: 3}})
+		r, created, err := s.BeginRun(ctx, admin.RunRecord{ID: "run_1", Panel: "admin", Resource: "orders", Action: "refund", Subject: "ada", RunProgress: admin.RunProgress{Total: 3}})
 		must(t, err)
 		if !created || r.State != admin.RunQueued || r.CreatedAt.IsZero() {
 			t.Fatalf("BeginRun = %+v, %v", r, created)
@@ -77,8 +77,8 @@ func StateStoreSuite(t *testing.T, newStore func(t *testing.T) admin.StateStore)
 			t.Fatalf("second BeginRun with the same ID = %+v, %v; want the first run", again, created)
 		}
 		time.Sleep(2 * time.Millisecond)
-		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{State: admin.RunRunning, Progress: &admin.Progress{Done: 1, Total: 3, Note: "1 of 3"}}))
-		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{Progress: &admin.Progress{Done: 1, Total: 3, Note: "1 of 3"}}))
+		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{State: admin.RunRunning, Progress: &admin.RunProgress{Done: 1, Total: 3, Note: "1 of 3"}}))
+		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{Progress: &admin.RunProgress{Done: 1, Total: 3, Note: "1 of 3"}}))
 		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{State: admin.RunSucceeded, Result: "Refunded 3 orders"}))
 		got, err := s.Run(ctx, "run_1")
 		must(t, err)

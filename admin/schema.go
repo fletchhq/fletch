@@ -135,7 +135,7 @@ type runRow struct {
 func (r runRow) record() RunRecord {
 	return RunRecord{
 		ID: r.ID, Panel: r.Panel, Resource: r.Resource, Action: r.Action, Subject: r.Subject,
-		State: RunState(r.State), Progress: Progress{Done: int(r.Done), Total: int(r.Total), Note: r.Note},
+		State: RunState(r.State), RunProgress: RunProgress{Done: int(r.Done), Total: int(r.Total), Note: r.Note},
 		Result: r.Result, Error: r.Error, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
 }

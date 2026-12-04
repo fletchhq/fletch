@@ -1,0 +1,62 @@
+<section class="page" x-data="adminIndex" data-ev="rel">
+  <a class="back" href={v.Data.BackHref}><svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>{v.Data.BackLabel}</a>
+  <header class="page-head">
+    <div class="page-heading">
+      <h1>{v.Data.Title}</h1>
+      {if v.Data.Subtitle != ""}<p class="lead">{v.Data.Subtitle}</p>{/if}
+    </div>
+    <div class="page-actions">
+      {for _, a := range v.Data.Actions key a.Key}<button type="button" class="btn" class:btn-danger={a.Destructive} data-key={a.Key} data-res={a.Resource} data-row={a.Row} x-on:click="openAction">{a.Label}</button>{/for}
+      {if v.Data.DeleteURL != ""}
+      <div class="confirm" x-data="adminConfirm">
+        <button type="button" class="btn" x-show="idle" x-on:click="ask"><svg class="icon" aria-hidden="true"><use href="#i-trash-2"></use></svg>Delete</button>
+        <form class="confirm-box" method="post" action={v.Data.DeleteURL} x-show="asking" x-cloak>
+          <input type="hidden" name="_csrf" value={v.Data.CSRF}>
+          <span class="confirm-q">Delete this {v.Data.Singular}?</span>
+          <button type="button" class="btn" x-on:click="cancel">Cancel</button>
+          <button type="submit" class="btn btn-danger">Delete</button>
+        </form>
+      </div>
+      {/if}
+      {if v.Data.EditURL != ""}<a class="btn btn-primary" href={v.Data.EditURL}><svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>Edit</a>{/if}
+    </div>
+  </header>
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">Details</h2></div>
+    <dl class="fields">
+      {for i, f := range v.Data.Fields key i}
+      <div class="field-row" class:wide={f.Wide}><dt>{f.Label}</dt><dd>{if f.Cell.Kind == "html"}<Prose html={f.Cell.HTML} />{else}<CellView c={f.Cell} />{/if}</dd></div>
+      {/for}
+    </dl>
+  </div>
+  {if len(v.Tabs) > 0}
+  <div class="card rel-card">
+    <div class="rel-head">
+      <div class="rel-tabs" role="tablist" aria-label="Related records">
+        {for _, t := range v.Tabs key t.Key}<button type="button" role="tab" class="rel-tab" class:active={t.Active} aria-selected={t.Active} aria-controls="rel-panel" data-key={t.Key} x-on:click="tab">{t.Label}{if t.Count != ""}<span class="count mono">{t.Count}</span>{/if}</button>{/for}
+      </div>
+      <div class="rel-end">
+        {if v.Attach.Field != ""}<div class="rel-attach"><ComboBox c={v.Attach} id="rel-attach" /></div>{/if}
+        {if v.Rel.CreateURL != ""}<a class="btn btn-sm" href={v.Rel.CreateURL}><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Add</a>{/if}
+      </div>
+    </div>
+    <div class="rel-panel" id="rel-panel" role="tabpanel" aria-label="Related records">
+    {if v.RelNote != ""}<div class="alert alert-danger" role="alert"><svg class="icon" aria-hidden="true"><use href="#i-circle-alert"></use></svg><p>{v.RelNote}</p></div>{/if}
+    {if v.RelOn}
+    {if v.Rel.Searchable}
+    <div class="toolbar rel-toolbar">
+      <label class="search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+        <span class="sr-only">Search {v.Rel.Title}</span>
+        <input type="search" value={v.Rel.Search} placeholder={v.Rel.SearchPlaceholder} autocomplete="off" spellcheck="false" x-on:input.debounce.300ms="search" x-on:keydown.enter.prevent="search">
+      </label>
+    </div>
+    {/if}
+    <DataTable d={v.Rel} ev="rel" detach={v.Attach.Field != ""} />
+    {/if}
+    </div>
+  </div>
+  {/if}
+  <ActionDialog m={v.Modal} />
+  <RunTray runs={v.Runs} />
+</section>

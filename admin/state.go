@@ -64,9 +64,9 @@ const (
 	RunFailed    RunState = "failed"
 )
 
-// Progress is how far a run is. It is set, never added to, so a redelivered
-// job reports the same numbers.
-type Progress struct {
+// RunProgress is how far a run is. It is set, never added to, so a
+// redelivered job reports the same numbers.
+type RunProgress struct {
 	Done, Total int
 	Note        string
 }
@@ -79,7 +79,7 @@ type RunRecord struct {
 	Action   string
 	Subject  string
 	State    RunState
-	Progress
+	RunProgress
 	// Result is the outcome shown to the user, such as a toast.
 	Result    string
 	Error     string
@@ -90,7 +90,7 @@ type RunRecord struct {
 // RunUpdate changes a run. Zero fields leave the run as it is.
 type RunUpdate struct {
 	State    RunState
-	Progress *Progress
+	Progress *RunProgress
 	Result   string
 	Error    string
 }
@@ -142,7 +142,7 @@ func applyRun(r *RunRecord, u RunUpdate, now time.Time) {
 		r.State = u.State
 	}
 	if u.Progress != nil {
-		r.Progress = *u.Progress
+		r.RunProgress = *u.Progress
 	}
 	if u.Result != "" {
 		r.Result = u.Result

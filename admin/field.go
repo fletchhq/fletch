@@ -119,6 +119,7 @@ type FieldDef[T any] interface {
 	readOnlyFor(ctx context.Context, row *T) bool
 	options(ctx context.Context, vals Values) ([]Option, error)
 	auditValue(v any, null bool) any
+	verifyChoice(ctx context.Context, v any, null bool) error
 }
 
 type fieldMeta struct {
@@ -143,6 +144,9 @@ type fieldMeta struct {
 	hasDefault             bool
 	computed               bool
 	float                  bool
+	colName                string
+	target                 func(p *Panel) (resourceRT, error)
+	upload                 *Upload
 	errs                   []error
 }
 
@@ -207,7 +211,7 @@ func validName(s string) bool { return nameRE.MatchString(s) }
 
 // Col binds the field to a column: sorting, searching, and writes use it.
 func (f *Field[T, V]) Col(c nock.Col[V]) *Field[T, V] {
-	f.col = c
+	f.col, f.colName = c, c.ColumnName()
 	f.set = func(v V) nock.Assignment { return c.Set(v) }
 	f.setNull = c.SetNull
 	f.search = c.ContainsFold
@@ -216,7 +220,7 @@ func (f *Field[T, V]) Col(c nock.Col[V]) *Field[T, V] {
 
 // ColJSON binds a list or object field to a column that stores JSON.
 func (f *Field[T, V]) ColJSON(c nock.Col[[]byte]) *Field[T, V] {
-	f.col = c
+	f.col, f.colName = c, c.ColumnName()
 	f.set = func(v V) nock.Assignment {
 		b, err := jsonOf(any(v))
 		if err != nil {
@@ -556,6 +560,28 @@ func (f *Field[T, V]) auditValue(a any, null bool) any {
 		return string(b)
 	}
 	return v
+}
+
+// verifyChoice checks a changed BelongsTo value against the target as the
+// subject in ctx, so a form cannot point at a row outside the subject's
+// scope.
+func (f *Field[T, V]) verifyChoice(ctx context.Context, a any, null bool) error {
+	if f.target == nil || null {
+		return nil
+	}
+	p := panelFrom(ctx)
+	if p == nil {
+		return errors.New("is not a record you can choose")
+	}
+	trt, err := f.target(p)
+	if err != nil {
+		return err
+	}
+	v, _ := a.(V)
+	if _, _, err := trt.titleOf(ctx, first(f.c.form(nil, v))); err != nil {
+		return errors.New("is not a record you can choose")
+	}
+	return nil
 }
 
 func humanize(name string) string {

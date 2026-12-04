@@ -13,6 +13,11 @@ type renderEnv struct {
 	moneyFn  func(int64, string) string
 	markdown func(context.Context, string) (crest.Component, error)
 	detail   bool
+	// fileURL is the panel route that serves a row's File or Image field.
+	fileURL func(row any, field string) string
+	// thumbs is true when Image fields show thumbnails rendered by the image
+	// service, through the fileURL route with ?thumb=1.
+	thumbs bool
 }
 
 func (e *renderEnv) loc() *time.Location {

@@ -8,8 +8,12 @@ import (
 	"github.com/fletchhq/fletch/alpine"
 	"github.com/fletchhq/fletch/audit"
 	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/pubsub"
+	"github.com/fletchhq/fletch/quiver"
+	"github.com/fletchhq/fletch/storage"
 )
 
 // AdminHost is what MountAdmin hands a panel. admin.Host is the same
@@ -20,6 +24,10 @@ type AdminHost = interface {
 	AuditRecorder() audit.Recorder
 	Authenticator() auth.Authenticator
 	AlpineBundle() *alpine.Bundle
+	Queue() quiver.Queue
+	Store() storage.Store
+	ImageService() images.Service
+	Broker() pubsub.Broker
 }
 
 // AdminPanel is satisfied by *admin.Panel from github.com/fletchhq/fletch/admin.
@@ -44,6 +52,10 @@ func (h adminHost) NockDB() nock.DB {
 func (h adminHost) AuditRecorder() audit.Recorder     { return h.a.auditRec }
 func (h adminHost) Authenticator() auth.Authenticator { return h.a.Auth() }
 func (h adminHost) AlpineBundle() *alpine.Bundle      { return h.alpine }
+func (h adminHost) Queue() quiver.Queue               { return h.a.Quiver() }
+func (h adminHost) Store() storage.Store              { return h.a.Storage() }
+func (h adminHost) ImageService() images.Service      { return h.a.Images() }
+func (h adminHost) Broker() pubsub.Broker             { return h.a.PubSub() }
 
 // adminAlpine is the app's Alpine bundle, or, without WithAlpine, a
 // CSP-build bundle that only admin panels load.
@@ -62,8 +74,9 @@ func (a *App) adminAlpine() *alpine.Bundle {
 }
 
 // MountAdmin mounts admin panels on the app. Each panel takes the app's
-// Nock database, audit recorder, authenticator, and Alpine bundle unless it
-// was given its own, and is served under its Path. A panel's Live sessions
+// Nock database, audit recorder, authenticator, Alpine bundle, job queue,
+// storage, image service, and pub/sub broker unless it was given its own,
+// and is served under its Path. A panel's Live sessions
 // join the app's, so logout eviction (App.EvictLiveBinding) and graceful
 // shutdown reach them. Configuration errors of
 // every panel are returned together, before anything is mounted.

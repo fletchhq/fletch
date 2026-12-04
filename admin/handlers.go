@@ -37,6 +37,7 @@ type route struct {
 	res    resourceRT
 	id     string
 	action string
+	field  string
 }
 
 func (r route) perm() rbac.Permission {
@@ -51,6 +52,8 @@ func (r route) perm() rbac.Permission {
 		return rbac.Permission(k + ":create")
 	case "edit":
 		return rbac.Permission(k + ":update")
+	case "detail":
+		return rbac.Permission(k + ":view")
 	}
 	return ""
 }
@@ -113,6 +116,8 @@ func (p *Panel) build() (http.Handler, error) {
 	)
 	p.indexLive = live.New(func() live.Component { return &views.IndexPage{Backend: p} }, opts...)
 	p.formLive = live.New(func() live.Component { return &views.FormPage{Backend: p} }, opts...)
+	p.detailLive = live.New(func() live.Component { return &views.DetailPage{Backend: p} }, opts...)
+	p.useQueue()
 
 	p.authed = http.HandlerFunc(p.serveAuthed)
 	if p.csrfSecret != nil {
@@ -153,7 +158,7 @@ func (p *Panel) LiveHandlers() []*live.Handler {
 	if p.indexLive == nil {
 		return nil
 	}
-	return []*live.Handler{p.indexLive, p.formLive}
+	return []*live.Handler{p.indexLive, p.formLive, p.detailLive}
 }
 
 func (p *Panel) extraIcons() (string, error) {
@@ -221,27 +226,42 @@ func (p *Panel) serveAuthed(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.serveDashboard(w, r)
-	case "index", "new", "edit":
+	case "index", "new", "edit", "detail":
 		// A Live event POST is checked by authorizeEvent, which answers
 		// with an error frame the runtime shows; pages and joins here.
 		liveEvent := r.Method == http.MethodPost && !strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+		if !safeMethod(r.Method) && r.Method != http.MethodPost {
+			methodNotAllowed(w, "GET, POST")
+			return
+		}
 		if err := p.require(ctx, rt.perm(), nil); err != nil && !liveEvent {
 			p.recordDenied(ctx, audit.Event{Action: "admin." + rt.res.info().kind + "." + rt.view, Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "permission": string(rt.perm())}})
 			httpError(w, err)
 			return
 		}
 		r = r.WithContext(context.WithValue(ctx, titleKey{}, new(string)))
-		if rt.view == "index" {
+		switch rt.view {
+		case "index":
 			p.indexLive.ServeHTTP(w, r)
-		} else {
+		case "detail":
+			p.detailLive.ServeHTTP(w, r)
+		default:
 			p.formLive.ServeHTTP(w, r)
 		}
-	case "detail":
+	case "export":
 		if !safeMethod(r.Method) {
 			methodNotAllowed(w, "GET")
 			return
 		}
-		p.serveDetail(w, r, rt)
+		p.serveExport(w, r, rt)
+	case "file":
+		if !safeMethod(r.Method) {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		p.serveFile(w, r, rt, rt.field)
+	case "upload":
+		p.serveUpload(w, r, rt.id)
 	case "delete":
 		if r.Method != http.MethodPost {
 			methodNotAllowed(w, "POST")
@@ -277,6 +297,9 @@ func (p *Panel) resolve(segs []string) (route, bool) {
 	if len(segs) == 0 {
 		return route{view: "dashboard"}, true
 	}
+	if segs[0] == "_upload" && len(segs) == 2 {
+		return route{view: "upload", id: segs[1]}, true
+	}
 	res, ok := p.bySlug[segs[0]]
 	if !ok {
 		return route{}, false
@@ -288,6 +311,9 @@ func (p *Panel) resolve(segs []string) (route, bool) {
 		if segs[1] == "new" {
 			return route{view: "new", res: res}, res.writable()
 		}
+		if segs[1] == "export.csv" {
+			return route{view: "export", res: res}, true
+		}
 		return route{view: "detail", res: res, id: segs[1]}, true
 	case 3:
 		switch segs[2] {
@@ -297,8 +323,11 @@ func (p *Panel) resolve(segs []string) (route, bool) {
 			return route{view: "delete", res: res, id: segs[1]}, res.writable()
 		}
 	case 4:
-		if segs[2] == "actions" {
+		switch segs[2] {
+		case "actions":
 			return route{view: "action", res: res, id: segs[1], action: segs[3]}, true
+		case "files":
+			return route{view: "file", res: res, id: segs[1], field: segs[3]}, true
 		}
 	}
 	return route{}, false
@@ -542,24 +571,6 @@ func (p *Panel) serveDashboard(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, p.shell(r, "Overview", p.crumbs(route{view: "dashboard"}, ""), d))
 }
 
-func (p *Panel) serveDetail(w http.ResponseWriter, r *http.Request, rt route) {
-	res, err := rt.res.detail(r.Context(), rt.id)
-	if err != nil {
-		switch {
-		case errors.Is(err, rbac.ErrForbidden):
-			p.recordDenied(r.Context(), audit.Event{Action: "admin." + rt.res.info().kind + ".view", Resource: rt.res.info().kind + "/" + rt.id, Metadata: map[string]any{"panel": p.id}})
-		case !isNotFound(err):
-			slog.ErrorContext(r.Context(), "admin: detail failed", "resource", rt.res.info().slug, "err", err)
-		}
-		httpError(w, err)
-		return
-	}
-	res.data.CSRF = p.csrfToken(r)
-	sh := p.shell(r, res.title, p.crumbs(rt, res.title), res.data)
-	sh.Notice = p.notice(r, rt)
-	p.render(w, r, sh)
-}
-
 func (p *Panel) serveDelete(w http.ResponseWriter, r *http.Request, rt route) {
 	if err := rt.res.deleteRow(r.Context(), rt.id); err != nil {
 		if errors.Is(err, errStillReferenced) {
@@ -607,69 +618,21 @@ func (p *Panel) serveAction(w http.ResponseWriter, r *http.Request, rt route) {
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// MountIndex and the other Live backend methods are called by the views;
-// they are not part of the admin API.
-func (p *Panel) MountIndex(c *live.Ctx, v *views.IndexPage) error {
-	r := c.Request()
-	rt, ok := r.Context().Value(routeKey).(route)
-	if !ok || rt.res == nil {
-		return &live.StatusError{Code: http.StatusNotFound}
-	}
-	res := rt.res.index(r.Context(), parseIndexQuery(r.URL.Query()))
-	v.State, v.Data = &indexSession{res: rt.res, q: res.q}, res.data
-	return nil
-}
-
-type indexSession struct {
-	res resourceRT
-	q   indexQuery
-}
-
-func (p *Panel) IndexEvent(c *live.Ctx, v *views.IndexPage, name string, payload json.RawMessage) error {
-	st, ok := v.State.(*indexSession)
-	if !ok {
-		return errors.New("admin: index not mounted")
-	}
-	ctx, err := p.eventContext(c)
-	if err != nil {
-		return err
-	}
-	var in struct {
-		Q    string `json:"q"`
-		Key  string `json:"key"`
-		Add  bool   `json:"add"`
-		Page int    `json:"page"`
-		Per  int    `json:"per"`
-	}
-	if len(payload) > 0 && json.Unmarshal(payload, &in) != nil {
-		return errors.New("admin: bad event payload")
-	}
-	q := st.q
-	switch name {
-	case "index.search":
-		q.search, q.page = strings.TrimSpace(in.Q), 1
-	case "index.sort":
-		q.toggleSort(in.Key, in.Add)
-		q.page = 1
-	case "index.page":
-		q.page = in.Page
-	case "index.per":
-		q.per, q.page = in.Per, 1
-	default:
-		return errors.New("admin: unknown event " + name)
-	}
-	res := st.res.index(ctx, q)
-	st.q, v.Data = res.q, res.data
-	return c.PushEvent("admin:url", map[string]string{"url": res.url})
-}
-
 func (p *Panel) MountForm(c *live.Ctx, v *views.FormPage) error {
 	r := c.Request()
 	rt, ok := r.Context().Value(routeKey).(route)
 	if !ok || rt.res == nil {
 		return &live.StatusError{Code: http.StatusNotFound}
 	}
-	h, err := rt.res.openForm(r.Context(), rt.id)
+	var parent *formParent
+	if raw := r.URL.Query().Get("parent"); raw != "" && rt.view == "new" {
+		fp, err := p.parseFormParent(r.Context(), rt.res, raw)
+		if err != nil {
+			return liveStatus(err)
+		}
+		parent = fp
+	}
+	h, err := rt.res.openForm(r.Context(), rt.id, parent)
 	if err != nil {
 		if !errors.Is(err, rbac.ErrForbidden) && !errors.Is(err, rbac.ErrUnauthenticated) && !isNotFound(err) {
 			slog.ErrorContext(r.Context(), "admin: opening form failed", "resource", rt.res.info().slug, "err", err)
@@ -732,6 +695,46 @@ func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload j
 			return errors.New("admin: no preview")
 		}
 		return c.PushEvent("admin:preview", map[string]string{"field": in.Field, "html": html})
+	case "upload.begin", "upload.done", "upload.clear", "belongs.search", "belongs.pick":
+		var in struct {
+			Field, Type, Token, Q, ID string
+			Size                      int64
+		}
+		if json.Unmarshal(payload, &in) != nil {
+			return errors.New("admin: bad event payload")
+		}
+		var err error
+		switch name {
+		case "upload.begin":
+			var st uploadStart
+			st, err = h.beginUpload(ctx, in.Field, in.Type, in.Size)
+			if err == nil {
+				return c.PushEvent("admin:upload", st)
+			}
+		case "upload.done":
+			err = h.finishUpload(ctx, in.Field, in.Token)
+		case "upload.clear":
+			err = h.clearUpload(ctx, in.Field)
+		case "belongs.search":
+			err = h.search(ctx, in.Field, in.Q)
+		case "belongs.pick":
+			err = h.pick(ctx, in.Field, in.ID)
+		}
+		var fe *FieldErrors
+		if errors.As(err, &fe) {
+			v.Data = h.data(ctx)
+			for i := range v.Data.Fields {
+				if msg := fe.Get(v.Data.Fields[i].Name); msg != "" {
+					v.Data.Fields[i].Error = msg
+				}
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		v.Data = h.data(ctx)
+		return nil
 	}
 	return errors.New("admin: unknown event " + name)
 }

@@ -1,56 +1,41 @@
-<section class="page" x-data="adminIndex">
+<section class="page" x-data="adminIndex" data-ev="index">
   <header class="page-head">
     <div class="page-heading">
       <div class="title-row"><h1>{v.Data.Title}</h1>{if v.Data.Total != ""}<span class="count mono">{v.Data.Total}</span>{/if}</div>
     </div>
     <div class="page-actions">
+      {if v.Data.ExportURL != ""}<a class="btn" href={v.Data.ExportURL}><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>Export</a>{/if}
       {if v.Data.CreateURL != ""}<a class="btn btn-primary" href={v.Data.CreateURL}><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>{v.Data.CreateLabel}</a>{/if}
     </div>
   </header>
-  {if v.Data.Searchable}
+  {if len(v.Data.Lenses) > 0}
+  <nav class="lenses" aria-label="Lenses">
+    {for i, l := range v.Data.Lenses key i}<button type="button" class="lens" class:active={l.Active} aria-pressed={l.Active} data-key={l.Key} x-on:click="lens">{l.Label}</button>{/for}
+  </nav>
+  {/if}
   <div class="toolbar">
+    {if v.Data.Searchable}
     <label class="search">
       <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
       <span class="sr-only">Search {v.Data.Title}</span>
       <input type="search" name="q" value={v.Data.Search} placeholder={v.Data.SearchPlaceholder} autocomplete="off" spellcheck="false" x-on:input.debounce.300ms="search" x-on:keydown.enter.prevent="search">
     </label>
+    {/if}
+    <FilterBar d={v.Data} />
+  </div>
+  <div class="card table-card">
+    <DataTable d={v.Data} ev="index" />
+  </div>
+  {if v.Data.SelectedCount > 0 || v.Data.CanSelectAll}
+  <div class="bulk-bar" role="region" aria-label="Selection">
+    {if v.Data.SelectedCount > 0}<span class="bulk-count mono">{v.Data.SelectedText}</span>{/if}
+    {if v.Data.CanSelectAll && v.Data.SelectedCount > 0}<button type="button" class="btn btn-sm btn-link" x-on:click="selectAll">Select all {v.Data.Total} matching</button>{/if}
+    {if v.Data.SelectedCount > 0}
+    {for _, a := range v.Data.BulkActions key a.Key}<button type="button" class="btn btn-sm" class:btn-danger={a.Destructive} data-key={a.Key} x-on:click="openAction">{a.Label}</button>{/for}
+    <button type="button" class="icon-btn" aria-label="Clear selection" x-on:click="clearSelection"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
+    {/if}
   </div>
   {/if}
-  {if v.Data.Error != ""}<div class="alert alert-danger" role="alert"><svg class="icon" aria-hidden="true"><use href="#i-circle-alert"></use></svg><p>{v.Data.Error}</p></div>{/if}
-  <div class="card table-card">
-    <div class="table-scroll">
-      <table class="table">
-        <thead>
-          <tr>
-            {for _, col := range v.Data.Columns key col.Key}
-            <th scope="col" class:num={col.Numeric} class:sorted={col.Dir != ""}>{if col.Sortable}<button type="button" class="sort" data-sort={col.Key} x-on:click="sort" title="Sort; shift-click to add a column">{col.Label}{if col.Dir == "asc"}<svg class="icon sort-ind" aria-hidden="true"><use href="#i-chevron-up"></use></svg><span class="sr-only">sorted ascending</span>{else if col.Dir == "desc"}<svg class="icon sort-ind" aria-hidden="true"><use href="#i-chevron-down"></use></svg><span class="sr-only">sorted descending</span>{else}<svg class="icon sort-ind idle" aria-hidden="true"><use href="#i-chevrons-up-down"></use></svg>{/if}{if col.Order != ""}<span class="sort-order mono">{col.Order}</span>{/if}</button>{else}{col.Label}{/if}</th>
-            {/for}
-          </tr>
-        </thead>
-        <tbody>
-          {for _, r := range v.Data.Rows key r.ID}
-          <tr>
-            {for i, cell := range r.Cells key i}
-            <td class:num={cell.Kind == "num" || cell.Kind == "money"}>{if i == 0}<a class="row-link" href={r.Href}><CellView c={cell} /></a>{else}<CellView c={cell} />{/if}</td>
-            {/for}
-          </tr>
-          {/for}
-        </tbody>
-      </table>
-    </div>
-    {if len(v.Data.Rows) == 0 && v.Data.Error == ""}<div class="empty"><svg class="icon icon-lg" aria-hidden="true"><use href="#i-inbox"></use></svg><p>{v.Data.EmptyText}</p></div>{/if}
-    <footer class="table-foot">
-      <p class="range">{v.Data.RangeText}</p>
-      <div class="pager">
-        <label class="per">Rows per page
-          <select name="per" x-on:change="perPage">
-            {for _, pc := range v.Data.PerPage key pc.N}<option value={pc.N} selected={pc.Selected}>{pc.N}</option>{/for}
-          </select>
-        </label>
-        <button type="button" class="icon-btn" disabled={!v.Data.HasPrev} data-page={v.Data.Page - 1} x-on:click="goto" aria-label="Previous page"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
-        <span class="page-text mono">{v.Data.PageText}</span>
-        <button type="button" class="icon-btn" disabled={!v.Data.HasNext} data-page={v.Data.Page + 1} x-on:click="goto" aria-label="Next page"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
-      </div>
-    </footer>
-  </div>
+  <ActionDialog m={v.Modal} />
+  <RunTray runs={v.Runs} />
 </section>

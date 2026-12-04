@@ -114,6 +114,38 @@ var crestTplCellView9 = slot.Template{
 }
 
 var crestTplCellView10 = slot.Template{
+	Fingerprint: "b8097516cea82744",
+	Statics: []string{
+		"<img class=\"thumb\" width=\"40\" height=\"40\" loading=\"lazy\" data-fa=\"0:src 1:alt\"",
+		"",
+		">",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Attr},
+	Names: []string{"src", "alt"},
+}
+
+var crestTplCellView11 = slot.Template{
+	Fingerprint: "224eb50574aa8277",
+	Statics: []string{
+		"<!--f0-->",
+		"<!--/f0-->",
+	},
+	Kinds: []slot.SlotKind{slot.Block},
+	Names: []string{""},
+}
+
+var crestTplCellView12 = slot.Template{
+	Fingerprint: "08bdff04ca24038b",
+	Statics: []string{
+		"<a class=\"cell-link k-file\" data-fa=\"0:href\"",
+		"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-file-text\"></use></svg><!--f1-->",
+		"<!--/f1--></a>",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Text},
+	Names: []string{"href", ""},
+}
+
+var crestTplCellView13 = slot.Template{
 	Fingerprint: "41f579c4f28299fe",
 	Statics: []string{
 		"<span class=\"null\"><!--f0-->",
@@ -123,7 +155,7 @@ var crestTplCellView10 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplCellView11 = slot.Template{
+var crestTplCellView14 = slot.Template{
 	Fingerprint: "e5e234508539e6ca",
 	Statics: []string{
 		"<a data-fa=\"0:class 1:href\"",
@@ -135,7 +167,7 @@ var crestTplCellView11 = slot.Template{
 	Names: []string{"class", "href", ""},
 }
 
-var crestTplCellView12 = slot.Template{
+var crestTplCellView15 = slot.Template{
 	Fingerprint: "f15acf998a09fbad",
 	Statics: []string{
 		"<time data-fa=\"0:class 1:title 2:datetime\"",
@@ -148,7 +180,7 @@ var crestTplCellView12 = slot.Template{
 	Names: []string{"class", "title", "datetime", ""},
 }
 
-var crestTplCellView13 = slot.Template{
+var crestTplCellView16 = slot.Template{
 	Fingerprint: "fac3c4f2bbe6c36d",
 	Statics: []string{
 		"<span data-fa=\"0:class\"",
@@ -159,8 +191,8 @@ var crestTplCellView13 = slot.Template{
 	Names: []string{"class", ""},
 }
 
-var crestTplCellView14 = slot.Template{
-	Fingerprint: "be4507d36df075e0",
+var crestTplCellView17 = slot.Template{
+	Fingerprint: "486a23783604928e",
 	Statics: []string{
 		"<!--f0-->",
 		"<!--/f0-->\n",
@@ -211,6 +243,19 @@ func (c CellView) Render(ctx context.Context, crestW io.Writer) error {
 		crestCW.Raw("<p class=\"pre\">")
 		crestCW.Text(c.C.Text)
 		crestCW.Raw("</p>")
+	} else if c.C.Kind == "image" {
+		if c.C.Href != "" {
+			crestCW.Raw("<img class=\"thumb\" width=\"40\" height=\"40\" loading=\"lazy\"")
+			crestCW.Attr("src", c.C.Href)
+			crestCW.Attr("alt", c.C.Text)
+			crestCW.Raw(">")
+		}
+	} else if c.C.Kind == "file" && c.C.Href != "" {
+		crestCW.Raw("<a class=\"cell-link k-file\"")
+		crestCW.Attr("href", c.C.Href)
+		crestCW.Raw("><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-file-text\"></use></svg>")
+		crestCW.Text(c.C.Text)
+		crestCW.Raw("</a>")
 	} else if c.C.Kind == "null" {
 		crestCW.Raw("<span class=\"null\">")
 		crestCW.Text(c.C.Text)
@@ -314,12 +359,33 @@ func (c CellView) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			_ = crestP1
 			crestD1[0] = crest.Stringify(c.C.Text)
 			crestD0[0] = &slot.Rendered{Template: crestTplCellView9, Dynamic: crestD1}
+		} else if c.C.Kind == "image" {
+			crestD1 := map[int]any{}
+			crestP1 := crestP0 + "0."
+			_ = crestP1
+			crestD1[0] = nil
+			if c.C.Href != "" {
+				crestD2 := map[int]any{}
+				crestP2 := crestP1 + "0."
+				_ = crestP2
+				crestD2[0] = crest.AttrValue(c.C.Href)
+				crestD2[1] = crest.AttrValue(c.C.Text)
+				crestD1[0] = &slot.Rendered{Template: crestTplCellView10, Dynamic: crestD2}
+			}
+			crestD0[0] = &slot.Rendered{Template: crestTplCellView11, Dynamic: crestD1}
+		} else if c.C.Kind == "file" && c.C.Href != "" {
+			crestD1 := map[int]any{}
+			crestP1 := crestP0 + "0."
+			_ = crestP1
+			crestD1[0] = crest.AttrValue(c.C.Href)
+			crestD1[1] = crest.Stringify(c.C.Text)
+			crestD0[0] = &slot.Rendered{Template: crestTplCellView12, Dynamic: crestD1}
 		} else if c.C.Kind == "null" {
 			crestD1 := map[int]any{}
 			crestP1 := crestP0 + "0."
 			_ = crestP1
 			crestD1[0] = crest.Stringify(c.C.Text)
-			crestD0[0] = &slot.Rendered{Template: crestTplCellView10, Dynamic: crestD1}
+			crestD0[0] = &slot.Rendered{Template: crestTplCellView13, Dynamic: crestD1}
 		} else if c.C.Href != "" {
 			crestD1 := map[int]any{}
 			crestP1 := crestP0 + "0."
@@ -327,7 +393,7 @@ func (c CellView) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD1[0] = crest.AttrValue(crest.ClassList("", crest.Stringify("cell-link k-"+c.C.Kind)))
 			crestD1[1] = crest.AttrValue(c.C.Href)
 			crestD1[2] = crest.Stringify(c.C.Text)
-			crestD0[0] = &slot.Rendered{Template: crestTplCellView11, Dynamic: crestD1}
+			crestD0[0] = &slot.Rendered{Template: crestTplCellView14, Dynamic: crestD1}
 		} else if c.C.Title != "" {
 			crestD1 := map[int]any{}
 			crestP1 := crestP0 + "0."
@@ -336,15 +402,15 @@ func (c CellView) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD1[1] = crest.AttrValue(c.C.Title)
 			crestD1[2] = crest.AttrValue(c.C.Title)
 			crestD1[3] = crest.Stringify(c.C.Text)
-			crestD0[0] = &slot.Rendered{Template: crestTplCellView12, Dynamic: crestD1}
+			crestD0[0] = &slot.Rendered{Template: crestTplCellView15, Dynamic: crestD1}
 		} else {
 			crestD1 := map[int]any{}
 			crestP1 := crestP0 + "0."
 			_ = crestP1
 			crestD1[0] = crest.AttrValue(crest.ClassList("", crest.Stringify("k-"+c.C.Kind)))
 			crestD1[1] = crest.Stringify(c.C.Text)
-			crestD0[0] = &slot.Rendered{Template: crestTplCellView13, Dynamic: crestD1}
+			crestD0[0] = &slot.Rendered{Template: crestTplCellView16, Dynamic: crestD1}
 		}
 	}
-	return slot.Rendered{Template: crestTplCellView14, Dynamic: crestD0, Signals: nil, Handlers: nil}
+	return slot.Rendered{Template: crestTplCellView17, Dynamic: crestD0, Signals: nil, Handlers: nil}
 }

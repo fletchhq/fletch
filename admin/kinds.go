@@ -35,6 +35,9 @@ const (
 	kindDateTime    = "datetime"
 	kindJSON        = "json"
 	kindKeyValue    = "keyvalue"
+	kindBelongsTo   = "belongsto"
+	kindFile        = "file"
+	kindImage       = "image"
 )
 
 func first(raw []string) string {
@@ -462,6 +465,12 @@ func (f *Field[T, V]) cell(ctx context.Context, env *renderEnv, row *T) cellData
 		c.Kind, c.Text = "null", "—"
 		return c
 	}
+	if f.target != nil {
+		return f.belongsCell(ctx, env, c, v)
+	}
+	if f.upload != nil {
+		return f.fileCell(ctx, env, c, row, v)
+	}
 	if f.format != nil {
 		c.Kind, c.Text = "text", f.format(v)
 		return c
@@ -542,6 +551,26 @@ func (f *Field[T, V]) cell(ctx context.Context, env *renderEnv, row *T) cellData
 			c.Kind, c.Text = "num", f.c.show(env, v)+f.suffix
 		} else {
 			c.Kind, c.Text = "text", f.c.show(env, v)
+		}
+	}
+	return c
+}
+
+func (f *Field[T, V]) belongsCell(ctx context.Context, env *renderEnv, c cellData, v V) cellData {
+	raw := first(f.c.form(env, v))
+	c.Kind, c.Text = "text", raw
+	p := panelFrom(ctx)
+	if p == nil {
+		return c
+	}
+	trt, err := f.target(p)
+	if err != nil {
+		return c
+	}
+	if title, href, err := trt.titleOf(ctx, raw); err == nil {
+		c.Text = title
+		if c.Href == "" {
+			c.Href = href
 		}
 	}
 	return c

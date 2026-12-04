@@ -1,0 +1,11 @@
+{if len(r.Runs) > 0}
+<aside class="run-tray" aria-label="Background actions" aria-live="polite" x-data="adminRuns">
+  {for _, it := range r.Runs key it.ID}
+  <div class={"run state-" + it.State} class:is-active={it.Active}>
+    <div class="run-head"><svg class="icon run-icon" aria-hidden="true"><use href="#i-zap"></use></svg><span class="run-label">{it.Label}</span><span class="run-state">{it.StateText}</span></div>
+    {if it.Total > 0}<progress class="run-bar" max={it.Total} value={it.Done}></progress>{/if}
+    {if it.Note != ""}<p class="run-note mono">{it.Note}</p>{/if}
+  </div>
+  {/for}
+</aside>
+{/if}
