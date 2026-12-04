@@ -24,7 +24,9 @@ if err := fletch.MountAdmin(app, panel); err != nil { // serves /admin
 
 `fletch.MountAdmin` hands each panel the app's Nock database, audit recorder, authenticator, and Alpine bundle unless the panel was given its own, checks every panel, and mounts nothing if any is misconfigured. It takes panels through a structural interface, so the root module does not depend on `admin`. An app can mount several panels at different paths (`admin.WithPath("/partners")`).
 
-Without Fletch, mount `panel.Routes()` on any `http.ServeMux`, or call `panel.Mount(r)` on a `router.Router`. A standalone panel needs `WithAuth`, a CSRF source (`WithCSRFSecret`, or `WithCSRFToken` from your own middleware), and sends `admin.StrictCSP()` itself.
+Without Fletch, call `admin.Mount(mux, panels...)` on an `http.ServeMux`: it serves each panel under its path and the Live and Alpine scripts once, however many panels share them. `panel.Routes()` lists one panel's routes for other muxes, and `panel.Mount(r)` serves one panel on a `router.Router`. A standalone panel needs `WithAuth`, a CSRF source (`WithCSRFSecret`, or `WithCSRFToken` from your own middleware), and sends `admin.StrictCSP()` itself.
+
+Panel pages attach to Live over SSE+POST only, never a WebSocket: every client write is a POST that must carry the page's CSRF token. `WithLiveOptions` passes extra Live options, but the panel's event authorizer, CSRF token, session binding, layout, and transport always win. Live sessions bind to the authenticator's `BindingKey` (as `auth.SessionCookie` has), so logging out ends them; under `MountAdmin` they join the app's Live sessions for `App.EvictLiveBinding` and graceful shutdown.
 
 ## Resources
 
@@ -45,7 +47,7 @@ admin.NewResource("products", repo, admin.Labels("Product", "Products"), admin.I
 	)
 ```
 
-`NockRepo` reads and writes through the panel's transaction. Any other store implements `admin.Repository[T, ID]` (`List`, `Find`) and, to be writable, `admin.Writer[T, ID]` (`Create`, `Update`, `Delete`). A repository without `Writer` is read-only: no create, edit, or delete routes.
+`NockRepo` reads and writes through the panel's transaction. With `Version`, the edit form reads the row and its version in one statement, so a save can never pair an old row with a newer version and overwrite another user's commit. Any other store implements `admin.Repository[T, ID]` (`List`, `Find`) and, to be writable, `admin.Writer[T, ID]` (`Create`, `Update`, `Delete`). A repository without `Writer` is read-only: no create, edit, or delete routes.
 
 Field kinds: `Text`, `Textarea`, `Markdown`, `Number`, `Money` (integer minor units, exact parsing), `Boolean`, `Toggle`, `Select`, `Status`, `Badge`, `MultiSelect`, `Tags`, `Date`, `DateTime`, `JSON`, `KeyValue`. `Status` is read-only on forms unless `.Editable()`. `DependsOn`, `VisibleWhen`, `OptionsFunc`, and `DefaultFunc` run on the server: a value the current options do not allow never saves.
 
@@ -62,11 +64,15 @@ Every request and every Live event is checked in six layers:
 | Action | `<kind>:<key>` and `When` |
 | Data scope | `NockRepo` `Scope`, or your repository |
 
-Unauthenticated pages redirect to `WithLoginURL`; other unauthenticated requests get 401. A form that sends a field the subject may not change is refused and audited. `panel.Permissions()` lists every permission the panel checks.
+Every edit-form event (change, preview, save) re-reads the row through the repository's scope and re-runs the row policy before it does anything. Unauthenticated pages redirect to `WithLoginURL`; other unauthenticated requests get 401. A form that sends a field the subject may not change is refused and audited. `panel.Permissions()` lists every permission the panel checks.
 
 ## Audit
 
-Creates, updates, deletes, and actions are recorded with `audit.Record`: action `admin.<kind>.<verb>`, resource `<kind>/<id>`, the changed field names, and before/after values only for `AuditValues()` fields. Denied attempts are recorded as `denied`. With `WithTxAudit` the event is written in the write's transaction: a failed audit rolls the write back. `admin.SQLAudit` writes the `fletch_audit_log` table of `audit/postgres` (SQLite works too with the same columns).
+Creates, updates, deletes, and actions are recorded with `audit.Record`: action `admin.<kind>.<verb>`, resource `<kind>/<id>`, the changed field names, and before/after values only for `AuditValues()` fields. Denied attempts are recorded as `denied`: missing panel access (`admin.access`), a resource or row permission (`admin.<kind>.<view>`), a refused form event or field, an action, and a delete. With `WithTxAudit` the event is written in the write's transaction: a failed audit rolls the write back. `admin.SQLAudit` writes the `fletch_audit_log` table of `audit/postgres` (SQLite works too with the same columns).
+
+## Panel state
+
+A panel keeps saved views, column choices, action runs, and the upload ledger in a `StateStore` (`WithState`). The default is `admin.NockState` over `WithDB`'s database, else `admin.MemoryState()` (one process only). `NockState` uses the tables in `admin.Tables` (`admin_saved_views`, `admin_column_prefs`, `admin_runs`, `admin_uploads`), a Nock schema: add them to the app's schema so its migrations create them; the panel never runs DDL. `admintest.StateStoreSuite` checks a custom store against the same contract.
 
 ## Custom pages
 
@@ -74,7 +80,7 @@ Creates, updates, deletes, and actions are recorded with `audit.Record`: action 
 
 ## Theme and CSP
 
-Pages use the `--admin-*` CSS custom properties with `light-dark()`, so they follow the system theme; users can pin light or dark. Brand colors go to a hashed `theme.css`. No markup carries a `style` attribute, and Alpine runs as the CSP build, so the policy needs neither `'unsafe-eval'` nor `'unsafe-inline'`. Under `MountAdmin` the app's `router/secure` middleware sets the policy; `admin.StrictCSP()` is a policy that works.
+Pages use the `--admin-*` CSS custom properties with `light-dark()`, so they follow the system theme; users can pin light or dark. Brand colors go to a hashed `theme.css`. No markup carries a `style` attribute, and Alpine runs as the CSP build, so the policy needs neither `'unsafe-eval'` nor `'unsafe-inline'`. Inter and JetBrains Mono are embedded as Latin variable woff2 subsets (SIL OFL 1.1) and served next to the stylesheet, so `font-src 'self'` is enough. Under `MountAdmin` the app's `router/secure` middleware sets the policy; `admin.StrictCSP()` is a policy that works.
 
 ## Testing
 

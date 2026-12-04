@@ -3,6 +3,7 @@ package shop_test
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -122,6 +123,95 @@ func TestStrictCSPInBrowser(t *testing.T) {
 			})
 		}
 	}
+
+	t.Run("local fonts", func(t *testing.T) {
+		p.t = t
+		p.navigate(srv.URL + "/admin/products")
+		p.waitFor("fonts", `[...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/"/g, "")).sort().join(",")`, "Inter,JetBrains Mono")
+		p.noProblems()
+	})
+
+	p.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": "light"}}})
+	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false})
+	for _, v := range []struct{ name, path string }{{"index", "/admin/products"}, {"orders", "/admin/orders"}} {
+		t.Run("phone/"+v.name, func(t *testing.T) {
+			p.t = t
+			p.navigate(srv.URL + v.path)
+			p.waitFor("Alpine started", `String(!!(window.Alpine && document.querySelector("[data-admin-panel]")))`, "true")
+			p.waitFor("no page overflow", `String(document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth)`, "true")
+			p.waitFor("table scrolls in its wrapper", `(() => { const s = document.querySelector(".table-scroll"); return String(s.scrollWidth > s.clientWidth && getComputedStyle(s).overflowX === "auto") })()`, "true")
+			if dir != "" {
+				p.screenshot(filepath.Join(dir, fmt.Sprintf("phone-%s.png", v.name)))
+			}
+			p.noProblems()
+		})
+	}
+	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false})
+
+	t.Run("textarea round trip", func(t *testing.T) {
+		p.t = t
+		col := func(name string) string {
+			t.Helper()
+			var v sql.NullString
+			if err := db.StdDB().QueryRow(`SELECT ` + name + ` FROM products WHERE id = 2`).Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			return v.String
+		}
+		areas := `JSON.stringify(["description", "notes", "specs"].map((n) => document.querySelector('textarea[name="' + n + '"]').value))`
+		save := func(stock string) {
+			t.Helper()
+			p.eval(`(() => { const i = document.querySelector('input[name="stock"]'); i.value = "` + stock + `"; i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('.form-bar button[type="submit"]').click(); return "" })()`)
+			p.waitFor("saved", `location.pathname`, "/admin/products/2")
+		}
+
+		p.navigate(srv.URL + "/admin/products/2/edit")
+		p.waitFor("Alpine started", `String(!!(window.Alpine && document.querySelector("[data-admin-panel]")))`, "true")
+		p.waitFor("blank textareas", areas, `["","",""]`)
+		save("9001")
+		for _, c := range []string{"description", "notes", "specs"} {
+			if got := col(c); got != "" {
+				t.Fatalf("saving stock wrote %s = %q", c, got)
+			}
+		}
+
+		p.navigate(srv.URL + "/admin/products/2/edit")
+		p.waitFor("Alpine started", `String(!!(window.Alpine && document.querySelector("[data-admin-panel]")))`, "true")
+		p.eval(`(() => {
+			const set = (n, v) => { const el = document.querySelector('textarea[name="' + n + '"]'); el.value = v; el.dispatchEvent(new Event("input", {bubbles: true})); };
+			set("description", "First *line*\n\nSecond");
+			set("notes", "Call the <vendor> & check");
+			set("specs", '{"thread": "M6"}');
+			return "";
+		})()`)
+		save("9002")
+		want := map[string]string{"description": "First *line*\n\nSecond", "notes": "Call the <vendor> & check"}
+		for c, w := range want {
+			if got := col(c); got != w {
+				t.Fatalf("%s saved as %q, want %q", c, got, w)
+			}
+		}
+		specs := col("specs")
+		if !strings.Contains(specs, `"thread"`) || strings.Contains(specs, "<!--") {
+			t.Fatalf("specs saved as %q", specs)
+		}
+
+		p.navigate(srv.URL + "/admin/products/2/edit")
+		p.waitFor("Alpine started", `String(!!(window.Alpine && document.querySelector("[data-admin-panel]")))`, "true")
+		if got := p.eval(areas); strings.Contains(got, "<!--") || !strings.Contains(got, `First *line*\n\nSecond`) || !strings.Contains(got, `Call the <vendor> & check`) {
+			t.Fatalf("textareas reopened as %s", got)
+		}
+		save("9003")
+		for c, w := range want {
+			if got := col(c); got != w {
+				t.Fatalf("saving stock changed %s to %q", c, got)
+			}
+		}
+		if got := col("specs"); got != specs {
+			t.Fatalf("saving stock changed specs from %q to %q", specs, got)
+		}
+		p.noProblems()
+	})
 }
 
 func serverHTML(t *testing.T, url string) string {

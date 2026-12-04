@@ -23,6 +23,8 @@ var (
 	ProductCategory   = nock.NewCol[string]("products", "category")
 	ProductVendor     = nock.NewCol[string]("products", "vendor")
 	ProductDesc       = nock.NewCol[string]("products", "description")
+	ProductNotes      = nock.NewCol[string]("products", "notes")
+	ProductSpecs      = nock.NewCol[[]byte]("products", "specs")
 	ProductPrice      = nock.NewCol[int64]("products", "price_cents")
 	ProductCost       = nock.NewCol[int64]("products", "cost_cents")
 	ProductStock      = nock.NewCol[int64]("products", "stock")
@@ -48,6 +50,8 @@ type Product struct {
 	Category    string     `db:"category"`
 	Vendor      string     `db:"vendor"`
 	Description string     `db:"description"`
+	Notes       string     `db:"notes"`
+	Specs       []byte     `db:"specs"`
 	PriceCents  int64      `db:"price_cents"`
 	CostCents   int64      `db:"cost_cents"`
 	Stock       int64      `db:"stock"`
@@ -126,6 +130,13 @@ func ProductResource() *admin.Resource[Product, int64] {
 				return &p.Attributes
 			})).Col(ProductAttributes).Nullable().HideFromIndex(),
 			admin.Markdown("description", admin.Get(func(p *Product) string { return p.Description })).Col(ProductDesc).HideFromIndex(),
+			admin.Textarea("notes", admin.Get(func(p *Product) string { return p.Notes })).Col(ProductNotes).Label("Internal notes").HideFromIndex(),
+			admin.JSON("specs", admin.GetNull(func(p *Product) *[]byte {
+				if p.Specs == nil {
+					return nil
+				}
+				return &p.Specs
+			})).Col(ProductSpecs).Label("Specifications").Nullable().HideFromIndex(),
 			admin.DateTime("updated_at", admin.Get(func(p *Product) time.Time { return p.UpdatedAt })).ExceptOnForms().Sortable(),
 		)
 }
@@ -133,7 +144,7 @@ func ProductResource() *admin.Resource[Product, int64] {
 // CategoryResource is full CRUD over categories, keyed by slug.
 func CategoryResource() *admin.Resource[Category, string] {
 	repo := admin.NockRepo[Category](Categories, CategorySlug)
-	return admin.NewResource("categories", repo, admin.Labels("Category", "Categories"), admin.Icon("tags"),
+	return admin.NewResource("categories", repo, admin.Labels("Category", "Categories"), admin.Icon("tag"),
 		admin.InGroup("Catalog"), admin.Kind("category"), admin.DefaultSort("name", false)).
 		Key(func(c *Category) string { return c.Slug }).
 		Title(func(c *Category) string { return c.Name }).
