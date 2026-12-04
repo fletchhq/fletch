@@ -63,6 +63,7 @@ type Panel struct {
 	money      func(minor int64, code string) string
 	icons      fs.FS
 	groups     []NavGroup
+	state      StateStore
 	defErrs    []error
 
 	mu        sync.Mutex
@@ -183,6 +184,11 @@ func WithLiveOptions(opts ...live.Option) PanelOption {
 	return func(p *Panel) { p.liveOpts = append(p.liveOpts, opts...) }
 }
 
+// WithState sets where the panel keeps saved views, column choices, action
+// runs, and uploads. Default NockState over WithDB's database (add Tables
+// to its schema), else MemoryState.
+func WithState(s StateStore) PanelOption { return func(p *Panel) { p.state = s } }
+
 // WithTimeZone sets the zone dates are shown and entered in. Default UTC.
 func WithTimeZone(loc *time.Location) PanelOption { return func(p *Panel) { p.tz = loc } }
 
@@ -204,6 +210,14 @@ func WithIcons(fsys fs.FS) PanelOption { return func(p *Panel) { p.icons = fsys 
 // WithNav declares sidebar groups and their order.
 func WithNav(groups ...NavGroup) PanelOption {
 	return func(p *Panel) { p.groups = append(p.groups, groups...) }
+}
+
+// State returns the panel's StateStore; nil until Handler, Mount, or
+// fletch.MountAdmin has built the panel.
+func (p *Panel) State() StateStore {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.state
 }
 
 // ID returns the panel id.
@@ -332,7 +346,8 @@ type Route struct {
 }
 
 // Routes returns the panel's routes plus the Alpine and Live client scripts
-// it loads, for a standalone http.ServeMux.
+// it loads, for a standalone http.ServeMux. For several panels on one mux
+// use Mount, which registers the shared scripts once.
 func (p *Panel) Routes() []Route {
 	h := p.Handler()
 	out := []Route{{Prefix: p.path, Handler: h}, {Prefix: p.path + "/", Handler: h}, {Prefix: client.Path(), Handler: client.Handler()}}
@@ -341,6 +356,44 @@ func (p *Panel) Routes() []Route {
 		out = append(out, Route{Prefix: path, Handler: ah})
 	}
 	return out
+}
+
+// Mount serves standalone panels on mux: each under its Path, plus the Live
+// and Alpine scripts they load, registered once however many panels share
+// them. It reports every panel's configuration error, and two panels on one
+// path, before it registers anything.
+func Mount(mux *http.ServeMux, panels ...*Panel) error {
+	var errs []error
+	paths := map[string]bool{}
+	for _, p := range panels {
+		if p == nil {
+			errs = append(errs, errors.New("admin: Mount: nil panel"))
+			continue
+		}
+		if paths[p.path] {
+			errs = append(errs, fmt.Errorf("admin: Mount: two panels at %s", p.path))
+		}
+		paths[p.path] = true
+		p.mu.Lock()
+		err := p.validate()
+		p.mu.Unlock()
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, p := range panels {
+		for _, rt := range p.Routes() {
+			if !seen[rt.Prefix] {
+				seen[rt.Prefix] = true
+				mux.Handle(rt.Prefix, rt.Handler)
+			}
+		}
+	}
+	return nil
 }
 
 // Mount serves the panel and its scripts on a Fletch router.

@@ -78,10 +78,16 @@ func StrictCSP() secure.Config {
 }
 
 func (p *Panel) build() (http.Handler, error) {
+	if p.state == nil {
+		p.state = MemoryState()
+		if p.db != nil {
+			p.state = NockState(p.db)
+		}
+	}
 	p.files = assets.Server{}
 	css, js := assets.CSS(), assets.JS()
 	theme := assets.Hashed("theme", "css", "text/css; charset=utf-8", []byte(p.theme.css()))
-	for _, f := range []assets.File{css, js, theme} {
+	for _, f := range append([]assets.File{css, js, theme}, assets.Fonts()...) {
 		p.files.Add(f)
 	}
 	p.styles = append([]string{p.path + "/_assets/" + css.Name, p.path + "/_assets/" + theme.Name}, p.theme.Stylesheets...)
@@ -92,21 +98,19 @@ func (p *Panel) build() (http.Handler, error) {
 	}
 	p.sprite = assets.Sprite(extra)
 
-	opts := []live.Option{
+	// The panel's options come after the caller's so none of them can be
+	// replaced. SSE+POST only: every client write is a POST, which
+	// serveAuthed checks for the CSRF token; a WebSocket could only be
+	// checked by Origin.
+	opts := append(slices.Clone(p.liveOpts),
 		live.WithLayout(p.liveLayout),
 		live.WithCSRFToken(p.csrfToken),
 		live.WithNonce(func(r *http.Request) string { return secure.Nonce(r.Context()) }),
 		live.WithEventAuthorizer(p.authorizeEvent),
 		live.WithSignalNames(func(*http.Request) bool { return true }),
-		live.WithSessionBinding(func(r *http.Request) string {
-			if s, ok := auth.SessionFromContext(r.Context()); ok && s.ID != "" {
-				return s.ID
-			}
-			u, _ := r.Context().Value(userKey{}).(string)
-			return u
-		}),
-	}
-	opts = append(opts, p.liveOpts...)
+		live.WithSessionBinding(p.bindingKey),
+		live.WithTransport(live.TransportSSE),
+	)
 	p.indexLive = live.New(func() live.Component { return &views.IndexPage{Backend: p} }, opts...)
 	p.formLive = live.New(func() live.Component { return &views.FormPage{Backend: p} }, opts...)
 
@@ -123,6 +127,33 @@ func (p *Panel) build() (http.Handler, error) {
 		h = secure.New(StrictCSP())(h)
 	}
 	return h, nil
+}
+
+// bindingKey ties a Live session to the caller's auth session, so logging
+// out ends it: the authenticator's BindingKey (auth.SessionCookie has one),
+// else the session in the request context, else the user ID.
+func (p *Panel) bindingKey(r *http.Request) string {
+	if b, ok := p.auth.(interface{ BindingKey(*http.Request) string }); ok {
+		if k := b.BindingKey(r); k != "" {
+			return k
+		}
+	}
+	if s, ok := auth.SessionFromContext(r.Context()); ok && s.ID != "" {
+		return s.ID
+	}
+	return userOf(r)
+}
+
+// LiveHandlers returns the panel's Live handlers once it serves, so a host
+// can close their sessions on logout and shutdown. fletch.MountAdmin adds
+// them to the app's set.
+func (p *Panel) LiveHandlers() []*live.Handler {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.indexLive == nil {
+		return nil
+	}
+	return []*live.Handler{p.indexLive, p.formLive}
 }
 
 func (p *Panel) extraIcons() (string, error) {
@@ -191,7 +222,11 @@ func (p *Panel) serveAuthed(w http.ResponseWriter, r *http.Request) {
 		}
 		p.serveDashboard(w, r)
 	case "index", "new", "edit":
-		if err := p.require(ctx, rt.perm(), nil); err != nil {
+		// A Live event POST is checked by authorizeEvent, which answers
+		// with an error frame the runtime shows; pages and joins here.
+		liveEvent := r.Method == http.MethodPost && !strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+		if err := p.require(ctx, rt.perm(), nil); err != nil && !liveEvent {
+			p.recordDenied(ctx, audit.Event{Action: "admin." + rt.res.info().kind + "." + rt.view, Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "permission": string(rt.perm())}})
 			httpError(w, err)
 			return
 		}
@@ -510,7 +545,10 @@ func (p *Panel) serveDashboard(w http.ResponseWriter, r *http.Request) {
 func (p *Panel) serveDetail(w http.ResponseWriter, r *http.Request, rt route) {
 	res, err := rt.res.detail(r.Context(), rt.id)
 	if err != nil {
-		if !errors.Is(err, rbac.ErrForbidden) && !isNotFound(err) {
+		switch {
+		case errors.Is(err, rbac.ErrForbidden):
+			p.recordDenied(r.Context(), audit.Event{Action: "admin." + rt.res.info().kind + ".view", Resource: rt.res.info().kind + "/" + rt.id, Metadata: map[string]any{"panel": p.id}})
+		case !isNotFound(err):
 			slog.ErrorContext(r.Context(), "admin: detail failed", "resource", rt.res.info().slug, "err", err)
 		}
 		httpError(w, err)
@@ -633,7 +671,7 @@ func (p *Panel) MountForm(c *live.Ctx, v *views.FormPage) error {
 	}
 	h, err := rt.res.openForm(r.Context(), rt.id)
 	if err != nil {
-		if !errors.Is(err, rbac.ErrForbidden) && !isNotFound(err) {
+		if !errors.Is(err, rbac.ErrForbidden) && !errors.Is(err, rbac.ErrUnauthenticated) && !isNotFound(err) {
 			slog.ErrorContext(r.Context(), "admin: opening form failed", "resource", rt.res.info().slug, "err", err)
 		}
 		return liveStatus(err)
@@ -655,6 +693,13 @@ func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload j
 	}
 	ctx, err := p.eventContext(c)
 	if err != nil {
+		return err
+	}
+	if err := h.authorize(ctx, name); err != nil {
+		if errors.Is(err, errRowGone) {
+			v.Data = h.data(ctx)
+			return nil
+		}
 		return err
 	}
 	switch name {

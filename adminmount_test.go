@@ -3,8 +3,12 @@ package fletch
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/fletchhq/fletch/crest/slot"
+	"github.com/fletchhq/fletch/live"
 )
 
 type fakePanel struct {
@@ -77,5 +81,41 @@ func TestMountAdminReportsEveryErrorAndMountsNothing(t *testing.T) {
 	}
 	if code := get(app, "/admin").Code; code != http.StatusNotFound {
 		t.Errorf("GET /admin = %d after a failed MountAdmin, want 404", code)
+	}
+}
+
+// livePanel is a panel whose page is a Live handler that binds sessions to
+// the X-Session header.
+type livePanel struct {
+	fakePanel
+	h *live.Handler
+}
+
+type staticView struct{}
+
+var staticTpl = slot.Template{Fingerprint: slot.Fingerprint([]string{"<p>panel</p>"}, nil, nil), Statics: []string{"<p>panel</p>"}}
+
+func (staticView) Mount(*live.Ctx) error                 { return nil }
+func (staticView) RenderSlots(*slot.Track) slot.Rendered { return slot.Rendered{Template: staticTpl} }
+
+func (p *livePanel) Handler() http.Handler         { return p.h }
+func (p *livePanel) LiveHandlers() []*live.Handler { return []*live.Handler{p.h} }
+
+func TestMountAdminJoinsPanelLiveSessionsToTheApp(t *testing.T) {
+	app := New()
+	p := &livePanel{fakePanel: fakePanel{path: "/admin"}, h: live.New(func() live.Component { return staticView{} },
+		live.WithSessionBinding(func(r *http.Request) string { return r.Header.Get("X-Session") }))}
+	if err := MountAdmin(app, p); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.Header.Set("X-Session", "s1")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "data-f-live") {
+		t.Fatalf("GET /admin = %d\n%s", rec.Code, rec.Body.String())
+	}
+	if n := app.EvictLiveBinding("s1"); n != 1 {
+		t.Fatalf("EvictLiveBinding(s1) = %d, want 1: the panel's Live sessions are not the app's", n)
 	}
 }

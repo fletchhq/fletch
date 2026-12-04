@@ -25,6 +25,7 @@ type formHandle interface {
 	change(ctx context.Context, payload map[string][]string)
 	save(ctx context.Context, payload map[string][]string) (redirect string, err error)
 	preview(ctx context.Context, field, text string) (string, bool)
+	authorize(ctx context.Context, event string) error
 }
 
 type fieldMode int
@@ -62,23 +63,15 @@ func (rt *resRT[T, ID]) openForm(ctx context.Context, rawID string) (formHandle,
 		if err := rt.p.require(ctx, rt.perm("update"), nil); err != nil {
 			return nil, err
 		}
-		id, row, err := rt.find(ctx, rawID)
+		id, row, version, err := rt.findVersioned(ctx, rawID)
 		if err != nil {
 			return nil, err
 		}
 		if err := rt.p.require(ctx, rt.perm("update"), row); err != nil {
+			rt.p.recordDenied(ctx, audit.Event{Action: "admin." + rt.m.kind + ".update", Resource: rt.m.kind + "/" + rt.formatID(id), Metadata: map[string]any{"panel": rt.p.id}})
 			return nil, err
 		}
-		st.id, st.row = id, row
-		if vr, ok := rt.r.repo.(nockRepo); ok {
-			v, has, err := vr.versionOf(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if has {
-				st.version = v
-			}
-		}
+		st.id, st.row, st.version = id, row, version
 	}
 	env := rt.env(false)
 	for _, f := range rt.r.fields {
@@ -233,41 +226,55 @@ func (st *formState[T, ID]) rejectedKeys(ctx context.Context, payload map[string
 	return out
 }
 
-func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]string) (string, error) {
-	rt, p := st.rt, st.rt.p
-	verb := "update"
+// errRowGone means the row of an edit form is gone or left the subject's
+// scope; authorize has set the form error.
+var errRowGone = errors.New("admin: the row is gone")
+
+func (st *formState[T, ID]) auditTarget() (verb, resource string) {
 	if st.create {
-		verb = "create"
+		return "create", st.rt.m.kind
 	}
-	resource := rt.m.kind
-	if !st.create {
-		resource += "/" + rt.formatID(st.id)
-	}
-	deny := func(err error, meta map[string]any) (string, error) {
-		meta["panel"] = p.id
-		p.recordDenied(ctx, audit.Event{Action: "admin." + rt.m.kind + "." + verb, Resource: resource, Metadata: meta})
-		return "", err
-	}
+	return "update", st.rt.m.kind + "/" + st.rt.formatID(st.id)
+}
+
+func (st *formState[T, ID]) deny(ctx context.Context, err error, meta map[string]any) error {
+	verb, resource := st.auditTarget()
+	meta["panel"] = st.rt.p.id
+	st.rt.p.recordDenied(ctx, audit.Event{Action: "admin." + st.rt.m.kind + "." + verb, Resource: resource, Metadata: meta})
+	return err
+}
+
+// authorize runs before every form event: the subject must still hold
+// create, or update on the row as its scope and row policy see it now.
+func (st *formState[T, ID]) authorize(ctx context.Context, event string) error {
+	rt, p := st.rt, st.rt.p
 	if st.create {
 		if err := p.require(ctx, rt.perm("create"), nil); err != nil {
-			return deny(err, map[string]any{})
+			return st.deny(ctx, err, map[string]any{"event": event})
 		}
-	} else {
-		_, row, err := rt.find(ctx, rt.formatID(st.id))
-		if err != nil {
-			if isNotFound(err) {
-				st.formErr = "This " + strings.ToLower(rt.m.singular) + " no longer exists."
-				return "", nil
-			}
-			return "", err
-		}
-		if err := p.require(ctx, rt.perm("update"), row); err != nil {
-			return deny(err, map[string]any{})
-		}
+		return nil
 	}
+	_, row, err := rt.find(ctx, rt.formatID(st.id))
+	if err != nil {
+		if isNotFound(err) {
+			st.formErr = "This " + strings.ToLower(rt.m.singular) + " no longer exists."
+			return errRowGone
+		}
+		return err
+	}
+	if err := p.require(ctx, rt.perm("update"), row); err != nil {
+		return st.deny(ctx, err, map[string]any{"event": event})
+	}
+	return nil
+}
+
+// save expects authorize to have passed for this event.
+func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]string) (string, error) {
+	rt, p := st.rt, st.rt.p
+	verb, resource := st.auditTarget()
 	if bad := st.rejectedKeys(ctx, payload); len(bad) > 0 {
 		st.formErr = "The form sent a field you cannot change. Reload the page and try again."
-		return deny(errRejectedField, map[string]any{"rejected": bad})
+		return "", st.deny(ctx, errRejectedField, map[string]any{"rejected": bad})
 	}
 	st.apply(ctx, payload, false)
 

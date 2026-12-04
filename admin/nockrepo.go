@@ -168,24 +168,97 @@ func (r *NockRepository[T, ID]) Find(ctx context.Context, id ID) (T, error) {
 	return row, err
 }
 
-func (r *NockRepository[T, ID]) versionOf(ctx context.Context, id any) (any, bool, error) {
+const (
+	versionCTE   = "fletch_admin_row"
+	versionAlias = "fletch_admin_version"
+)
+
+// findVersioned reads the row and its Version column in one statement:
+// WITH row AS (<base query>) SELECT row.*, row.<version>. Two queries could
+// pair an old row with the version of a newer commit, and a save would then
+// overwrite that commit without a conflict.
+func (r *NockRepository[T, ID]) findVersioned(ctx context.Context, id any) (any, any, error) {
+	typed, _ := id.(ID)
 	if r.cfg.version == nil {
-		return nil, false, nil
+		row, err := r.Find(ctx, typed)
+		if err != nil {
+			return nil, nil, err
+		}
+		return row, nil, nil
 	}
 	ex, err := r.exec(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	conds, err := r.conds(ctx, true)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
-	typed, _ := id.(ID)
-	v, err := nock.Scalar[time.Time](ctx, ex, nock.Select(*r.cfg.version).From(r.table).Where(append(conds, r.pk.Eq(typed))...))
+	q := nock.With(versionCTE, r.base(ctx).Where(append(conds, r.pk.Eq(typed))...).Limit(1)).
+		Select(nock.Raw(nock.QuoteIdent(versionCTE)+".*"), nock.As(nock.NewCol[time.Time](versionCTE, r.cfg.version.ColumnName()), versionAlias)).
+		From(nock.T(versionCTE))
+	tap := &versionTap{Executor: ex}
+	row, err := nock.One[T](ctx, tap, q)
 	if errors.Is(err, nock.ErrNotFound) {
-		return nil, false, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
-	return v, err == nil, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return row, tap.v, nil
+}
+
+// versionTap runs a query whose last column is the version: the row scan
+// sees the other columns, and the tap keeps the version.
+type versionTap struct {
+	nock.Executor
+	v time.Time
+}
+
+func (t *versionTap) QueryRows(ctx context.Context, query string, args []any, fn func(nock.RowScanner) error) error {
+	wrap := func(s nock.RowScanner) error { return fn(tapScanner{s, t}) }
+	if rq, ok := t.Executor.(nock.RowsQuerier); ok {
+		return rq.QueryRows(ctx, query, args, wrap)
+	}
+	rows, err := t.Executor.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := wrap(rows); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return rows.Close()
+}
+
+type tapScanner struct {
+	s nock.RowScanner
+	t *versionTap
+}
+
+func (s tapScanner) Columns() ([]string, error) {
+	cols, err := s.s.Columns()
+	if err != nil {
+		return nil, err
+	}
+	if len(cols) == 0 || cols[len(cols)-1] != versionAlias {
+		return nil, errors.New("admin: versioned read lost its version column")
+	}
+	return cols[:len(cols)-1], nil
+}
+
+func (s tapScanner) Scan(dest ...any) error {
+	var v nock.Time
+	if err := s.s.Scan(append(dest, &v)...); err != nil {
+		return err
+	}
+	s.t.v = v.Time
+	return nil
 }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }

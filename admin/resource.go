@@ -223,7 +223,10 @@ type resourceRT interface {
 }
 
 type nockRepo interface {
-	versionOf(ctx context.Context, id any) (any, bool, error)
+	// findVersioned reads the row and its optimistic-lock version in one
+	// statement, so both come from the same snapshot. version is nil
+	// without Version.
+	findVersioned(ctx context.Context, id any) (row any, version any, err error)
 }
 
 type resRT[T any, ID comparable] struct {
@@ -344,6 +347,29 @@ func (rt *resRT[T, ID]) find(ctx context.Context, rawID string) (ID, *T, error) 
 		return id, nil, err
 	}
 	return id, &row, nil
+}
+
+// findVersioned is find plus the row's optimistic-lock version, read
+// together.
+func (rt *resRT[T, ID]) findVersioned(ctx context.Context, rawID string) (ID, *T, any, error) {
+	vr, ok := rt.r.repo.(nockRepo)
+	if !ok {
+		id, row, err := rt.find(ctx, rawID)
+		return id, row, nil, err
+	}
+	id, err := rt.parseID(rawID)
+	if err != nil {
+		return id, nil, nil, ErrNotFound
+	}
+	got, version, err := vr.findVersioned(ctx, id)
+	if err != nil {
+		if isNotFound(err) {
+			return id, nil, nil, ErrNotFound
+		}
+		return id, nil, nil, err
+	}
+	row := got.(T)
+	return id, &row, version, nil
 }
 
 func (rt *resRT[T, ID]) canSee(ctx context.Context, f FieldDef[T]) bool {

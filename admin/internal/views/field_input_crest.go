@@ -73,37 +73,37 @@ var crestTplFieldInput4 = slot.Template{
 }
 
 var crestTplFieldInput5 = slot.Template{
-	Fingerprint: "adaa2eab80de94ac",
+	Fingerprint: "c56782e157caf0b0",
 	Statics: []string{
-		"\n  <textarea data-fa=\"0:class 1:id 2:name 3:rows 4:placeholder 5:spellcheck 6:aria-invalid\"",
+		"\n  <textarea data-fa=\"0:class 1:id 2:name 3:rows 4:placeholder 5:spellcheck 6:aria-invalid 7:value\"",
 		"",
 		"",
 		"",
 		"",
 		"",
 		"",
-		"><!--f7-->",
-		"<!--/f7--></textarea>\n  ",
+		">",
+		"</textarea>\n  ",
 	},
 	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Text},
 	Names: []string{"class", "id", "name", "rows", "placeholder", "spellcheck", "aria-invalid", ""},
 }
 
 var crestTplFieldInput6 = slot.Template{
-	Fingerprint: "8a1cee5879b6b7f7",
+	Fingerprint: "ab2f8762924dab18",
 	Statics: []string{
-		"\n  <div class=\"md-edit\" data-f-ignore x-data=\"adminMarkdown\" data-fa=\"0:id 1:data-field\"",
-		"",
-		">\n    <div class=\"tabs\" role=\"tablist\"><button class=\"tab\" type=\"button\" role=\"tab\" x-bind:aria-selected=\"writing\" x-on:click=\"write\">Write</button><button class=\"tab\" type=\"button\" role=\"tab\" x-bind:aria-selected=\"previewing\" x-on:click=\"preview\">Preview</button></div>\n    <textarea x-show=\"writing\" data-fa=\"2:id 3:name 4:rows 5:placeholder 6:aria-invalid\"",
+		"\n  <div class=\"md-edit\" data-f-ignore x-data=\"adminMarkdown\" data-fa=\"0:id 1:data-field 2:data-value\"",
 		"",
 		"",
+		">\n    <div class=\"tabs\" role=\"tablist\"><button class=\"tab\" type=\"button\" role=\"tab\" x-bind:aria-selected=\"writing\" x-on:click=\"write\">Write</button><button class=\"tab\" type=\"button\" role=\"tab\" x-bind:aria-selected=\"previewing\" x-on:click=\"preview\">Preview</button></div>\n    <textarea x-show=\"writing\" data-fa=\"3:id 4:name 5:rows 6:placeholder 7:aria-invalid\"",
 		"",
 		"",
-		"><!--f7-->",
-		"<!--/f7--></textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak></div>\n  </div>\n  ",
+		"",
+		"",
+		"></textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak></div>\n  </div>\n  ",
 	},
-	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Text},
-	Names: []string{"id", "data-field", "id", "name", "rows", "placeholder", "aria-invalid", ""},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr},
+	Names: []string{"id", "data-field", "data-value", "id", "name", "rows", "placeholder", "aria-invalid"},
 }
 
 var crestTplFieldInput7 = slot.Template{
@@ -308,7 +308,7 @@ var crestTplFieldInput22 = slot.Template{
 }
 
 var crestTplFieldInput23 = slot.Template{
-	Fingerprint: "18e662c17edddbb4",
+	Fingerprint: "13a0a0c856393c2d",
 	Statics: []string{
 		"\n  <label class=\"label\" data-fa=\"0:for\"",
 		"><!--f1-->",
@@ -324,7 +324,7 @@ var crestTplFieldInput23 = slot.Template{
 }
 
 var crestTplFieldInput24 = slot.Template{
-	Fingerprint: "0c38f1b1a3a54029",
+	Fingerprint: "be29004d5a1660f0",
 	Statics: []string{
 		"<div data-fa=\"0:class 1:data-field 2:data-dep\"",
 		"",
@@ -400,15 +400,14 @@ func (f FieldInput) Render(ctx context.Context, crestW io.Writer) error {
 			crestCW.Raw("\n  <div class=\"md-edit\" data-f-ignore x-data=\"adminMarkdown\"")
 			crestCW.Attr("id", f.F.ID+"-md")
 			crestCW.Attr("data-field", f.F.Name)
+			crestCW.Attr("data-value", f.F.Value)
 			crestCW.Raw(">\n    <div class=\"tabs\" role=\"tablist\"><button class=\"tab\" type=\"button\" role=\"tab\" x-bind:aria-selected=\"writing\" x-on:click=\"write\">Write</button><button class=\"tab\" type=\"button\" role=\"tab\" x-bind:aria-selected=\"previewing\" x-on:click=\"preview\">Preview</button></div>\n    <textarea x-show=\"writing\"")
 			crestCW.Attr("id", f.F.ID)
 			crestCW.Attr("name", f.F.Name)
 			crestCW.Attr("rows", f.F.Rows)
 			crestCW.Attr("placeholder", f.F.Placeholder)
 			crestCW.Attr("aria-invalid", f.F.Error != "")
-			crestCW.Raw(">")
-			crestCW.Text(f.F.Value)
-			crestCW.Raw("</textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak></div>\n  </div>\n  ")
+			crestCW.Raw("></textarea>\n    <div class=\"prose md-preview\" x-show=\"previewing\" x-cloak></div>\n  </div>\n  ")
 		} else if f.F.Kind == "keyvalue" {
 			crestCW.Raw("\n  <div class=\"kv-edit\" data-f-ignore x-data=\"adminKeyValue\"")
 			crestCW.Attr("id", f.F.ID+"-kv")
@@ -634,12 +633,12 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				_ = crestP2
 				crestD2[0] = crest.AttrValue(f.F.ID + "-md")
 				crestD2[1] = crest.AttrValue(f.F.Name)
-				crestD2[2] = crest.AttrValue(f.F.ID)
-				crestD2[3] = crest.AttrValue(f.F.Name)
-				crestD2[4] = crest.AttrValue(f.F.Rows)
-				crestD2[5] = crest.AttrValue(f.F.Placeholder)
-				crestD2[6] = crest.NamedAttrValue("aria-invalid", f.F.Error != "")
-				crestD2[7] = crest.Stringify(f.F.Value)
+				crestD2[2] = crest.AttrValue(f.F.Value)
+				crestD2[3] = crest.AttrValue(f.F.ID)
+				crestD2[4] = crest.AttrValue(f.F.Name)
+				crestD2[5] = crest.AttrValue(f.F.Rows)
+				crestD2[6] = crest.AttrValue(f.F.Placeholder)
+				crestD2[7] = crest.NamedAttrValue("aria-invalid", f.F.Error != "")
 				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput6, Dynamic: crestD2}
 			} else if f.F.Kind == "keyvalue" {
 				crestD2 := map[int]any{}

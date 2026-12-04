@@ -1,13 +1,17 @@
 // Package admintest drives admin panels in tests: a header-based
 // authenticator, a fixed subject table for switching roles, an HTTP client
-// that handles CSRF, and a Live client for index and form events.
+// that handles CSRF, and a Live client for index and form events over the
+// SSE+POST transport admin panels serve.
 package admintest
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -18,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/auth/rbac"
 )
@@ -150,16 +153,22 @@ func (c *Client) PostRaw(path string, form url.Values) *Response {
 }
 
 var (
-	sidRE = regexp.MustCompile(`data-f-sid="([^"]*)"`)
-	fpRE  = regexp.MustCompile(`data-f-fp="([^"]*)"`)
+	sidRE  = regexp.MustCompile(`data-f-sid="([^"]*)"`)
+	fpRE   = regexp.MustCompile(`data-f-fp="([^"]*)"`)
+	csrfRE = regexp.MustCompile(`data-f-csrf="([^"]*)"`)
 )
 
-// Live is a Live page joined over a WebSocket.
+// Live is a Live page joined the way the browser runtime joins an admin
+// panel: an SSE stream for the server's frames and a POST, carrying the
+// page's CSRF token, for each event.
 type Live struct {
-	tb   testing.TB
-	conn *websocket.Conn
-	ref  int
-	in   chan []byte
+	tb     testing.TB
+	c      *Client
+	path   string
+	csrf   string
+	stream string
+	ref    int
+	in     chan []byte
 	// HTML is the dead render.
 	HTML string
 	// Frames holds every frame received, in order.
@@ -183,39 +192,75 @@ func (c *Client) Live(path string) *Live {
 	if res.Status != http.StatusOK || sid == nil || fp == nil || sid[1] == "" {
 		c.tb.Fatalf("admintest: GET %s is not a Live page: %d\n%s", path, res.Status, res.Body)
 	}
-	hdr := http.Header{}
-	if c.user != "" {
-		hdr.Set(UserHeader, c.user)
+	l := &Live{tb: c.tb, c: c, path: path, in: make(chan []byte, 64), HTML: res.Body}
+	if m := csrfRE.FindStringSubmatch(res.Body); m != nil {
+		l.csrf = html.UnescapeString(m[1])
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(c.srv.URL, "http")+path, &websocket.DialOptions{HTTPClient: c.hc, HTTPHeader: hdr})
+	join, _ := json.Marshal(map[string]any{"t": "join", "sid": sid[1], "fp": fp[1], "url": path})
+	ctx, cancel := context.WithCancel(context.Background())
+	c.tb.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.srv.URL+path, bytes.NewReader(join))
+	req.Header.Set("Accept", "text/event-stream")
+	l.headers(req)
+	stream, err := c.hc.Do(req)
 	if err != nil {
-		c.tb.Fatalf("admintest: dialing %s: %v", path, err)
+		c.tb.Fatalf("admintest: joining %s: %v", path, err)
 	}
-	conn.SetReadLimit(8 << 20)
-	l := &Live{tb: c.tb, conn: conn, in: make(chan []byte, 64), HTML: res.Body}
-	c.tb.Cleanup(func() { conn.Close(websocket.StatusNormalClosure, "") })
+	if stream.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(stream.Body)
+		stream.Body.Close()
+		c.tb.Fatalf("admintest: joining %s: %d %s", path, stream.StatusCode, b)
+	}
 	go func() {
 		defer close(l.in)
-		for {
-			_, b, err := conn.Read(context.Background())
-			if err != nil {
-				return
+		defer stream.Body.Close()
+		sc := bufio.NewScanner(stream.Body)
+		sc.Buffer(make([]byte, 64<<10), 8<<20)
+		for sc.Scan() {
+			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				l.in <- []byte(data)
 			}
-			l.in <- b
 		}
 	}()
-	l.send(map[string]any{"t": "join", "sid": sid[1], "fp": fp[1], "url": path})
+	open := l.await(func(f map[string]json.RawMessage) bool { return string(f["t"]) == `"open"` })
+	json.Unmarshal(open["c"], &l.stream)
 	l.await(func(f map[string]json.RawMessage) bool { return string(f["t"]) == `"mount"` })
 	return l
 }
 
-func (l *Live) send(v any) {
+func (l *Live) headers(req *http.Request) {
+	req.Header.Set("Content-Type", "application/json")
+	if l.csrf != "" {
+		req.Header.Set(auth.DefaultCSRFHeader, l.csrf)
+	}
+	if l.c.user != "" {
+		req.Header.Set(UserHeader, l.c.user)
+	}
+}
+
+// send POSTs an event frame. An error frame in the answer is delivered
+// like a streamed one.
+func (l *Live) send(v map[string]any) {
+	l.tb.Helper()
+	v["c"] = l.stream
 	b, _ := json.Marshal(v)
-	if err := l.conn.Write(context.Background(), websocket.MessageText, b); err != nil {
+	req, _ := http.NewRequest(http.MethodPost, l.c.srv.URL+l.path, bytes.NewReader(b))
+	l.headers(req)
+	res, err := l.c.hc.Do(req)
+	if err != nil {
 		l.tb.Fatalf("admintest: sending %s: %v", b, err)
 	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode == http.StatusAccepted {
+		return
+	}
+	var f map[string]json.RawMessage
+	if json.Unmarshal(body, &f) == nil && f["t"] != nil {
+		l.in <- body
+		return
+	}
+	l.tb.Fatalf("admintest: sending %s: %d %s", b, res.StatusCode, body)
 }
 
 var errTimeout = errors.New("admintest: timed out waiting for the server")

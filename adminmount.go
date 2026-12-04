@@ -8,6 +8,7 @@ import (
 	"github.com/fletchhq/fletch/alpine"
 	"github.com/fletchhq/fletch/audit"
 	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/nock"
 )
 
@@ -62,7 +63,9 @@ func (a *App) adminAlpine() *alpine.Bundle {
 
 // MountAdmin mounts admin panels on the app. Each panel takes the app's
 // Nock database, audit recorder, authenticator, and Alpine bundle unless it
-// was given its own, and is served under its Path. Configuration errors of
+// was given its own, and is served under its Path. A panel's Live sessions
+// join the app's, so logout eviction (App.EvictLiveBinding) and graceful
+// shutdown reach them. Configuration errors of
 // every panel are returned together, before anything is mounted.
 func MountAdmin(a *App, panels ...AdminPanel) error {
 	var errs []error
@@ -86,6 +89,11 @@ func MountAdmin(a *App, panels ...AdminPanel) error {
 	}
 	for _, p := range panels {
 		a.router.Mount(p.Path(), p.Handler())
+		if lh, ok := p.(interface{ LiveHandlers() []*live.Handler }); ok {
+			for _, h := range lh.LiveHandlers() {
+				a.lives.add(h)
+			}
+		}
 	}
 	return nil
 }

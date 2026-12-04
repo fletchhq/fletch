@@ -270,6 +270,11 @@
         init: function () {
           var self = this;
           var field = this.$root.getAttribute("data-field");
+          // The value comes in data-value: Live does not patch inside this
+          // data-f-ignore editor, and anything rendered into the textarea
+          // would be submitted as typed.
+          var area = this.$root.querySelector("textarea");
+          if (area) area.defaultValue = area.value = this.$root.getAttribute("data-value") || "";
           this.$fletch.on("admin:preview", function (d) {
             var out = self.$root.querySelector(".md-preview");
             // The CSP build has no x-html; the server sends the app renderer's sanitized HTML.
