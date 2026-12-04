@@ -9,6 +9,7 @@ import (
 	"go/printer"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -20,6 +21,10 @@ const (
 	routerPath = "github.com/fletchhq/fletch/router"
 	fletchPath = "github.com/fletchhq/fletch"
 )
+
+// baseContext is build.Default; a test clears its GOROOT to act as a
+// -trimpath binary run with GOROOT unset.
+var baseContext = build.Default
 
 // loader parses the package being generated and, on demand, the packages
 // whose structs its inputs embed.
@@ -33,6 +38,9 @@ type loader struct {
 	// scopes holds, for each method signature, the package and imports of
 	// the file that declares it.
 	scopes map[*goast.FuncType]*structDecl
+
+	gorootDir  string
+	gorootDone bool
 }
 
 type pkg struct {
@@ -193,11 +201,32 @@ func (l *loader) importDir(path string) (string, error) {
 	if first, _, _ := strings.Cut(path, "/"); !strings.Contains(first, ".") {
 		return "", nil
 	}
-	bp, err := build.Import(path, l.dir, build.FindOnly)
+	ctx := baseContext
+	ctx.Dir = l.dir
+	if ctx.GOROOT == "" {
+		ctx.GOROOT = l.goroot()
+	}
+	bp, err := ctx.Import(path, l.dir, build.FindOnly)
 	if err != nil {
 		return "", err
 	}
 	return bp.Dir, nil
+}
+
+// goroot asks the go command for GOROOT, once per loader. go/build only
+// consults the go command for module imports when its GOROOT is set, and a
+// -trimpath binary run with GOROOT unset leaves it empty.
+func (l *loader) goroot() string {
+	if l.gorootDone {
+		return l.gorootDir
+	}
+	l.gorootDone = true
+	cmd := exec.Command("go", "env", "GOROOT")
+	cmd.Dir = l.dir
+	if out, err := cmd.Output(); err == nil {
+		l.gorootDir = strings.TrimSpace(string(out))
+	}
+	return l.gorootDir
 }
 
 // importPath finds the import of sd's file that name refers to: a named
