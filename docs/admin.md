@@ -91,7 +91,7 @@ admin.NewResource("products", repo,
 
 A resource builder supports `.Key(fn)`, `.Title(fn)`, `.Fields(...)`, `.Filters(...)`, `.Lenses(...)`, `.Relations(...)`, `.Actions(...)`, `.Pages(...)`, and `.Cards(...)`.
 
-Navigation options work on both resources and custom pages: `Labels(singular, plural)`, `InGroup(name)`, `Icon(name)`, `NavOrder(n)`, `NavBadge(fn)`, `Hidden()`, and `Can(perm)`.
+Navigation options work on both resources and custom pages: `InGroup(name)`, `Icon(name)`, `NavOrder(n)`, `NavBadge(fn)`, `Hidden()`, and `Can(perm)`. Resources also take `Labels(singular, plural)`.
 
 ### Repositories
 
@@ -181,7 +181,7 @@ Attach widgets to the panel dashboard with `WithDashboard(...)`:
 
 Nock query helpers cover common aggregations: `CountOf`, `SumOf`, and `TrendOf`.
 
-Metric options and types: `.Ranges(...)`, `.LowerIsBetter()`, `.Help(...)`, `.Key(...)`, `Range.Previous`, `RangeDef.Resolve`, `Bucket` (`Day`, `Week`, `Month`), and `Tone` (`Neutral`, `Info`).
+Metric options and types: `.Ranges(...)`, `.LowerIsBetter()`, `.Help(...)`, `Range.Previous`, `RangeDef.Resolve`, `Bucket` (`Day`, `Week`, `Month`), and `Tone` (`Neutral`, `Info`).
 
 Charts render on the server as accessible SVG (`role="img"`, `<title>`, `aria-label`) with zero JavaScript charting libraries. Each widget runs in isolation: if one widget query fails, that card shows an error state while the rest of the dashboard still renders. Custom dashboard integrations can hook into `Panel.MountDashboard` and `Panel.DashboardEvent`.
 
@@ -191,7 +191,7 @@ Charts render on the server as accessible SVG (`role="img"`, `<title>`, `aria-la
 
 ## Custom pages and `admin/ui`
 
-Build bespoke back-office screens with `Page` (standalone panel page) and `RecordPage` (per-record tab or sub-page), or attach extra panels to a resource via `Resource.Pages(...)` and `Resource.Cards(...)`. Pages accept the same navigation options as resources (`Labels`, `InGroup`, `Icon`, `NavOrder`, `NavBadge`, `Hidden`, `Can`). Set `Can` on every `RecordPage` (missing `Can` triggers `W0709`).
+Build bespoke back-office screens with `CustomPage` (standalone panel page) and `RecordPage` (per-record tab or sub-page), or attach extra panels to a resource via `Resource.Pages(...)` and `Resource.Cards(...)`. Pages accept the same navigation options as resources, except `Labels` (`InGroup`, `Icon`, `NavOrder`, `NavBadge`, `Hidden`, `Can`). Set `Can` on every `RecordPage` (missing `Can` triggers `W0709`).
 
 Context helpers available in page handlers and Live callbacks:
 
@@ -239,8 +239,8 @@ Inter and JetBrains Mono ship embedded as local Latin variable `woff2` subsets (
 ## CLI, AX inspection, and `fletch check`
 
 - `fletch make resource <Name> [--module m] [--table t] [--panel p] [--json]` generates a resource and test from your Nock schema (`modules/<m>/admin_<table>.go`, `admin_<table>_test.go`, `AdminResources()` in `modules/<m>/admin.go`, `bootstrap/admin.go` on first use) and adds `admin` and `auth/rbac` to `go.mod`.
-- `fletch make admin-page <Name> [--module m] [--record] [--json]` scaffolds a custom admin `Page` or `RecordPage`.
-- `fletch ax inspect admin [--json]` reports mounted panels, resources, fields, filters, lenses, relations, actions, pages, and widgets (live or static). `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`).
+- `fletch make admin-page <Name> [--module m] [--panel p] [--record <resource>] [--json]` scaffolds a custom admin `CustomPage`, or a `RecordPage` on `<resource>` with `--record`.
+- `fletch ax inspect admin [--json]` reports mounted panels, resources, fields, filters, lenses, relations, actions, pages, and widgets. It builds the app binary and runs it with `--fletch-inspect`, without starting the server; with no app it prints `[]`. `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`).
 
 When `go.mod` requires `github.com/fletchhq/fletch/admin`, `fletch check` runs diagnostics `W0700`–`W0709` automatically (every diagnostic links to `Doc: admin`):
 
