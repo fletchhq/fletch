@@ -638,6 +638,8 @@ type inputType struct {
 	line, col int
 	binds     bool
 	public    bool
+	// embeds are the types it embeds, keyed as in checkAuth.
+	embeds []string
 }
 
 type authMethod struct {
@@ -651,12 +653,24 @@ type authMethod struct {
 
 // checkAuth reports W0201 for an input struct (binding tags or a Bind
 // method) with no Authorize that does not embed Public, and W0207 for an
-// Authorize that only returns nil.
+// Authorize that only returns nil. Authorize, Public, and binding tags count
+// when promoted from an embedded struct of the app, in its package or
+// another; a struct that another embeds is a mixin and is not reported.
 func checkAuth(t *sourceTree) []ax.Diagnostic {
 	types := map[string]*inputType{}
 	var methods []authMethod
+	mod, _ := modulePath()
 	for i, f := range t.files {
 		dir := filepath.Dir(t.paths[i])
+		imports := map[string]string{}
+		for _, im := range f.Imports {
+			p, _ := strconv.Unquote(im.Path.Value)
+			name := p[strings.LastIndex(p, "/")+1:]
+			if im.Name != nil {
+				name = im.Name.Name
+			}
+			imports[name] = p
+		}
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
 			case *goast.GenDecl:
@@ -677,6 +691,11 @@ func checkAuth(t *sourceTree) []ax.Diagnostic {
 						}
 						if len(field.Names) == 0 && embedsPublic(field.Type) {
 							it.public = true
+						}
+						if len(field.Names) == 0 {
+							if key := embeddedKey(field.Type, dir, mod, imports); key != "" {
+								it.embeds = append(it.embeds, key)
+							}
 						}
 					}
 					types[dir+"."+ts.Name.Name] = it
@@ -703,9 +722,34 @@ func checkAuth(t *sourceTree) []ax.Diagnostic {
 			}
 		}
 	}
+	embedded := map[string]bool{}
+	for _, it := range types {
+		for _, e := range it.embeds {
+			embedded[e] = true
+		}
+	}
+	var promoted func(key string, seen map[string]bool, has func(string, *inputType) bool) bool
+	promoted = func(key string, seen map[string]bool, has func(string, *inputType) bool) bool {
+		it := types[key]
+		if has(key, it) {
+			return true
+		}
+		if it == nil || seen[key] {
+			return false
+		}
+		seen[key] = true
+		for _, e := range it.embeds {
+			if promoted(e, seen, has) {
+				return true
+			}
+		}
+		return false
+	}
+	authorized := func(key string, it *inputType) bool { return hasAuthorize[key] || it != nil && it.public }
+	binds := func(_ string, it *inputType) bool { return it != nil && it.binds }
 	var diags []ax.Diagnostic
 	for key, it := range types {
-		if !it.binds || it.public || hasAuthorize[key] {
+		if embedded[key] || !promoted(key, map[string]bool{}, binds) || promoted(key, map[string]bool{}, authorized) {
 			continue
 		}
 		name := key[strings.LastIndex(key, ".")+1:]
@@ -723,6 +767,30 @@ func checkAuth(t *sourceTree) []ax.Diagnostic {
 		}
 	}
 	return diags
+}
+
+// embeddedKey names an embedded type as checkAuth keys types: the
+// directory of its package, relative to the app root, and its name. A type
+// from outside the app module has no key.
+func embeddedKey(e goast.Expr, dir, mod string, imports map[string]string) string {
+	if s, ok := e.(*goast.StarExpr); ok {
+		e = s.X
+	}
+	if id, ok := e.(*goast.Ident); ok {
+		return dir + "." + id.Name
+	}
+	pkg, name := selector(e)
+	path, ok := imports[pkg]
+	if !ok || mod == "" {
+		return ""
+	}
+	rel := "."
+	if path != mod {
+		if rel, ok = strings.CutPrefix(path, mod+"/"); !ok {
+			return ""
+		}
+	}
+	return filepath.FromSlash(rel) + "." + name
 }
 
 func embedsPublic(e goast.Expr) bool {
