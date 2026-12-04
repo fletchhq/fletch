@@ -6,36 +6,36 @@
   color-scheme: light dark;
 
   /* --- surfaces ------------------------------------------------------ */
-  --bg:          light-dark(#f6f7f9, #0b0d12);
-  --surface:     light-dark(#ffffff, #11141b);
-  --surface-2:   light-dark(#f1f3f7, #171b24);
-  --surface-3:   light-dark(#e8ebf1, #1d222c);
-  --rail-bg:     light-dark(#fbfcfd, #0e1117);
-  --sel:         light-dark(#fae8ff, #241a33);
+  --bg:          light-dark(#FBFAF7, #0C0E12);
+  --surface:     light-dark(#FFFFFF, #12151B);
+  --surface-2:   light-dark(#F3F1EC, #181C23);
+  --surface-3:   light-dark(#EAE6DD, #1F242E);
+  --rail-bg:     light-dark(#F6F4EE, #0E1117);
+  --sel:         light-dark(#FBF0DC, #2A1F0A);
   --scrim:       light-dark(rgba(17, 20, 26, .38), rgba(0, 0, 0, .58));
 
   /* --- lines --------------------------------------------------------- */
-  --line:        light-dark(#e1e5ec, #242a36);
-  --line-soft:   light-dark(#eceff4, #1a1f29);
-  --line-strong: light-dark(#c3cad6, #39414f);
-  --border-control: light-dark(#7f8798, #5f6a7c);
+  --line:        light-dark(#E4E0D7, #242933);
+  --line-soft:   light-dark(#EDEAE2, #1A1F29);
+  --line-strong: light-dark(#CFC9BC, #39404D);
+  --border-control: light-dark(#837D70, #6D7686);
 
   /* --- text ---------------------------------------------------------- */
-  --text:        light-dark(#11141a, #e7eaf0);
-  --text-dim:    light-dark(#555d70, #9aa2b4);
-  --text-faint:  light-dark(#6e7687, #737c8e);
+  --text:        light-dark(#14161B, #E9EAEE);
+  --text-dim:    light-dark(#52565F, #A1A7B3);
+  --text-faint:  light-dark(#6E737D, #7B818D);
 
   /* --- brand & status ------------------------------------------------ */
-  --accent:      light-dark(#a21caf, #e879f9);
-  --accent-ink:  light-dark(#86198f, #f5d0fe);
-  --accent-solid:#a21caf;
-  --on-accent:   #ffffff;
+  --accent:      light-dark(#8A5300, #F5B544);
+  --accent-ink:  light-dark(#7A4A00, #F5B544);
+  --accent-solid:#E6972A;
+  --on-accent:   #14161B;
   --focus:       var(--accent);
 
-  --ok:          light-dark(#14703a, #4ade80);
-  --info:        light-dark(#1d4ed8, #60a5fa);
-  --warn:        light-dark(#92590b, #fbbf24);
-  --err:         light-dark(#be123c, #fb7185);
+  --ok:          light-dark(#197240, #4ADE80);
+  --info:        light-dark(#1D4ED8, #7AA7FF);
+  --warn:        light-dark(#8A5300, #FBBF24);
+  --err:         light-dark(#B3261E, #FB7185);
 
   /* pill fills: fg / bg pairs, both themes verified >= 4.5:1 */
   --pill-ok-fg:  light-dark(#14532d, #86efac);
@@ -48,8 +48,8 @@
   --pill-err-bg: light-dark(#ffe4e6, #330d16);
   --pill-neut-fg:light-dark(#444c5e, #b4bccb);
   --pill-neut-bg:light-dark(#e8ebf1, #1d222c);
-  --pill-acc-fg: light-dark(#701a75, #f0abfc);
-  --pill-acc-bg: light-dark(#fae8ff, #2d0b33);
+  --pill-acc-fg: light-dark(#7A4A00, #F5B544);
+  --pill-acc-bg: light-dark(#FBF0DC, #2A1F0A);
 
   /* --- terminal: identical in both themes, a tty is a tty ------------ */
   --term-bg:    #06080c;
@@ -61,12 +61,12 @@
   --term-err:   #fb7185;
 
   /* --- code / tree syntax -------------------------------------------- */
-  --syn-key:    light-dark(#86198f, #f0abfc);
+  --syn-key:    light-dark(#9A3412, #F2A186);
   --syn-string: light-dark(#14703a, #86efac);
   --syn-number: light-dark(#92590b, #fcd34d);
   --syn-bool:   light-dark(#1d4ed8, #93c5fd);
   --syn-null:   light-dark(#555d70, #9aa2b4);
-  --syn-punct:  light-dark(#676f80, #8b94a7);
+  --syn-punct:  light-dark(#5C6371, #8b94a7);
   --syn-type:   light-dark(#0369a1, #7dd3fc);
 
   /* --- type ----------------------------------------------------------- */
@@ -149,7 +149,7 @@ body {
   height: var(--topbar); padding: 0 var(--sp-4) 0 var(--sp-4);
   border-bottom: 1px solid var(--line);
 }
-.brandmark { width: 20px; height: 20px; flex: none; color: var(--accent); }
+.brandmark { width: 20px; height: 20px; flex: none; color: light-dark(#8A5300, #E6972A); }
 .brandname { font: 600 var(--fs-13)/1 var(--font-mono); letter-spacing: -.01em; }
 .brandapp { font: 400 var(--fs-11)/1 var(--font-mono); color: var(--text-dim); }
 .rail__nav { overflow-y: auto; padding: var(--sp-3) var(--sp-2); }
@@ -327,7 +327,7 @@ body {
   background: var(--text-dim); transition: transform var(--dur) var(--ease);
 }
 .switch[aria-checked="true"] { background: var(--accent-solid); border-color: var(--accent-solid); }
-.switch[aria-checked="true"]::after { transform: translateX(14px); background: #fff; }
+.switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--on-accent); }
 
 /* --- pills ------------------------------------------------------------ */
 .pill {

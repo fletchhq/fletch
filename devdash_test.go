@@ -333,6 +333,40 @@ func TestDashboardServesAFavicon(t *testing.T) {
 	}
 }
 
+// TestDashboardCarriesTheBrand pins the Nock tile favicon, the Vane F
+// symbol and the amber palette, and keeps the old magenta out.
+func TestDashboardCarriesTheBrand(t *testing.T) {
+	d := cliApp().newDashboard(&requestRing{}, "http://localhost:3000")
+	get := func(path string) (*httptest.ResponseRecorder, string) {
+		rec := httptest.NewRecorder()
+		d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
+		return rec, rec.Body.String()
+	}
+	rec, icon := get("/favicon.ico")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/svg+xml" ||
+		!strings.Contains(icon, `fill-rule="evenodd"`) || !strings.Contains(icon, "#E6972A") || strings.Contains(icon, "#a21caf") {
+		t.Fatalf("GET /favicon.ico = %d %q %q", rec.Code, rec.Header().Get("Content-Type"), icon)
+	}
+	_, page := get("/")
+	for _, want := range []string{"M2.6 28.355", `id="i-fletch" viewBox="0 0 32 32"`, "fill-rule='evenodd'", "%23E6972A"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "a21caf") {
+		t.Error("index.html still carries the old magenta mark")
+	}
+	_, css := get("/static/app.css")
+	for _, want := range []string{"#E6972A", "#8A5300", "#F5B544"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("app.css lacks %q", want)
+		}
+	}
+	if strings.Contains(strings.ToLower(css), "#a21caf") {
+		t.Error("app.css still carries #a21caf")
+	}
+}
+
 func TestDashboardTakesTheNextPortWhenBusy(t *testing.T) {
 	clearDevEnv(t)
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
