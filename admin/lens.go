@@ -68,5 +68,5 @@ type CanOption struct{ perm rbac.Permission }
 // Can limits a lens to subjects with perm.
 func Can(perm rbac.Permission) CanOption { return CanOption{perm} }
 
-func (c CanOption) applyLens(l *LensDef) { l.can = c.perm }
+func (c CanOption) applyLens(l *LensDef)  { l.can = c.perm }
 func (c CanOption) applyPage(m *pageMeta) { m.can = c.perm }

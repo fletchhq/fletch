@@ -15,8 +15,10 @@ type spyT struct {
 	errs []string
 }
 
-func (s *spyT) Errorf(format string, args ...any) { s.errs = append(s.errs, fmt.Sprintf(format, args...)) }
-func (s *spyT) Helper()                           {}
+func (s *spyT) Errorf(format string, args ...any) {
+	s.errs = append(s.errs, fmt.Sprintf(format, args...))
+}
+func (s *spyT) Helper() {}
 
 func TestLeakScanPassesAScopedPanelAndCatchesALeak(t *testing.T) {
 	w := newWorldWith(t, func(o *orderRepo, s *store) []admin.Registrable {

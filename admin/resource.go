@@ -18,19 +18,19 @@ type resourceMeta struct {
 	slug, kind       string
 	singular, plural string
 	navMeta
-	perPage          int
-	perChoices       []int
-	defaultSort      string
-	defaultDesc      bool
-	requireTxAudit   bool
-	txActions        []string
-	queuedActions    []string
-	idParse          func(string) (any, error)
-	idFormat         func(any) string
-	cards            []*Metric
-	globalSearch     int
-	pages            []*pageDef
-	errs             []error
+	perPage        int
+	perChoices     []int
+	defaultSort    string
+	defaultDesc    bool
+	requireTxAudit bool
+	txActions      []string
+	queuedActions  []string
+	idParse        func(string) (any, error)
+	idFormat       func(any) string
+	cards          []*Metric
+	globalSearch   int
+	pages          []*pageDef
+	errs           []error
 }
 
 // Labels sets the singular and plural names, such as "Product", "Products".
