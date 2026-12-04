@@ -68,10 +68,23 @@ func (c *Ctx) ParamBytes(name string) []byte {
 // Context returns the request context.
 func (c *Ctx) Context() context.Context {
 	c.check()
-	if c.r == nil && c.fctx != nil {
+	if c.r == nil && c.fx != nil {
+		if c.fctx == nil {
+			c.fctx = exchangeContext(c.fx)
+		}
 		return c.fctx
 	}
 	return c.r.Context()
+}
+
+// exchangeContext is the request context of a ServeFast exchange with no
+// scope: the exchange's own, which can end when the client goes away, if it
+// has one.
+func exchangeContext(x FastExchange) context.Context {
+	if cx, ok := x.(interface{ Context() context.Context }); ok {
+		return cx.Context()
+	}
+	return context.Background()
 }
 
 // Request returns the current request. On ServeFast it is built on first

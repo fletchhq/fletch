@@ -33,6 +33,7 @@ type Context struct {
 	jsonEnc *json.Encoder
 
 	keyScratch []string
+	trailers   []kv
 
 	rw   responseWriter
 	hreq *http.Request
@@ -57,6 +58,10 @@ func (x *Context) reset(c *conn, req *request) {
 	x.body = x.body[:0]
 	x.rw = responseWriter{x: x}
 	x.hreq, x.rctx = nil, nil
+	if x.trailers != nil {
+		clear(x.trailers)
+		x.trailers = x.trailers[:0]
+	}
 }
 
 const maxRetainedBody = 256 << 10
@@ -150,6 +155,32 @@ func (x *Context) VisitHeaders(fn func(name, value []byte)) {
 	for _, h := range x.req.headers {
 		fn(h.name, h.value)
 	}
+}
+
+// Trailer returns the first value of the request trailer field name,
+// matched without regard to case, or "". Trailers arrive after the body, so
+// it is "" until the body has been read to the end.
+func (x *Context) Trailer(name string) string {
+	for _, t := range x.trailers {
+		if equalFoldString(t.key, name) {
+			return t.value
+		}
+	}
+	return ""
+}
+
+// Trailers returns the request trailer fields, canonicalized as net/http
+// does, once the body has been read to the end; nil if there are none.
+func (x *Context) Trailers() http.Header {
+	if len(x.trailers) == 0 {
+		return nil
+	}
+	h := make(http.Header, len(x.trailers))
+	for _, t := range x.trailers {
+		k := textproto.CanonicalMIMEHeaderKey(t.key)
+		h[k] = append(h[k], t.value)
+	}
+	return h
 }
 
 // Body returns the whole request body, reading the rest of it from the

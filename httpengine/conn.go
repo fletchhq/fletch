@@ -72,6 +72,8 @@ type bodyState struct {
 	err       error
 	total     int64
 	sent100   bool
+
+	trailerBytes int
 }
 
 func newConn(s *Server, nc net.Conn) *conn {
@@ -533,10 +535,12 @@ func (c *conn) readBody(p []byte) (int, error) {
 	b.total += int64(n)
 	if max := c.srv.cfg.maxBodyBytes; max > 0 && b.total > max {
 		b.err = errBodyLimit
+		c.closeAfter = true
 		return 0, b.err
 	}
 	if err != nil && err != io.EOF {
 		b.err = err
+		c.closeAfter = true
 	}
 	return n, err
 }
@@ -691,11 +695,30 @@ func (c *conn) readChunked(p []byte) (int, error) {
 				b.done = true
 				return 0, io.EOF
 			}
-			if line[0] == ' ' || line[0] == '\t' || bytes.IndexByte(line, ':') <= 0 || !validFieldValue(line) {
-				return 0, errChunk
+			if err := c.addTrailer(line); err != nil {
+				return 0, err
 			}
 		}
 	}
+}
+
+// addTrailer validates a trailer field line as the head's fields are and
+// keeps it on the Context.
+func (c *conn) addTrailer(line []byte) error {
+	i := bytes.IndexByte(line, ':')
+	if i <= 0 || !validToken(line[:i]) {
+		return errChunk
+	}
+	value := trimOWS(line[i+1:])
+	if !validFieldValue(value) {
+		return errChunk
+	}
+	c.body.trailerBytes += len(line)
+	if c.body.trailerBytes > c.srv.cfg.maxHeaderBytes {
+		return errChunk
+	}
+	c.ctx.trailers = append(c.ctx.trailers, kv{string(line[:i]), string(value)})
+	return nil
 }
 
 const maxChunkLine = 4096

@@ -600,7 +600,14 @@ func (hc *h2Conn) onHeaders(fh frameHeader, p []byte) error {
 		if !open || !endStream {
 			return streamError{id, errCodeProtocol}
 		}
-		st.body.closeWith(io.EOF)
+		var trailers []kv
+		for _, f := range fields {
+			if !validLowerFieldName(f.Name) || !validFieldValue([]byte(f.Value)) {
+				return streamError{id, errCodeProtocol}
+			}
+			trailers = append(trailers, kv{f.Name, f.Value})
+		}
+		st.body.endWithTrailers(trailers)
 		return nil
 	}
 	if id%2 == 0 {
@@ -629,6 +636,9 @@ func (hc *h2Conn) onHeaders(fh frameHeader, p []byte) error {
 		req.Body = http.NoBody
 		req.ContentLength = 0
 	} else {
+		req.Trailer = declaredTrailers(req.Header)
+		delete(req.Header, "Trailer")
+		st.body.trailer = req.Trailer
 		req.Body = st.body
 	}
 	hc.mu.Lock()
@@ -913,6 +923,20 @@ type h2Body struct {
 	buf     []byte
 	err     error
 	unacked int
+
+	// trailers arrive on the frame reader; trailer, the request's Trailer,
+	// is filled from them by the handler's Read that sees the end.
+	trailers []kv
+	trailer  http.Header
+}
+
+// endWithTrailers ends the body, keeping the trailer fields of the stream's
+// trailing HEADERS for the Read that reaches the end.
+func (b *h2Body) endWithTrailers(trailers []kv) {
+	b.mu.Lock()
+	b.trailers = trailers
+	b.mu.Unlock()
+	b.closeWith(io.EOF)
 }
 
 func (b *h2Body) write(p []byte) {
@@ -946,7 +970,15 @@ func (b *h2Body) Read(p []byte) (int, error) {
 	}
 	if len(b.buf) == 0 {
 		err := b.err
+		var trailers []kv
+		dst := b.trailer
+		if err == io.EOF && dst != nil {
+			trailers, b.trailer = b.trailers, nil
+		}
 		b.mu.Unlock()
+		if trailers != nil {
+			mergeTrailers(dst, trailers)
+		}
 		return 0, err
 	}
 	n := copy(p, b.buf)

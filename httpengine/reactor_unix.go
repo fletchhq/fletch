@@ -3,6 +3,7 @@
 package httpengine
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -43,6 +44,52 @@ type reactorConn struct {
 	lastActive  atomic.Int64
 	headSince   atomic.Int64
 	pendingSend bool
+
+	// watch is the request context of a handler running off the loop that
+	// asked for Done: the loop cancels it if the client goes away.
+	watch atomic.Pointer[reqContext]
+}
+
+// watchOnLoop has the loop watch for the client going away while a handler
+// that asked for Done runs on another goroutine, so the connection stays
+// on the loop and no goroutine blocks reading it. A handler running on the
+// loop itself cannot be watched there, so it reports false.
+func (c *conn) watchOnLoop(rctx *reqContext) bool {
+	rc := c.rc
+	if rc == nil || c.srv.cfg.inline || !rc.busy.Load() {
+		return false
+	}
+	rc.watch.Store(rctx)
+	if rc.loop.p.rearm(rc.fd, false) != nil {
+		rc.watch.Store(nil)
+		return false
+	}
+	return true
+}
+
+func (c *conn) stopLoopWatch(rctx *reqContext) {
+	if rc := c.rc; rc != nil {
+		rc.watch.CompareAndSwap(rctx, nil)
+	}
+}
+
+// checkClient answers a read event on a busy connection that is watched:
+// end of input or an error cancels the request; a byte is the next
+// request, so the client is still there and the watch ends, as net/http's
+// does.
+func (l *loop) checkClient(rc *reactorConn, w *reqContext) {
+	var b [1]byte
+	n, _, err := unix.Recvfrom(rc.fd, b[:], unix.MSG_PEEK)
+	switch {
+	case err == unix.EAGAIN || err == unix.EINTR:
+		l.p.rearm(rc.fd, true)
+	case n > 0:
+		rc.watch.CompareAndSwap(w, nil)
+	default:
+		if rc.watch.CompareAndSwap(w, nil) {
+			w.cancel(context.Canceled)
+		}
+	}
 }
 
 // serveReactor runs the event loops on ln until shutdown. On Linux, when
@@ -285,6 +332,9 @@ func (l *loop) accept(now time.Time) {
 func (l *loop) onReadable(c *conn, now time.Time) {
 	rc := c.rc
 	if rc.busy.Load() {
+		if w := rc.watch.Load(); w != nil {
+			l.checkClient(rc, w)
+		}
 		return
 	}
 	if c.r == c.w {
@@ -520,6 +570,9 @@ func (c *conn) detach() error {
 	l.srv.mu.Lock()
 	c.closeNC, c.closeLoop = nc, nil
 	l.srv.mu.Unlock()
+	if w := rc.watch.Swap(nil); w != nil {
+		w.resumeWatch()
+	}
 	return nil
 }
 

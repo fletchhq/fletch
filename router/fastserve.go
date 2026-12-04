@@ -8,7 +8,9 @@ import (
 // FastExchange is one request and its response on a server that does not
 // build an *http.Request up front, such as httpengine. Request and
 // ResponseWriter build the net/http view on first call; it shares the
-// status, headers, and body already set.
+// status, headers, and body already set. An exchange that also has a
+// Context() context.Context method gives a route with no FastScope its
+// request context.
 type FastExchange interface {
 	Method() string
 	Path() string
@@ -80,7 +82,6 @@ func (rt *Router) ServeFast(x FastExchange, scope FastScope) (served bool) {
 	c.fx, c.st, c.pattern = x, s, r.info.Pattern
 	defer s.release(c)
 	if scope == nil {
-		c.fctx = context.Background()
 		r.typed(c)
 		return true
 	}

@@ -376,7 +376,9 @@ func (c *conn) buildRequest(x *Context) *http.Request {
 	case req.chunked:
 		r.ContentLength = -1
 		r.TransferEncoding = []string{"chunked"}
-		r.Body = &requestBody{c: c, gen: c.served}
+		r.Trailer = declaredTrailers(r.Header)
+		delete(r.Header, "Trailer")
+		r.Body = &requestBody{c: c, gen: c.served, trailer: r.Trailer}
 	case req.contentLength > 0:
 		r.ContentLength = req.contentLength
 		r.Body = &requestBody{c: c, gen: c.served}
@@ -400,9 +402,10 @@ func parseTarget(method, target string) *url.URL {
 // requestBody is Request.Body: it reads through the connection's buffer
 // and fails once its request is over.
 type requestBody struct {
-	c      *conn
-	gen    int
-	closed bool
+	c       *conn
+	gen     int
+	closed  bool
+	trailer http.Header
 }
 
 var errBodyClosed = errors.New("http: invalid Read on closed Body")
@@ -414,6 +417,10 @@ func (b *requestBody) Read(p []byte) (int, error) {
 	}
 	n, err := c.readBody(p)
 	if err == io.EOF {
+		if b.trailer != nil {
+			mergeTrailers(b.trailer, c.ctx.trailers)
+			b.trailer = nil
+		}
 		c.ctx.rctx.bodyDone()
 	} else if err == errBodyLimit {
 		err = &http.MaxBytesError{Limit: c.srv.cfg.maxBodyBytes}
@@ -426,6 +433,34 @@ func (b *requestBody) Close() error {
 	return nil
 }
 
+// declaredTrailers is the Request.Trailer of a request that may carry
+// trailers: the keys its Trailer header announces, with nil values, as
+// net/http gives. It is never nil, so a shallow copy of the request, as
+// WithContext makes, still sees the values filled in at the end of the body.
+func declaredTrailers(h http.Header) http.Header {
+	t := http.Header{}
+	for _, v := range h["Trailer"] {
+		for k := range strings.SplitSeq(v, ",") {
+			k = textproto.CanonicalMIMEHeaderKey(textproto.TrimString(k))
+			switch k {
+			case "", "Content-Length", "Transfer-Encoding", "Trailer", "Host":
+				continue
+			}
+			t[k] = nil
+		}
+	}
+	return t
+}
+
+// mergeTrailers adds the received trailer fields to dst. A declared key
+// that never arrived keeps its nil value, as with net/http.
+func mergeTrailers(dst http.Header, fields []kv) {
+	for _, f := range fields {
+		k := textproto.CanonicalMIMEHeaderKey(f.key)
+		dst[k] = append(dst[k], f.value)
+	}
+}
+
 // reqContext is the request context. It is canceled when the handler
 // returns; a goroutine watching for the client to go away starts only when
 // something asks for Done, so most requests never pay for one.
@@ -436,7 +471,10 @@ type reqContext struct {
 	err   error
 	watch bool
 	bg    *bgRead
+	after []*afterFunc
 }
+
+type afterFunc struct{ f func() }
 
 func newReqContext(c *conn) *reqContext { return &reqContext{c: c} }
 
@@ -479,13 +517,58 @@ func (rc *reqContext) String() string { return "httpengine.requestContext" }
 
 func (rc *reqContext) cancel(err error) {
 	rc.mu.Lock()
-	defer rc.mu.Unlock()
 	if rc.err != nil {
+		rc.mu.Unlock()
 		return
 	}
 	rc.err = err
 	if rc.done != nil {
 		close(rc.done)
+	}
+	after := rc.after
+	rc.after = nil
+	var fs []func()
+	for _, a := range after {
+		if a.f != nil {
+			fs = append(fs, a.f)
+			a.f = nil
+		}
+	}
+	rc.mu.Unlock()
+	for _, f := range fs {
+		f()
+	}
+}
+
+// AfterFunc lets context.WithCancel and context.AfterFunc on the request
+// context link to it without a goroutine waiting on Done. The funcs they
+// pass only cancel a context, so cancel runs them in place.
+func (rc *reqContext) AfterFunc(f func()) (stop func() bool) {
+	rc.mu.Lock()
+	if rc.err != nil {
+		rc.mu.Unlock()
+		go f()
+		return func() bool { return false }
+	}
+	a := &afterFunc{f: f}
+	rc.after = append(rc.after, a)
+	rc.mu.Unlock()
+	return func() bool {
+		rc.mu.Lock()
+		defer rc.mu.Unlock()
+		stopped := a.f != nil
+		a.f = nil
+		return stopped
+	}
+}
+
+// resumeWatch moves a watch the event loop was keeping to a background
+// read, once the connection has left the loop.
+func (rc *reqContext) resumeWatch() {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.watch && rc.err == nil {
+		rc.startWatchLocked()
 	}
 }
 
@@ -513,11 +596,21 @@ type bgRead struct {
 
 // startWatchLocked reads one byte in the background, as net/http does: an
 // error means the client went away; a byte is the start of the next
-// request, kept for later.
+// request, kept for later. On an event loop the loop watches instead; a
+// handler running on the loop itself detaches the connection first.
 func (rc *reqContext) startWatchLocked() {
 	c := rc.c
-	if rc.bg != nil || c.nc == nil || c.hijacked || c.h2 {
+	if rc.bg != nil || c.hijacked || c.h2 {
 		return
+	}
+	if c.nc == nil {
+		if c.rc == nil || c.r < c.w || c.watchOnLoop(rc) {
+			return
+		}
+		if c.detach() != nil {
+			c.closeAfter = true
+			return
+		}
 	}
 	bg := &bgRead{done: make(chan struct{})}
 	rc.bg = bg
@@ -548,6 +641,7 @@ func (c *conn) stopBackgroundRead() {
 	bg := rc.bg
 	rc.watch = false
 	rc.mu.Unlock()
+	c.stopLoopWatch(rc)
 	if bg == nil {
 		return
 	}

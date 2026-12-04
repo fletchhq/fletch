@@ -175,7 +175,11 @@ func (c *requestCtx) cancelable() *cancelChild {
 	if ch := c.child.Load(); ch != nil {
 		return ch
 	}
-	ctx, cancel := context.WithCancel(c.parent)
+	parent := c.parent
+	if c.fast != nil {
+		parent = c.fast.cancelParent()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	ch := &cancelChild{ctx: ctx, cancel: cancel}
 	if c.child.CompareAndSwap(nil, ch) {
 		if c.ended.Load() {

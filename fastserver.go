@@ -98,7 +98,19 @@ func newFastScope(a *App, static context.Context) *fastScope {
 type fastRequest struct {
 	ctx requestCtx
 	w   *respWriter
+	hx  *httpengine.Context
 	idb [requestIDLen]byte
+}
+
+// cancelParent is the parent of the request context's cancelable child:
+// the engine's request context, which ends when the client goes away. It is
+// asked for only when something waits on the request, so a request nobody
+// waits on never starts the engine's client watch.
+func (st *fastRequest) cancelParent() context.Context {
+	if st.hx != nil && !st.ctx.ended.Load() {
+		return st.hx.Context()
+	}
+	return st.ctx.parent
 }
 
 func (s *fastScope) Enter(x router.FastExchange) context.Context {
@@ -108,6 +120,7 @@ func (s *fastScope) Enter(x router.FastExchange) context.Context {
 	st.ctx.fast = st
 	st.ctx.method, st.ctx.path = x.Method(), x.Path()
 	if hx, ok := x.(*httpengine.Context); ok {
+		st.hx = hx
 		if v := hx.Header(requestIDHeaderKey); len(v) > 0 && validRequestID(string(v)) {
 			st.ctx.id = string(v)
 		}

@@ -26,3 +26,7 @@ func (c *conn) detach() error { return errReactorUnavailable }
 func (*reactorConn) flush(*conn) error { return errReactorUnavailable }
 
 func (*reactorConn) remoteString() string { return "" }
+
+func (*conn) watchOnLoop(*reqContext) bool { return false }
+
+func (*conn) stopLoopWatch(*reqContext) {}
