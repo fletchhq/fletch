@@ -32,12 +32,16 @@ type StartFulfillment struct {
 	Provider string `form:"provider"`
 }
 
-func (*StartFulfillment) Authorize(ctx context.Context) error { return admin.Require(ctx, "order:fulfill") }
+func (*StartFulfillment) Authorize(ctx context.Context) error {
+	return admin.Require(ctx, "order:fulfill")
+}
 
 // AdvanceFulfillment moves the latest fulfillment to its next stage.
 type AdvanceFulfillment struct{}
 
-func (*AdvanceFulfillment) Authorize(ctx context.Context) error { return admin.Require(ctx, "order:fulfill") }
+func (*AdvanceFulfillment) Authorize(ctx context.Context) error {
+	return admin.Require(ctx, "order:fulfill")
+}
 
 // FulfillmentRow is one fulfillment as the page shows it.
 type FulfillmentRow struct {
@@ -48,19 +52,19 @@ type FulfillmentRow struct {
 // FulfillmentPage is the record page of an order's fulfillment: its
 // hand-offs to providers and the stage of the latest one.
 type FulfillmentPage struct {
-	orders    *admin.Resource[Order, string]
-	id        string
-	Number    string
-	Buyer     string
-	Status    string
-	Total     string
-	Rows      []FulfillmentRow
-	Stage     int
-	StageText string
-	Providers []string
-	CanStart  bool
+	orders     *admin.Resource[Order, string]
+	id         string
+	Number     string
+	Buyer      string
+	Status     string
+	Total      string
+	Rows       []FulfillmentRow
+	Stage      int
+	StageText  string
+	Providers  []string
+	CanStart   bool
 	CanAdvance bool
-	Error     string
+	Error      string
 }
 
 func (v *FulfillmentPage) Mount(c *live.Ctx) error {
@@ -263,7 +267,9 @@ type SaveSettings struct {
 	RefundWindow string `form:"refund_window_days"`
 }
 
-func (*SaveSettings) Authorize(ctx context.Context) error { return admin.Require(ctx, "settings:update") }
+func (*SaveSettings) Authorize(ctx context.Context) error {
+	return admin.Require(ctx, "settings:update")
+}
 
 // SettingsPage edits the store settings; every save is audited in its
 // transaction with the names of the settings it changed.

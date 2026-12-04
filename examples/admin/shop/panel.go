@@ -33,7 +33,7 @@ var Roles = []rbac.Role{
 		"order:list", "order:view", "order_line:list", "order_line:view", "settings:view",
 	}},
 	{Name: "partner", Permissions: []rbac.Permission{
-		"admin:access", "order:list", "order:view", "payout_line:list", "payout_line:view", "partner:list", "partner:view",
+		"partners:access", "order:list", "order:view", "payout_line:list", "payout_line:view", "partner:list", "partner:view",
 	}},
 	{Name: "customer", Permissions: []rbac.Permission{"product:list"}},
 }

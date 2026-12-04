@@ -37,40 +37,50 @@ var crestTplFulfillmentPage1 = slot.Template{
 }
 
 var crestTplFulfillmentPage2 = slot.Template{
-	Fingerprint: "50071994f4b43256",
+	Fingerprint: "5079e4943d984e1c",
 	Statics: []string{
-		"\n    <form class=\"toolbar\" data-fa=\"0:data-f-submit\"",
-		">\n      <label class=\"label\" for=\"provider\"><span class=\"label-text\">Provider</span></label>\n      <select id=\"provider\" name=\"provider\">\n        <!--f1-->",
-		"<!--/f1-->\n      </select>\n      <!--f2-->",
-		"<!--/f2-->\n    </form>\n    ",
+		"<div class=\"select-wrap\"><select id=\"provider\" name=\"provider\"><!--f0-->",
+		"<!--/f0--></select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>",
 	},
-	Kinds: []slot.SlotKind{slot.Attr, slot.List, slot.Component},
-	Names: []string{"data-f-submit", "", ""},
+	Kinds: []slot.SlotKind{slot.List},
+	Names: []string{""},
 }
 
 var crestTplFulfillmentPage3 = slot.Template{
-	Fingerprint: "38c30e36e527a709",
+	Fingerprint: "4ff45e824b3f65a9",
 	Statics: []string{
-		"\n    <div class=\"toolbar\"><button class=\"btn\" type=\"button\" data-fa=\"0:data-f-click\"",
-		">Mark next stage</button></div>\n    ",
+		"\n      <form class=\"inline-form\" data-fa=\"0:data-f-submit\"",
+		">\n        <!--f1-->",
+		"<!--/f1-->\n        <!--f2-->",
+		"<!--/f2-->\n      </form>\n      ",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Component, slot.Component},
+	Names: []string{"data-f-submit", "", ""},
+}
+
+var crestTplFulfillmentPage4 = slot.Template{
+	Fingerprint: "edcddbc46916d144",
+	Statics: []string{
+		"\n      <div class=\"inline-form\"><button class=\"btn\" type=\"button\" data-fa=\"0:data-f-click\"",
+		">Mark next stage</button></div>\n      ",
 	},
 	Kinds: []slot.SlotKind{slot.Attr},
 	Names: []string{"data-f-click"},
 }
 
-var crestTplFulfillmentPage4 = slot.Template{
-	Fingerprint: "b96d87ef3bd9e05c",
+var crestTplFulfillmentPage5 = slot.Template{
+	Fingerprint: "c0922433853feaef",
 	Statics: []string{
-		"\n    <!--f0-->",
-		"<!--/f0-->\n    <!--f1-->",
-		"<!--/f1-->\n    <!--f2-->",
-		"<!--/f2-->\n  ",
+		"\n    <div class=\"card-body\">\n      <!--f0-->",
+		"<!--/f0-->\n      <!--f1-->",
+		"<!--/f1-->\n      <!--f2-->",
+		"<!--/f2-->\n    </div>\n  ",
 	},
 	Kinds: []slot.SlotKind{slot.Component, slot.Block, slot.Block},
 	Names: []string{"", "", ""},
 }
 
-var crestTplFulfillmentPage5 = slot.Template{
+var crestTplFulfillmentPage6 = slot.Template{
 	Fingerprint: "0aec014c63e516f6",
 	Statics: []string{
 		"\n    <tr><td><!--f0-->",
@@ -82,7 +92,7 @@ var crestTplFulfillmentPage5 = slot.Template{
 	Names: []string{"", "", ""},
 }
 
-var crestTplFulfillmentPage6 = slot.Template{
+var crestTplFulfillmentPage7 = slot.Template{
 	Fingerprint: "9209e86b8fe6b520",
 	Statics: []string{
 		"\n    <!--f0-->",
@@ -92,7 +102,7 @@ var crestTplFulfillmentPage6 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplFulfillmentPage7 = slot.Template{
+var crestTplFulfillmentPage8 = slot.Template{
 	Fingerprint: "4e3ec946b1165136",
 	Statics: []string{
 		"<section class=\"page\">\n  <header class=\"page-head\">\n    <div class=\"page-heading\">\n      <h1>Fulfillment for #<!--f0-->",
@@ -127,28 +137,35 @@ func (v *FulfillmentPage) Render(ctx context.Context, crestW io.Writer) error {
 	crestCW.Raw("\n  ")
 	crestCW.Component(ctx, &ui.Card{Title: "Progress", Children: crest.ComponentFunc(func(ctx context.Context, crestW io.Writer) error {
 		crestCW := crest.NewWriter(crestW)
-		crestCW.Raw("\n    ")
+		crestCW.Raw("\n    <div class=\"card-body\">\n      ")
 		crestCW.Component(ctx, &ui.Progress{Label: v.progress().Label, Value: v.progress().Value, Max: v.progress().Max, Note: v.progress().Note})
-		crestCW.Raw("\n    ")
+		crestCW.Raw("\n      ")
 		if v.CanStart {
-			crestCW.Raw("\n    <form class=\"toolbar\">\n      <label class=\"label\" for=\"provider\"><span class=\"label-text\">Provider</span></label>\n      <select id=\"provider\" name=\"provider\">\n        ")
-			for _, p := range v.Providers {
-				_ = p
-				crestCW.Raw("<option")
-				crestCW.Attr("value", p)
-				crestCW.Raw(">")
-				crestCW.Text(p)
-				crestCW.Raw("</option>")
-			}
-			crestCW.Raw("\n      </select>\n      ")
+			crestCW.Raw("\n      <form class=\"inline-form\">\n        ")
+			crestCW.Component(ctx, &ui.Field{Label: "Provider", For: "provider", Children: crest.ComponentFunc(func(ctx context.Context, crestW io.Writer) error {
+				crestCW := crest.NewWriter(crestW)
+				crestCW.Raw("<div class=\"select-wrap\"><select id=\"provider\" name=\"provider\">")
+				for _, p := range v.Providers {
+					_ = p
+					crestCW.Raw("<option")
+					crestCW.Attr("value", p)
+					crestCW.Raw(">")
+					crestCW.Text(p)
+					crestCW.Raw("</option>")
+				}
+				crestCW.Raw("</select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>")
+				return crestCW.Err()
+			}),
+			})
+			crestCW.Raw("\n        ")
 			crestCW.Component(ctx, &ui.Button{Label: "Send to provider", Type: "submit", Variant: "primary", Icon: "truck"})
-			crestCW.Raw("\n    </form>\n    ")
+			crestCW.Raw("\n      </form>\n      ")
 		}
-		crestCW.Raw("\n    ")
+		crestCW.Raw("\n      ")
 		if v.CanAdvance {
-			crestCW.Raw("\n    <div class=\"toolbar\"><button class=\"btn\" type=\"button\">Mark next stage</button></div>\n    ")
+			crestCW.Raw("\n      <div class=\"inline-form\"><button class=\"btn\" type=\"button\">Mark next stage</button></div>\n      ")
 		}
-		crestCW.Raw("\n  ")
+		crestCW.Raw("\n    </div>\n  ")
 		return crestCW.Err()
 	}),
 	})
@@ -206,28 +223,35 @@ func (v *FulfillmentPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 	{
 		crestC := slot.RenderComponent(crestTrack, crestP0+"5.", &ui.Card{Title: "Progress", Children: slot.Fragment{Plain: func(ctx context.Context, crestW io.Writer) error {
 			crestCW := crest.NewWriter(crestW)
-			crestCW.Raw("\n    ")
+			crestCW.Raw("\n    <div class=\"card-body\">\n      ")
 			crestCW.Component(ctx, &ui.Progress{Label: v.progress().Label, Value: v.progress().Value, Max: v.progress().Max, Note: v.progress().Note})
-			crestCW.Raw("\n    ")
+			crestCW.Raw("\n      ")
 			if v.CanStart {
-				crestCW.Raw("\n    <form class=\"toolbar\">\n      <label class=\"label\" for=\"provider\"><span class=\"label-text\">Provider</span></label>\n      <select id=\"provider\" name=\"provider\">\n        ")
-				for _, p := range v.Providers {
-					_ = p
-					crestCW.Raw("<option")
-					crestCW.Attr("value", p)
-					crestCW.Raw(">")
-					crestCW.Text(p)
-					crestCW.Raw("</option>")
-				}
-				crestCW.Raw("\n      </select>\n      ")
+				crestCW.Raw("\n      <form class=\"inline-form\">\n        ")
+				crestCW.Component(ctx, &ui.Field{Label: "Provider", For: "provider", Children: crest.ComponentFunc(func(ctx context.Context, crestW io.Writer) error {
+					crestCW := crest.NewWriter(crestW)
+					crestCW.Raw("<div class=\"select-wrap\"><select id=\"provider\" name=\"provider\">")
+					for _, p := range v.Providers {
+						_ = p
+						crestCW.Raw("<option")
+						crestCW.Attr("value", p)
+						crestCW.Raw(">")
+						crestCW.Text(p)
+						crestCW.Raw("</option>")
+					}
+					crestCW.Raw("</select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>")
+					return crestCW.Err()
+				}),
+				})
+				crestCW.Raw("\n        ")
 				crestCW.Component(ctx, &ui.Button{Label: "Send to provider", Type: "submit", Variant: "primary", Icon: "truck"})
-				crestCW.Raw("\n    </form>\n    ")
+				crestCW.Raw("\n      </form>\n      ")
 			}
-			crestCW.Raw("\n    ")
+			crestCW.Raw("\n      ")
 			if v.CanAdvance {
-				crestCW.Raw("\n    <div class=\"toolbar\"><button class=\"btn\" type=\"button\">Mark next stage</button></div>\n    ")
+				crestCW.Raw("\n      <div class=\"inline-form\"><button class=\"btn\" type=\"button\">Mark next stage</button></div>\n      ")
 			}
-			crestCW.Raw("\n  ")
+			crestCW.Raw("\n    </div>\n  ")
 			return crestCW.Err()
 		},
 			Live: func(crestTrack *slot.Track) slot.Rendered {
@@ -265,17 +289,50 @@ func (v *FulfillmentPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 					}
 					crestD2[0] = crest.AttrValue(crestP2 + "h0")
 					{
-						crestL3 := &slot.Keyed{Template: crestTplFulfillmentPage1}
-						for _, p := range v.Providers {
-							crestK3 := crest.Stringify(p)
-							crestP3 := crestP2 + "1.k" + crestK3 + "."
-							_ = crestP3
-							crestD3 := map[int]any{}
-							crestD3[0] = crest.AttrValue(p)
-							crestD3[1] = crest.Stringify(p)
-							crestL3.Items = append(crestL3.Items, slot.Item{Key: crestK3, Dynamic: crestD3})
+						crestC := slot.RenderComponent(crestTrack, crestP2+"1.", &ui.Field{Label: "Provider", For: "provider", Children: slot.Fragment{Plain: func(ctx context.Context, crestW io.Writer) error {
+							crestCW := crest.NewWriter(crestW)
+							crestCW.Raw("<div class=\"select-wrap\"><select id=\"provider\" name=\"provider\">")
+							for _, p := range v.Providers {
+								_ = p
+								crestCW.Raw("<option")
+								crestCW.Attr("value", p)
+								crestCW.Raw(">")
+								crestCW.Text(p)
+								crestCW.Raw("</option>")
+							}
+							crestCW.Raw("</select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>")
+							return crestCW.Err()
+						},
+							Live: func(crestTrack *slot.Track) slot.Rendered {
+								ctx := crestTrack.Context()
+								_ = ctx
+								crestH := map[string]slot.Handler{}
+								crestD3 := map[int]any{}
+								crestP3 := crestTrack.Prefix()
+								_ = crestP3
+								{
+									crestL4 := &slot.Keyed{Template: crestTplFulfillmentPage1}
+									for _, p := range v.Providers {
+										crestK4 := crest.Stringify(p)
+										crestP4 := crestP3 + "0.k" + crestK4 + "."
+										_ = crestP4
+										crestD4 := map[int]any{}
+										crestD4[0] = crest.AttrValue(p)
+										crestD4[1] = crest.Stringify(p)
+										crestL4.Items = append(crestL4.Items, slot.Item{Key: crestK4, Dynamic: crestD4})
+									}
+									crestD3[0] = crestL4
+								}
+								return slot.Rendered{Template: crestTplFulfillmentPage2, Dynamic: crestD3, Handlers: crestH}
+							}},
+						})
+						if crestC != nil {
+							for k, v := range crestC.Handlers {
+								crestH[k] = v
+							}
+							crestC.Handlers = nil
 						}
-						crestD2[1] = crestL3
+						crestD2[1] = crestC
 					}
 					{
 						crestC := slot.RenderComponent(crestTrack, crestP2+"2.", &ui.Button{Label: "Send to provider", Type: "submit", Variant: "primary", Icon: "truck"})
@@ -287,7 +344,7 @@ func (v *FulfillmentPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 						}
 						crestD2[2] = crestC
 					}
-					crestD1[1] = &slot.Rendered{Template: crestTplFulfillmentPage2, Dynamic: crestD2}
+					crestD1[1] = &slot.Rendered{Template: crestTplFulfillmentPage3, Dynamic: crestD2}
 				}
 				crestD1[2] = nil
 				if v.CanAdvance {
@@ -304,9 +361,9 @@ func (v *FulfillmentPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 						}
 					}
 					crestD2[0] = crest.AttrValue(crestP2 + "h0")
-					crestD1[2] = &slot.Rendered{Template: crestTplFulfillmentPage3, Dynamic: crestD2}
+					crestD1[2] = &slot.Rendered{Template: crestTplFulfillmentPage4, Dynamic: crestD2}
 				}
-				return slot.Rendered{Template: crestTplFulfillmentPage4, Dynamic: crestD1, Handlers: crestH}
+				return slot.Rendered{Template: crestTplFulfillmentPage5, Dynamic: crestD1, Handlers: crestH}
 			}},
 		})
 		if crestC != nil {
@@ -343,7 +400,7 @@ func (v *FulfillmentPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 					crestP1 := crestTrack.Prefix()
 					_ = crestP1
 					{
-						crestL2 := &slot.Keyed{Template: crestTplFulfillmentPage5}
+						crestL2 := &slot.Keyed{Template: crestTplFulfillmentPage6}
 						for _, r := range v.Rows {
 							crestK2 := crest.Stringify(r.ID)
 							crestP2 := crestP1 + "0.k" + crestK2 + "."
@@ -356,7 +413,7 @@ func (v *FulfillmentPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 						}
 						crestD1[0] = crestL2
 					}
-					return slot.Rendered{Template: crestTplFulfillmentPage6, Dynamic: crestD1, Handlers: crestH}
+					return slot.Rendered{Template: crestTplFulfillmentPage7, Dynamic: crestD1, Handlers: crestH}
 				}},
 			})
 			if crestC != nil {
@@ -368,5 +425,5 @@ func (v *FulfillmentPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[6] = crestC
 		}
 	}
-	return slot.Rendered{Template: crestTplFulfillmentPage7, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	return slot.Rendered{Template: crestTplFulfillmentPage8, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

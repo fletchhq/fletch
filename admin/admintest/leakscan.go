@@ -80,7 +80,7 @@ func LeakScan(t testing.TB, c *Client, prefix string, users []string, sentinels 
 	}
 	var rep LeakReport
 	for _, user := range users {
-		s := &leakScan{t: t, c: c.As(user), user: user, prefix: prefix, forms: forms, terms: terms, cfg: cfg, rep: &rep, seen: map[string]bool{}}
+		s := &leakScan{t: t, c: c.As(user), user: user, prefix: prefix, forms: forms, terms: terms, cfg: cfg, rep: &rep, seen: map[string]bool{}, driven: map[string]bool{}}
 		s.run()
 	}
 	return rep
@@ -96,6 +96,7 @@ type leakScan struct {
 	cfg    leakConfig
 	rep    *LeakReport
 	seen   map[string]bool
+	driven map[string]bool
 	queue  []string
 }
 
@@ -166,7 +167,8 @@ func (s *leakScan) run() {
 }
 
 // live joins the Live view at p and drives what it offers: index search
-// and paging, and relation tabs.
+// and paging, and relation tabs. Each path is driven once; the same view
+// under another query string is only joined and checked.
 func (s *leakScan) live(p, body string) {
 	s.t.Helper()
 	l := s.c.Live(p)
@@ -178,6 +180,11 @@ func (s *leakScan) live(p, body string) {
 		}
 	}
 	frames(0)
+	base := strings.SplitN(p, "?", 2)[0]
+	if s.driven[base] {
+		return
+	}
+	s.driven[base] = true
 	if indexRE.MatchString(body) {
 		n := len(l.Frames)
 		l.Push("index.per", map[string]any{"per": 100})

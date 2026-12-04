@@ -38,18 +38,28 @@ var crestTplCommissionRunPage1 = slot.Template{
 }
 
 var crestTplCommissionRunPage2 = slot.Template{
-	Fingerprint: "ab28c3298c38bd29",
+	Fingerprint: "d535abd1425f8d3b",
 	Statics: []string{
-		"\n    <form class=\"toolbar\" data-fa=\"0:data-f-submit\"",
-		">\n      <label class=\"label\" for=\"period\"><span class=\"label-text\">Period</span></label>\n      <select id=\"period\" name=\"period\">\n        <!--f1-->",
-		"<!--/f1-->\n      </select>\n      <!--f2-->",
-		"<!--/f2-->\n    </form>\n  ",
+		"<div class=\"select-wrap\"><select id=\"period\" name=\"period\"><!--f0-->",
+		"<!--/f0--></select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>",
 	},
-	Kinds: []slot.SlotKind{slot.Attr, slot.List, slot.Component},
-	Names: []string{"data-f-submit", "", ""},
+	Kinds: []slot.SlotKind{slot.List},
+	Names: []string{""},
 }
 
 var crestTplCommissionRunPage3 = slot.Template{
+	Fingerprint: "07fa0dd19896bc88",
+	Statics: []string{
+		"\n    <form class=\"card-body inline-form\" data-fa=\"0:data-f-submit\"",
+		">\n      <!--f1-->",
+		"<!--/f1-->\n      <!--f2-->",
+		"<!--/f2-->\n    </form>\n  ",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Component, slot.Component},
+	Names: []string{"data-f-submit", "", ""},
+}
+
+var crestTplCommissionRunPage4 = slot.Template{
 	Fingerprint: "19182dd0f14a49d6",
 	Statics: []string{
 		"\n    <tr><td><!--f0-->",
@@ -62,7 +72,7 @@ var crestTplCommissionRunPage3 = slot.Template{
 	Names: []string{"", "", "", ""},
 }
 
-var crestTplCommissionRunPage4 = slot.Template{
+var crestTplCommissionRunPage5 = slot.Template{
 	Fingerprint: "4563cb1ca85f2a94",
 	Statics: []string{
 		"\n    <!--f0-->",
@@ -72,30 +82,49 @@ var crestTplCommissionRunPage4 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplCommissionRunPage5 = slot.Template{
-	Fingerprint: "512c1f2c7729c25f",
+var crestTplCommissionRunPage6 = slot.Template{
+	Fingerprint: "2b997d6153d09478",
 	Statics: []string{
 		"\n  <!--f0-->",
-		"<!--/f0-->\n  <form class=\"form-bar\" data-fa=\"1:data-f-submit\"",
-		">\n    <input type=\"hidden\" name=\"period\" data-fa=\"2:value\"",
-		">\n    <span class=\"mono\">Total <!--f3-->",
-		"<!--/f3--></span>\n    <!--f4-->",
-		"<!--/f4-->\n  </form>\n  ",
+		"<!--/f0-->\n  ",
 	},
-	Kinds: []slot.SlotKind{slot.Component, slot.Attr, slot.Attr, slot.Text, slot.Component},
-	Names: []string{"", "data-f-submit", "value", "", ""},
+	Kinds: []slot.SlotKind{slot.Component},
+	Names: []string{""},
 }
 
-var crestTplCommissionRunPage6 = slot.Template{
-	Fingerprint: "ad6e225bbf763b6c",
+var crestTplCommissionRunPage7 = slot.Template{
+	Fingerprint: "d80bc879400d2c6f",
+	Statics: []string{
+		"Total <!--f0-->",
+		"<!--/f0-->",
+	},
+	Kinds: []slot.SlotKind{slot.Text},
+	Names: []string{""},
+}
+
+var crestTplCommissionRunPage8 = slot.Template{
+	Fingerprint: "ae49da7fe6cc03bc",
+	Statics: []string{
+		"Preview a period to see its total.",
+	},
+	Kinds: []slot.SlotKind{},
+	Names: []string{},
+}
+
+var crestTplCommissionRunPage9 = slot.Template{
+	Fingerprint: "b3556cb57a0cae57",
 	Statics: []string{
 		"<section class=\"page\">\n  <header class=\"page-head\">\n    <div class=\"page-heading\">\n      <h1>New commission run</h1>\n      <p class=\"lead\">Preview a period, then create a run. A second person approves it on the payout run.</p>\n    </div>\n  </header>\n  <!--f0-->",
 		"<!--/f0-->\n  <!--f1-->",
 		"<!--/f1-->\n  <!--f2-->",
-		"<!--/f2-->\n</section>\n",
+		"<!--/f2-->\n  <form class=\"card inline-form card-body\" data-fa=\"3:data-f-submit\"",
+		">\n    <input type=\"hidden\" name=\"period\" data-fa=\"4:value\"",
+		">\n    <span class=\"mono\"><!--f5-->",
+		"<!--/f5--></span>\n    <button class=\"btn btn-primary\" type=\"submit\" data-fa=\"6:disabled\"",
+		">Create run for approval</button>\n  </form>\n</section>\n",
 	},
-	Kinds: []slot.SlotKind{slot.Block, slot.Component, slot.Block},
-	Names: []string{"", "", ""},
+	Kinds: []slot.SlotKind{slot.Block, slot.Component, slot.Block, slot.Attr, slot.Attr, slot.Block, slot.Attr},
+	Names: []string{"", "", "", "data-f-submit", "value", "", "disabled"},
 }
 
 func (v *CommissionRunPage) Render(ctx context.Context, crestW io.Writer) error {
@@ -109,17 +138,24 @@ func (v *CommissionRunPage) Render(ctx context.Context, crestW io.Writer) error 
 	crestCW.Raw("\n  ")
 	crestCW.Component(ctx, &ui.Card{Title: "Period", Children: crest.ComponentFunc(func(ctx context.Context, crestW io.Writer) error {
 		crestCW := crest.NewWriter(crestW)
-		crestCW.Raw("\n    <form class=\"toolbar\">\n      <label class=\"label\" for=\"period\"><span class=\"label-text\">Period</span></label>\n      <select id=\"period\" name=\"period\">\n        ")
-		for _, p := range v.Periods {
-			_ = p
-			crestCW.Raw("<option")
-			crestCW.Attr("value", p)
-			crestCW.Attr("selected", p == v.Period)
-			crestCW.Raw(">")
-			crestCW.Text(p)
-			crestCW.Raw("</option>")
-		}
-		crestCW.Raw("\n      </select>\n      ")
+		crestCW.Raw("\n    <form class=\"card-body inline-form\">\n      ")
+		crestCW.Component(ctx, &ui.Field{Label: "Period", For: "period", Children: crest.ComponentFunc(func(ctx context.Context, crestW io.Writer) error {
+			crestCW := crest.NewWriter(crestW)
+			crestCW.Raw("<div class=\"select-wrap\"><select id=\"period\" name=\"period\">")
+			for _, p := range v.Periods {
+				_ = p
+				crestCW.Raw("<option")
+				crestCW.Attr("value", p)
+				crestCW.Attr("selected", p == v.Period)
+				crestCW.Raw(">")
+				crestCW.Text(p)
+				crestCW.Raw("</option>")
+			}
+			crestCW.Raw("</select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>")
+			return crestCW.Err()
+		}),
+		})
+		crestCW.Raw("\n      ")
 		crestCW.Component(ctx, &ui.Button{Label: "Preview", Type: "submit", Icon: "search"})
 		crestCW.Raw("\n    </form>\n  ")
 		return crestCW.Err()
@@ -147,15 +183,20 @@ func (v *CommissionRunPage) Render(ctx context.Context, crestW io.Writer) error 
 			return crestCW.Err()
 		}),
 		})
-		crestCW.Raw("\n  <form class=\"form-bar\">\n    <input type=\"hidden\" name=\"period\"")
-		crestCW.Attr("value", v.Period)
-		crestCW.Raw(">\n    <span class=\"mono\">Total ")
-		crestCW.TextString(v.Total)
-		crestCW.Raw("</span>\n    ")
-		crestCW.Component(ctx, &ui.Button{Label: "Create run for approval", Type: "submit", Variant: "primary", Icon: "wallet"})
-		crestCW.Raw("\n  </form>\n  ")
+		crestCW.Raw("\n  ")
 	}
-	crestCW.Raw("\n</section>\n")
+	crestCW.Raw("\n  <form class=\"card inline-form card-body\">\n    <input type=\"hidden\" name=\"period\"")
+	crestCW.Attr("value", v.Period)
+	crestCW.Raw(">\n    <span class=\"mono\">")
+	if v.Total != "" {
+		crestCW.Raw("Total ")
+		crestCW.TextString(v.Total)
+	} else {
+		crestCW.Raw("Preview a period to see its total.")
+	}
+	crestCW.Raw("</span>\n    <button class=\"btn btn-primary\" type=\"submit\"")
+	crestCW.Attr("disabled", v.Total == "")
+	crestCW.Raw(">Create run for approval</button>\n  </form>\n</section>\n")
 	return crestCW.Err()
 }
 
@@ -180,17 +221,24 @@ func (v *CommissionRunPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 		{
 			crestC := slot.RenderComponent(crestTrack, crestP0+"1.", &ui.Card{Title: "Period", Children: slot.Fragment{Plain: func(ctx context.Context, crestW io.Writer) error {
 				crestCW := crest.NewWriter(crestW)
-				crestCW.Raw("\n    <form class=\"toolbar\">\n      <label class=\"label\" for=\"period\"><span class=\"label-text\">Period</span></label>\n      <select id=\"period\" name=\"period\">\n        ")
-				for _, p := range v.Periods {
-					_ = p
-					crestCW.Raw("<option")
-					crestCW.Attr("value", p)
-					crestCW.Attr("selected", p == v.Period)
-					crestCW.Raw(">")
-					crestCW.Text(p)
-					crestCW.Raw("</option>")
-				}
-				crestCW.Raw("\n      </select>\n      ")
+				crestCW.Raw("\n    <form class=\"card-body inline-form\">\n      ")
+				crestCW.Component(ctx, &ui.Field{Label: "Period", For: "period", Children: crest.ComponentFunc(func(ctx context.Context, crestW io.Writer) error {
+					crestCW := crest.NewWriter(crestW)
+					crestCW.Raw("<div class=\"select-wrap\"><select id=\"period\" name=\"period\">")
+					for _, p := range v.Periods {
+						_ = p
+						crestCW.Raw("<option")
+						crestCW.Attr("value", p)
+						crestCW.Attr("selected", p == v.Period)
+						crestCW.Raw(">")
+						crestCW.Text(p)
+						crestCW.Raw("</option>")
+					}
+					crestCW.Raw("</select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>")
+					return crestCW.Err()
+				}),
+				})
+				crestCW.Raw("\n      ")
 				crestCW.Component(ctx, &ui.Button{Label: "Preview", Type: "submit", Icon: "search"})
 				crestCW.Raw("\n    </form>\n  ")
 				return crestCW.Err()
@@ -215,18 +263,52 @@ func (v *CommissionRunPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 					}
 					crestD1[0] = crest.AttrValue(crestP1 + "h0")
 					{
-						crestL2 := &slot.Keyed{Template: crestTplCommissionRunPage1}
-						for _, p := range v.Periods {
-							crestK2 := crest.Stringify(p)
-							crestP2 := crestP1 + "1.k" + crestK2 + "."
-							_ = crestP2
-							crestD2 := map[int]any{}
-							crestD2[0] = crest.AttrValue(p)
-							crestD2[1] = crest.AttrValue(p == v.Period)
-							crestD2[2] = crest.Stringify(p)
-							crestL2.Items = append(crestL2.Items, slot.Item{Key: crestK2, Dynamic: crestD2})
+						crestC := slot.RenderComponent(crestTrack, crestP1+"1.", &ui.Field{Label: "Period", For: "period", Children: slot.Fragment{Plain: func(ctx context.Context, crestW io.Writer) error {
+							crestCW := crest.NewWriter(crestW)
+							crestCW.Raw("<div class=\"select-wrap\"><select id=\"period\" name=\"period\">")
+							for _, p := range v.Periods {
+								_ = p
+								crestCW.Raw("<option")
+								crestCW.Attr("value", p)
+								crestCW.Attr("selected", p == v.Period)
+								crestCW.Raw(">")
+								crestCW.Text(p)
+								crestCW.Raw("</option>")
+							}
+							crestCW.Raw("</select><svg class=\"icon select-ind\" aria-hidden=\"true\"><use href=\"#i-chevrons-up-down\"></use></svg></div>")
+							return crestCW.Err()
+						},
+							Live: func(crestTrack *slot.Track) slot.Rendered {
+								ctx := crestTrack.Context()
+								_ = ctx
+								crestH := map[string]slot.Handler{}
+								crestD2 := map[int]any{}
+								crestP2 := crestTrack.Prefix()
+								_ = crestP2
+								{
+									crestL3 := &slot.Keyed{Template: crestTplCommissionRunPage1}
+									for _, p := range v.Periods {
+										crestK3 := crest.Stringify(p)
+										crestP3 := crestP2 + "0.k" + crestK3 + "."
+										_ = crestP3
+										crestD3 := map[int]any{}
+										crestD3[0] = crest.AttrValue(p)
+										crestD3[1] = crest.AttrValue(p == v.Period)
+										crestD3[2] = crest.Stringify(p)
+										crestL3.Items = append(crestL3.Items, slot.Item{Key: crestK3, Dynamic: crestD3})
+									}
+									crestD2[0] = crestL3
+								}
+								return slot.Rendered{Template: crestTplCommissionRunPage2, Dynamic: crestD2, Handlers: crestH}
+							}},
+						})
+						if crestC != nil {
+							for k, v := range crestC.Handlers {
+								crestH[k] = v
+							}
+							crestC.Handlers = nil
 						}
-						crestD1[1] = crestL2
+						crestD1[1] = crestC
 					}
 					{
 						crestC := slot.RenderComponent(crestTrack, crestP1+"2.", &ui.Button{Label: "Preview", Type: "submit", Icon: "search"})
@@ -238,7 +320,7 @@ func (v *CommissionRunPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 						}
 						crestD1[2] = crestC
 					}
-					return slot.Rendered{Template: crestTplCommissionRunPage2, Dynamic: crestD1, Handlers: crestH}
+					return slot.Rendered{Template: crestTplCommissionRunPage3, Dynamic: crestD1, Handlers: crestH}
 				}},
 			})
 			if crestC != nil {
@@ -250,7 +332,7 @@ func (v *CommissionRunPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[1] = crestC
 		}
 	}
-	if crestTrack.Dirty("Period", "Rows", "Total") {
+	if crestTrack.Dirty("Rows", "Total") {
 		crestD0[2] = nil
 		if v.Total != "" {
 			crestD1 := map[int]any{}
@@ -283,7 +365,7 @@ func (v *CommissionRunPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 						crestP2 := crestTrack.Prefix()
 						_ = crestP2
 						{
-							crestL3 := &slot.Keyed{Template: crestTplCommissionRunPage3}
+							crestL3 := &slot.Keyed{Template: crestTplCommissionRunPage4}
 							for _, r := range v.Rows {
 								crestK3 := crest.Stringify(r.Partner)
 								crestP3 := crestP2 + "0.k" + crestK3 + "."
@@ -297,7 +379,7 @@ func (v *CommissionRunPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 							}
 							crestD2[0] = crestL3
 						}
-						return slot.Rendered{Template: crestTplCommissionRunPage4, Dynamic: crestD2, Handlers: crestH}
+						return slot.Rendered{Template: crestTplCommissionRunPage5, Dynamic: crestD2, Handlers: crestH}
 					}},
 				})
 				if crestC != nil {
@@ -308,32 +390,40 @@ func (v *CommissionRunPage) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				}
 				crestD1[0] = crestC
 			}
-			{
-				crestH[crestP1+"h0"] = func(ctx context.Context) error {
-					crestIn := &CreateRun{}
-					crestF := slot.Form(ctx)
-					crestIn.Period = crestF.Get("period")
-					if err := slot.Authorize(ctx, crestIn); err != nil {
-						return err
-					}
-					return v.Create(ctx, crestIn)
-				}
-			}
-			crestD1[1] = crest.AttrValue(crestP1 + "h0")
-			crestD1[2] = crest.AttrValue(v.Period)
-			crestD1[3] = v.Total
-			{
-				crestC := slot.RenderComponent(crestTrack, crestP1+"4.", &ui.Button{Label: "Create run for approval", Type: "submit", Variant: "primary", Icon: "wallet"})
-				if crestC != nil {
-					for k, v := range crestC.Handlers {
-						crestH[k] = v
-					}
-					crestC.Handlers = nil
-				}
-				crestD1[4] = crestC
-			}
-			crestD0[2] = &slot.Rendered{Template: crestTplCommissionRunPage5, Dynamic: crestD1}
+			crestD0[2] = &slot.Rendered{Template: crestTplCommissionRunPage6, Dynamic: crestD1}
 		}
 	}
-	return slot.Rendered{Template: crestTplCommissionRunPage6, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	{
+		crestH[crestP0+"h0"] = func(ctx context.Context) error {
+			crestIn := &CreateRun{}
+			crestF := slot.Form(ctx)
+			crestIn.Period = crestF.Get("period")
+			if err := slot.Authorize(ctx, crestIn); err != nil {
+				return err
+			}
+			return v.Create(ctx, crestIn)
+		}
+	}
+	if crestTrack.Dirty() {
+		crestD0[3] = crest.AttrValue(crestP0 + "h0")
+	}
+	if crestTrack.Dirty("Period") {
+		crestD0[4] = crest.AttrValue(v.Period)
+	}
+	if crestTrack.Dirty("Total") {
+		crestD0[5] = nil
+		if v.Total != "" {
+			crestD1 := map[int]any{}
+			crestP1 := crestP0 + "5."
+			_ = crestP1
+			crestD1[0] = v.Total
+			crestD0[5] = &slot.Rendered{Template: crestTplCommissionRunPage7, Dynamic: crestD1}
+		} else {
+			crestD0[5] = &slot.Rendered{Template: crestTplCommissionRunPage8}
+		}
+	}
+	if crestTrack.Dirty("Total") {
+		crestD0[6] = crest.AttrValue(v.Total == "")
+	}
+	return slot.Rendered{Template: crestTplCommissionRunPage9, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

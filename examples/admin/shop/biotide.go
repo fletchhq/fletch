@@ -368,7 +368,9 @@ func (r readOnly[T, ID]) Find(ctx context.Context, id ID) (T, error) { return r.
 
 // payoutLineRepo is a read-only repository of payout lines that lists
 // the lines of the run or the partner it is reached from.
-type payoutLineRepo struct{ r *admin.NockRepository[PayoutLine, int64] }
+type payoutLineRepo struct {
+	r *admin.NockRepository[PayoutLine, int64]
+}
 
 func (r payoutLineRepo) List(ctx context.Context, q admin.ListQuery) (admin.Page[PayoutLine], error) {
 	if q.Parent != nil {
@@ -385,7 +387,9 @@ func (r payoutLineRepo) List(ctx context.Context, q admin.ListQuery) (admin.Page
 	return r.r.List(ctx, q)
 }
 
-func (r payoutLineRepo) Find(ctx context.Context, id int64) (PayoutLine, error) { return r.r.Find(ctx, id) }
+func (r payoutLineRepo) Find(ctx context.Context, id int64) (PayoutLine, error) {
+	return r.r.Find(ctx, id)
+}
 
 var runStatus = []admin.Option{
 	admin.Opt("pending_approval", "Pending approval").Tone(admin.Warning),

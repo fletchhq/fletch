@@ -164,6 +164,9 @@ select { appearance: none; padding-right: 34px; }
 .card { background: var(--admin-raised); border: 1px solid var(--admin-hairline); border-radius: var(--admin-radius-lg); }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-bottom: 1px solid var(--admin-hairline); }
 .card-title { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--admin-ink-2); }
+.card-body { display: grid; gap: 16px; padding: 16px 18px 18px; }
+.inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.inline-form .field { flex: 1 1 220px; max-width: 360px; }
 .alert { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: var(--admin-radius); border: 1px solid; }
 .alert p { margin: 0; flex: 1; }
 .alert-danger { border-color: color-mix(in oklab, var(--admin-danger) 40%, var(--admin-hairline)); background: color-mix(in oklab, var(--admin-danger) 7%, var(--admin-raised)); }
@@ -507,9 +510,9 @@ progress::-moz-progress-bar { background: var(--admin-accent); border-radius: 99
 .widget.span-2 { grid-column: span 2; }
 .widget.span-3 { grid-column: span 3; }
 .widget.span-4 { grid-column: span 4; }
-.widget-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 0; }
+.widget-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 14px 16px 0; }
 .widget-table .widget-head, .widget-trend .widget-head, .widget-partition .widget-head { padding-bottom: 12px; border-bottom: 1px solid var(--admin-hairline); }
-.widget-heading { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.widget-heading { flex: 1 0 auto; max-width: 100%; min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .widget-title { margin: 0; font-size: 15px; font-weight: 600; }
 .widget-value .widget-title, .widget-value-head { font-size: 12px; }
 .widget.widget-value .widget-title { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--admin-ink-2); }
