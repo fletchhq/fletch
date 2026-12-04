@@ -29,6 +29,10 @@ const makeUsage = `usage:
   fletch make migration <name> [--sql]      a blank database/migrations/<timestamp>_<name>.sql
   fletch make seeder <name>                 database/seeders/<name>.go
   fletch make email <name>                  ui/emails/<name>.{go,crest}, and ui/emails/layout.{go,crest} when missing
+  fletch make resource <name> [--module m] [--table t] [--panel admin]
+                                            an admin resource over a Nock table, its admintest test, and bootstrap/admin.go
+  fletch make admin-page <name> [--module m] [--record <resource>]
+                                            an admin page (a Live view on admin/ui), or a record page of a resource
   flags: --json  print what was written as JSON (failures too, as {"error":{"code","message","hint"}});
          --force  overwrite existing files`
 
@@ -65,7 +69,10 @@ type maker struct {
 	force  bool
 	method string
 	path   string
-	res    makeResult
+	// module, table, panel, and record are the flags of make resource and
+	// make admin-page.
+	modFlag, table, panel, record string
+	res                           makeResult
 }
 
 // edit runs fn, which may change file, and lists file as updated when it
@@ -125,16 +132,20 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	method := fl.String("method", "GET", "handler: the HTTP method")
 	path := fl.String("path", "", "handler: the route path (default /<module>/<name>)")
 	fl.Bool("sql", false, "migration: write a manual SQL migration (the default)")
+	module := fl.String("module", "", "resource, admin-page: the module")
+	table := fl.String("table", "", "resource: the table (default <name>, or <name>s)")
+	panel := fl.String("panel", "admin", "resource, admin-page: the panel bootstrap/admin.go creates")
+	record := fl.String("record", "", "admin-page: make a record page of this resource")
 	wantJSON := slices.Contains(args, "--json") || slices.Contains(args, "-json")
 	if err := fl.Parse(interspersed(args, "json", "force", "sql")); err != nil || fl.NArg() < 2 {
 		if wantJSON {
-			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder|email <name...>"})
+			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder|email|resource|admin-page <name...>"})
 		}
 		fmt.Fprintln(stderr, makeUsage)
 		return 2
 	}
 	kind, rest := fl.Arg(0), fl.Args()[1:]
-	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "email": 1, "handler": 2, "live": 2, "job": 2, "policy": 2}
+	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "email": 1, "resource": 1, "admin-page": 1, "handler": 2, "live": 2, "job": 2, "policy": 2}
 	n, ok := want[kind]
 	if !ok || len(rest) != n {
 		if *asJSON {
@@ -151,6 +162,14 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return makeFail(*asJSON, stdout, stderr, 2, &makeError{Code: "invalid_name", Message: fmt.Sprintf("fletch make %s: %q is not a name", kind, a), Hint: "use lower-case letters, digits, and '_', starting with a letter"})
 		}
 	}
+	for _, v := range []string{*module, *table, *record} {
+		if v != "" && !identRE.MatchString(v) {
+			return makeFail(*asJSON, stdout, stderr, 2, &makeError{Code: "invalid_name", Message: fmt.Sprintf("fletch make %s: %q is not a name", kind, v), Hint: "use lower-case letters, digits, and '_', starting with a letter"})
+		}
+	}
+	if !panelIDFlagRE.MatchString(*panel) {
+		return makeFail(*asJSON, stdout, stderr, 2, &makeError{Code: "invalid_name", Message: fmt.Sprintf("--panel %q is not a panel id", *panel), Hint: "use lower-case letters, digits, and '-', starting with a letter"})
+	}
 	if kind == "handler" {
 		*method = strings.ToUpper(*method)
 		if !validMethods[*method] {
@@ -163,7 +182,7 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if _, err := os.Stat("go.mod"); err != nil {
 		return makeFail(*asJSON, stdout, stderr, 1, &makeError{Code: "no_app", Message: "run it in the app root, next to go.mod", Hint: "cd into the app, or create one with fletch new <name>"})
 	}
-	mk := &maker{force: *force, method: *method, path: *path, res: makeResult{Kind: kind, Files: []string{}}}
+	mk := &maker{force: *force, method: *method, path: *path, modFlag: *module, table: *table, panel: *panel, record: *record, res: makeResult{Kind: kind, Files: []string{}}}
 	var err error
 	switch kind {
 	case "module":
@@ -184,6 +203,10 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = mk.seeder(rest[0])
 	case "email":
 		err = mk.email(ctx, rest[0], stderr)
+	case "resource":
+		err = mk.resource(rest[0])
+	case "admin-page":
+		err = mk.adminPage(ctx, rest[0], stderr)
 	}
 	if err != nil {
 		me := asMakeError(err)
@@ -209,6 +232,8 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+var panelIDFlagRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 var validMethods = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true, "OPTIONS": true}
 

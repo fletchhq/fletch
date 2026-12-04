@@ -1,0 +1,32 @@
+package catalog
+
+import (
+	"time"
+
+	"github.com/fletchhq/fletch/admin"
+
+	"example.com/demo/modules/catalog/schema"
+)
+
+// ProductResource is the admin resource over the products table. fletch make resource
+// wrote it; it is yours to change.
+func ProductResource(categoriesResource *admin.Resource[schema.CategoriesRow, int64]) *admin.Resource[schema.ProductsRow, int64] {
+	return admin.NewResource("products", admin.NockRepo[schema.ProductsRow](schema.Products, schema.Products.ID, admin.Unscoped(), admin.Version(schema.Products.UpdatedAt)),
+		admin.Labels("Product", "Products"), admin.Kind("product")).
+		Key(func(r *schema.ProductsRow) int64 { return r.ID }).
+		Title(func(r *schema.ProductsRow) string { return r.Name }).
+		Fields(
+			admin.Text("name", admin.Get(func(r *schema.ProductsRow) string { return r.Name })).Col(schema.Products.Name).Required().Searchable(),
+			admin.Text("sku", admin.Get(func(r *schema.ProductsRow) string { return r.SKU })).MaxLen(32).Col(schema.Products.SKU).Required().Sortable().Searchable(),
+			admin.Money("price_cents", admin.Get(func(r *schema.ProductsRow) int64 { return r.PriceCents }), "USD").Col(schema.Products.PriceCents).Required().Sortable(),
+			admin.Number("stock", admin.Get(func(r *schema.ProductsRow) int32 { return r.Stock })).Col(schema.Products.Stock),
+			admin.Toggle("active", admin.Get(func(r *schema.ProductsRow) bool { return r.Active })).Col(schema.Products.Active),
+			admin.Status("status", admin.Get(func(r *schema.ProductsRow) string { return r.Status }), admin.Opt("draft", "Draft"), admin.Opt("active", "Active")).Editable().Col(schema.Products.Status).Required(),
+			admin.BelongsTo("category_id", admin.GetNull(func(r *schema.ProductsRow) *int64 { return r.CategoryID }), categoriesResource).Col(schema.Products.CategoryID).Nullable(),
+			admin.Text("notes", admin.GetNull(func(r *schema.ProductsRow) *string { return r.Notes })).Col(schema.Products.Notes).Nullable(),
+			admin.Date("released_on", admin.GetNull(func(r *schema.ProductsRow) *time.Time { return r.ReleasedOn })).Col(schema.Products.ReleasedOn).Nullable(),
+			admin.JSON("specs", admin.Get(func(r *schema.ProductsRow) []byte { return r.Specs })).Col(schema.Products.Specs).Nullable(),
+			admin.DateTime("created_at", admin.Get(func(r *schema.ProductsRow) time.Time { return r.CreatedAt })).Col(schema.Products.CreatedAt).ExceptOnForms().Sortable(),
+			admin.DateTime("updated_at", admin.Get(func(r *schema.ProductsRow) time.Time { return r.UpdatedAt })).Col(schema.Products.UpdatedAt).ExceptOnForms().Sortable(),
+		)
+}
