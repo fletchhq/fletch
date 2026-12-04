@@ -106,7 +106,7 @@ Build the compiler with `CGO_ENABLED=0 go build -tags fletchbuild -o .fletch/bin
 
 Built-in elements use only the public `crest/ast` and `crest/plugin` API:
 
-- `<f:icon name="lucide:check" size="16" class="..." />` inlines `assets/icons/lucide/check.svg` at build time. `name` must be a constant.
+- `<f:icon name="lucide:check" size="16" stroke="1.75" class="..." />` inlines `assets/icons/lucide/check.svg` at build time. `name`, `size`, `class`, and `stroke` also take Go expressions; a dynamic `name` renders from the set installed with `iconset.Use` (see [docs/crest-plugins.md](docs/crest-plugins.md#ficon)).
 
 ## CLI
 

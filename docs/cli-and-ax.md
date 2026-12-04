@@ -152,7 +152,7 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 
 ## fletch db
 
-`fletch db generate [name]` diffs `modules/*/schema.go` against `database/migrations/snapshot.json` and writes a migration; `fletch db migrate|rollback|status|fresh|seed` run the built-in migrator on SQLite or Postgres. See [data-and-migrations.md](data-and-migrations.md).
+`fletch db generate [name]` diffs `modules/*/schema/schema.go` and `modules/*/schema.go` against `database/migrations/snapshot.json` and writes a migration; `fletch db migrate|rollback|status|fresh|seed` run the built-in migrator on SQLite or Postgres. See [data-and-migrations.md](data-and-migrations.md).
 
 ## App commands
 

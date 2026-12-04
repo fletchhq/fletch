@@ -8,8 +8,8 @@
 main.go                thin entry: bootstrap.App().Main(ctx)
 bootstrap/app.go       config, database, storage, and app.Mount(...)
 config/                typed config structs; config/*.yaml
-modules/<domain>/      module.go  routes.go  handlers.go  service.go
-                       schema.go  schema_gen.go  store.go
+modules/<domain>/      module.go  routes.go  handlers.go  service.go  store.go
+                       schema/schema.go  schema/schema_gen.go
                        views/*.crest  jobs.go  events.go  policy.go  *_test.go
 ui/layouts/            shared page layouts
 ui/components/         shared Crest UI primitives
@@ -76,7 +76,21 @@ if err := app.Mount(home.New(db, "shop"), posts.New(db)); err != nil { ... }
 
 `Mount` registers in order and fails on an empty or repeated name or on any `Register` error.
 
-A module exposes a `Service` (its public API) and events (`events.go`, typed pub/sub topics). Its `store.go`, `schema.go`, and `schema_gen.go` are private to it.
+A module exposes a `Service` (its public API) and events (`events.go`, typed pub/sub topics). Its `store.go` and its `schema/` package are private to it.
+
+## Module schemas
+
+A module declares its tables in `modules/<domain>/schema/schema.go` (`package schema`), and `fletch gen` writes the generated rows, inputs, and columns next to it in `schema/schema_gen.go`. Any package of the module imports them, so a sub-package such as `modules/tours/core` can query the module's tables while `modules/tours` imports `core` for its Service:
+
+```go
+import "example.com/app/modules/tours/schema"
+
+rows, err := nock.All[schema.ToursRow](ctx, db, nock.Select(schema.Tours.AllColumns()...).From(schema.Tours))
+```
+
+`fletch make module` writes this layout. A module may instead keep `schema.go` in its root package, the layout before `schema/`; `fletch gen` then writes `schema_gen.go` beside it, and nothing else changes. A module may not have both.
+
+To move a module to `schema/`: move `schema.go` to `schema/schema.go`, change its package clause to `package schema`, run `fletch gen`, and import the tables from the module's code as `schema.<Table>`. `fletch gen` removes the old generated `modules/<domain>/schema_gen.go`. Table ownership, `snapshot.json`, and migrations do not change: the tables still belong to `modules/<domain>`.
 
 ## fletch make
 
@@ -93,7 +107,7 @@ Run in the app root. Every generator takes `--json` (what was created and update
 | `fletch make migration <name> [--sql]` | A blank `database/migrations/<timestamp>_<name>.sql` |
 | `fletch make seeder <name>` | `database/seeders/<name>.go` |
 
-Output lists `created` files and `updated` files (an edited `routes.go`, `jobs.go`, `policy.go`, or `bootstrap/app.go`), then `next:` steps. After `make module`: edit `schema.go`, run `fletch gen`, then `fletch db generate create_<name>` and `fletch db migrate`.
+Output lists `created` files and `updated` files (an edited `routes.go`, `jobs.go`, `policy.go`, or `bootstrap/app.go`), then `next:` steps. After `make module`: edit `schema/schema.go`, run `fletch gen`, then `fletch db generate create_<name>` and `fletch db migrate`.
 
 ## fletch check
 
@@ -102,7 +116,7 @@ Output lists `created` files and `updated` files (an edited `routes.go`, `jobs.g
 | Code | Reports |
 | --- | --- |
 | `W0510` | Module boundary: a module imports a package inside another module, or uses another module's schema or store names (`posts.PostsRow`, `users.Users`). Call the other module's `Service`, or subscribe to its events. |
-| `W0511` | Table ownership: a module's SQL or builder reads or writes a table that another module owns. |
+| `W0511` | Table ownership: a module's SQL or builder reads or writes a table that another module owns, or a module imports another module's `schema` package. A module's own packages may import its `schema` package. |
 | `W0512` | A directory under `modules/` that `bootstrap` never mounts. |
 | `W0513` | `schema.go` declares changes that no migration has: run `fletch db generate`. |
 | `W0514` | `openapi.json` is stale: run `fletch gen openapi`. |
