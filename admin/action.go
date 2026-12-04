@@ -682,9 +682,11 @@ var errRunExists = errors.New("admin: the run already exists")
 
 // queueRun records a queued run and enqueues its job. On a queue that takes
 // the panel's transaction, the run, the job, the action's writes, and the
-// audit event commit together. Otherwise the job is enqueued after the
-// transaction, and the run is audited only once the queue has the job; a
-// failed enqueue marks the run failed.
+// audit event commit together. On one that does not, the job is enqueued
+// before the transaction commits, so a failed enqueue rolls the action's
+// writes back and leaves only a failed run; RunMiddleware waits for the run
+// to commit before the job starts. Without a transaction the job is enqueued
+// after the writes. Either way the run is audited once the queue has the job.
 func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *actionState, ev *audit.Event, rec RunRecord, ids []ID, in any) (actionOutcome, error) {
 	p, am := rt.p, def.actionMeta()
 	info := RunInfo{ID: rec.ID}
@@ -706,6 +708,7 @@ func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *
 	}
 	var late *quiver.EnqueueItem
 	var err error
+	outside, fallbackFailed := false, false
 	inTx := am.transactional && p.hasTx()
 	if inTx {
 		err = p.runTx(ctx, func(ctx context.Context, tx any) error {
@@ -717,7 +720,11 @@ func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *
 				if !errors.Is(err, quiver.ErrNoTx) {
 					return err
 				}
-				late = &item
+				if _, err := p.queue.EnqueueRaw(ctx, item); err != nil {
+					fallbackFailed = true
+					return err
+				}
+				outside = true
 				return nil
 			}
 			if p.txRec != nil {
@@ -735,10 +742,14 @@ func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *
 		return actionOutcome{again: true, queued: &existing}, nil
 	}
 	if err == nil && late != nil {
+		outside = true
 		_, err = p.queue.EnqueueRaw(ctx, *late)
 	}
 	if err != nil {
 		p.recordFailure(ctx, *ev)
+		if fallbackFailed {
+			p.state.BeginRun(ctx, rec)
+		}
 		if _, rerr := p.state.Run(ctx, rec.ID); rerr == nil {
 			p.updateRun(ctx, rec.ID, RunUpdate{State: RunFailed, Error: "could not queue the action"})
 		}
@@ -746,7 +757,7 @@ func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *
 		return actionOutcome{}, err
 	}
 	switch {
-	case late != nil:
+	case outside:
 		p.recordOutside(ctx, *ev)
 	case p.txRec == nil:
 		p.recordAfter(ctx, *ev)

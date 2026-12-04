@@ -32,6 +32,8 @@ type relManager struct {
 	childData   *views.FormData
 	childCreate bool
 	childSing   string
+	childRel    string
+	childID     string
 
 	del      string
 	delTitle string
@@ -224,7 +226,7 @@ func (m *relManager) create(c *live.Ctx, ctx context.Context, rel relationRT) er
 		m.refuse(c, ctx, rel, err)
 		return nil
 	}
-	m.child, m.childData, m.childCreate, m.childSing = h, nil, true, trt.info().singular
+	m.child, m.childData, m.childCreate, m.childSing, m.childRel, m.childID = h, nil, true, trt.info().singular, rel.key(), ""
 	return nil
 }
 
@@ -256,7 +258,7 @@ func (m *relManager) editRow(c *live.Ctx, ctx context.Context, rel relationRT, i
 		m.refuse(c, ctx, rel, err)
 		return nil
 	}
-	m.child, m.childData, m.childCreate, m.childSing = h, nil, false, trt.info().singular
+	m.child, m.childData, m.childCreate, m.childSing, m.childRel, m.childID = h, nil, false, trt.info().singular, rel.key(), id
 	return nil
 }
 
@@ -299,10 +301,21 @@ func (m *relManager) deleteRow(c *live.Ctx, ctx context.Context, rel relationRT)
 }
 
 // childEvent runs a form event on the open child form; a save that
-// succeeds closes it.
+// succeeds closes it. Saving an edit checks again that the child belongs to
+// the parent, as a confirmed delete does.
 func (m *relManager) childEvent(c *live.Ctx, ctx context.Context, name string, payload json.RawMessage) error {
 	if m.child == nil {
 		return ErrNotFound
+	}
+	if name == "form.save" && !m.childCreate {
+		rel := m.res.relation(m.childRel)
+		if rel == nil {
+			return ErrNotFound
+		}
+		if _, ok := m.member(c, ctx, rel, "update", m.childID); !ok {
+			m.child, m.childData, m.recount = nil, nil, true
+			return nil
+		}
 	}
 	data, to, err := m.p.formEvent(c, ctx, m.child, name, payload)
 	if data != nil {

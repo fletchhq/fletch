@@ -18,6 +18,10 @@ const (
 	runMetaKey    = "admin.run"
 	runHeartbeat  = 10 * time.Second
 	progressEvery = 250 * time.Millisecond
+	// runCommitGrace is how long a job waits for its run to become visible:
+	// a queue without transactions takes the job before the run commits.
+	runCommitGrace = 5 * time.Second
+	runCommitPoll  = 50 * time.Millisecond
 )
 
 // RunEvent is a change of an action run, published on the topic
@@ -144,6 +148,9 @@ func (p *Panel) RunMiddleware() quiver.Middleware {
 				return next(ctx, j)
 			}
 			if _, err := p.stateStore().Run(ctx, id); err != nil {
+				if errors.Is(err, ErrNotFound) && !j.EnqueuedAt.IsZero() && time.Since(j.EnqueuedAt) < runCommitGrace {
+					return quiver.Snooze(runCommitPoll)
+				}
 				return next(ctx, j)
 			}
 			rc := &runCtx{p: p, info: RunInfo{ID: id}}
