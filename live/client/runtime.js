@@ -489,7 +489,7 @@ export function boot(root) {
   const mode = root.dataset.fTransport;
   // endpoint is where the root attaches when it is not the page's own URL.
   const endpoint = root.dataset.fEndpoint;
-  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, sse: mode === "sse" || typeof WebSocket === "undefined" };
+  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, w: [], sse: mode === "sse" || typeof WebSocket === "undefined" };
   const here = () => location.pathname + location.search;
   const target = () => endpoint || here();
   // POST headers for SSE+POST: CSRF middleware in front of the page wants
@@ -587,9 +587,12 @@ export function boot(root) {
   bindings();
 
   // SSE+POST events go out one at a time so the server sees them in order.
+  // Events sent while no transport is open wait in st.w, up to 32, and go
+  // out after the next join.
   const send = (m) => {
     if (st.ws && st.ws.readyState === 1) return st.ws.send(JSON.stringify(m));
-    if (!st.c || m.t === "ping") return;
+    if (m.t === "ping") return;
+    if (!st.c) return st.w.length < 32 ? st.w.push(m) : lost(m.ref, "too many events before connect");
     const es = st.es;
     m.c = st.c;
     const post = () => fetch(target(), { method: "POST", headers: hdrs({ "Content-Type": "application/json" }), body: JSON.stringify(m) })
@@ -623,6 +626,15 @@ export function boot(root) {
       bindings();
     }
     root.dispatchEvent(new CustomEvent("fletch:error", { detail: e }));
+  };
+  // W6014 is the client's own code for an event the server never answered.
+  const lost = (ref, msg) => fail({ t: "err", ref, d: { code: "W6014", msg } });
+  const flush = () => { for (const m of st.w.splice(0)) send(m); };
+  // cut rejects the calls sent on a transport that closed: their answer
+  // would have come on it. Queued calls wait for the next one.
+  const cut = () => {
+    const q = new Set(st.w.map((m) => m.ref));
+    for (const r of [...calls.keys()]) if (!q.has(r)) lost(r, "connection lost");
   };
 
   const frame = (f) => {
@@ -688,11 +700,13 @@ export function boot(root) {
       opened = true;
       st.retry = 0;
       ws.send(JSON.stringify(join()));
+      flush();
     };
     ws.onmessage = (m) => frame(JSON.parse(m.data));
     ws.onclose = () => {
       if (st.ws !== ws) return;
       st.ws = null;
+      cut();
       if (!opened && mode !== "ws") st.sse = true;
       retry();
     };
@@ -704,6 +718,7 @@ export function boot(root) {
     if (!s || st.es !== s) return;
     s.abort();
     st.es = st.c = st.q = null;
+    cut();
     retry();
   };
   // sse POSTs the join and reads the reply as an event stream, so the
@@ -733,6 +748,7 @@ export function boot(root) {
             if (f.t === "open") {
               st.c = f.c;
               st.retry = 0;
+              flush();
             } else frame(f);
           }
         }

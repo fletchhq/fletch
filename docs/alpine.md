@@ -55,7 +55,7 @@ document.addEventListener("alpine:init", () => {
 
 ## `$fletch`
 
-`$fletch` talks to the closest `[data-f-live]` ancestor of the element. It works before the Live runtime has connected: calls wait for it.
+`$fletch` talks to the closest `[data-f-live]` ancestor of the element. It works before the Live runtime has connected: up to 32 pushes and calls wait for the connection and go out in order once it opens. A call still waiting for its answer when the connection drops rejects with `W6014` (`connection lost`), since the answer would have come on that connection; the server may or may not have run it. A 33rd event before the connection opens rejects with `W6014` at once.
 
 | Call | Does |
 | --- | --- |

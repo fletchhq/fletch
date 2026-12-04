@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -225,6 +227,9 @@ type bridgeView struct {
 	show     bool
 	variantB bool
 	rows     []string
+	// stall, when set, makes the "stall" event block until it is closed,
+	// after a send on stalled.
+	stall, stalled chan struct{}
 }
 
 func (v *bridgeView) Mount(*live.Ctx) error      { return nil }
@@ -259,6 +264,9 @@ func (v *bridgeView) HandleEvent(c *live.Ctx, name string, payload json.RawMessa
 		return c.PushEvent("echo", x)
 	case "fail":
 		return errors.New("boom")
+	case "stall":
+		v.stalled <- struct{}{}
+		<-v.stall
 	case "open":
 		v.Open.Set(true)
 	case "show":
@@ -324,6 +332,12 @@ document.addEventListener("alpine:init", () => {
 // <f:alpine mode=mode />, as alpinert.Tags.
 func serveAlpineApp(t *testing.T, csp map[string][]string, mode, head string, view func() live.Component, opts ...alpine.Option) *httptest.Server {
 	t.Helper()
+	srv := httptest.NewServer(alpineHandler(csp, mode, head, view, nil, opts...))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func alpineHandler(csp map[string][]string, mode, head string, view func() live.Component, lopts []live.Option, opts ...alpine.Option) http.Handler {
 	layout := func(w io.Writer, r *http.Request, root []byte) error {
 		io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><script nonce="`+secure.Nonce(r.Context())+`">`+head+`</script>`)
 		if err := alpinert.Tags(mode).Render(r.Context(), w); err != nil {
@@ -335,13 +349,11 @@ func serveAlpineApp(t *testing.T, csp map[string][]string, mode, head string, vi
 		return err
 	}
 	app := fletch.New(fletch.WithAlpine(opts...), fletch.WithRoutes(func(r *router.Router) {
-		fletch.MountLive(r, "page", "/page", view, live.WithLayout(layout))
+		fletch.MountLive(r, "page", "/page", view, append([]live.Option{live.WithLayout(layout)}, lopts...)...)
 	}))
 	cfg := secure.Default()
 	cfg.CSP = csp
-	srv := httptest.NewServer(secure.New(cfg)(app.Handler()))
-	t.Cleanup(srv.Close)
-	return srv
+	return secure.New(cfg)(app.Handler())
 }
 
 // TestBrowserAlpineCSPBridge loads a Live page that uses @alpinejs/csp
@@ -422,6 +434,112 @@ func TestBrowserAlpineCSPBridge(t *testing.T) {
 	page.waitFor("no leaked listeners", `JSON.stringify([t.pings, t.rowPings])`,
 		fmt.Sprintf(`[%d,{"a":%d,"b":%d,"c":%d}]`, b.Panel+1, b.Rows["a"]+1, b.Rows["b"], b.Rows["c"]+1))
 	page.noProblems()
+}
+
+// holdConnect holds every WebSocket upgrade and SSE join until release is
+// closed, and records the connections the WebSocket handler hijacks.
+type holdConnect struct {
+	h       http.Handler
+	release chan struct{}
+	held    chan struct{}
+	conns   chan net.Conn
+}
+
+func (hc *holdConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ws := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	if !ws && !(r.Method == http.MethodPost && strings.Contains(r.Header.Get("Accept"), "text/event-stream")) {
+		hc.h.ServeHTTP(w, r)
+		return
+	}
+	select {
+	case hc.held <- struct{}{}:
+	default:
+	}
+	select {
+	case <-hc.release:
+	case <-r.Context().Done():
+		return
+	}
+	hc.h.ServeHTTP(&hijackRecorder{w, hc.conns}, r)
+}
+
+type hijackRecorder struct {
+	http.ResponseWriter
+	conns chan net.Conn
+}
+
+func (h *hijackRecorder) Unwrap() http.ResponseWriter { return h.ResponseWriter }
+func (h *hijackRecorder) Flush()                      { http.NewResponseController(h.ResponseWriter).Flush() }
+func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, rw, err := http.NewResponseController(h.ResponseWriter).Hijack()
+	if err == nil {
+		select {
+		case h.conns <- c:
+		default:
+		}
+	}
+	return c, rw, err
+}
+
+func recv(t *testing.T, what string, ch chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// TestBrowserAlpineCallBeforeConnect calls $fletch.call and $fletch.push
+// while the Live transport is still connecting: they wait, go out in order
+// once it opens, and the call resolves. A call in flight when the
+// transport drops rejects with W6014.
+func TestBrowserAlpineCallBeforeConnect(t *testing.T) {
+	findChrome(t)
+	for _, tc := range []struct {
+		name string
+		mode live.TransportMode
+	}{{"websocket", live.TransportAuto}, {"sse", live.TransportSSE}} {
+		t.Run(tc.name, func(t *testing.T) {
+			stall, stalled := make(chan struct{}), make(chan struct{}, 1)
+			hc := &holdConnect{release: make(chan struct{}), held: make(chan struct{}, 1), conns: make(chan net.Conn, 8)}
+			hc.h = alpineHandler(secure.Default().CSP, "", bridgeComponents, func() live.Component {
+				return &bridgeView{stall: stall, stalled: stalled}
+			}, []live.Option{live.WithTransport(tc.mode)})
+			srv := httptest.NewServer(hc)
+			t.Cleanup(srv.Close)
+			release := sync.OnceFunc(func() { close(hc.release) })
+			t.Cleanup(func() { close(stall); release() })
+
+			page := launchChrome(t)
+			page.recordProblems()
+			page.call("Page.navigate", map[string]any{"url": srv.URL + "/page"})
+			recv(t, "the held connect", hc.held)
+			page.waitFor("Alpine ready", `String(!!window.fx)`, "true")
+
+			page.eval(`window.res = [];
+fx.call("echo", { x: 41 }).then(() => res.push("ok " + document.querySelector("#count").textContent), (e) => res.push("err " + e.code + ":" + e.message));
+fx.push("open")`)
+			time.Sleep(300 * time.Millisecond)
+			if got := page.eval(`JSON.stringify(res) + document.querySelector("#count").textContent`); got != "[]0" {
+				t.Fatalf("before connect: res+count = %q, want []0", got)
+			}
+
+			release()
+			page.waitFor("call resolved once connected", `JSON.stringify(res)`, `["ok 1"]`)
+			page.waitFor("call payload reached HandleEvent", `document.querySelector("#a-echo").textContent`, "41")
+			page.waitFor("push reached the server after the call", `document.querySelector("#count").textContent + "/" + document.querySelector("#a-open").textContent`, "2/yes")
+			page.noProblems()
+
+			page.eval(`fx.call("stall").then(() => res.push("stall ok"), (e) => res.push("stall " + e.code + ":" + e.message))`)
+			recv(t, "the stalled event", stalled)
+			for len(hc.conns) > 0 {
+				(<-hc.conns).Close()
+			}
+			srv.CloseClientConnections()
+			page.waitFor("in-flight call rejected on disconnect", `JSON.stringify(res)`, `["ok 1","stall W6014:connection lost"]`)
+		})
+	}
 }
 
 func atoi(t *testing.T, s string) int {
