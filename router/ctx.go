@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"unsafe"
@@ -148,11 +149,14 @@ func (c *Ctx) ParseForm() error {
 }
 
 // ParseFormLimit is ParseForm with a body limit of maxBytes, for uploads
-// larger than 1 MiB. Multipart files past 32 MiB spill to temporary files.
-// Call it in a Bind method before BindStruct, which then reuses the parsed
-// form.
+// larger than 1 MiB; a limit of zero or less is the default 1 MiB.
+// Multipart files past 32 MiB spill to temporary files. Call it in a Bind
+// method before BindStruct, which then reuses the parsed form.
 func (c *Ctx) ParseFormLimit(maxBytes int64) error {
 	c.check()
+	if maxBytes <= 0 {
+		maxBytes = maxBodyBytes
+	}
 	if c.r.PostForm != nil {
 		return nil
 	}
@@ -212,6 +216,25 @@ func (c *Ctx) FormValue(name string) (string, bool) {
 func (c *Ctx) FormAll(name string) []string {
 	c.check()
 	return c.r.PostForm[name]
+}
+
+// FormFile returns the first file uploaded as name in a multipart body, or
+// nil. Call ParseForm first.
+func (c *Ctx) FormFile(name string) *multipart.FileHeader {
+	if fs := c.FormFiles(name); len(fs) > 0 {
+		return fs[0]
+	}
+	return nil
+}
+
+// FormFiles returns every file uploaded as name in a multipart body. Call
+// ParseForm first.
+func (c *Ctx) FormFiles(name string) []*multipart.FileHeader {
+	c.check()
+	if c.r.MultipartForm == nil {
+		return nil
+	}
+	return c.r.MultipartForm.File[name]
 }
 
 // DecodeJSON decodes the request body, at most 1 MiB, into v. An empty

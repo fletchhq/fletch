@@ -42,6 +42,56 @@ func (in *ListTasks) Authorize(ctx context.Context) error {
 - `Authorize` returning an error answers 403; a `*router.StatusError` picks the status.
 - `form` and `query` tags take a `trim` option for string fields: `form:"email,trim"` trims spaces before `validate` runs.
 
+### Embedded mixins and shared fields
+
+An input may get `Authorize` and its fields from embedded structs, of its own package or another:
+
+```go
+// package web
+type SignedIn struct{}
+
+func (SignedIn) Authorize(ctx context.Context) error { return NeedUser(ctx) }
+
+type ContactFields struct {
+	First string `form:"first,trim" validate:"required"`
+	Email string `form:"email" validate:"required"`
+}
+
+// package contacts
+type EditContact struct {
+	web.SignedIn
+	web.ContactFields
+	ID int64 `path:"id"`
+}
+```
+
+- `Authorize` promoted from an embedded type (or an embedded `fletch.Public`, at any depth) makes the struct an input. `fletch gen` writes `Bind` on the outer struct, so a mixin's own `Bind` never stands in for it.
+- Fields promoted from embedded structs bind like the input's own, including through unexported embedded structs, nested embeddings, and embedded pointers, which are allocated when nil.
+- Go's promotion rules apply: a field hides a deeper field with the same Go name, and two fields with one name at the same depth bind neither. A field also hides a deeper field with the same `path`, `query`, or `form` name, so an input overrides one field of a shared struct by declaring its own.
+- A field promoted through an embedded pointer to an unexported type cannot be allocated and is an error.
+- A `path` tag still needs the `{name}` in the route pattern, so keep `path` fields on the input, not in a struct that routes without that parameter share.
+
+### File uploads
+
+A `form` field of type `*multipart.FileHeader` takes the first file uploaded under that name, and `[]*multipart.FileHeader` takes all of them:
+
+```go
+type UploadPhoto struct {
+	web.SignedIn
+	router.FormErrors
+	Caption string                  `form:"caption"`
+	Photo   *multipart.FileHeader   `form:"photo" validate:"required"`
+	Extras  []*multipart.FileHeader `form:"extra" validate:"max=4"`
+}
+
+func (UploadPhoto) MaxFormBytes() int64 { return 5 << 20 }
+```
+
+- The form body, files included, is limited to 1 MiB. An input with `MaxFormBytes() int64` (`router.FormLimiter`) raises the limit for its route (zero or less keeps 1 MiB); parts past 32 MiB go to temporary files. A body over the limit is a bind error.
+- No file leaves the field nil. `validate:"required"` reports a missing file; `min` and `max` count the files of a slice.
+- A request that is not `multipart/form-data` binds its other form fields and leaves file fields nil.
+- `c.FormFile(name)` and `c.FormFiles(name)` read uploads in a hand-written `Bind` after `c.ParseForm` or `c.ParseFormLimit`.
+
 ## Errors
 
 A typed route's handler or `Authorize` may return any error. The status is chosen in this order:
@@ -145,7 +195,7 @@ r.Use(ratelimit.New(10, time.Minute,
 
 `fletch check --json` reports:
 
-- W0201: a struct with binding tags or a `Bind` method has no `Authorize` and does not embed `fletch.Public`.
+- W0201: a struct with binding tags or a `Bind` method has no `Authorize` and does not embed `fletch.Public`. Both count when promoted from an embedded struct of the app module, in the same package or another; a struct that another struct embeds is a mixin and is not reported. Types from other modules are not followed.
 - W0207 (warning): `Authorize` only returns nil. Embed `fletch.Public` to say so on purpose.
 
 ## Sessions and users
