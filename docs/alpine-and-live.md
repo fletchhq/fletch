@@ -28,7 +28,7 @@ app := fletch.New(
 
 ### 2. Register the Crest Plugin
 
-Register `alpine.Element()` in `fletch.plugins.go` under the `fletchbuild` tag:
+Add `alpine.Element()` to the element list in `fletch.plugins.go`, next to the scaffold's `icon.Element()`:
 
 ```go
 //go:build fletchbuild
@@ -36,14 +36,17 @@ Register `alpine.Element()` in `fletch.plugins.go` under the `fletchbuild` tag:
 package main
 
 import (
-	"github.com/fletchhq/fletch/crest/plugin"
+	"github.com/fletchhq/fletch/cmd/fletchbuild"
 	"github.com/fletchhq/fletch/elements/alpine"
+	"github.com/fletchhq/fletch/elements/icon"
 )
 
-func init() {
-	plugin.Register(alpine.Element())
+func main() {
+	fletchbuild.Main(fletchbuild.Elements(icon.Element(), alpine.Element()))
 }
 ```
+
+`fletch gen` rebuilds the cached compiler in `.fletch/bin/compiler` when this file changes.
 
 ### 3. Render `<f:alpine />` in the Layout
 
@@ -54,12 +57,12 @@ Place `<f:alpine />` inside `<head>` in `ui/layouts/app.crest`, outside any Live
 <html lang="en">
 <head>
 	<meta charset="utf-8" />
-	<slot:head />
+	<slot name="head" />
 	<f:alpine />
 </head>
 <body>
 	<slot />
-	<slot:scripts />
+	<slot name="scripts" />
 </body>
 </html>
 ```
@@ -183,7 +186,7 @@ Live and Alpine coordinate automatically during DOM updates:
 
 1. Before removing elements during a replaced branch, removed keyed row, or full re-render, Live calls `Alpine.destroyTree` so component `destroy()` hooks run and `$fletch.on` listeners detach cleanly.
 2. After inserting new elements, Live calls `Alpine.initTree` before dispatching any `PushEvent` payloads delivered in the same frame.
-3. Keyed rows (`key=...`) that move positions preserve their Alpine state.
+3. Keyed rows (`{for ... key <expr>}`) that move positions preserve their Alpine state.
 4. Elements marked with `data-f-ignore` and a stable `id` keep their Alpine state across re-renders.
 
 Keep DOM ownership separated between Live and Alpine. Do not put Crest dynamic expressions inside `<template x-if>`, `<template x-for>`, `x-html`, or `x-text`. Wrap subtrees whose structure Alpine controls in `data-f-ignore`:
@@ -237,10 +240,12 @@ for _, p := range b.Paths() {
 }
 
 // Inject the tag renderer into request context for <f:alpine />
-ctx = alpinert.WithTags(ctx, func(mode string) (string, error) {
-	return b.Tags(mode, nonce)
+ctx = alpinert.WithTags(ctx, func(ctx context.Context, mode string) (string, error) {
+	return b.Tags(alpine.Mode(mode), nonce)
 })
 ```
+
+`alpinert` is `github.com/fletchhq/fletch/elements/alpine/rt`. Its `TagsFunc` receives the render context and the `mode` attribute of `<f:alpine />` as a string (`""`, `"csp"`, or `"standard"`); convert it to `alpine.Mode` for `Bundle.Tags`. `nonce` is the CSP nonce of the current request.
 
 When mounting standalone Live components, pass `live.WithSignalNames(...)` so Live writes `data-f-signals` on the root element for `$fletch.signal` lookups.
 

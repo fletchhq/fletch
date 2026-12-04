@@ -67,14 +67,30 @@ type Component interface {
 
 Render a Crest email component into `Message.HTML` with `mail.RenderHTML(ctx, c) (string, error)`, and provide a plain-text fallback in `Message.Text`.
 
+The generated `Welcome` props have `Subject` and `Name`. Add the fields your template needs, such as a dashboard link, in `ui/emails/welcome.go`:
+
+```go
+package emails
+
+type Welcome struct {
+	Subject      string
+	Name         string
+	DashboardURL string
+}
+```
+
+The template lives in the same `emails` package as the layout, so it refers to it as `<Layout>`, and reads props through the receiver `w` (from `Welcome`):
+
 ```html
 <!-- ui/emails/welcome.crest -->
-<emails.Layout title="Welcome">
-  <h1>Welcome, {name}</h1>
+<Layout title={w.Subject}>
+  <h1 style="margin:0 0 16px;font-size:22px;">Welcome, {w.Name}</h1>
   <p>Your account is ready. Your starter guide is attached.</p>
-  <p><a href={dashboardURL}>Open your dashboard</a></p>
-</emails.Layout>
+  <p><a href={w.DashboardURL}>Open your dashboard</a></p>
+</Layout>
 ```
+
+Run `fletch gen` after editing the template.
 
 Keep template rendering and message construction in an application `mailer/` package so handlers and jobs call typed methods:
 
@@ -100,6 +116,7 @@ func New(transport mail.Mailer, from string) *AppMailer {
 
 func (m *AppMailer) SendWelcome(ctx context.Context, to, name, dashboardURL string, guidePDF []byte) error {
 	html, err := mail.RenderHTML(ctx, emails.Welcome{
+		Subject:      "Welcome to MyApp",
 		Name:         name,
 		DashboardURL: dashboardURL,
 	})

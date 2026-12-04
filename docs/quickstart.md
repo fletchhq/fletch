@@ -48,33 +48,16 @@ Generate a vertical slice for tasks:
 fletch make module tasks
 ```
 
-This creates `modules/tasks/` with `module.go`, `routes.go`, `handlers.go`, `service.go`, `schema.go`, `views/`, and `module_test.go`. Larger domains can also place table definitions inside a `modules/tasks/schema/` sub-package.
+This creates `modules/tasks/` with `module.go`, `routes.go`, `handlers.go`, `service.go`, `store.go`, `schema/schema.go`, `views/`, `jobs.go`, `events.go`, `policy.go`, and `module_test.go`. Table definitions live in the `modules/tasks/schema/` sub-package so any package of the module can import the generated code.
 
-Mount the module in `bootstrap/app.go`:
+The command also mounts the module in `bootstrap/app.go`, next to the starter module:
 
 ```go
-package bootstrap
-
-import (
-	"github.com/fletchhq/fletch"
-	"myapp/modules/home"
-	"myapp/modules/tasks"
-)
-
-func App() *fletch.App {
-	// ...config and database setup...
-	app := fletch.New(
-		// ...options...
-	)
-
-	if err := app.Mount(
-		home.New(),
-		tasks.New(db),
-	); err != nil {
-		panic(err)
-	}
-
-	return app
+if err := app.Mount(
+	home.New(db, "myapp"),
+	tasks.New(db),
+); err != nil {
+	return nil, fmt.Errorf("mount modules: %w", err)
 }
 ```
 
@@ -82,10 +65,10 @@ Any directory under `modules/` that is left unmounted triggers diagnostic `W0512
 
 ## 3. Define the table schema
 
-Declare the `tasks` table in `modules/tasks/schema.go` using `nock/schema`:
+Replace the generated table in `modules/tasks/schema/schema.go`:
 
 ```go
-package tasks
+package schema
 
 import "github.com/fletchhq/fletch/nock/schema"
 
@@ -103,7 +86,7 @@ var Tables = []*schema.TableDef{
 
 ## 4. Generate migrations and typed query code
 
-Diff the Go schema declarations across `modules/*/schema.go` (and `modules/*/schema/`) against `database/migrations/snapshot.json` to write a timestamped SQL migration:
+Diff the schema declarations under `modules/*/` against `database/migrations/snapshot.json` to write a timestamped SQL migration:
 
 ```bash
 fletch db generate create_tasks
@@ -111,23 +94,25 @@ fletch db generate create_tasks
 
 The generated file under `database/migrations/` uses `-- +fletch up` and `-- +fletch down` sections so you can inspect or edit the SQL before applying it.
 
-Apply the migration and generate the Go query helpers, Crest template code, and router binders:
+Apply the migration and generate the Go code:
 
 ```bash
 fletch db migrate
 fletch gen
 ```
 
-In development, `fletch dev` also runs pending migrations automatically when `auto_migrate: true`.
+With `auto_migrate: true`, the app also runs pending migrations when it starts, so `fletch dev` picks up new migrations on its own.
 
 `fletch gen` writes three kinds of generated code:
-- `modules/tasks/schema_gen.go` containing `Tasks` (table and typed column descriptors), `TasksRow`, `NewTasks`, and `TasksPatch`.
+- `modules/tasks/schema/schema_gen.go` containing `Tasks` (the table and its typed column descriptors), `TasksRow`, `TasksNew`, and `TasksPatch`.
 - `*_crest.go` compiled templates next to your `.crest` files.
-- Typed router binders for your handler input structs.
+- `*_bind.go` binders for the input structs of your typed routes, such as `modules/tasks/handlers_bind.go`.
 
-## 5. Query the database in service.go
+Run `fletch gen` again after the next three steps, since they add a template and route inputs.
 
-Use the generated `Tasks` table descriptor in `modules/tasks/service.go`:
+## 5. Query the database
+
+The scaffold keeps queries in `modules/tasks/store.go` and exposes them through `service.go`. Replace `store.go`:
 
 ```go
 package tasks
@@ -136,51 +121,30 @@ import (
 	"context"
 
 	"github.com/fletchhq/fletch/nock"
+
+	"myapp/modules/tasks/schema"
 )
 
-type Service struct {
+type store struct {
 	db nock.DB
 }
 
-func NewService(db nock.DB) *Service {
-	return &Service{db: db}
+func (s store) list(ctx context.Context, limit int) ([]schema.TasksRow, error) {
+	return nock.All[schema.TasksRow](ctx, s.db,
+		nock.Select(schema.Tasks.AllColumns()...).
+			From(schema.Tasks).
+			OrderBy(schema.Tasks.ID.Desc()).
+			Limit(limit))
 }
 
-func (s *Service) List(ctx context.Context) ([]TasksRow, error) {
-	return nock.All[TasksRow](ctx, s.db,
-		nock.Select(Tasks.AllColumns()...).
-			From(Tasks).
-			OrderBy(Tasks.ID.Desc()),
-	)
-}
-
-func (s *Service) Create(ctx context.Context, title string) error {
+func (s store) create(ctx context.Context, title string) error {
 	_, err := nock.Exec(ctx, s.db,
-		nock.Insert(Tasks).
-			Values(Tasks.Title.Set(title)),
-	)
+		nock.Insert(schema.Tasks).Values(schema.Tasks.Title.Set(title)))
 	return err
 }
 ```
 
-Column types are checked at compile time: passing a non-string to `Tasks.Title.Set(...)` fails `go build`.
-
-## 6. Wire typed page and form routes
-
-Register the page and form routes in `modules/tasks/routes.go`:
-
-```go
-package tasks
-
-import "github.com/fletchhq/fletch/router"
-
-func registerRoutes(r *router.Router, h *Handlers) {
-	router.GetPage(r, "/tasks", h.Index)
-	router.PostForm(r, "/tasks", h.Create)
-}
-```
-
-Define the input structs and handlers in `modules/tasks/handlers.go`. Embedding `fletch.Public` marks a route as intentionally unauthenticated (otherwise implement `Authorize(ctx context.Context) error` on the input struct). Embedding `router.FormErrors` tells the router to collect binding and validation errors onto the input struct instead of aborting before your handler runs.
+Then replace `service.go`:
 
 ```go
 package tasks
@@ -188,14 +152,63 @@ package tasks
 import (
 	"context"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/router"
-	"myapp/modules/tasks/views"
+	"github.com/fletchhq/fletch/nock"
+
+	"myapp/modules/tasks/schema"
 )
 
-type Handlers struct {
-	svc *Service
+type Service struct {
+	store store
 }
+
+func NewService(db nock.DB) *Service {
+	return &Service{store: store{db: db}}
+}
+
+func (s *Service) List(ctx context.Context) ([]schema.TasksRow, error) {
+	return s.store.list(ctx, 100)
+}
+
+func (s *Service) Create(ctx context.Context, title string) error {
+	return s.store.create(ctx, title)
+}
+```
+
+Column types are checked at compile time: passing a non-string to `schema.Tasks.Title.Set(...)` fails `go build`.
+
+## 6. Wire typed page and form routes
+
+The generated `Register` method in `module.go` calls `m.routes(a)`. Keep that method and replace its body in `modules/tasks/routes.go`:
+
+```go
+package tasks
+
+import (
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/router"
+)
+
+func (m *Module) routes(a *fletch.App) {
+	r := a.Router()
+	router.GetPage(r, "tasks.index", "/tasks", m.index)
+	router.PostForm(r, "tasks.create", "/tasks", m.create)
+}
+```
+
+Both registrars take the router, a route name, a pattern, and a handler of type `func(*router.Ctx, *Input) (*router.PageResult, error)`.
+
+Define the input structs and handlers in `modules/tasks/handlers.go`. Embedding `fletch.Public` marks a route as intentionally unauthenticated (otherwise implement `Authorize(ctx context.Context) error` on the input struct). Embedding `router.FormErrors` tells the router to collect binding and validation errors onto the input struct instead of answering 400 before your handler runs.
+
+```go
+package tasks
+
+import (
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/router"
+
+	"myapp/modules/tasks/schema"
+	"myapp/modules/tasks/views"
+)
 
 type ListTasksInput struct {
 	fletch.Public
@@ -207,34 +220,33 @@ type CreateTaskInput struct {
 	Title string `form:"title,trim" validate:"required"`
 }
 
-func (h *Handlers) Index(ctx context.Context, _ ListTasksInput) (*router.PageResult, error) {
-	list, err := h.svc.List(ctx)
+func (m *Module) index(c *router.Ctx, _ *ListTasksInput) (*router.PageResult, error) {
+	rows, err := m.svc.List(c.Context())
 	if err != nil {
 		return nil, err
 	}
-	return router.Page(views.Index{Tasks: toTaskItems(list)}), nil
+	return router.Page(views.Index{Tasks: toItems(rows)}), nil
 }
 
-func (h *Handlers) Create(ctx context.Context, in CreateTaskInput) (*router.PageResult, error) {
+func (m *Module) create(c *router.Ctx, in *CreateTaskInput) (*router.PageResult, error) {
 	if !in.Valid() {
-		list, err := h.svc.List(ctx)
+		rows, err := m.svc.List(c.Context())
 		if err != nil {
 			return nil, err
 		}
 		return router.Page(views.Index{
-			Tasks:  toTaskItems(list),
-			Title:  in.Title,
-			Errors: in.FormErrors,
+			Tasks:      toItems(rows),
+			Title:      in.Title,
+			TitleError: in.FieldError("title"),
 		}), nil
 	}
-
-	if err := h.svc.Create(ctx, in.Title); err != nil {
+	if err := m.svc.Create(c.Context(), in.Title); err != nil {
 		return nil, err
 	}
 	return router.SeeOther("/tasks"), nil
 }
 
-func toTaskItems(rows []TasksRow) []views.TaskItem {
+func toItems(rows []schema.TasksRow) []views.TaskItem {
 	items := make([]views.TaskItem, len(rows))
 	for i, r := range rows {
 		items[i] = views.TaskItem{ID: r.ID, Title: r.Title}
@@ -243,19 +255,16 @@ func toTaskItems(rows []TasksRow) []views.TaskItem {
 }
 ```
 
-When `!in.Valid()` and `Create` returns `router.Page(...)` without an explicit status code, the router responds with `422 Unprocessable Entity` and `Cache-Control: no-store`. On success, `router.SeeOther("/tasks")` returns a `303 See Other` redirect.
+When the input is not valid and `create` returns `router.Page(...)` without an explicit status code, the router responds with `422 Unprocessable Entity` and `Cache-Control: no-store`. On success, `router.SeeOther("/tasks")` returns a `303 See Other` redirect.
 
 ## 7. Render the Crest view
 
-Define the view props struct in `modules/tasks/views/index.go` (importing `myapp/ui/layouts` so `<layouts.App>` resolves):
+Define the view props in `modules/tasks/views/index.go`. The blank import of `myapp/ui/layouts` lets the template use `<layouts.App>`:
 
 ```go
 package views
 
-import (
-	"github.com/fletchhq/fletch/router"
-	_ "myapp/ui/layouts"
-)
+import _ "myapp/ui/layouts"
 
 type TaskItem struct {
 	ID    int64
@@ -263,68 +272,80 @@ type TaskItem struct {
 }
 
 type Index struct {
-	Tasks  []TaskItem
-	Title  string
-	Errors router.FormErrors
+	Tasks      []TaskItem
+	Title      string
+	TitleError string
 }
 ```
 
-Then write `modules/tasks/views/index.crest` using the shared layout from `ui/layouts/app.crest`, a keyed `{for ...}` loop, and `<f:csrf />` inside the form:
+Then write `modules/tasks/views/index.crest`. The receiver is `i`, from the first letter of `Index`:
 
 ```html
 <layouts.App title="Tasks">
-  <main>
-    <h1>Tasks</h1>
+  <h1>Tasks</h1>
 
-    <form method="post" action="/tasks">
-      <f:csrf />
-      <label for="title">New task</label>
-      <input id="title" name="title" type="text" value={i.Title} />
-      {if err := i.Errors.FieldError("title"); err != ""}
-        <p class="error">{err}</p>
-      {/if}
-      <button type="submit">Add task</button>
-    </form>
+  <form method="post" action="/tasks">
+    <label for="title">New task</label>
+    <input id="title" name="title" type="text" value={i.Title} />
+    {if i.TitleError != ""}
+      <p class="error">{i.TitleError}</p>
+    {/if}
+    <button type="submit">Add task</button>
+  </form>
 
-    <ul>
-      {for _, t := range i.Tasks key t.ID}
-        <li>{t.Title}</li>
-      {/for}
-    </ul>
-  </main>
+  <ul>
+    {for _, t := range i.Tasks key t.ID}
+      <li>{t.Title}</li>
+    {/for}
+  </ul>
 </layouts.App>
 ```
 
-Re-run `fletch gen` whenever you add or edit `.crest` templates or route input structs outside `fletch dev`.
+The new app does not install CSRF protection. Before you ship forms, register `csrf.Element()` in `fletch.plugins.go`, add `auth.OriginProtection` and `fletch.CSRF` middleware, and put `<f:csrf />` inside each form. See [Security](security.md).
+
+Now run `fletch gen` to compile the template and write the binders for the two input structs. Re-run it whenever you edit `.crest` templates or route input structs outside `fletch dev`.
 
 ## 8. Write a module test
 
-Add a test in `modules/tasks/module_test.go` to verify validation and task creation against a test database:
+Replace `modules/tasks/module_test.go`. It migrates an in-memory SQLite database with the app's migrations and drives the routes through `testkit`:
 
 ```go
 package tasks_test
 
 import (
-	"context"
+	"os"
+	"strings"
 	"testing"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/nock/migrate"
+	"github.com/fletchhq/fletch/nock/sqlite"
+	"github.com/fletchhq/fletch/testkit"
 
 	"myapp/modules/tasks"
 )
 
-func TestServiceCreateAndList(t *testing.T) {
-	db := openTestDB(t)
-	svc := tasks.NewService(db)
-
-	if err := svc.Create(context.Background(), "Write docs"); err != nil {
-		t.Fatalf("create task: %v", err)
+func newModule(t *testing.T) *tasks.Module {
+	t.Helper()
+	db := sqlite.Memory(t)
+	if _, err := migrate.New(db.Database, os.DirFS("../../database/migrations")).Up(t.Context()); err != nil {
+		t.Fatal(err)
 	}
+	return tasks.New(db)
+}
 
-	got, err := svc.List(context.Background())
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
-	if len(got) != 1 || got[0].Title != "Write docs" {
-		t.Fatalf("unexpected tasks: %+v", got)
+func TestCreateTask(t *testing.T) {
+	m := newModule(t)
+	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
+		app := fletch.New(d.Options()...)
+		return app, app.Mount(m)
+	})
+
+	tk.PostForm("/tasks", map[string]string{"title": ""}).RequireStatus(422)
+	tk.PostForm("/tasks", map[string]string{"title": "Write docs"}).RequireStatus(303)
+
+	if body := tk.Get("/tasks").RequireStatus(200).Text(); !strings.Contains(body, "Write docs") {
+		t.Fatalf("page = %q", body)
 	}
 }
 ```
@@ -345,7 +366,7 @@ go test ./...
 | `W0101–W0104` | Route definitions, duplicate paths, and handler signatures |
 | `W0201` | Authorization coverage (every route declares `fletch.Public` or `Authorize`) |
 | `W0401` | Missing or broken asset references |
-| `W0510–W0515` | Module imports, table ownership, mounted modules, schema drift, and OpenAPI staleness |
+| `W0510–W0515` | Module imports, table ownership, mounted modules, schema drift, OpenAPI staleness, and invalid schema declarations |
 
 Start the development server:
 

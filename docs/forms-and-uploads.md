@@ -8,13 +8,23 @@ Register HTML page and form handlers with the typed helpers in `github.com/fletc
 
 | Helper | HTTP Method |
 | :--- | :--- |
-| `router.GetPage(r, path, h)` | `GET` |
-| `router.PostForm(r, path, h)` | `POST` |
-| `router.PutForm(r, path, h)` | `PUT` |
-| `router.PatchForm(r, path, h)` | `PATCH` |
-| `router.DeleteForm(r, path, h)` | `DELETE` |
+| `router.GetPage(r, name, pattern, h)` | `GET` |
+| `router.PostForm(r, name, pattern, h)` | `POST` |
+| `router.PutForm(r, name, pattern, h)` | `PUT` |
+| `router.PatchForm(r, name, pattern, h)` | `PATCH` |
+| `router.DeleteForm(r, name, pattern, h)` | `DELETE` |
 
-Each handler has the signature `func(ctx context.Context, in Input) (*router.PageResult, error)`. Build responses with the `PageResult` helpers:
+`name` is the route name used by URL helpers and `fletch routes` (it may be `""`). Each handler has the signature `func(c *router.Ctx, in *Input) (*router.PageResult, error)`, where `Input` is your input struct; call `c.Context()` for the request context.
+
+```go
+func (m *Module) routes(a *fletch.App) {
+	r := a.Router()
+	router.GetPage(r, "signup.show", "/signup", m.showSignup)
+	router.PostForm(r, "signup.create", "/signup", m.signup)
+}
+```
+
+Build responses with the `PageResult` helpers:
 
 ```go
 // Render a Crest component (200 OK by default)
@@ -44,7 +54,7 @@ Declare where each field comes from using struct tags:
 | `path:"id"` | URL route parameter (`/tasks/{id}`) |
 | `query:"page"` | URL query string (`?page=2`) |
 | `form:"title"` | `application/x-www-form-urlencoded` or `multipart/form-data` field |
-| `validate:"..."` | Validation rules checked after binding |
+| `validate:"..."` | Validation rules checked after binding: `required`, `omitempty`, `min=N`, `max=N`, and `oneof=a b`. Check anything else, such as email format, in the handler with `AddError`. |
 
 When an input struct has no `form` tag on any field, the binder decodes JSON request bodies instead of form data.
 
@@ -93,7 +103,7 @@ For HTML forms, users expect to stay on the page with their input preserved and 
 type SignupInput struct {
 	fletch.Public
 	router.FormErrors
-	Email string `form:"email,trim" validate:"required,email"`
+	Email string `form:"email,trim" validate:"required"`
 	Name  string `form:"name,trim" validate:"required"`
 }
 ```
@@ -121,9 +131,10 @@ Error collection also differs depending on whether `FormErrors` is embedded. `Bi
 ### Handler and Crest template example
 
 ```go
-func (h *Handlers) Signup(ctx context.Context, in SignupInput) (*router.PageResult, error) {
+func (m *Module) signup(c *router.Ctx, in *SignupInput) (*router.PageResult, error) {
+	ctx := c.Context()
 	if in.Valid() {
-		exists, err := h.users.EmailExists(ctx, in.Email)
+		exists, err := m.users.EmailExists(ctx, in.Email)
 		if err != nil {
 			return nil, err
 		}
@@ -140,40 +151,60 @@ func (h *Handlers) Signup(ctx context.Context, in SignupInput) (*router.PageResu
 		}), nil
 	}
 
-	if err := h.users.Register(ctx, in.Email, in.Name); err != nil {
+	if err := m.users.Register(ctx, in.Email, in.Name); err != nil {
 		return nil, err
 	}
 	return router.SeeOther("/welcome"), nil
 }
 ```
 
-Render the field errors in `views/signup.crest`:
+The view props live in `views/signup.go`:
+
+```go
+package views
+
+import (
+	"github.com/fletchhq/fletch/router"
+
+	_ "myapp/ui/layouts"
+)
+
+type Signup struct {
+	Email  string
+	Name   string
+	Errors router.FormErrors
+}
+```
+
+Render the field errors in `views/signup.crest`. The receiver is `s`, from `Signup`, and Crest `if` takes a plain condition with no initializer statement:
 
 ```html
-<app.Layout title="Sign up">
+<layouts.App title="Sign up">
   <form method="post" action="/signup">
     <f:csrf />
 
     <div>
       <label for="name">Name</label>
-      <input id="name" name="name" type="text" value={name} />
-      {if msg := errors.FieldError("name"); msg != ""}
-        <p class="field-error">{msg}</p>
+      <input id="name" name="name" type="text" value={s.Name} />
+      {if s.Errors.FieldError("name") != ""}
+        <p class="field-error">{s.Errors.FieldError("name")}</p>
       {/if}
     </div>
 
     <div>
       <label for="email">Email</label>
-      <input id="email" name="email" type="email" value={email} />
-      {if msg := errors.FieldError("email"); msg != ""}
-        <p class="field-error">{msg}</p>
+      <input id="email" name="email" type="email" value={s.Email} />
+      {if s.Errors.FieldError("email") != ""}
+        <p class="field-error">{s.Errors.FieldError("email")}</p>
       {/if}
     </div>
 
     <button type="submit">Create account</button>
   </form>
-</app.Layout>
+</layouts.App>
 ```
+
+`<f:csrf />` works only after you register `csrf.Element()` in `fletch.plugins.go` and install the `fletch.CSRF` middleware; a new app has neither. See [Security](security.md).
 
 Because `in.AddError("email", ...)` flips `in.Valid()` to `false`, returning `router.Page(...)` triggers the same automatic `422 Unprocessable Entity` status and `Cache-Control: no-store` header as a tag validation failure.
 
@@ -200,14 +231,14 @@ type SearchInvoicesInput struct {
 
 ## Multipart file uploads
 
-Set `enctype="multipart/form-data"` on any `<form>` that uploads files, and bind fields to `*multipart.FileHeader` (single file) or `[]*multipart.FileHeader` (multiple files) with a `form:"..."` tag.
+Set `enctype="multipart/form-data"` on any `<form>` that uploads files, and bind fields to `*multipart.FileHeader` (single file) or `[]*multipart.FileHeader` (multiple files) with a `form:"..."` tag. This template is `views/avatar_form.crest`, whose `AvatarForm` props (with an `Errors router.FormErrors` field) give the receiver `a`:
 
 ```html
 <form method="post" action="/profile/avatar" enctype="multipart/form-data">
   <f:csrf />
   <input type="file" name="avatar" accept="image/png,image/jpeg,image/webp" />
-  {if msg := errors.FieldError("avatar"); msg != ""}
-    <p class="field-error">{msg}</p>
+  {if a.Errors.FieldError("avatar") != ""}
+    <p class="field-error">{a.Errors.FieldError("avatar")}</p>
   {/if}
   <button type="submit">Upload avatar</button>
 </form>
@@ -223,17 +254,16 @@ type FormLimiter interface {
 }
 ```
 
-When an input implements `router.FormLimiter`, the binder calls `c.ParseFormLimit(in.MaxFormBytes())` before reading the request body.
+When an input implements `router.FormLimiter`, the binder calls `c.ParseFormLimit(in.MaxFormBytes())` before reading the request body. The limit covers the whole request body, including the other fields and the multipart boundaries and part headers, so set it above the largest file you accept and check the file size separately.
 
 ### Complete upload handler with `storage.Store`
 
-Always verify the file size, sniff the actual content type from the file bytes instead of trusting the client header, validate the destination key with `storage.ValidateKey`, and write the file through `storage.Store`:
+Always verify the file size, sniff the actual content type from the file bytes instead of trusting the client header, validate the destination key with `storage.ValidateKey`, and write the file through `storage.Store`. `RequireUser` stands for your app's own authorization mixin, which implements `Authorize` and exposes the signed-in user's ID:
 
 ```go
 package profile
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -247,17 +277,20 @@ import (
 
 const maxAvatarBytes = 5 << 20 // 5 MiB
 
+// The request limit leaves room for the other fields and multipart framing.
+const maxAvatarRequestBytes = maxAvatarBytes + 1<<20
+
 type UploadAvatarInput struct {
 	RequireUser
 	router.FormErrors
 	Avatar *multipart.FileHeader `form:"avatar"`
 }
 
-func (UploadAvatarInput) MaxFormBytes() int64 {
-	return maxAvatarBytes
+func (*UploadAvatarInput) MaxFormBytes() int64 {
+	return maxAvatarRequestBytes
 }
 
-func (h *Handlers) UploadAvatar(ctx context.Context, in UploadAvatarInput) (*router.PageResult, error) {
+func (m *Module) uploadAvatar(c *router.Ctx, in *UploadAvatarInput) (*router.PageResult, error) {
 	if in.Avatar == nil {
 		in.AddError("avatar", "Choose an image file to upload.")
 	} else if in.Avatar.Size > maxAvatarBytes {
@@ -299,12 +332,11 @@ func (h *Handlers) UploadAvatar(ctx context.Context, in UploadAvatarInput) (*rou
 	}
 
 	key := filepath.ToSlash(fmt.Sprintf("avatars/%s%s", in.UserID(), ext))
-	key, err := storage.ValidateKey(key)
-	if err != nil {
+	if _, err := storage.ValidateKey(key); err != nil {
 		return nil, err
 	}
 
-	if _, err := storage.PutWithOptions(ctx, h.store, key, f, storage.PutOptions{ContentType: mimeType}); err != nil {
+	if _, err := storage.PutWithOptions(c.Context(), m.store, key, f, storage.PutOptions{ContentType: mimeType}); err != nil {
 		return nil, err
 	}
 

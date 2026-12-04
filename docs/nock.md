@@ -107,19 +107,19 @@ Run migrations directly from Go code or test suites with `migrate.New`:
 
 ```go
 m := migrate.New(
-	db,
+	db.Database, // the *nock.Database inside a *sqlite.DB or *postgres.DB
 	migrationsFS,
 	migrate.WithTable("schema_migrations"),
 	migrate.WithLockKey(4242),
-	migrate.WithAllowDrift(false),
 )
 
-if err := m.Up(ctx); err != nil {
+applied, err := m.Up(ctx)
+if err != nil {
 	return err
 }
 ```
 
-The migrator exposes `Up`, `Down`, `Status`, `Fresh`, and `Seed`.
+The migrator exposes `Up`, `Down`, `Status`, `Fresh`, and `Seed`. `Up` returns the migrations it applied. By default it refuses to run when an applied migration's checksum no longer matches its file; pass `migrate.WithAllowDrift()` to permit that.
 
 ## Opening Databases
 
@@ -162,26 +162,29 @@ Run `fletch gen` to generate `schema_gen.go` alongside each module's schema. The
 
 ### Select, Joins, CTEs, and Mutations
 
+Builders describe a query; the package-level generic functions run it. `nock.All[T]` returns every row, `nock.One[T]` returns one row or `nock.ErrNotFound`, `nock.Scalar[T]` returns a single value, and `nock.Exec` runs a statement and returns its `sql.Result`. Each takes any `nock.Executor`: a database or a transaction.
+
 ```go
-rows, err := nock.Select(Invoices.All()).
+q := nock.Select(Invoices.AllColumns()...).
 	From(Invoices).
-	LeftJoin(Orgs, nock.EqCol(Invoices.OrgID, Orgs.ID)).
+	LeftJoin(Orgs, Invoices.OrgID.EqCol(Orgs.ID)).
 	Where(
 		Invoices.Status.Eq("open"),
 		nock.When(filterOrg != "", Invoices.OrgID.Eq(filterOrg)),
 	).
 	OrderBy(Invoices.CreatedAt.Desc()).
 	Limit(50).
-	Offset(0).
-	All(ctx, db)
+	Offset(0)
+
+rows, err := nock.All[InvoicesRow](ctx, db, q)
 ```
 
-The builder covers the full SQL query surface:
+The builder supports these statements and clauses. For SQL outside this list (window functions, `UNION`, vendor-specific syntax), write it with `nock.Raw`, which is also a query on its own:
 
 - Queries and CTEs: `nock.Select`, `With` (CTEs), `Join`, `LeftJoin`, `RightJoin`, `Where`, `GroupBy`, `Having`, `OrderBy`, `Limit`, `Offset`, `ForUpdate`, `SkipLocked`.
 - Mutations: `nock.Insert`, `Update`, `Delete`, `Returning`, `OnConflict`.
-- Conditional and raw expressions: `nock.When(cond, expr)` (omits the predicate when `cond` is false), `nock.EqCol(a, b)`, `nock.Raw(sql, args...)`.
-- Inspection: `q.ToSQL(dialect)` renders the parameterized SQL string and argument slice for any dialect.
+- Conditional and raw expressions: `nock.When(cond, expr)` (omits the predicate when `cond` is false), `colA.EqCol(colB)` for column-to-column comparisons, `nock.Raw(sql, args...)`.
+- Inspection: `sql, args, err := q.ToSQL(dialect)` renders the parameterized SQL string and argument slice for `nock.SQLite` or `nock.Postgres` (`db.Dialect()` returns the one in use).
 
 ### Unscoped Mutation Guard
 
@@ -202,28 +205,27 @@ patch := PatchInvoice{
 	IssuedAt: nock.Null[time.Time](),
 }
 
-_, err := nock.Update(Invoices).
+_, err := nock.Exec(ctx, db, nock.Update(Invoices).
 	Set(
 		Invoices.Status.SetOptional(patch.Status),
 		Invoices.IssuedAt.SetOptional(patch.IssuedAt),
 	).
-	Where(Invoices.ID.Eq(id)).
-	Exec(ctx, db)
+	Where(Invoices.ID.Eq(id)))
 ```
 
-Unset `Optional[T]` fields produce no SQL assignment. `nock.Some(v)` sets the column to `v`, and `nock.Null[T]()` sets it to `NULL`.
+Unset `Optional[T]` fields produce no SQL assignment. `nock.Some(v)` sets the column to `v`, and `nock.Null[T]()` sets it to `NULL`. The generated `InvoicesPatch` type has an `Optional[T]` field per column, so `nock.Update(Invoices).Patch(p)` applies one directly.
 
 ### Counts & Aggregates
 
 Build aggregate queries or derive a count query directly from an existing `Select`:
 
 ```go
-q := nock.Select(Invoices.All()).
+q := nock.Select(Invoices.AllColumns()...).
 	From(Invoices).
 	Where(Invoices.OrgID.Eq(orgID))
 
 total, err := nock.Count(ctx, db, q)
-countSQL, args := q.CountQuery().ToSQL(dialect)
+countSQL, args, err := q.CountQuery().ToSQL(db.Dialect())
 ```
 
 Aggregate expression builders include `nock.CountAll()`, `nock.CountCol(e)`, `nock.CountDistinct(e)`, `nock.Sum(e)`, `nock.Avg(e)`, `nock.Min(e)`, `nock.Max(e)`, and `nock.Coalesce(es...)`.
@@ -240,7 +242,7 @@ Raw `Like` and `ILike` pass patterns directly to SQL and do not escape `%` or `_
 | `col.HasSuffix(s)` / `col.HasSuffixFold(s)` | Escaped suffix match (case-sensitive / case-insensitive). |
 
 ```go
-q := nock.Select(Invoices.All()).
+q := nock.Select(Invoices.AllColumns()...).
 	From(Invoices).
 	Where(Invoices.Number.ContainsFold(searchQuery))
 ```
@@ -258,11 +260,11 @@ var invoiceSort = nock.SortMap{
 	"amount": Invoices.AmountCents.Desc(),
 }
 
-q := nock.Select(Invoices.All()).
+q := nock.Select(Invoices.AllColumns()...).
 	From(Invoices).
 	OrderBy(invoiceSort.Orders(r.URL.Query().Get("sort"), Invoices.CreatedAt.Desc())...)
 
-res, err := nock.Paginate[InvoiceRow](ctx, db, q, page, 25)
+res, err := nock.Paginate[InvoicesRow](ctx, db, q, page, 25)
 ```
 
 `Orders(param, fallback...)` ignores unknown sort keys and applies the fallback ordering, preventing arbitrary column injection.
@@ -290,8 +292,8 @@ err := nock.Preload(
 Wrap multi-statement writes in `nock.Tx` and consistent multi-query reads in `nock.ReadOnlyTx`:
 
 ```go
-err := nock.Tx(ctx, db, func(ctx context.Context, tx nock.Executor) error {
-	if _, err := nock.Insert(Invoices).Values(inv).Exec(ctx, tx); err != nil {
+err := nock.Tx(ctx, db, func(tx nock.Executor) error {
+	if _, err := nock.Exec(ctx, tx, nock.Insert(Invoices).Row(inv)); err != nil { // inv is an InvoicesNew
 		return err
 	}
 	return nil

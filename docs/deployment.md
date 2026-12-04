@@ -26,31 +26,45 @@ fletch build -o dist/myapp --os linux --arch amd64 --ldflags "-s -w"
 
 In the default scaffold, `bootstrap/assets.go` serves compiled assets from `public/dist` on disk using `os.DirFS`. When deploying a default app in a container image or release tarball, ship `public/dist` alongside the compiled binary. Include `config/` as well, and include `database/migrations/` if you run `./myapp migrate` from the same image.
 
-If you prefer a single self-contained binary with zero runtime asset files on disk, embed `public/dist` with `//go:embed` and pass `fs.Sub(distFS, "public/dist")` to `assets.NewFSResolver` or `assets.ViteManifest` in `bootstrap/assets.go`:
+If you prefer a single self-contained binary with no asset files on disk, embed `public/dist`. A `//go:embed` pattern cannot reach a parent directory, so the embed has to live in a package at or above `public/dist`. Add a small package in `public/`:
+
+```go
+// public/embed.go
+package public
+
+import "embed"
+
+//go:embed dist
+var Dist embed.FS
+```
+
+Then read the manifest from the embedded files and pass both to `assets.NewFSResolver` in `bootstrap/assets.go`:
 
 ```go
 package bootstrap
 
 import (
-	"embed"
 	"io/fs"
 
 	"github.com/fletchhq/fletch/assets"
+
+	"myapp/public"
 )
 
-//go:embed public/dist
-var distFS embed.FS
-
-func assetResolver() (assets.Resolver, error) {
-	sub, err := fs.Sub(distFS, "public/dist")
+func assetResolver() assets.Resolver {
+	dist, err := fs.Sub(public.Dist, "dist")
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	return assets.NewFSResolver(sub), nil
+	m, err := assets.ReadManifest(dist)
+	if err != nil {
+		return nil
+	}
+	return assets.NewFSResolver(dist, m)
 }
 ```
 
-When using Vite builds, pass the same `sub` filesystem to `assets.ViteManifest`.
+`//go:embed dist` fails to compile when `public/dist` does not exist, so run `fletch build` (or `fletch assets build`) before `go build` or `go test`. For a Vite app, keep the scaffold's `assets.Vite(...)` call and pass the embedded files with `assets.ViteManifest(dist)` in place of `os.DirFS("public/dist")`.
 
 ## Production Config and Secrets
 
@@ -90,19 +104,17 @@ err := fletch.Run(
 )
 ```
 
-When the process receives `SIGTERM` or `SIGINT`, `fletch.Run` executes the following sequence in order:
+When the process receives `SIGTERM` or `SIGINT`, `fletch.Run` does the following:
 
 1. `/readyz` flips to unhealthy immediately.
 2. The deregister delay (`$FLETCH_DEREGISTER_DELAY`, default `0`) elapses so load balancers stop sending new connections to the instance.
-3. The HTTP listener closes.
-4. In-flight HTTP requests finish draining.
-5. Active Live WebSocket connections close with WebSocket status code `1001` (Going Away).
-6. Active streaming responses end.
-7. Quiver workers stop claiming new jobs and drain running jobs.
-8. Registered `OnShutdown` hooks run.
-9. Providers implementing `io.Closer` close.
+3. The shutdown grace timer starts and the HTTP server begins shutting down: listeners close and in-flight requests drain.
+4. At the start of that HTTP shutdown, a callback registered with the server closes active Live connections with WebSocket status `1001` (Going Away) and ends streaming responses. This runs alongside request draining, because long-lived WebSocket and SSE connections would otherwise hold the drain open until the grace timeout.
+5. Once the server has stopped, Quiver workers stop claiming new jobs and drain running jobs.
+6. Registered `OnShutdown` hooks run.
+7. Providers with a `Close` method close.
 
-`$FLETCH_SHUTDOWN_GRACE` defaults to `10s`. Keep the combined deregister delay and shutdown grace period below your orchestrator's hard kill timeout (such as ECS `stopTimeout` or Kubernetes `terminationGracePeriodSeconds`) so the process finishes draining before receiving `SIGKILL`.
+All of these steps share one grace timeout, `$FLETCH_SHUTDOWN_GRACE` (default `10s`). Requests or jobs still running when it expires are cut off. Keep the combined deregister delay and shutdown grace period below your orchestrator's hard kill timeout (such as ECS `stopTimeout` or Kubernetes `terminationGracePeriodSeconds`) so the process finishes draining before receiving `SIGKILL`.
 
 ## Health Probes
 
