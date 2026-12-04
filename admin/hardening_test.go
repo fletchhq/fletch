@@ -34,7 +34,7 @@ func TestTextareaValueHasNoLiveMarkers(t *testing.T) {
 	if m == nil {
 		t.Fatalf("no notes textarea:\n%.2000s", l.HTML)
 	}
-	if m[1] != "line one\nline &lt;two&gt;" {
+	if m[1] != "\nline one\nline &lt;two&gt;" {
 		t.Fatalf("textarea content = %q", m[1])
 	}
 	f := l.Push("form.save", map[string]any{"name": "Anchor 2"})

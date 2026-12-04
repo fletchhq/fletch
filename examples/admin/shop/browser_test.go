@@ -210,6 +210,24 @@ func TestStrictCSPInBrowser(t *testing.T) {
 		if got := col("specs"); got != specs {
 			t.Fatalf("saving stock changed specs from %q to %q", specs, got)
 		}
+
+		lead := map[string]string{"description": "\nLeading *md*", "notes": "\nLeading newline", "specs": "\n{\"thread\": \"M6\"}"}
+		for c, v := range lead {
+			if _, err := db.StdDB().Exec(`UPDATE products SET `+c+` = ? WHERE id = 2`, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p.navigate(srv.URL + "/admin/products/2/edit")
+		p.waitFor("Alpine started", `String(!!(window.Alpine && document.querySelector("[data-admin-panel]")))`, "true")
+		if got, want := p.eval(`JSON.stringify(["description", "notes"].map((n) => document.querySelector('textarea[name="' + n + '"]').value))`), `["\nLeading *md*","\nLeading newline"]`; got != want {
+			t.Fatalf("textareas opened as %s, want %s", got, want)
+		}
+		save("9004")
+		for c, w := range lead {
+			if got := col(c); got != w {
+				t.Fatalf("saving stock changed %s from %q to %q", c, w, got)
+			}
+		}
 		p.noProblems()
 	})
 }

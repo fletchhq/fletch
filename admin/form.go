@@ -258,6 +258,11 @@ func (st *formState[T, ID]) authorize(ctx context.Context, event string) error {
 	if err != nil {
 		if isNotFound(err) {
 			st.formErr = "This " + strings.ToLower(rt.m.singular) + " no longer exists."
+			// The scoped read cannot tell a deleted row from one that left the
+			// subject's scope, so a refused save is audited either way.
+			if event == "form.save" {
+				return st.deny(ctx, errRowGone, map[string]any{"event": event, "reason": "not_found"})
+			}
 			return errRowGone
 		}
 		return err

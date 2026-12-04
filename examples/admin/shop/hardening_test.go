@@ -12,6 +12,7 @@ import (
 	"github.com/fletchhq/fletch/admin"
 	"github.com/fletchhq/fletch/admin/admintest"
 	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/auth/rbac"
 	"github.com/fletchhq/fletch/examples/admin/shop"
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/nock/diff"
@@ -172,4 +173,69 @@ func TestLogoutEndsAdminLiveSessions(t *testing.T) {
 	if n := app.EvictLiveBinding("sess-max"); n != 0 {
 		t.Fatalf("second eviction ended %d sessions", n)
 	}
+}
+
+func TestSaveAfterRowLeavesScopeIsAuditedAsDenied(t *testing.T) {
+	backends(t, func(t *testing.T, e *env) {
+		e.exec(`UPDATE products SET vendor = 'north' WHERE id = 1`)
+		l := e.c.As("nora").Live("/admin/products/1/edit")
+		e.exec(`UPDATE products SET vendor = 'south' WHERE id = 1`)
+		f := l.Push("form.save", map[string]any{"name": "Scope moved"})
+		if !strings.Contains(f.Raw, "no longer exists") {
+			t.Fatalf("the save was not refused as not found: %.800s", f.Raw)
+		}
+		if got := e.scalar(`SELECT name FROM products WHERE id = 1`); got == "Scope moved" {
+			t.Fatal("the save wrote a row outside the subject's scope")
+		}
+		if got := e.audits("admin.product.update", "denied"); got != 1 {
+			t.Fatalf("denied update audits = %d, want 1", got)
+		}
+	})
+}
+
+type projectedProduct struct {
+	ID   int64
+	Name string
+}
+
+func TestVersionedEditWithProjectedBaseQuery(t *testing.T) {
+	backends(t, func(t *testing.T, e *env) {
+		role := rbac.Role{Name: "admin", Permissions: []rbac.Permission{"admin:access", "product:list", "product:view", "product:update"}}
+		pol, err := rbac.NewPolicy(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := admin.New("admin", admin.WithDB(e.db), admin.WithPolicy(pol), admin.WithAuth(admintest.Auth()),
+			admin.WithCSRFSecret([]byte(csrfSecret)),
+			admin.WithSubject(admintest.Subjects(map[string]rbac.Subject{"ada": {Roles: []string{"admin"}}})))
+		repo := admin.NockRepo[projectedProduct](shop.Products, shop.ProductID,
+			admin.Version(shop.ProductUpdatedAt),
+			admin.BaseQuery(func(context.Context) *nock.SelectQuery {
+				return nock.Select(shop.ProductID, shop.ProductName).From(shop.Products)
+			}))
+		res := admin.NewResource("products", repo, admin.Kind("product")).
+			Key(func(x *projectedProduct) int64 { return x.ID }).
+			Title(func(x *projectedProduct) string { return x.Name }).
+			Fields(admin.Text("name", admin.Get(func(x *projectedProduct) string { return x.Name })).Col(shop.ProductName))
+		if err := p.Register(res); err != nil {
+			t.Fatal(err)
+		}
+		mux := http.NewServeMux()
+		if err := admin.Mount(mux, p); err != nil {
+			t.Fatal(err)
+		}
+		c := admintest.New(t, mux).As("ada")
+		wantStatus(t, c.Get("/admin/products/1/edit"), http.StatusOK)
+		before := e.scalar(`SELECT updated_at FROM products WHERE id = 1`)
+		f := c.Live("/admin/products/1/edit").Push("form.save", map[string]any{"name": "Projected"})
+		if f.Redirect == "" {
+			t.Fatalf("the save did not redirect: %.800s", f.Raw)
+		}
+		if got := e.scalar(`SELECT name FROM products WHERE id = 1`); got != "Projected" {
+			t.Fatalf("name = %q, want Projected", got)
+		}
+		if after := e.scalar(`SELECT updated_at FROM products WHERE id = 1`); after == before {
+			t.Fatal("the save did not advance the version column")
+		}
+	})
 }

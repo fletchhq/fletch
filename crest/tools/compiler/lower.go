@@ -521,6 +521,9 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 		}
 		if el.Tag == "textarea" {
 			text.value, open.value = true, true
+			// The HTML parser drops one newline right after <textarea>, so
+			// a value that starts with a newline needs one in front of it.
+			out = append(out, irStatic{plain: "\n", live: "\n"})
 		}
 		out = append(out, text)
 		return append(out, irStatic{plain: "</" + el.Tag + ">", live: "</" + el.Tag + ">"})

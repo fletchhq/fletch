@@ -174,7 +174,9 @@ const (
 )
 
 // findVersioned reads the row and its Version column in one statement:
-// WITH row AS (<base query>) SELECT row.*, row.<version>. Two queries could
+// WITH row AS (<base query>) SELECT row.*, table.<version> FROM row JOIN
+// table ON table.pk = row.pk, so a BaseQuery need not project the version
+// column. Two queries could
 // pair an old row with the version of a newer commit, and a save would then
 // overwrite that commit without a conflict.
 func (r *NockRepository[T, ID]) findVersioned(ctx context.Context, id any) (any, any, error) {
@@ -195,8 +197,9 @@ func (r *NockRepository[T, ID]) findVersioned(ctx context.Context, id any) (any,
 		return nil, nil, err
 	}
 	q := nock.With(versionCTE, r.base(ctx).Where(append(conds, r.pk.Eq(typed))...).Limit(1)).
-		Select(nock.Raw(nock.QuoteIdent(versionCTE)+".*"), nock.As(nock.NewCol[time.Time](versionCTE, r.cfg.version.ColumnName()), versionAlias)).
-		From(nock.T(versionCTE))
+		Select(nock.Raw(nock.QuoteIdent(versionCTE)+".*"), nock.As(*r.cfg.version, versionAlias)).
+		From(nock.T(versionCTE)).
+		Join(r.table, r.pk.EqCol(nock.NewCol[ID](versionCTE, r.pk.ColumnName())))
 	tap := &versionTap{Executor: ex}
 	row, err := nock.One[T](ctx, tap, q)
 	if errors.Is(err, nock.ErrNotFound) {

@@ -73,7 +73,7 @@ var crestTplFieldInput4 = slot.Template{
 }
 
 var crestTplFieldInput5 = slot.Template{
-	Fingerprint: "c56782e157caf0b0",
+	Fingerprint: "9b935aad7ebef0e3",
 	Statics: []string{
 		"\n  <textarea data-fa=\"0:class 1:id 2:name 3:rows 4:placeholder 5:spellcheck 6:aria-invalid 7:value\"",
 		"",
@@ -82,7 +82,7 @@ var crestTplFieldInput5 = slot.Template{
 		"",
 		"",
 		"",
-		">",
+		">\n",
 		"</textarea>\n  ",
 	},
 	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Attr, slot.Text},
@@ -308,7 +308,7 @@ var crestTplFieldInput22 = slot.Template{
 }
 
 var crestTplFieldInput23 = slot.Template{
-	Fingerprint: "13a0a0c856393c2d",
+	Fingerprint: "56b524f697114cd5",
 	Statics: []string{
 		"\n  <label class=\"label\" data-fa=\"0:for\"",
 		"><!--f1-->",
@@ -324,7 +324,7 @@ var crestTplFieldInput23 = slot.Template{
 }
 
 var crestTplFieldInput24 = slot.Template{
-	Fingerprint: "be29004d5a1660f0",
+	Fingerprint: "24c989b74369391d",
 	Statics: []string{
 		"<div data-fa=\"0:class 1:data-field 2:data-dep\"",
 		"",
@@ -393,7 +393,7 @@ func (f FieldInput) Render(ctx context.Context, crestW io.Writer) error {
 			crestCW.Attr("placeholder", f.F.Placeholder)
 			crestCW.Attr("spellcheck", f.F.Kind != "json")
 			crestCW.Attr("aria-invalid", f.F.Error != "")
-			crestCW.Raw(">")
+			crestCW.Raw(">\n")
 			crestCW.Text(f.F.Value)
 			crestCW.Raw("</textarea>\n  ")
 		} else if f.F.Kind == "markdown" {
