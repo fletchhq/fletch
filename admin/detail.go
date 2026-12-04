@@ -61,11 +61,11 @@ func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult,
 		if rt.p.require(ctx, am.perm(m.kind), row) != nil || !a.available(ctx, row) {
 			continue
 		}
+		if am.mode&modeRow == 0 {
+			continue
+		}
 		d.Actions = append(d.Actions, views.ActionButton{
-			Label:       am.label,
-			URL:         rt.rowPath(id) + "/actions/" + am.key,
-			Confirm:     am.confirm,
-			Destructive: am.destructive,
+			Label: am.label, Key: am.key, Resource: m.slug, Row: rt.formatID(id), Destructive: am.destructive,
 		})
 	}
 	return detailResult{data: d, title: d.Title}, nil

@@ -1,0 +1,52 @@
+<div class="filter-bar">
+  {if len(f.D.Filters) > 0}
+  <div class="menu" x-data="adminMenu" x-on:keydown.escape="close">
+    <button type="button" class="btn btn-sm btn-dashed" aria-haspopup="true" x-bind:aria-expanded="expanded" x-on:click="toggle"><svg class="icon" aria-hidden="true"><use href="#i-filter"></use></svg>Filter{if f.D.ActiveFilters > 0}<span class="count mono">{f.D.ActiveFilters}</span>{/if}</button>
+    <div class="menu-panel filter-panel" x-show="open" x-cloak x-on:click.outside="close">
+      {for _, fc := range f.D.Filters key fc.Key}
+      <fieldset class="filter-ctl" data-filter={fc.Key} data-input={fc.Input} x-on:change="applyFilter">
+        <legend class="filter-label">{fc.Label}</legend>
+        {if fc.Input == "select"}
+        <div class="filter-opts">{for _, o := range fc.Options key o.Value}{if fc.Multiple}<label class="check"><input type="checkbox" value={o.Value} checked={o.Selected} disabled={o.Disabled}><span>{o.Label}</span></label>{else}<label class="check"><input type="radio" name={"flt-" + fc.Key} value={o.Value} checked={o.Selected} disabled={o.Disabled}><span>{o.Label}</span></label>{/if}{/for}</div>
+        {else if fc.Input == "bool"}
+        <div class="select-wrap"><select aria-label={fc.Label}><option value="">Any</option>{for _, o := range fc.Options key o.Value}<option value={o.Value} selected={o.Selected}>{o.Label}</option>{/for}</select><svg class="icon select-ind" aria-hidden="true"><use href="#i-chevrons-up-down"></use></svg></div>
+        {else if fc.Input == "daterange"}
+        <div class="range"><input type="date" class="mono" data-part="from" value={fc.From} aria-label={fc.Label + " from"}><span class="range-sep" aria-hidden="true">–</span><input type="date" class="mono" data-part="to" value={fc.To} aria-label={fc.Label + " to"}></div>
+        {else if fc.Input == "numberrange"}
+        <div class="range"><input type="text" inputmode="decimal" class="mono" data-part="from" value={fc.From} placeholder="Min" aria-label={fc.Label + " minimum"}><span class="range-sep" aria-hidden="true">–</span><input type="text" inputmode="decimal" class="mono" data-part="to" value={fc.To} placeholder="Max" aria-label={fc.Label + " maximum"}></div>
+        {else}
+        <input type="text" data-part="text" value={fc.Value} aria-label={fc.Label}>
+        {/if}
+      </fieldset>
+      {/for}
+      {if f.D.ActiveFilters > 0}<div class="menu-foot"><button type="button" class="btn btn-sm" x-on:click="clearFilters">Clear filters</button></div>{/if}
+    </div>
+  </div>
+  {/if}
+  {for _, fc := range f.D.Filters key fc.Key}{if fc.Active}<span class="filter-chip"><span class="fc-label">{fc.Label}</span><span class="fc-value">{fc.Summary}</span><button type="button" class="chip-x" data-filter={fc.Key} aria-label={"Remove filter " + fc.Label} x-on:click="removeFilter"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></span>{/if}{/for}
+  <div class="filter-end">
+    <div class="menu" x-data="adminMenu" x-on:keydown.escape="close">
+      <button type="button" class="btn btn-sm" aria-haspopup="true" x-bind:aria-expanded="expanded" x-on:click="toggle"><svg class="icon" aria-hidden="true"><use href="#i-bookmark"></use></svg>{if f.D.ViewName != ""}{f.D.ViewName}{else}Views{/if}</button>
+      <div class="menu-panel menu-end views-panel" x-show="open" x-cloak x-on:click.outside="close">
+        {if len(f.D.Views) > 0}
+        <ul class="menu-list">{for _, sv := range f.D.Views key sv.ID}<li class="view-row"><button type="button" class="menu-item" class:active={sv.Active} data-id={sv.ID} x-on:click="view"><span>{sv.Name}</span>{if sv.Shared}<span class="badge tone-info"><span class="badge-dot"></span>Shared</span>{/if}</button>{if sv.Mine}<button type="button" class="icon-btn" data-id={sv.ID} aria-label={"Delete view " + sv.Name} x-on:click="deleteView"><svg class="icon" aria-hidden="true"><use href="#i-trash-2"></use></svg></button>{/if}</li>{/for}</ul>
+        {else}<p class="menu-empty">No saved views yet.</p>{/if}
+        <div class="menu-form" data-save-view>
+          <label class="label" for="admin-view-name">Save the current view</label>
+          <input type="text" id="admin-view-name" maxlength="80" placeholder="Name" data-part="name">
+          {if f.D.CanShareViews}<label class="check"><input type="checkbox" data-part="shared"><span>Share with everyone in the panel</span></label>{/if}
+          <button type="button" class="btn btn-sm btn-primary" x-on:click="saveView">Save view</button>
+        </div>
+      </div>
+    </div>
+    {if len(f.D.ColumnChoices) > 0}
+    <div class="menu" x-data="adminMenu" x-on:keydown.escape="close">
+      <button type="button" class="btn btn-sm" aria-haspopup="true" x-bind:aria-expanded="expanded" x-on:click="toggle"><svg class="icon" aria-hidden="true"><use href="#i-columns"></use></svg>Columns</button>
+      <fieldset class="menu-panel menu-end columns-panel" data-columns x-show="open" x-cloak x-on:click.outside="close" x-on:change="applyColumns">
+        <legend class="filter-label">Columns</legend>
+        {for _, cc := range f.D.ColumnChoices key cc.Key}<label class="check"><input type="checkbox" value={cc.Key} checked={cc.On}><span>{cc.Label}</span></label>{/for}
+      </fieldset>
+    </div>
+    {/if}
+  </div>
+</div>

@@ -168,6 +168,7 @@ type Live struct {
 	csrf   string
 	stream string
 	ref    int
+	seen   int
 	in     chan []byte
 	// HTML is the dead render.
 	HTML string
@@ -328,4 +329,56 @@ func (l *Live) Push(name string, payload any) Frame {
 		}
 	}
 	return out
+}
+
+// Put sends body to path as the page would: with its CSRF token and the
+// user, the way the upload component sends a direct upload.
+func (l *Live) Put(path, contentType string, body []byte) *Response {
+	l.tb.Helper()
+	req, _ := http.NewRequest(http.MethodPut, l.c.srv.URL+path, bytes.NewReader(body))
+	l.headers(req)
+	req.Header.Set("Content-Type", contentType)
+	return l.c.do(req)
+}
+
+// AwaitEvent returns the payload of the next pushed event called name that
+// the test has not awaited yet, such as the toast of a queued run that
+// finished on a worker, waiting up to d for it. ok is false on timeout.
+func (l *Live) AwaitEvent(name string, d time.Duration) (payload json.RawMessage, ok bool) {
+	l.tb.Helper()
+	deadline := time.Now().Add(d)
+	for {
+		for l.seen < len(l.Frames) {
+			b := l.Frames[l.seen]
+			l.seen++
+			if p, ok := eventIn([]byte(b), name); ok {
+				return p, true
+			}
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil, false
+		}
+		if _, err := l.next(left); err != nil {
+			return nil, false
+		}
+	}
+}
+
+func eventIn(frame []byte, name string) (json.RawMessage, bool) {
+	var f map[string]json.RawMessage
+	if json.Unmarshal(frame, &f) != nil {
+		return nil, false
+	}
+	var evs [][]json.RawMessage
+	if json.Unmarshal(f["e"], &evs) != nil {
+		return nil, false
+	}
+	for _, e := range evs {
+		var n string
+		if len(e) == 2 && json.Unmarshal(e[0], &n) == nil && n == name {
+			return e[1], true
+		}
+	}
+	return nil, false
 }

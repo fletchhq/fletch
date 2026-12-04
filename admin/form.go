@@ -8,11 +8,13 @@ import (
 	"html"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
 	"github.com/fletchhq/fletch/admin/internal/views"
 	"github.com/fletchhq/fletch/audit"
+	"github.com/fletchhq/fletch/auth/rbac"
 	"github.com/fletchhq/fletch/nock"
 )
 
@@ -26,6 +28,11 @@ type formHandle interface {
 	save(ctx context.Context, payload map[string][]string) (redirect string, err error)
 	preview(ctx context.Context, field, text string) (string, bool)
 	authorize(ctx context.Context, event string) error
+	beginUpload(ctx context.Context, field, mt string, size int64) (uploadStart, error)
+	finishUpload(ctx context.Context, field, token string) error
+	clearUpload(ctx context.Context, field string) error
+	search(ctx context.Context, field, q string) error
+	pick(ctx context.Context, field, id string) error
 }
 
 type fieldMode int
@@ -33,6 +40,9 @@ type fieldMode int
 const (
 	modeHidden fieldMode = iota
 	modeReadOnly
+	// modeLocked is the foreign key of a child created from its parent's
+	// relation manager: shown, saved, and never taken from the browser.
+	modeLocked
 	modeEditable
 )
 
@@ -48,13 +58,21 @@ type formState[T any, ID comparable] struct {
 	notes    map[string]string
 	formErr  string
 	reload   string
+	parent   *formParent
+	tokens   map[string]string
+	combos   map[string]views.Combo
 }
 
-func (rt *resRT[T, ID]) openForm(ctx context.Context, rawID string) (formHandle, error) {
+func (rt *resRT[T, ID]) openForm(ctx context.Context, rawID string, parent *formParent) (formHandle, error) {
 	if rt.writer == nil {
 		return nil, ErrNotFound
 	}
-	st := &formState[T, ID]{rt: rt, create: rawID == "", draft: map[string][]string{}, defaults: map[string][]string{}, errs: map[string]string{}, notes: map[string]string{}}
+	st := &formState[T, ID]{rt: rt, create: rawID == "", draft: map[string][]string{}, defaults: map[string][]string{}, errs: map[string]string{}, notes: map[string]string{},
+		tokens: map[string]string{}, combos: map[string]views.Combo{}}
+	if parent != nil && st.create {
+		st.parent = parent
+		st.draft[parent.field] = []string{parent.value}
+	}
 	if st.create {
 		if err := rt.p.require(ctx, rt.perm("create"), nil); err != nil {
 			return nil, err
@@ -103,10 +121,15 @@ func (st *formState[T, ID]) values(env *renderEnv) Values {
 
 func (st *formState[T, ID]) mode(ctx context.Context, f FieldDef[T], vals Values) fieldMode {
 	rt, fm := st.rt, f.meta()
+	if st.parent != nil && fm.name == st.parent.field {
+		return modeLocked
+	}
 	if !fm.onForms || fm.computed || !rt.canSee(ctx, f) || !f.visibleWhen(ctx, vals) {
 		return modeHidden
 	}
 	ro := f.readOnlyFor(ctx, st.row) ||
+		(fm.target != nil && !rt.targetListable(ctx, fm)) ||
+		(fm.upload != nil && rt.p.store == nil) ||
 		(fm.canEdit != "" && !rt.p.can(ctx, fm.canEdit)) ||
 		(fm.createOnly && !st.create) ||
 		(fm.kind == kindStatus && !fm.editable) ||
@@ -176,7 +199,7 @@ func (st *formState[T, ID]) reconcile(ctx context.Context, clearStale bool) {
 func (st *formState[T, ID]) apply(ctx context.Context, payload map[string][]string, clearStale bool) {
 	merged := maps.Clone(st.draft)
 	for k, v := range payload {
-		if _, ok := st.rt.byName[k]; ok {
+		if f, ok := st.rt.byName[k]; ok && f.meta().upload == nil {
 			merged[k] = v
 		}
 	}
@@ -186,7 +209,7 @@ func (st *formState[T, ID]) apply(ctx context.Context, payload map[string][]stri
 	st.draft = saved
 	for _, f := range st.rt.r.fields {
 		name := f.meta().name
-		if st.mode(ctx, f, vals) != modeEditable {
+		if st.mode(ctx, f, vals) != modeEditable || f.meta().upload != nil {
 			continue
 		}
 		if raw, ok := payload[name]; ok {
@@ -218,7 +241,7 @@ func (st *formState[T, ID]) rejectedKeys(ctx context.Context, payload map[string
 	var out []string
 	for k := range payload {
 		f, ok := st.rt.byName[k]
-		if !ok || st.mode(ctx, f, vals) != modeEditable {
+		if !ok || st.mode(ctx, f, vals) != modeEditable || f.meta().upload != nil {
 			out = append(out, k)
 		}
 	}
@@ -316,7 +339,20 @@ func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]strin
 				continue
 			}
 		}
+		if err := f.verifyChoice(ctx, v, null); err != nil {
+			errs.Add(fm.name, err.Error())
+			continue
+		}
 		ch.set(fm.name, changeValue{v: v, null: null, assign: f.assignment})
+	}
+	if st.parent != nil {
+		f := rt.byName[st.parent.field]
+		v, null, err := f.decode(env, []string{st.parent.value})
+		if err != nil {
+			errs.Add(st.parent.field, err.Error())
+		} else {
+			ch.set(st.parent.field, changeValue{v: v, null: null, assign: f.assignment})
+		}
 	}
 	st.errs = errs.Fields()
 	st.formErr, st.reload = "", ""
@@ -351,7 +387,14 @@ func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]strin
 	}
 	ev := audit.Event{Action: "admin." + rt.m.kind + "." + verb, Resource: resource, Outcome: audit.Success, Metadata: meta}
 	id := st.id
+	kept, replaced := st.uploadChanges(ch)
+	var released []string
 	err := p.mutate(ctx, &ev, func(ctx context.Context) error {
+		// Committing first means that without a transaction a failed write
+		// leaks the upload rather than leaving a record without its object.
+		if err := p.commitUploads(ctx, kept); err != nil {
+			return err
+		}
 		if st.create {
 			newID, err := rt.writer.Create(ctx, ch)
 			if err != nil {
@@ -359,19 +402,45 @@ func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]strin
 			}
 			id = newID
 			ev.Resource = rt.m.kind + "/" + rt.formatID(newID)
-			return nil
+		} else if err := rt.writer.Update(ctx, st.id, ch); err != nil {
+			return err
 		}
-		return rt.writer.Update(ctx, st.id, ch)
+		var err error
+		released, err = p.releaseUploads(ctx, replaced)
+		return err
 	})
 	if err != nil {
 		st.mapSaveError(ctx, err)
 		return "", nil
 	}
+	p.deleteReleased(ctx, released)
 	notice := "updated"
 	if st.create {
 		notice = "created"
 	}
+	if st.parent != nil {
+		return st.parent.back, nil
+	}
 	return rt.rowPath(id) + "?n=" + notice, nil
+}
+
+// uploadChanges lists the upload keys a save keeps and the ones it replaces.
+func (st *formState[T, ID]) uploadChanges(ch Changes) (kept []uploadRef, replaced []string) {
+	for _, name := range ch.Names() {
+		f := st.rt.byName[name]
+		if f.meta().upload == nil {
+			continue
+		}
+		if cv := ch.vals[name]; !cv.null && cv.v.(string) != "" {
+			kept = append(kept, uploadRef{field: name, key: cv.v.(string)})
+		}
+		if st.row != nil {
+			if ov, ok := f.rowValue(st.row); ok && ov.(string) != "" {
+				replaced = append(replaced, ov.(string))
+			}
+		}
+	}
+	return kept, replaced
 }
 
 func (st *formState[T, ID]) mapSaveError(ctx context.Context, err error) {
@@ -379,6 +448,13 @@ func (st *formState[T, ID]) mapSaveError(ctx context.Context, err error) {
 	noun := strings.ToLower(rt.m.singular)
 	var fe *FieldErrors
 	switch {
+	case errors.Is(err, errUploadLost):
+		st.formErr = "An uploaded file expired before it was saved. Upload it again."
+		for _, name := range uploadFields(err) {
+			st.errs[name] = "Upload this file again."
+			delete(st.tokens, name)
+			st.draft[name] = nil
+		}
 	case errors.Is(err, ErrConflict):
 		st.formErr = "This " + noun + " was changed by someone else after you opened it. Your edits were not saved; reload to see the latest version."
 		st.reload = rt.rowPath(st.id) + "/edit"
@@ -427,6 +503,19 @@ func (st *formState[T, ID]) data(ctx context.Context) views.FormData {
 			Kind: fm.kind, Required: fm.required, Error: st.errs[fm.name], Note: st.notes[fm.name],
 			Dep: rt.deps[fm.name], Rows: fm.rows,
 		}
+		if mode == modeLocked {
+			ff.ReadOnly = true
+			ff.Display = views.Cell{Kind: "text", Text: st.parent.value}
+			if fm.target != nil {
+				if trt, err := fm.target(rt.p); err == nil {
+					if title, _, err := trt.titleOf(ctx, st.parent.value); err == nil {
+						ff.Display.Text = title
+					}
+				}
+			}
+			d.Fields = append(d.Fields, ff)
+			continue
+		}
 		if mode == modeReadOnly {
 			ff.ReadOnly = true
 			ff.Display = f.cell(ctx, rt.env(true), st.row)
@@ -463,6 +552,20 @@ func (st *formState[T, ID]) data(ctx context.Context) views.FormData {
 			if fm.float {
 				ff.InputMode = "decimal"
 			}
+		case kindBelongsTo:
+			ff.Combo = st.combos[fm.name]
+			ff.Combo.Field, ff.Combo.Label, ff.Combo.Value = fm.name, ff.Label, ff.Value
+			ff.Combo.Search, ff.Combo.Pick = "belongs.search", "belongs.pick"
+			if ff.Value != "" {
+				ff.Combo.Text = ff.Value
+				if trt, err := fm.target(rt.p); err == nil {
+					if title, _, err := trt.titleOf(ctx, ff.Value); err == nil {
+						ff.Combo.Text = title
+					}
+				}
+			}
+		case kindFile, kindImage:
+			ff.Upload = st.uploadBox(ctx, f, ff.Value)
 		}
 		d.Fields = append(d.Fields, ff)
 	}
@@ -483,4 +586,107 @@ func (st *formState[T, ID]) preview(ctx context.Context, field, text string) (st
 		}
 	}
 	return `<p class="pre">` + html.EscapeString(text) + `</p>`, true
+}
+
+func (rt *resRT[T, ID]) targetListable(ctx context.Context, fm *fieldMeta) bool {
+	trt, err := fm.target(rt.p)
+	return err == nil && rt.p.can(ctx, rbac.Permission(trt.info().kind+":list"))
+}
+
+func (st *formState[T, ID]) uploadBox(ctx context.Context, f FieldDef[T], key string) views.UploadBox {
+	fm := f.meta()
+	if key == "" {
+		return uploadBox(fm, "", "")
+	}
+	preview := ""
+	if tok, ok := st.tokens[fm.name]; ok {
+		preview = st.rt.p.path + "/_upload/" + tok
+	} else if st.row != nil {
+		env := st.rt.env(true)
+		preview = env.fileURL(st.row, fm.name)
+		if fm.kind == kindImage && env.thumbs {
+			preview += "?thumb=1"
+		}
+	}
+	return uploadBox(fm, path.Base(key), preview)
+}
+
+// editable returns the field name when the subject may edit it on this
+// form now.
+func (st *formState[T, ID]) editable(ctx context.Context, name string) (FieldDef[T], bool) {
+	f, ok := st.rt.byName[name]
+	if !ok {
+		return nil, false
+	}
+	return f, st.mode(ctx, f, st.values(st.rt.env(false))) == modeEditable
+}
+
+func (st *formState[T, ID]) beginUpload(ctx context.Context, field, mt string, size int64) (uploadStart, error) {
+	f, ok := st.editable(ctx, field)
+	if !ok || f.meta().upload == nil {
+		return uploadStart{}, errRejectedField
+	}
+	return st.rt.p.beginUpload(ctx, st.rt.m.slug, f.meta(), field, mt, size)
+}
+
+func (st *formState[T, ID]) finishUpload(ctx context.Context, field, token string) error {
+	f, ok := st.editable(ctx, field)
+	if !ok || f.meta().upload == nil {
+		return errRejectedField
+	}
+	key, err := st.rt.p.finishUpload(ctx, st.rt.m.slug, f.meta(), token)
+	if err != nil {
+		return err
+	}
+	st.draft[field], st.tokens[field] = []string{key}, token
+	delete(st.errs, field)
+	return nil
+}
+
+func (st *formState[T, ID]) clearUpload(ctx context.Context, field string) error {
+	f, ok := st.editable(ctx, field)
+	if !ok || f.meta().upload == nil {
+		return errRejectedField
+	}
+	st.draft[field] = nil
+	delete(st.tokens, field)
+	return nil
+}
+
+func (st *formState[T, ID]) search(ctx context.Context, field, q string) error {
+	f, ok := st.editable(ctx, field)
+	if !ok || f.meta().target == nil {
+		return errRejectedField
+	}
+	trt, err := f.meta().target(st.rt.p)
+	if err != nil {
+		return err
+	}
+	items, err := comboItems(ctx, trt, q)
+	if err != nil {
+		return err
+	}
+	st.combos[field] = views.Combo{Query: q, Results: items}
+	return nil
+}
+
+func (st *formState[T, ID]) pick(ctx context.Context, field, id string) error {
+	f, ok := st.editable(ctx, field)
+	if !ok || f.meta().target == nil {
+		return errRejectedField
+	}
+	if err := f.verifyChoice(ctx, mustDecode(f, st.rt.env(false), id), id == ""); err != nil {
+		st.errs[field] = err.Error()
+		return nil
+	}
+	st.draft[field] = []string{id}
+	delete(st.combos, field)
+	delete(st.errs, field)
+	st.reconcile(ctx, true)
+	return nil
+}
+
+func mustDecode[T any](f FieldDef[T], env *renderEnv, raw string) any {
+	v, _, _ := f.decode(env, []string{raw})
+	return v
 }

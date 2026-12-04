@@ -64,9 +64,9 @@ const (
 	RunFailed    RunState = "failed"
 )
 
-// Progress is how far a run is. It is set, never added to, so a redelivered
-// job reports the same numbers.
-type Progress struct {
+// RunProgress is how far a run is. It is set, never added to, so a
+// redelivered job reports the same numbers.
+type RunProgress struct {
 	Done, Total int
 	Note        string
 }
@@ -79,7 +79,7 @@ type RunRecord struct {
 	Action   string
 	Subject  string
 	State    RunState
-	Progress
+	RunProgress
 	// Result is the outcome shown to the user, such as a toast.
 	Result    string
 	Error     string
@@ -90,24 +90,38 @@ type RunRecord struct {
 // RunUpdate changes a run. Zero fields leave the run as it is.
 type RunUpdate struct {
 	State    RunState
-	Progress *Progress
+	Progress *RunProgress
 	Result   string
 	Error    string
 }
 
 // UploadLedger tracks uploads from the moment a key is minted until a save
-// commits it, so abandoned objects can be swept.
+// commits it, so abandoned objects can be swept. A store that joins the
+// panel's transaction, as NockState does, commits an upload together with
+// the record that uses it.
+//
+// Commit and Sweep race for an uncommitted upload and exactly one wins: a
+// committed upload is never claimed, and a claimed one cannot be committed.
+// A claimed upload reads as gone until Forget.
 type UploadLedger interface {
 	// Begin records an uncommitted upload. A key already recorded is an
 	// error.
 	Begin(ctx context.Context, u UploadRecord) error
-	// Get returns an upload; ErrNotFound when there is none.
+	// Get returns an upload; ErrNotFound when there is none or it is
+	// claimed.
 	Get(ctx context.Context, key string) (UploadRecord, error)
-	// Commit marks an upload as saved; ErrNotFound when there is none.
+	// Commit marks an upload as saved; ErrNotFound when there is none or it
+	// is claimed.
 	Commit(ctx context.Context, key string) error
-	// Sweep removes and returns the uncommitted uploads begun before t, for
-	// the caller to delete from storage.
+	// Release claims a saved upload whose record no longer uses it, for
+	// deletion; ErrNotFound when there is none.
+	Release(ctx context.Context, key string) error
+	// Sweep claims the uncommitted uploads begun before t and returns them,
+	// with every claim not yet forgotten, for the caller to delete from
+	// storage.
 	Sweep(ctx context.Context, before time.Time) ([]UploadRecord, error)
+	// Forget removes a claimed upload once its object is deleted.
+	Forget(ctx context.Context, key string) error
 }
 
 // UploadRecord is one upload in the ledger.
@@ -142,7 +156,7 @@ func applyRun(r *RunRecord, u RunUpdate, now time.Time) {
 		r.State = u.State
 	}
 	if u.Progress != nil {
-		r.Progress = *u.Progress
+		r.RunProgress = *u.Progress
 	}
 	if u.Result != "" {
 		r.Result = u.Result
@@ -273,8 +287,9 @@ func (s *memState) Run(_ context.Context, id string) (RunRecord, error) {
 func (s *memState) Uploads() UploadLedger { return s.uploads }
 
 type memUploads struct {
-	mu sync.Mutex
-	m  map[string]UploadRecord
+	mu      sync.Mutex
+	m       map[string]UploadRecord
+	claimed map[string]bool
 }
 
 func (l *memUploads) Begin(_ context.Context, u UploadRecord) error {
@@ -298,7 +313,7 @@ func (l *memUploads) Get(_ context.Context, key string) (UploadRecord, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	u, ok := l.m[key]
-	if !ok {
+	if !ok || l.claimed[key] {
 		return UploadRecord{}, ErrNotFound
 	}
 	return u, nil
@@ -308,7 +323,7 @@ func (l *memUploads) Commit(_ context.Context, key string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	u, ok := l.m[key]
-	if !ok {
+	if !ok || l.claimed[key] {
 		return ErrNotFound
 	}
 	u.Committed = true
@@ -316,16 +331,47 @@ func (l *memUploads) Commit(_ context.Context, key string) error {
 	return nil
 }
 
+func (l *memUploads) Release(_ context.Context, key string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	u, ok := l.m[key]
+	if !ok {
+		return ErrNotFound
+	}
+	u.Committed = false
+	l.m[key] = u
+	l.claim(key)
+	return nil
+}
+
+func (l *memUploads) claim(key string) {
+	if l.claimed == nil {
+		l.claimed = map[string]bool{}
+	}
+	l.claimed[key] = true
+}
+
 func (l *memUploads) Sweep(_ context.Context, before time.Time) ([]UploadRecord, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []UploadRecord
 	for k, u := range l.m {
-		if !u.Committed && u.CreatedAt.Before(before) {
+		if l.claimed[k] || (!u.Committed && u.CreatedAt.Before(before)) {
+			l.claim(k)
 			out = append(out, u)
-			delete(l.m, k)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
+}
+
+func (l *memUploads) Forget(_ context.Context, key string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.claimed[key] {
+		return ErrNotFound
+	}
+	delete(l.m, key)
+	delete(l.claimed, key)
+	return nil
 }

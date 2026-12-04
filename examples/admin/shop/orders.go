@@ -23,6 +23,7 @@ var (
 	OrderProduct  = nock.NewCol[int64]("orders", "product_id")
 	OrderTotal    = nock.NewCol[int64]("orders", "total_cents")
 	OrderMargin   = nock.NewCol[int64]("orders", "margin_cents")
+	OrderRefunded = nock.NewCol[int64]("orders", "refunded_cents")
 	OrderPlacedAt = nock.NewCol[time.Time]("orders", "placed_at")
 )
 
@@ -31,6 +32,7 @@ type Order struct {
 	ID, Number, Status, Buyer, Partner string
 	Product                            string
 	TotalCents, MarginCents            int64
+	RefundedCents                      int64
 	PlacedAt                           time.Time
 }
 
@@ -44,7 +46,7 @@ type OrderRepo struct {
 
 var orderSorts = map[string]string{"number": "o.number", "total": "o.total_cents", "placed_at": "o.placed_at"}
 
-const orderCols = `o.id, o.number, o.status, o.buyer, o.partner, p.name, o.total_cents, o.margin_cents, o.placed_at`
+const orderCols = `o.id, o.number, o.status, o.buyer, o.partner, p.name, o.total_cents, o.margin_cents, o.refunded_cents, o.placed_at`
 
 type sqlArgs struct {
 	d    nock.Dialect
@@ -59,10 +61,28 @@ func (a *sqlArgs) add(v any) string {
 	return "?"
 }
 
-func (r OrderRepo) where(ctx context.Context, a *sqlArgs, search string) string {
+func (r OrderRepo) where(ctx context.Context, a *sqlArgs, search string, filters ...admin.FilterValue) string {
 	var conds []string
 	if s, _ := rbac.SubjectFrom(ctx); s.Attrs["partner"] != nil {
 		conds = append(conds, "o.partner = "+a.add(fmt.Sprint(s.Attrs["partner"])))
+	}
+	for _, f := range filters {
+		switch f.Key {
+		case "status":
+			ph := make([]string, len(f.Values))
+			for i, v := range f.Values {
+				ph[i] = a.add(v)
+			}
+			conds = append(conds, "o.status IN ("+strings.Join(ph, ", ")+")")
+		case "placed":
+			from, to := admin.DateRange(ctx, f)
+			if !from.IsZero() {
+				conds = append(conds, "o.placed_at >= "+a.add(from.UTC()))
+			}
+			if !to.IsZero() {
+				conds = append(conds, "o.placed_at < "+a.add(to.UTC()))
+			}
+		}
 	}
 	if search != "" {
 		like := "%" + strings.ToLower(nock.EscapeLike(search)) + "%"
@@ -76,13 +96,13 @@ func (r OrderRepo) where(ctx context.Context, a *sqlArgs, search string) string 
 
 func scanOrder(s interface{ Scan(...any) error }) (Order, error) {
 	var o Order
-	err := s.Scan(&o.ID, &o.Number, &o.Status, &o.Buyer, &o.Partner, &o.Product, &o.TotalCents, &o.MarginCents, &o.PlacedAt)
+	err := s.Scan(&o.ID, &o.Number, &o.Status, &o.Buyer, &o.Partner, &o.Product, &o.TotalCents, &o.MarginCents, &o.RefundedCents, &o.PlacedAt)
 	return o, err
 }
 
 func (r OrderRepo) List(ctx context.Context, q admin.ListQuery) (admin.Page[Order], error) {
 	a := &sqlArgs{d: r.Dialect}
-	where := r.where(ctx, a, q.Search)
+	where := r.where(ctx, a, q.Search, q.Filters...)
 	var total int64
 	if err := r.DB.QueryRowContext(ctx, "SELECT count(*) FROM orders o"+where, a.args...).Scan(&total); err != nil {
 		return admin.Page[Order]{}, err
@@ -139,7 +159,8 @@ var orderStatus = []admin.Option{
 }
 
 // OrderResource lists and shows orders; margins need order:see-margin.
-func OrderResource(repo OrderRepo) *admin.Resource[Order, string] {
+// lines manages the order's lines; refunds are queued to the gateway.
+func OrderResource(repo OrderRepo, lines *admin.Resource[OrderLine, int64]) *admin.Resource[Order, string] {
 	return admin.NewResource("orders", repo, admin.Labels("Order", "Orders"), admin.Icon("receipt"),
 		admin.InGroup("Commerce"), admin.Kind("order"), admin.DefaultSort("placed_at", true), admin.PerPage(10, 10, 25)).
 		Key(func(o *Order) string { return o.ID }).
@@ -151,7 +172,15 @@ func OrderResource(repo OrderRepo) *admin.Resource[Order, string] {
 			admin.Text("buyer", admin.Get(func(o *Order) string { return o.Buyer })).Searchable(),
 			admin.Text("product", admin.Get(func(o *Order) string { return o.Product })),
 			admin.Money("total", admin.Get(func(o *Order) int64 { return o.TotalCents }), "USD").Sortable(),
+			admin.Money("refunded", admin.Get(func(o *Order) int64 { return o.RefundedCents }), "USD").HideFromIndex(),
 			admin.Money("margin", admin.Get(func(o *Order) int64 { return o.MarginCents }), "USD").Can("order:see-margin").Sensitive(),
 			admin.DateTime("placed_at", admin.Get(func(o *Order) time.Time { return o.PlacedAt })).Sortable(),
-		)
+		).
+		Filters(
+			admin.FilterSelect("status", "Status", orderStatus...).Multiple(),
+			admin.FilterDateRange("placed", "Placed"),
+		).
+		Lenses(admin.Lens("refunded", "Refunded", admin.FilterPreset("status", "refunded"))).
+		Relations(admin.HasManyVia[string]("lines", lines).Label("Lines")).
+		Actions(refund())
 }

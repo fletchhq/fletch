@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,7 +68,7 @@ func StateStoreSuite(t *testing.T, newStore func(t *testing.T) admin.StateStore)
 
 	t.Run("runs", func(t *testing.T) {
 		s := newStore(t)
-		r, created, err := s.BeginRun(ctx, admin.RunRecord{ID: "run_1", Panel: "admin", Resource: "orders", Action: "refund", Subject: "ada", Progress: admin.Progress{Total: 3}})
+		r, created, err := s.BeginRun(ctx, admin.RunRecord{ID: "run_1", Panel: "admin", Resource: "orders", Action: "refund", Subject: "ada", RunProgress: admin.RunProgress{Total: 3}})
 		must(t, err)
 		if !created || r.State != admin.RunQueued || r.CreatedAt.IsZero() {
 			t.Fatalf("BeginRun = %+v, %v", r, created)
@@ -77,8 +79,8 @@ func StateStoreSuite(t *testing.T, newStore func(t *testing.T) admin.StateStore)
 			t.Fatalf("second BeginRun with the same ID = %+v, %v; want the first run", again, created)
 		}
 		time.Sleep(2 * time.Millisecond)
-		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{State: admin.RunRunning, Progress: &admin.Progress{Done: 1, Total: 3, Note: "1 of 3"}}))
-		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{Progress: &admin.Progress{Done: 1, Total: 3, Note: "1 of 3"}}))
+		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{State: admin.RunRunning, Progress: &admin.RunProgress{Done: 1, Total: 3, Note: "1 of 3"}}))
+		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{Progress: &admin.RunProgress{Done: 1, Total: 3, Note: "1 of 3"}}))
 		must(t, s.UpdateRun(ctx, "run_1", admin.RunUpdate{State: admin.RunSucceeded, Result: "Refunded 3 orders"}))
 		got, err := s.Run(ctx, "run_1")
 		must(t, err)
@@ -126,6 +128,78 @@ func StateStoreSuite(t *testing.T, newStore func(t *testing.T) admin.StateStore)
 		for _, k := range []string{"b", "c"} {
 			if _, err := u.Get(ctx, k); err != nil {
 				t.Fatalf("Sweep removed %s: %v", k, err)
+			}
+		}
+	})
+
+	t.Run("upload claims", func(t *testing.T) {
+		s := newStore(t)
+		u := s.Uploads()
+		old := time.Now().Add(-48 * time.Hour).UTC()
+		cutoff := time.Now().Add(-24 * time.Hour)
+		must(t, u.Begin(ctx, admin.UploadRecord{Key: "x", Panel: "admin", Resource: "products", Field: "image", Subject: "ada", CreatedAt: old}))
+		must(t, u.Begin(ctx, admin.UploadRecord{Key: "y", Panel: "admin", Resource: "products", Field: "image", Subject: "ada", CreatedAt: old}))
+		must(t, u.Commit(ctx, "y"))
+		swept, err := u.Sweep(ctx, cutoff)
+		must(t, err)
+		if len(swept) != 1 || swept[0].Key != "x" {
+			t.Fatalf("Sweep = %+v, want x", swept)
+		}
+		if err := u.Commit(ctx, "x"); !errors.Is(err, admin.ErrNotFound) {
+			t.Fatalf("Commit of a claimed upload: %v, want ErrNotFound", err)
+		}
+		swept, err = u.Sweep(ctx, cutoff)
+		must(t, err)
+		if len(swept) != 1 || swept[0].Key != "x" {
+			t.Fatalf("a claim not yet forgotten was not swept again: %+v", swept)
+		}
+		must(t, u.Forget(ctx, "x"))
+		if err := u.Forget(ctx, "x"); !errors.Is(err, admin.ErrNotFound) {
+			t.Fatalf("Forget twice: %v", err)
+		}
+		if err := u.Forget(ctx, "y"); !errors.Is(err, admin.ErrNotFound) {
+			t.Fatalf("Forget of an unclaimed upload: %v", err)
+		}
+
+		must(t, u.Release(ctx, "y"))
+		if _, err := u.Get(ctx, "y"); !errors.Is(err, admin.ErrNotFound) {
+			t.Fatalf("a released upload still reads: %v", err)
+		}
+		swept, err = u.Sweep(ctx, time.Now().Add(-72*time.Hour))
+		must(t, err)
+		if len(swept) != 1 || swept[0].Key != "y" {
+			t.Fatalf("a released upload was not swept: %+v", swept)
+		}
+		must(t, u.Forget(ctx, "y"))
+		if err := u.Release(ctx, "nope"); !errors.Is(err, admin.ErrNotFound) {
+			t.Fatalf("Release(nope): %v", err)
+		}
+	})
+
+	t.Run("commit races sweep", func(t *testing.T) {
+		s := newStore(t)
+		u := s.Uploads()
+		old := time.Now().Add(-48 * time.Hour).UTC()
+		for i := range 20 {
+			key := "race-" + strconv.Itoa(i)
+			must(t, u.Begin(ctx, admin.UploadRecord{Key: key, Panel: "admin", Resource: "products", Field: "image", Subject: "ada", CreatedAt: old}))
+			var wg sync.WaitGroup
+			var commitErr, sweepErr error
+			var swept []admin.UploadRecord
+			wg.Add(2)
+			go func() { defer wg.Done(); commitErr = u.Commit(ctx, key) }()
+			go func() { defer wg.Done(); swept, sweepErr = u.Sweep(ctx, time.Now()) }()
+			wg.Wait()
+			must(t, sweepErr)
+			claimed := slices.ContainsFunc(swept, func(r admin.UploadRecord) bool { return r.Key == key })
+			if commitErr != nil && !errors.Is(commitErr, admin.ErrNotFound) {
+				t.Fatal(commitErr)
+			}
+			if committed := commitErr == nil; committed == claimed {
+				t.Fatalf("%s: committed=%v claimed=%v; exactly one must win", key, committed, claimed)
+			}
+			if claimed {
+				must(t, u.Forget(ctx, key))
 			}
 		}
 	})

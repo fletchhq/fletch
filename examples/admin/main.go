@@ -1,4 +1,5 @@
-// Command admin runs the shop back office on SQLite at http://localhost:8080/admin.
+// Command admin runs the shop back office on SQLite at http://localhost:8080/admin,
+// with refunds queued to an in-memory payment gateway.
 //
 // Everyone is signed in as an owner: the demo authenticator is for local use
 // only. A real app uses fletch.WithAuth with its session authenticator.
@@ -15,6 +16,7 @@ import (
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/auth/rbac"
 	"github.com/fletchhq/fletch/examples/admin/shop"
+	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/nock/sqlite"
 )
@@ -48,7 +50,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	app := fletch.New(fletch.WithNock(db), fletch.WithAuth(demoAuth{}))
+	app := fletch.New(fletch.WithNock(db), fletch.WithAuth(demoAuth{}),
+		fletch.WithImageOptions(images.WithAuthorizer(admin.ImageAuthorizer(nil))))
+	shop.RegisterJobs(app.Quiver(), db, &shop.MemoryGateway{})
 	app.Use(csrf)
 	if err := fletch.MountAdmin(app, panel); err != nil {
 		log.Fatal(err)

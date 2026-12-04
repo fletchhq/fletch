@@ -237,6 +237,28 @@ var crestTplFieldInput16 = slot.Template{
 }
 
 var crestTplFieldInput17 = slot.Template{
+	Fingerprint: "142e1537483dce87",
+	Statics: []string{
+		"\n  <input type=\"hidden\" data-fa=\"0:name 1:value\"",
+		"",
+		">\n  <!--f2-->",
+		"<!--/f2-->\n  ",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Component},
+	Names: []string{"name", "value", ""},
+}
+
+var crestTplFieldInput18 = slot.Template{
+	Fingerprint: "2b997d6153d09478",
+	Statics: []string{
+		"\n  <!--f0-->",
+		"<!--/f0-->\n  ",
+	},
+	Kinds: []slot.SlotKind{slot.Component},
+	Names: []string{""},
+}
+
+var crestTplFieldInput19 = slot.Template{
 	Fingerprint: "044c7a76c1311575",
 	Statics: []string{
 		"\n  <input class=\"mono\" type=\"date\" data-fa=\"0:id 1:name 2:value 3:aria-invalid\"",
@@ -249,7 +271,7 @@ var crestTplFieldInput17 = slot.Template{
 	Names: []string{"id", "name", "value", "aria-invalid"},
 }
 
-var crestTplFieldInput18 = slot.Template{
+var crestTplFieldInput20 = slot.Template{
 	Fingerprint: "e44348eeadaf437f",
 	Statics: []string{
 		"\n  <input class=\"mono\" type=\"datetime-local\" data-fa=\"0:id 1:name 2:value 3:aria-invalid\"",
@@ -262,7 +284,7 @@ var crestTplFieldInput18 = slot.Template{
 	Names: []string{"id", "name", "value", "aria-invalid"},
 }
 
-var crestTplFieldInput19 = slot.Template{
+var crestTplFieldInput21 = slot.Template{
 	Fingerprint: "ddeff9744acca140",
 	Statics: []string{
 		"\n  <input type=\"text\" autocomplete=\"off\" data-fa=\"0:id 1:name 2:value 3:placeholder 4:aria-invalid\"",
@@ -276,7 +298,7 @@ var crestTplFieldInput19 = slot.Template{
 	Names: []string{"id", "name", "value", "placeholder", "aria-invalid"},
 }
 
-var crestTplFieldInput20 = slot.Template{
+var crestTplFieldInput22 = slot.Template{
 	Fingerprint: "3f1a09c47b8dd40c",
 	Statics: []string{
 		"<p class=\"help\"><!--f0-->",
@@ -286,7 +308,7 @@ var crestTplFieldInput20 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplFieldInput21 = slot.Template{
+var crestTplFieldInput23 = slot.Template{
 	Fingerprint: "8ffd102fed64de74",
 	Statics: []string{
 		"<p class=\"note\"><!--f0-->",
@@ -296,7 +318,7 @@ var crestTplFieldInput21 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplFieldInput22 = slot.Template{
+var crestTplFieldInput24 = slot.Template{
 	Fingerprint: "9decb8ef6cbd4384",
 	Statics: []string{
 		"<p class=\"error\" data-fa=\"0:id\"",
@@ -307,8 +329,8 @@ var crestTplFieldInput22 = slot.Template{
 	Names: []string{"id", ""},
 }
 
-var crestTplFieldInput23 = slot.Template{
-	Fingerprint: "56b524f697114cd5",
+var crestTplFieldInput25 = slot.Template{
+	Fingerprint: "a0701a4a50a1306f",
 	Statics: []string{
 		"\n  <label class=\"label\" data-fa=\"0:for\"",
 		"><!--f1-->",
@@ -323,8 +345,8 @@ var crestTplFieldInput23 = slot.Template{
 	Names: []string{"for", "", "", "", "", "", ""},
 }
 
-var crestTplFieldInput24 = slot.Template{
-	Fingerprint: "24c989b74369391d",
+var crestTplFieldInput26 = slot.Template{
+	Fingerprint: "f5c9104637ece82f",
 	Statics: []string{
 		"<div data-fa=\"0:class 1:data-field 2:data-dep\"",
 		"",
@@ -491,6 +513,17 @@ func (f FieldInput) Render(ctx context.Context, crestW io.Writer) error {
 				crestCW.Raw("</span>")
 			}
 			crestCW.Raw("\n  </div>\n  ")
+		} else if f.F.Kind == "belongsto" {
+			crestCW.Raw("\n  <input type=\"hidden\"")
+			crestCW.Attr("name", f.F.Name)
+			crestCW.Attr("value", f.F.Value)
+			crestCW.Raw(">\n  ")
+			crestCW.Component(ctx, &ComboBox{C: f.F.Combo, ID: f.F.ID})
+			crestCW.Raw("\n  ")
+		} else if f.F.Kind == "file" || f.F.Kind == "image" {
+			crestCW.Raw("\n  ")
+			crestCW.Component(ctx, &DropZone{F: f.F})
+			crestCW.Raw("\n  ")
 		} else if f.F.Kind == "date" {
 			crestCW.Raw("\n  <input class=\"mono\" type=\"date\"")
 			crestCW.Attr("id", f.F.ID)
@@ -739,6 +772,38 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 					crestD2[7] = &slot.Rendered{Template: crestTplFieldInput15, Dynamic: crestD3}
 				}
 				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput16, Dynamic: crestD2}
+			} else if f.F.Kind == "belongsto" {
+				crestD2 := map[int]any{}
+				crestP2 := crestP1 + "3."
+				_ = crestP2
+				crestD2[0] = crest.AttrValue(f.F.Name)
+				crestD2[1] = crest.AttrValue(f.F.Value)
+				{
+					crestC := slot.RenderComponent(crestTrack, crestP2+"2.", &ComboBox{C: f.F.Combo, ID: f.F.ID})
+					if crestC != nil {
+						for k, v := range crestC.Handlers {
+							crestH[k] = v
+						}
+						crestC.Handlers = nil
+					}
+					crestD2[2] = crestC
+				}
+				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput17, Dynamic: crestD2}
+			} else if f.F.Kind == "file" || f.F.Kind == "image" {
+				crestD2 := map[int]any{}
+				crestP2 := crestP1 + "3."
+				_ = crestP2
+				{
+					crestC := slot.RenderComponent(crestTrack, crestP2+"0.", &DropZone{F: f.F})
+					if crestC != nil {
+						for k, v := range crestC.Handlers {
+							crestH[k] = v
+						}
+						crestC.Handlers = nil
+					}
+					crestD2[0] = crestC
+				}
+				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput18, Dynamic: crestD2}
 			} else if f.F.Kind == "date" {
 				crestD2 := map[int]any{}
 				crestP2 := crestP1 + "3."
@@ -747,7 +812,7 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestD2[1] = crest.AttrValue(f.F.Name)
 				crestD2[2] = crest.AttrValue(f.F.Value)
 				crestD2[3] = crest.NamedAttrValue("aria-invalid", f.F.Error != "")
-				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput17, Dynamic: crestD2}
+				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput19, Dynamic: crestD2}
 			} else if f.F.Kind == "datetime" {
 				crestD2 := map[int]any{}
 				crestP2 := crestP1 + "3."
@@ -756,7 +821,7 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestD2[1] = crest.AttrValue(f.F.Name)
 				crestD2[2] = crest.AttrValue(f.F.Value)
 				crestD2[3] = crest.NamedAttrValue("aria-invalid", f.F.Error != "")
-				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput18, Dynamic: crestD2}
+				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput20, Dynamic: crestD2}
 			} else {
 				crestD2 := map[int]any{}
 				crestP2 := crestP1 + "3."
@@ -766,7 +831,7 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestD2[2] = crest.AttrValue(f.F.Value)
 				crestD2[3] = crest.AttrValue(f.F.Placeholder)
 				crestD2[4] = crest.NamedAttrValue("aria-invalid", f.F.Error != "")
-				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput19, Dynamic: crestD2}
+				crestD1[3] = &slot.Rendered{Template: crestTplFieldInput21, Dynamic: crestD2}
 			}
 			crestD1[4] = nil
 			if f.F.Help != "" {
@@ -774,7 +839,7 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestP2 := crestP1 + "4."
 				_ = crestP2
 				crestD2[0] = crest.Stringify(f.F.Help)
-				crestD1[4] = &slot.Rendered{Template: crestTplFieldInput20, Dynamic: crestD2}
+				crestD1[4] = &slot.Rendered{Template: crestTplFieldInput22, Dynamic: crestD2}
 			}
 			crestD1[5] = nil
 			if f.F.Note != "" {
@@ -782,7 +847,7 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				crestP2 := crestP1 + "5."
 				_ = crestP2
 				crestD2[0] = crest.Stringify(f.F.Note)
-				crestD1[5] = &slot.Rendered{Template: crestTplFieldInput21, Dynamic: crestD2}
+				crestD1[5] = &slot.Rendered{Template: crestTplFieldInput23, Dynamic: crestD2}
 			}
 			crestD1[6] = nil
 			if f.F.Error != "" {
@@ -791,10 +856,10 @@ func (f FieldInput) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				_ = crestP2
 				crestD2[0] = crest.AttrValue(f.F.ID + "-err")
 				crestD2[1] = crest.Stringify(f.F.Error)
-				crestD1[6] = &slot.Rendered{Template: crestTplFieldInput22, Dynamic: crestD2}
+				crestD1[6] = &slot.Rendered{Template: crestTplFieldInput24, Dynamic: crestD2}
 			}
-			crestD0[3] = &slot.Rendered{Template: crestTplFieldInput23, Dynamic: crestD1}
+			crestD0[3] = &slot.Rendered{Template: crestTplFieldInput25, Dynamic: crestD1}
 		}
 	}
-	return slot.Rendered{Template: crestTplFieldInput24, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	return slot.Rendered{Template: crestTplFieldInput26, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

@@ -1,0 +1,22 @@
+{if a.M.Open}
+<div class="modal-backdrop" x-data="adminModal" x-on:keydown.escape.window="cancel">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="action-title" aria-describedby="action-targets">
+    <form class="modal-form" novalidate data-run={a.M.Run} x-on:submit.prevent="run">
+      <header class="modal-head">
+        <div class="modal-heading"><h2 id="action-title" class="modal-title">{a.M.Title}</h2><p id="action-targets" class="modal-sub">{a.M.Targets}</p></div>
+        <button type="button" class="icon-btn" aria-label="Close" x-on:click="cancel"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
+      </header>
+      <div class="modal-body">
+        {if a.M.Body != ""}<p class="modal-text">{a.M.Body}</p>{/if}
+        {if a.M.Error != ""}<div class="alert alert-danger" role="alert"><svg class="icon" aria-hidden="true"><use href="#i-circle-alert"></use></svg><p>{a.M.Error}</p></div>{/if}
+        {if len(a.M.Fields) > 0}<div class="form-grid modal-grid">{for _, f := range a.M.Fields key f.Name}<FieldInput f={f} />{/for}</div>{/if}
+      </div>
+      <footer class="modal-foot">
+        <p class="modal-note">{if a.M.Queued}Runs in the background; its progress shows below.{else}This action is recorded in the audit log.{/if}</p>
+        <button type="button" class="btn" x-on:click="cancel">Cancel</button>
+        <button type="submit" class="btn" class:btn-danger={a.M.Destructive} class:btn-primary={!a.M.Destructive} x-bind:disabled="busy"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>{a.M.Submit}</button>
+      </footer>
+    </form>
+  </div>
+</div>
+{/if}

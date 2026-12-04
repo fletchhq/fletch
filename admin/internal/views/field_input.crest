@@ -57,6 +57,11 @@
     <input type="text" id={f.F.ID} name={f.F.Name} value={f.F.Value} inputmode={f.F.InputMode} class="mono num" autocomplete="off" placeholder={f.F.Placeholder} aria-invalid={f.F.Error != ""}>
     {if f.F.Suffix != ""}<span class="affix-post">{f.F.Suffix}</span>{/if}
   </div>
+  {else if f.F.Kind == "belongsto"}
+  <input type="hidden" name={f.F.Name} value={f.F.Value}>
+  <ComboBox c={f.F.Combo} id={f.F.ID} />
+  {else if f.F.Kind == "file" || f.F.Kind == "image"}
+  <DropZone f={f.F} />
   {else if f.F.Kind == "date"}
   <input type="date" id={f.F.ID} name={f.F.Name} value={f.F.Value} class="mono" aria-invalid={f.F.Error != ""}>
   {else if f.F.Kind == "datetime"}

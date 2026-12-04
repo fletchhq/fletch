@@ -92,6 +92,8 @@ type IndexPage struct {
 	Backend IndexBackend
 	State   any
 	Data    IndexData
+	Modal   ActionModal
+	Runs    []RunItem
 }
 
 // IndexData is what the table shows.
@@ -100,6 +102,7 @@ type IndexData struct {
 	Total             string
 	CreateURL         string
 	CreateLabel       string
+	ExportURL         string
 	Search            string
 	SearchPlaceholder string
 	Searchable        bool
@@ -112,6 +115,90 @@ type IndexData struct {
 	RangeText         string
 	PageText          string
 	PerPage           []PerChoice
+	Filters           []FilterControl
+	ActiveFilters     int
+	Lenses            []LensTab
+	Views             []SavedViewItem
+	ViewName          string
+	CanShareViews     bool
+	ColumnChoices     []ColumnChoice
+	Selectable        bool
+	AllOnPage         bool
+	SelectedCount     int
+	SelectedText      string
+	AllMatching       bool
+	CanSelectAll      bool
+	BulkActions       []ActionButton
+	RowActions        bool
+	// RowEdit and RowDelete offer Edit and Delete on each row of a
+	// relation manager.
+	RowEdit, RowDelete bool
+}
+
+// FilterControl is one filter of the filter bar.
+type FilterControl struct {
+	Key, Label string
+	Input      string
+	Multiple   bool
+	Active     bool
+	Summary    string
+	Value      string
+	From, To   string
+	Options    []FormOption
+}
+
+// LensTab is one lens above the table; the first is "All".
+type LensTab struct {
+	Key, Label string
+	Active     bool
+}
+
+// SavedViewItem is one saved view in the views menu.
+type SavedViewItem struct {
+	ID, Name     string
+	Shared, Mine bool
+	Active       bool
+}
+
+// ColumnChoice is one column of the column toggle.
+type ColumnChoice struct {
+	Key, Label string
+	On         bool
+}
+
+// ActionModal is the dialog of a row or bulk action.
+type ActionModal struct {
+	Open        bool
+	Key         string
+	Resource    string
+	Run         string
+	Title       string
+	Body        string
+	Targets     string
+	Submit      string
+	Destructive bool
+	Queued      bool
+	Error       string
+	Fields      []FormField
+}
+
+// RunItem is one action run in the run tray.
+type RunItem struct {
+	ID, Label string
+	State     string
+	StateText string
+	Note      string
+	Done      int
+	Total     int
+	Active    bool
+	Failed    bool
+}
+
+// RelationTab is one relation manager tab of a detail view.
+type RelationTab struct {
+	Key, Label string
+	Count      string
+	Active     bool
 }
 
 // Column is one table header.
@@ -127,6 +214,8 @@ type Column struct {
 type Row struct {
 	ID, Href string
 	Cells    []Cell
+	Selected bool
+	Actions  []ActionButton
 }
 
 // PerChoice is one rows-per-page option.
@@ -145,6 +234,76 @@ func (v *IndexPage) Head() template.HTML {
 	return template.HTML("<title>" + html.EscapeString(v.Data.Title) + "</title>")
 }
 
+// DetailBackend serves a DetailPage.
+type DetailBackend interface {
+	MountDetail(c *live.Ctx, v *DetailPage) error
+	DetailEvent(c *live.Ctx, v *DetailPage, name string, payload json.RawMessage) error
+}
+
+// DetailPage is the Live detail view of one record with its relation
+// managers, action dialog, and run tray.
+type DetailPage struct {
+	Backend DetailBackend
+	State   any
+	Data    Detail
+	R       RelationView
+	Modal   ActionModal
+	Runs    []RunItem
+}
+
+// RelationView is a record's relation managers: the tabs, the active
+// manager, and the child form or delete confirmation open over it.
+type RelationView struct {
+	Tabs   []RelationTab
+	Rel    IndexData
+	On     bool
+	Note   string
+	Attach Combo
+	Form   RelForm
+	Delete RelDelete
+}
+
+// RelForm is a child's create or edit form in a modal.
+type RelForm struct {
+	Open bool
+	Data FormData
+}
+
+// RelDelete asks to confirm deleting a child.
+type RelDelete struct {
+	ID, Title, Singular string
+}
+
+func (v *DetailPage) Mount(c *live.Ctx) error { return v.Backend.MountDetail(c, v) }
+
+func (v *DetailPage) HandleEvent(c *live.Ctx, name string, payload json.RawMessage) error {
+	return v.Backend.DetailEvent(c, v, name, payload)
+}
+
+func (v *DetailPage) Head() template.HTML {
+	return template.HTML("<title>" + html.EscapeString(v.Data.Title) + "</title>")
+}
+
+// Combo is a searchable picker: a BelongsTo field, a BelongsToMany attach
+// box, or an action input.
+type Combo struct {
+	Search   string
+	Pick     string
+	Field    string
+	Label    string
+	Value    string
+	Text     string
+	Results  []ComboItem
+	Query    string
+	Disabled bool
+}
+
+// ComboItem is one search result of a Combo.
+type ComboItem struct {
+	ID, Title, Subtitle string
+	Selected            bool
+}
+
 // Detail shows one record.
 type Detail struct {
 	Title, Subtitle string
@@ -158,9 +317,13 @@ type Detail struct {
 	Fields          []DetailField
 }
 
-// ActionButton runs a row action with a CSRF-protected POST.
+// ActionButton runs an action: a CSRF-protected POST to URL, or a Live
+// event that opens its dialog when Key is set.
 type ActionButton struct {
 	Label, URL  string
+	Key         string
+	Resource    string
+	Row         string
 	Confirm     string
 	Destructive bool
 }
@@ -183,6 +346,7 @@ type FormPage struct {
 	Backend FormBackend
 	State   any
 	Data    FormData
+	R       RelationView
 }
 
 // FormData is what the form shows.
@@ -213,6 +377,18 @@ type FormField struct {
 	Prefix, Suffix     string
 	Dep                bool
 	Wide               bool
+	Combo              Combo
+	Upload             UploadBox
+}
+
+// UploadBox is the dropzone of a File or Image field.
+type UploadBox struct {
+	Accept   string
+	Hint     string
+	Image    bool
+	FileName string
+	Preview  string
+	Busy     bool
 }
 
 // FormOption is one choice of a select or checkbox list.

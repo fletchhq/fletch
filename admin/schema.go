@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -55,6 +56,7 @@ var Tables = []*schema.TableDef{
 		schema.Col("content_type").Text().NotNull().Default("''"),
 		schema.Col("size").BigInt().NotNull().Default("0"),
 		schema.Col("committed").Bool().NotNull().Default("false"),
+		schema.Col("swept").Bool().NotNull().Default("false"),
 		schema.Col("created_at").Timestamptz().NotNull(),
 	).Index("committed", "created_at"),
 }
@@ -101,6 +103,7 @@ var (
 	upType      = nock.NewCol[string]("admin_uploads", "content_type")
 	upSize      = nock.NewCol[int64]("admin_uploads", "size")
 	upCommitted = nock.NewCol[bool]("admin_uploads", "committed")
+	upSwept     = nock.NewCol[bool]("admin_uploads", "swept")
 	upCreated   = nock.NewCol[time.Time]("admin_uploads", "created_at")
 )
 
@@ -135,7 +138,7 @@ type runRow struct {
 func (r runRow) record() RunRecord {
 	return RunRecord{
 		ID: r.ID, Panel: r.Panel, Resource: r.Resource, Action: r.Action, Subject: r.Subject,
-		State: RunState(r.State), Progress: Progress{Done: int(r.Done), Total: int(r.Total), Note: r.Note},
+		State: RunState(r.State), RunProgress: RunProgress{Done: int(r.Done), Total: int(r.Total), Note: r.Note},
 		Result: r.Result, Error: r.Error, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
 }
@@ -149,6 +152,7 @@ type upRow struct {
 	ContentType string    `db:"content_type"`
 	Size        int64     `db:"size"`
 	Committed   bool      `db:"committed"`
+	Swept       bool      `db:"swept"`
 	CreatedAt   time.Time `db:"created_at"`
 }
 
@@ -340,7 +344,7 @@ func (l nockUploads) Begin(ctx context.Context, u UploadRecord) error {
 }
 
 func (l nockUploads) Get(ctx context.Context, key string) (UploadRecord, error) {
-	r, err := nock.One[upRow](ctx, l.s.ex(ctx), nock.Select().From(upTable).Where(upKey.Eq(key)))
+	r, err := nock.One[upRow](ctx, l.s.ex(ctx), nock.Select().From(upTable).Where(upKey.Eq(key), upSwept.Eq(false)))
 	if err != nil {
 		return UploadRecord{}, notFound(err)
 	}
@@ -348,7 +352,24 @@ func (l nockUploads) Get(ctx context.Context, key string) (UploadRecord, error) 
 }
 
 func (l nockUploads) Commit(ctx context.Context, key string) error {
-	res, err := nock.Exec(ctx, l.s.ex(ctx), nock.Update(upTable).Set(upCommitted.Set(true)).Where(upKey.Eq(key)))
+	return l.update(ctx, nock.Update(upTable).Set(upCommitted.Set(true)).Where(upKey.Eq(key), upSwept.Eq(false)))
+}
+
+func (l nockUploads) Release(ctx context.Context, key string) error {
+	return l.update(ctx, nock.Update(upTable).Set(upCommitted.Set(false), upSwept.Set(true)).Where(upKey.Eq(key)))
+}
+
+func (l nockUploads) Forget(ctx context.Context, key string) error {
+	res, err := nock.Exec(ctx, l.s.ex(ctx), nock.Delete(upTable).Where(upKey.Eq(key), upSwept.Eq(true)))
+	return affected(res, err)
+}
+
+func (l nockUploads) update(ctx context.Context, q nock.Query) error {
+	res, err := nock.Exec(ctx, l.s.ex(ctx), q)
+	return affected(res, err)
+}
+
+func affected(res sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
@@ -358,8 +379,10 @@ func (l nockUploads) Commit(ctx context.Context, key string) error {
 	return nil
 }
 
-// Sweep compares times in Go rather than SQL: SQLite stores them as text,
-// and a text comparison is not a time comparison across layouts.
+// Sweep claims each candidate with a conditional update, so a save that
+// committed it first keeps it. It compares times in Go rather than SQL:
+// SQLite stores them as text, and a text comparison is not a time
+// comparison across layouts.
 func (l nockUploads) Sweep(ctx context.Context, before time.Time) ([]UploadRecord, error) {
 	ex := l.s.ex(ctx)
 	rows, err := nock.All[upRow](ctx, ex, nock.Select().From(upTable).Where(upCommitted.Eq(false)).OrderBy(nock.Asc(upKey)))
@@ -367,18 +390,21 @@ func (l nockUploads) Sweep(ctx context.Context, before time.Time) ([]UploadRecor
 		return nil, err
 	}
 	var out []UploadRecord
-	var keys []string
 	for _, r := range rows {
-		if r.CreatedAt.Before(before) {
-			out = append(out, r.record())
-			keys = append(keys, r.Key)
+		switch {
+		case r.Swept:
+		case r.CreatedAt.Before(before):
+			err := l.update(ctx, nock.Update(upTable).Set(upSwept.Set(true)).Where(upKey.Eq(r.Key), upCommitted.Eq(false), upSwept.Eq(false)))
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return out, err
+			}
+		default:
+			continue
 		}
-	}
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	if _, err := nock.Exec(ctx, ex, nock.Delete(upTable).Where(upKey.In(keys...), upCommitted.Eq(false))); err != nil {
-		return nil, err
+		out = append(out, r.record())
 	}
 	return out, nil
 }

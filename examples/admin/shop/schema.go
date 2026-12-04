@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fletchhq/fletch/admin"
 	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/nock/diff"
 )
 
 // Schema returns the DDL for d. The audit table has the columns of
@@ -31,7 +33,9 @@ CREATE TABLE products (
   specs jsonb,
   price_cents bigint NOT NULL DEFAULT 0,
   cost_cents bigint NOT NULL DEFAULT 0,
-  stock bigint NOT NULL DEFAULT 0,
+  stock bigint NOT NULL DEFAULT 0 CHECK (stock >= 0),
+  image text NOT NULL DEFAULT '',
+  datasheet text NOT NULL DEFAULT '',
   active boolean NOT NULL DEFAULT false,
   tags jsonb NOT NULL DEFAULT '[]',
   attributes jsonb,
@@ -47,7 +51,37 @@ CREATE TABLE orders (
   product_id bigint NOT NULL REFERENCES products(id),
   total_cents bigint NOT NULL,
   margin_cents bigint NOT NULL,
+  refunded_cents bigint NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0 AND refunded_cents <= total_cents),
   placed_at timestamptz NOT NULL
+);
+CREATE TABLE order_lines (
+  id bigserial PRIMARY KEY,
+  order_id text NOT NULL REFERENCES orders(id),
+  product_id bigint NOT NULL REFERENCES products(id),
+  qty bigint NOT NULL CHECK (qty > 0),
+  unit_cents bigint NOT NULL
+);
+CREATE TABLE refunds (
+  id bigserial PRIMARY KEY,
+  order_id text NOT NULL REFERENCES orders(id),
+  run_id text NOT NULL UNIQUE,
+  amount_cents bigint NOT NULL CHECK (amount_cents > 0),
+  reason text NOT NULL DEFAULT '',
+  state text NOT NULL DEFAULT 'pending',
+  gateway_ref text NOT NULL DEFAULT ''
+);
+CREATE TABLE product_categories (
+  product_id bigint NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  category text NOT NULL REFERENCES categories(slug) ON DELETE CASCADE,
+  PRIMARY KEY (product_id, category)
+);
+CREATE TABLE coa_lots (
+  id bigserial PRIMARY KEY,
+  product_id bigint NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  lot text NOT NULL,
+  lab text NOT NULL DEFAULT '',
+  status text NOT NULL DEFAULT 'draft',
+  published_at timestamptz
 );
 CREATE TABLE fletch_audit_log (
   id bigserial PRIMARY KEY,
@@ -75,7 +109,9 @@ CREATE TABLE products (
   specs TEXT,
   price_cents INTEGER NOT NULL DEFAULT 0,
   cost_cents INTEGER NOT NULL DEFAULT 0,
-  stock INTEGER NOT NULL DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+  image TEXT NOT NULL DEFAULT '',
+  datasheet TEXT NOT NULL DEFAULT '',
   active BOOLEAN NOT NULL DEFAULT false,
   tags TEXT NOT NULL DEFAULT '[]',
   attributes TEXT,
@@ -91,7 +127,37 @@ CREATE TABLE orders (
   product_id INTEGER NOT NULL REFERENCES products(id),
   total_cents INTEGER NOT NULL,
   margin_cents INTEGER NOT NULL,
+  refunded_cents INTEGER NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0 AND refunded_cents <= total_cents),
   placed_at TIMESTAMP NOT NULL
+);
+CREATE TABLE order_lines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id TEXT NOT NULL REFERENCES orders(id),
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  unit_cents INTEGER NOT NULL
+);
+CREATE TABLE refunds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id TEXT NOT NULL REFERENCES orders(id),
+  run_id TEXT NOT NULL UNIQUE,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  reason TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'pending',
+  gateway_ref TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE product_categories (
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  category TEXT NOT NULL REFERENCES categories(slug) ON DELETE CASCADE,
+  PRIMARY KEY (product_id, category)
+);
+CREATE TABLE coa_lots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  lot TEXT NOT NULL,
+  lab TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft',
+  published_at TIMESTAMP
 );
 CREATE TABLE fletch_audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,9 +172,14 @@ CREATE TABLE fletch_audit_log (
 );`
 }
 
-// Migrate creates the tables on db.
+// Migrate creates the shop tables and the admin.Tables of the panel's
+// StateStore on db.
 func Migrate(ctx context.Context, db *sql.DB, d nock.Dialect) error {
-	for _, stmt := range strings.Split(Schema(d), ";") {
+	state, err := AdminTablesDDL(d)
+	if err != nil {
+		return err
+	}
+	for _, stmt := range strings.Split(Schema(d)+";"+state, ";") {
 		if strings.TrimSpace(stmt) == "" {
 			continue
 		}
@@ -119,8 +190,33 @@ func Migrate(ctx context.Context, db *sql.DB, d nock.Dialect) error {
 	return nil
 }
 
-// Seed inserts three categories, four products, and 23 orders split between
-// the north and south partners.
+// AdminTablesDDL is the DDL of admin.Tables for d, as an app's generated
+// migration would hold it.
+func AdminTablesDDL(d nock.Dialect) (string, error) {
+	var next diff.Schema
+	for _, td := range admin.Tables {
+		next.Tables = append(next.Tables, td.Spec())
+	}
+	dd := diff.SQLite
+	if d == nock.Postgres {
+		dd = diff.Postgres
+	}
+	res, err := diff.Generate(&diff.Schema{}, &next, diff.Options{Dialect: dd})
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, ln := range strings.Split(res.Up, "\n") {
+		if s := strings.TrimSpace(ln); s != "" && !strings.HasPrefix(s, "--") {
+			b.WriteString(ln + "\n")
+		}
+	}
+	return b.String(), nil
+}
+
+// Seed inserts three categories, four products with their category links
+// and certificate-of-analysis lots, and 23 orders, each with one line, split
+// between the north and south partners.
 func Seed(ctx context.Context, db nock.DB) error {
 	for _, c := range [][2]string{{"fasteners", "Fasteners"}, {"tools", "Tools"}, {"supplies", "Supplies"}} {
 		if _, err := nock.Exec(ctx, db, nock.Insert(Categories).Values(CategorySlug.Set(c[0]), CategoryName.Set(c[1]))); err != nil {
@@ -159,6 +255,32 @@ func Seed(ctx context.Context, db nock.DB) error {
 			OrderMargin.Set(987654321+int64(i)),
 			OrderPlacedAt.Set(placed.Add(time.Duration(i)*time.Hour)),
 		)); err != nil {
+			return err
+		}
+		if _, err := nock.Exec(ctx, db, nock.Insert(OrderLines).Values(
+			LineOrder.Set(fmt.Sprintf("ord_%d", 100+i)), LineProduct.Set(int64(1+i%4)), LineQty.Set(int64(1)), LineUnit.Set(int64(1000+i*137)),
+		)); err != nil {
+			return err
+		}
+	}
+	for _, pc := range []struct {
+		product  int64
+		category string
+	}{{1, "fasteners"}, {2, "fasteners"}, {3, "tools"}} {
+		if _, err := nock.Exec(ctx, db, nock.Insert(ProductCategories).Values(PCProduct.Set(pc.product), PCCategory.Set(pc.category))); err != nil {
+			return err
+		}
+	}
+	for _, l := range []CoALot{
+		{ProductID: 1, Lot: "ANC-2611", Lab: "Eurofins", Status: "published", PublishedAt: &updated},
+		{ProductID: 1, Lot: "ANC-2612", Lab: "Eurofins", Status: "draft"},
+		{ProductID: 3, Lot: "TQW-2610", Lab: "SGS", Status: "draft"},
+	} {
+		published := LotPublishedAt.SetNull()
+		if l.PublishedAt != nil {
+			published = LotPublishedAt.Set(*l.PublishedAt)
+		}
+		if _, err := nock.Exec(ctx, db, nock.Insert(CoALots).Values(LotProduct.Set(l.ProductID), LotCode.Set(l.Lot), LotLab.Set(l.Lab), LotStatus.Set(l.Status), published)); err != nil {
 			return err
 		}
 	}

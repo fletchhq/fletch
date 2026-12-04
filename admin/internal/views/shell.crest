@@ -59,6 +59,9 @@
     <main class="content" id="main">
       <slot />
     </main>
+    <div class="toasts" role="status" aria-live="polite" x-data="adminToasts">
+      <template x-for="t in items" x-bind:key="t.id"><div class="admin-toast" x-bind:class="t.cls"><span class="toast-dot" aria-hidden="true"></span><span class="toast-msg" x-text="t.msg"></span><button type="button" class="icon-btn" aria-label="Dismiss" x-on:click="dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div></template>
+    </div>
   </div>
 </div>
 </body>

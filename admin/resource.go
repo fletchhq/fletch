@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"slices"
 	"strconv"
@@ -25,6 +26,7 @@ type resourceMeta struct {
 	defaultDesc      bool
 	requireTxAudit   bool
 	txActions        []string
+	queuedActions    []string
 	idParse          func(string) (any, error)
 	idFormat         func(any) string
 	errs             []error
@@ -77,13 +79,16 @@ type Registrable interface {
 
 // Resource is a typed admin resource over rows of type T keyed by ID.
 type Resource[T any, ID comparable] struct {
-	meta     resourceMeta
-	repo     Repository[T, ID]
-	key      func(*T) ID
-	title    func(*T) string
-	subtitle func(*T) string
-	fields   []FieldDef[T]
-	actions  []ActionDef[T, ID]
+	meta      resourceMeta
+	repo      Repository[T, ID]
+	key       func(*T) ID
+	title     func(*T) string
+	subtitle  func(*T) string
+	fields    []FieldDef[T]
+	actions   []ActionDef[T, ID]
+	filters   []Filter
+	lenses    []LensDef
+	relations []*RelationDef[ID]
 }
 
 var slugRE = nameRE
@@ -124,9 +129,27 @@ func (r *Resource[T, ID]) Fields(fs ...FieldDef[T]) *Resource[T, ID] {
 	return r
 }
 
-// Actions adds row actions, shown on the detail view.
+// Actions adds row and bulk actions.
 func (r *Resource[T, ID]) Actions(as ...ActionDef[T, ID]) *Resource[T, ID] {
 	r.actions = append(r.actions, as...)
+	return r
+}
+
+// Filters adds the filters of the index's filter bar.
+func (r *Resource[T, ID]) Filters(fs ...Filter) *Resource[T, ID] {
+	r.filters = append(r.filters, fs...)
+	return r
+}
+
+// Lenses adds presets shown as tabs above the index.
+func (r *Resource[T, ID]) Lenses(ls ...LensDef) *Resource[T, ID] {
+	r.lenses = append(r.lenses, ls...)
+	return r
+}
+
+// Relations adds relation managers to the detail view.
+func (r *Resource[T, ID]) Relations(rs ...*RelationDef[ID]) *Resource[T, ID] {
+	r.relations = append(r.relations, rs...)
 	return r
 }
 
@@ -195,13 +218,70 @@ func (r *Resource[T, ID]) register(p *Panel) (resourceRT, error) {
 	for _, a := range r.actions {
 		am := a.actionMeta()
 		errs = append(errs, am.errs...)
-		if keys[am.key] || slices.Contains([]string{"list", "view", "create", "update", "delete"}, am.key) {
+		if keys[am.key] || slices.Contains([]string{"list", "view", "create", "update", "delete", "export", "share-view"}, am.key) {
 			errs = append(errs, fmt.Errorf("action key %q is taken", am.key))
 		}
 		keys[am.key] = true
 		if am.transactional {
 			rt.m.txActions = append(rt.m.txActions, am.key)
 		}
+		if am.queued {
+			rt.m.queuedActions = append(rt.m.queuedActions, am.key)
+		}
+	}
+	fkeys := map[string]bool{}
+	for _, f := range r.filters {
+		if f == nil {
+			errs = append(errs, errors.New("nil filter"))
+			continue
+		}
+		fd := f.filterDef()
+		errs = append(errs, fd.errs...)
+		if fkeys[fd.key] {
+			errs = append(errs, fmt.Errorf("duplicate filter %q", fd.key))
+		}
+		fkeys[fd.key] = true
+		if fd.expr == nil && rt.nockBacked {
+			errs = append(errs, fmt.Errorf("filter %q is key-only; a NockRepo needs a column-bound filter", fd.key))
+		}
+	}
+	lkeys := map[string]bool{}
+	for _, l := range r.lenses {
+		errs = append(errs, l.errs...)
+		if lkeys[l.key] {
+			errs = append(errs, fmt.Errorf("duplicate lens %q", l.key))
+		}
+		lkeys[l.key] = true
+		if len(l.where) > 0 && !rt.nockBacked {
+			errs = append(errs, fmt.Errorf("lens %q: Where needs a NockRepo; use FilterPreset with a custom repository", l.key))
+		}
+		for k := range l.presets {
+			if !fkeys[k] {
+				errs = append(errs, fmt.Errorf("lens %q presets unknown filter %q", l.key, k))
+			}
+		}
+		if l.sort != "" {
+			if f, ok := rt.byName[strings.TrimPrefix(l.sort, "-")]; !ok || !f.meta().sortable {
+				errs = append(errs, fmt.Errorf("lens %q sorts by %q, which is not a Sortable field", l.key, l.sort))
+			}
+		}
+		for _, c := range l.cols {
+			if _, ok := rt.byName[c]; !ok {
+				errs = append(errs, fmt.Errorf("lens %q shows unknown field %q", l.key, c))
+			}
+		}
+	}
+	rkeys := map[string]bool{}
+	for _, rel := range r.relations {
+		if rel == nil {
+			errs = append(errs, errors.New("nil relation"))
+			continue
+		}
+		errs = append(errs, rel.errs...)
+		if rkeys[rel.name] {
+			errs = append(errs, fmt.Errorf("duplicate relation %q", rel.name))
+		}
+		rkeys[rel.name] = true
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, fmt.Errorf("resource %q: %w", m.slug, err)
@@ -215,11 +295,37 @@ type resourceRT interface {
 	info() *resourceMeta
 	writable() bool
 	permissions() []rbac.Permission
-	index(ctx context.Context, q indexQuery) indexResult
+	// check reports what only the whole panel can tell: missing services
+	// and targets that are not registered.
+	check(p *Panel) []error
+	index(ctx context.Context, q indexQuery, o indexOpts) indexResult
 	detail(ctx context.Context, rawID string) (detailResult, error)
-	openForm(ctx context.Context, rawID string) (formHandle, error)
+	openForm(ctx context.Context, rawID string, parent *formParent) (formHandle, error)
 	deleteRow(ctx context.Context, rawID string) error
 	runAction(ctx context.Context, rawID, key string) (Result, error)
+	openAction(ctx context.Context, key string, t actionTarget) (*actionState, error)
+	export(ctx context.Context, q indexQuery, w io.Writer) (int, error)
+	columns(ctx context.Context, cols []string) []string
+	searchOptions(ctx context.Context, term string, limit int) ([]OptionItem, error)
+	titleOf(ctx context.Context, rawID string) (title, href string, err error)
+	relation(name string) relationRT
+	relationTabs(ctx context.Context) []relationRT
+	findAny(ctx context.Context, rawID string) (any, error)
+	authorizeRow(ctx context.Context, rawID string, perm rbac.Permission) error
+	inParent(ctx context.Context, sc parentScope, rawID string) error
+	fileOf(ctx context.Context, rawID, field string) (string, error)
+	fieldMeta(name string) *fieldMeta
+	fieldForColumn(col string) string
+	actionLabel(key string) string
+	canUpdate(ctx context.Context, rawID string) bool
+}
+
+func (rt *resRT[T, ID]) canUpdate(ctx context.Context, rawID string) bool {
+	if rt.p.require(ctx, rt.perm("update"), nil) != nil {
+		return false
+	}
+	_, row, err := rt.find(ctx, rawID)
+	return err == nil && rt.p.require(ctx, rt.perm("update"), row) == nil
 }
 
 type nockRepo interface {
@@ -249,9 +355,19 @@ func (rt *resRT[T, ID]) perm(verb string) rbac.Permission {
 }
 
 func (rt *resRT[T, ID]) permissions() []rbac.Permission {
-	perms := []rbac.Permission{rt.perm("list"), rt.perm("view")}
+	perms := []rbac.Permission{rt.perm("list"), rt.perm("view"), rt.perm("export"), rt.perm("share-view")}
 	if rt.writer != nil {
 		perms = append(perms, rt.perm("create"), rt.perm("update"), rt.perm("delete"))
+	}
+	for _, l := range rt.r.lenses {
+		if l.can != "" {
+			perms = append(perms, l.can)
+		}
+	}
+	for _, rel := range rt.r.relations {
+		if rel.can != "" {
+			perms = append(perms, rel.can)
+		}
 	}
 	for _, f := range rt.r.fields {
 		if c := f.meta().can; c != "" {
@@ -268,63 +384,99 @@ func (rt *resRT[T, ID]) permissions() []rbac.Permission {
 }
 
 func (rt *resRT[T, ID]) initIDCodec() error {
-	if rt.m.idParse != nil && rt.m.idFormat != nil {
-		parse, format := rt.m.idParse, rt.m.idFormat
-		rt.parseID = func(s string) (ID, error) {
-			v, err := parse(s)
-			if err != nil {
-				var zero ID
-				return zero, err
-			}
-			id, ok := v.(ID)
-			if !ok {
-				return id, fmt.Errorf("IDCodec parsed %T, not the resource's ID type", v)
-			}
-			return id, nil
-		}
-		rt.formatID = func(id ID) string { return format(id) }
-		return nil
+	c, err := codecFor[ID](&rt.m)
+	rt.parseID, rt.formatID = c.parse, c.format
+	return err
+}
+
+type idCodec[ID comparable] struct {
+	parse  func(string) (ID, error)
+	format func(ID) string
+}
+
+// codecFor is the ID codec of a resource: its IDCodec, or the default for
+// string and integer IDs.
+func codecFor[ID comparable](m *resourceMeta) (idCodec[ID], error) {
+	if m.idParse != nil && m.idFormat != nil {
+		parse, format := m.idParse, m.idFormat
+		return idCodec[ID]{
+			parse: func(s string) (ID, error) {
+				v, err := parse(s)
+				if err != nil {
+					var zero ID
+					return zero, err
+				}
+				id, ok := v.(ID)
+				if !ok {
+					return id, fmt.Errorf("IDCodec parsed %T, not the resource's ID type", v)
+				}
+				return id, nil
+			},
+			format: func(id ID) string { return format(id) },
+		}, nil
 	}
+	c := defaultIDCodec[ID]()
 	var zero ID
 	switch any(zero).(type) {
 	case string, int, int32, int64:
-	default:
-		return fmt.Errorf("ID type %T needs IDCodec", zero)
+		return c, nil
 	}
-	rt.parseID = func(s string) (ID, error) {
-		var id ID
-		var err error
-		switch p := any(&id).(type) {
-		case *string:
-			*p = s
-		case *int:
-			*p, err = strconv.Atoi(s)
-		case *int32:
-			var n int64
-			n, err = strconv.ParseInt(s, 10, 32)
-			*p = int32(n)
-		case *int64:
-			*p, err = strconv.ParseInt(s, 10, 64)
-		}
-		if err != nil || s == "" {
-			return id, ErrNotFound
-		}
-		return id, nil
+	return c, fmt.Errorf("ID type %T needs IDCodec", zero)
+}
+
+func defaultIDCodec[ID comparable]() idCodec[ID] {
+	return idCodec[ID]{
+		parse: func(s string) (ID, error) {
+			var id ID
+			var err error
+			switch p := any(&id).(type) {
+			case *string:
+				*p = s
+			case *int:
+				*p, err = strconv.Atoi(s)
+			case *int32:
+				var n int64
+				n, err = strconv.ParseInt(s, 10, 32)
+				*p = int32(n)
+			case *int64:
+				*p, err = strconv.ParseInt(s, 10, 64)
+			default:
+				err = ErrNotFound
+			}
+			if err != nil || s == "" {
+				return id, ErrNotFound
+			}
+			return id, nil
+		},
+		format: func(id ID) string {
+			switch x := any(id).(type) {
+			case string:
+				return x
+			case int:
+				return strconv.Itoa(x)
+			case int32:
+				return strconv.FormatInt(int64(x), 10)
+			case int64:
+				return strconv.FormatInt(x, 10)
+			}
+			return fmt.Sprint(id)
+		},
 	}
-	rt.formatID = func(id ID) string {
-		switch x := any(id).(type) {
-		case string:
-			return x
-		case int:
-			return strconv.Itoa(x)
-		case int32:
-			return strconv.FormatInt(int64(x), 10)
-		case int64:
-			return strconv.FormatInt(x, 10)
+}
+
+// targetOf finds the runtime of target among the panel's resources, for
+// BelongsTo fields, filters, and relations.
+func targetOf[R any, RID comparable](target *Resource[R, RID]) func(p *Panel) (resourceRT, error) {
+	return func(p *Panel) (resourceRT, error) {
+		if target == nil {
+			return nil, errors.New("nil target resource")
 		}
-		return ""
+		rt, ok := p.bySlug[target.meta.slug]
+		if typed, same := rt.(*resRT[R, RID]); !ok || !same || typed.r != target {
+			return nil, fmt.Errorf("target resource %q is not registered on panel %q", target.meta.slug, p.id)
+		}
+		return rt, nil
 	}
-	return nil
 }
 
 func (rt *resRT[T, ID]) basePath() string { return rt.p.path + "/" + rt.m.slug }
@@ -378,5 +530,59 @@ func (rt *resRT[T, ID]) canSee(ctx context.Context, f FieldDef[T]) bool {
 }
 
 func (rt *resRT[T, ID]) env(detail bool) *renderEnv {
-	return &renderEnv{tz: rt.p.tz, moneyFn: rt.p.money, markdown: rt.p.markdown, detail: detail}
+	return &renderEnv{
+		tz: rt.p.tz, moneyFn: rt.p.money, markdown: rt.p.markdown, detail: detail,
+		fileURL: func(row any, field string) string {
+			r, ok := row.(*T)
+			if !ok {
+				return ""
+			}
+			return rt.rowPath(rt.r.key(r)) + "/files/" + field
+		},
+		thumbs: rt.p.images != nil,
+	}
+}
+
+func (rt *resRT[T, ID]) check(p *Panel) []error {
+	var errs []error
+	for _, k := range rt.m.queuedActions {
+		if p.queue == nil {
+			errs = append(errs, fmt.Errorf("action %q is queued but the panel has no WithQueue", k))
+		}
+	}
+	for _, f := range rt.r.fields {
+		fm := f.meta()
+		if fm.target != nil {
+			if _, err := fm.target(p); err != nil {
+				errs = append(errs, fmt.Errorf("field %q: %w", fm.name, err))
+			}
+		}
+		if fm.upload != nil && p.store == nil {
+			errs = append(errs, fmt.Errorf("field %q uploads files but the panel has no WithStorage", fm.name))
+		}
+	}
+	for _, f := range rt.r.filters {
+		if fd := f.filterDef(); fd.target != nil {
+			if _, err := fd.target(p); err != nil {
+				errs = append(errs, fmt.Errorf("filter %q: %w", fd.key, err))
+			}
+		}
+	}
+	for _, rel := range rt.r.relations {
+		trt, err := rel.target(p)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("relation %q: %w", rel.name, err))
+			continue
+		}
+		if rel.kind == relHasMany && trt.fieldForColumn(rel.fk) == "" {
+			errs = append(errs, fmt.Errorf("relation %q: child %q has no field bound to column %q", rel.name, trt.info().slug, rel.fk))
+		}
+		if rel.kind == relBelongsToMany && !p.hasTx() {
+			errs = append(errs, fmt.Errorf("relation %q needs WithDB or WithTx", rel.name))
+		}
+	}
+	for i := range errs {
+		errs[i] = fmt.Errorf("resource %q: %w", rt.m.slug, errs[i])
+	}
+	return errs
 }

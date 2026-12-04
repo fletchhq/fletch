@@ -270,13 +270,13 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 }
 
 // TestAdminDependsOnlyOnLeaves: admin requires, from Fletch, only the leaf
-// modules its views, auth, and data layers use, tests included. It never
-// requires the root meta-module.
+// modules its views, auth, data, jobs, events, and file layers use, tests
+// included. It never requires the root meta-module or an adapter.
 func TestAdminDependsOnlyOnLeaves(t *testing.T) {
 	t.Setenv("CGO_ENABLED", "0")
 	self := modulePath(t, "admin")
 	allowed := []string{self}
-	for _, m := range []string{"alpine", "audit", "auth", "auth/rbac", "crest", "live", "nock", "router"} {
+	for _, m := range []string{"alpine", "audit", "auth", "auth/rbac", "crest", "images", "live", "nock", "pubsub", "quiver", "router", "storage"} {
 		allowed = append(allowed, root+"/"+m)
 	}
 	for _, m := range requiredModules(t, "admin") {

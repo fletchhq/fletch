@@ -19,10 +19,15 @@ var Roles = []rbac.Role{
 	{Name: "manager", Permissions: []rbac.Permission{
 		"admin:access",
 		"product:list", "product:view", "product:create", "product:update", "product:delete", "product:archive",
+		"product:adjust-stock", "product:export",
 		"category:list", "category:view", "category:create", "category:update",
-		"order:list", "order:view",
+		"coa_lot:list", "coa_lot:view", "coa_lot:create", "coa_lot:update", "coa_lot:delete", "coa_lot:publish",
+		"order:list", "order:view", "order:refund", "order:export", "order_line:list", "order_line:view",
 	}},
-	{Name: "clerk", Permissions: []rbac.Permission{"admin:access", "product:list", "product:view", "order:list", "order:view"}},
+	{Name: "clerk", Permissions: []rbac.Permission{
+		"admin:access", "product:list", "product:view", "coa_lot:list", "coa_lot:view",
+		"order:list", "order:view", "order_line:list", "order_line:view",
+	}},
 	{Name: "customer", Permissions: []rbac.Permission{"product:list"}},
 }
 
@@ -87,10 +92,16 @@ func NewPanel(db *sql.DB, d nock.Dialect, opts ...admin.PanelOption) (*admin.Pan
 		admin.WithNav(admin.Group("Catalog", "package"), admin.Group("Commerce", "shopping-cart")),
 	}
 	p := admin.New("admin", append(base, opts...)...)
+	cats, lots := CategoryResource(), LotResource()
+	products := ProductResource(cats, lots).Actions(archive(), adjustStock())
+	lotFields(lots, products)
+	lines := OrderLineResource(OrderLineRepo{DB: db, Dialect: d})
 	if err := p.Register(
-		ProductResource().Actions(archive()),
-		CategoryResource(),
-		OrderResource(OrderRepo{DB: db, Dialect: d}),
+		products,
+		cats,
+		lots,
+		OrderResource(OrderRepo{DB: db, Dialect: d}, lines),
+		lines,
 	); err != nil {
 		return nil, err
 	}

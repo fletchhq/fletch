@@ -19,10 +19,14 @@ import (
 	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/auth/rbac"
 	"github.com/fletchhq/fletch/crest"
+	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/live/client"
 	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/pubsub"
+	"github.com/fletchhq/fletch/quiver"
 	"github.com/fletchhq/fletch/router"
+	"github.com/fletchhq/fletch/storage"
 )
 
 // Host is what a framework hands a panel when it mounts it. fletch.AdminHost
@@ -33,6 +37,10 @@ type Host = interface {
 	AuditRecorder() audit.Recorder
 	Authenticator() auth.Authenticator
 	AlpineBundle() *alpine.Bundle
+	Queue() quiver.Queue
+	Store() storage.Store
+	ImageService() images.Service
+	Broker() pubsub.Broker
 }
 
 // Panel is one admin panel: its own path, access permission, navigation,
@@ -64,22 +72,31 @@ type Panel struct {
 	icons      fs.FS
 	groups     []NavGroup
 	state      StateStore
+	queue      quiver.Queue
+	store      storage.Store
+	images     images.Service
+	broker     pubsub.Broker
+	uploadKey  []byte
+	exportMax  int
+	bulkMax    int
 	defErrs    []error
 
-	mu        sync.Mutex
-	resources []resourceRT
-	bySlug    map[string]resourceRT
-	handler   http.Handler
-	authed    http.Handler
-	files     assets.Server
-	styles    []string
-	script    string
-	sprite    string
-	indexLive *live.Handler
-	formLive  *live.Handler
-	subjects  subjectCache
-	badges    badgeCache
-	flashes   flashStore
+	mu         sync.Mutex
+	resources  []resourceRT
+	bySlug     map[string]resourceRT
+	handler    http.Handler
+	authed     http.Handler
+	files      assets.Server
+	styles     []string
+	script     string
+	sprite     string
+	indexLive  *live.Handler
+	formLive   *live.Handler
+	detailLive *live.Handler
+	queueUsed  bool
+	subjects   subjectCache
+	badges     badgeCache
+	flashes    flashStore
 }
 
 // PanelOption configures a Panel.
@@ -94,6 +111,7 @@ func New(id string, opts ...PanelOption) *Panel {
 		id: id, path: "/" + id, access: rbac.Permission(id + ":access"),
 		subjectTTL: 30 * time.Second, tz: time.UTC, secure: true,
 		csrfToken: auth.CSRFTokenFromRequest, bySlug: map[string]resourceRT{},
+		exportMax: 100000, bulkMax: 500,
 	}
 	if !panelIDRE.MatchString(id) {
 		p.defErrs = append(p.defErrs, fmt.Errorf("panel id %q must match [a-z][a-z0-9-]*", id))
@@ -212,6 +230,40 @@ func WithNav(groups ...NavGroup) PanelOption {
 	return func(p *Panel) { p.groups = append(p.groups, groups...) }
 }
 
+// WithQueue runs queued actions and Enqueue on q. The panel adds
+// RunMiddleware to q when it starts serving. Default from the host.
+func WithQueue(q quiver.Queue) PanelOption { return func(p *Panel) { p.queue = q } }
+
+// WithStorage keeps File and Image uploads in s. Default from the host.
+func WithStorage(s storage.Store) PanelOption { return func(p *Panel) { p.store = s } }
+
+// WithImages renders Image thumbnails through s. Without it, thumbnails are
+// the stored image, served by the panel after a view check.
+func WithImages(s images.Service) PanelOption { return func(p *Panel) { p.images = s } }
+
+// WithBroker publishes queued-run progress on b, so every node's views see
+// it. With no broker, or a memory broker on several nodes, views poll the
+// StateStore instead. Default from the host.
+func WithBroker(b pubsub.Broker) PanelOption { return func(p *Panel) { p.broker = b } }
+
+// WithUploadKey signs upload tokens. Nodes behind one load balancer need the
+// same key; the default is random per process.
+func WithUploadKey(key []byte) PanelOption {
+	return func(p *Panel) {
+		if len(key) < 32 {
+			p.defErrs = append(p.defErrs, errors.New("WithUploadKey needs at least 32 bytes"))
+		}
+		p.uploadKey = append([]byte(nil), key...)
+	}
+}
+
+// WithExportLimit caps the rows of one CSV export. Default 100000.
+func WithExportLimit(n int) PanelOption { return func(p *Panel) { p.exportMax = n } }
+
+// WithBulkLimit caps the rows of one synchronous bulk action; bigger sets
+// need a queued action. Default 500.
+func WithBulkLimit(n int) PanelOption { return func(p *Panel) { p.bulkMax = n } }
+
 // State returns the panel's StateStore; nil until Handler, Mount, or
 // fletch.MountAdmin has built the panel.
 func (p *Panel) State() StateStore {
@@ -277,6 +329,18 @@ func (p *Panel) Adopt(h Host) error {
 		if p.alpine == nil {
 			p.alpine = h.AlpineBundle()
 		}
+		if p.queue == nil {
+			p.queue = h.Queue()
+		}
+		if p.store == nil {
+			p.store = h.Store()
+		}
+		if p.images == nil {
+			p.images = h.ImageService()
+		}
+		if p.broker == nil {
+			p.broker = h.Broker()
+		}
 	}
 	return p.validate()
 }
@@ -304,7 +368,11 @@ func (p *Panel) validate() error {
 	if err := p.theme.validate(); err != nil {
 		errs = append(errs, err)
 	}
+	if p.exportMax < 1 || p.bulkMax < 1 {
+		errs = append(errs, errors.New("WithExportLimit and WithBulkLimit need a positive limit"))
+	}
 	for _, rt := range p.resources {
+		errs = append(errs, rt.check(p)...)
 		if rt.info().requireTxAudit && p.txRec == nil {
 			errs = append(errs, fmt.Errorf("resource %q requires WithTxAudit", rt.info().slug))
 		}
