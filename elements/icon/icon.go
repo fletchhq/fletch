@@ -1,30 +1,37 @@
-// Package icon is the built-in <f:icon> Crest element. It inlines an SVG
-// at build time and uses only the public crest/ast and crest/plugin API.
+// Package icon is the built-in <f:icon> Crest element. It uses only the
+// public crest/ast and crest/plugin API.
 //
-//	<f:icon name="lucide:check" size="16" class="text-green-600" />
+//	<f:icon name="lucide:check" size="16" stroke="1.75" class="text-green-600" />
+//	<f:icon name={n.Icon} size={s.ChevronSize()} class={cls} />
 //
 // name "set:icon" reads <dir>/set/icon.svg; a name without a set reads
-// <dir>/icon.svg.
+// <dir>/icon.svg. When every attribute is constant the SVG is inlined at
+// build time. A Go expression for size, class, or stroke renders the
+// build-time SVG through iconset.Source; a Go expression for name looks
+// the icon up at render time in the set installed with iconset.Use.
 package icon
 
 import (
-	"bytes"
 	"context"
-	"encoding/xml"
 	"fmt"
-	"html"
+	goast "go/ast"
+	"go/parser"
+	"go/token"
+	"math"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
+	"strconv"
 
 	"github.com/fletchhq/fletch/crest/ast"
 	"github.com/fletchhq/fletch/crest/plugin"
+	"github.com/fletchhq/fletch/elements/icon/iconset"
 )
 
 // DefaultDir is where icons are read from, relative to the directory the
 // compiler runs in (the app root).
 var DefaultDir = filepath.Join("assets", "icons")
+
+const iconsetPkg = "github.com/fletchhq/fletch/elements/icon/iconset"
 
 type element struct {
 	dir string
@@ -48,83 +55,110 @@ func Element(opts ...Option) plugin.ElementPlugin {
 func (e *element) Spec() plugin.ElementSpec {
 	return plugin.ElementSpec{
 		Tag:         "f:icon",
-		Description: "Inlines an SVG icon at build time.",
-		Mode:        plugin.StaticOnly,
+		Description: "An SVG icon, inlined at build time when its attributes are constant.",
+		Mode:        plugin.StaticOrRuntime,
 		Version:     "1",
 		Attrs: []plugin.AttrSpec{
-			{Name: "name", Type: plugin.String, Required: true, Doc: `"set:icon" reads assets/icons/set/icon.svg`},
+			{Name: "name", Type: plugin.String, Required: true, Doc: `"set:icon" reads assets/icons/set/icon.svg; a Go expression is looked up in the iconset.Use set at render time`},
 			{Name: "class", Type: plugin.String},
 			{Name: "size", Type: plugin.Int, Default: "20", Doc: "width and height in pixels"},
+			{Name: "stroke", Type: "float64", Doc: "stroke-width of the icon, such as 1.75; unset keeps the SVG's own"},
 		},
 	}
 }
 
-var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$`)
-
 func (e *element) Build(ctx context.Context, bc *plugin.BuildContext, el *ast.Element) (plugin.Result, error) {
+	o := iconset.Options{Class: el.StaticAttr("class")}
+	var dynamic []string
+	for _, a := range el.Attrs {
+		if a.Kind == ast.AttrExpr {
+			dynamic = append(dynamic, a.Name)
+		}
+	}
+	if !isDynamic(el, "size") {
+		o.Size, _ = strconv.Atoi(el.StaticAttr("size"))
+	}
+	if el.Attr("stroke") != nil && !isDynamic(el, "stroke") {
+		f, err := strconv.ParseFloat(el.StaticAttr("stroke"), 64)
+		if err != nil || f <= 0 || math.IsInf(f, 0) {
+			return plugin.Result{}, el.Errorf("stroke %q must be a positive number, such as 1.75", el.StaticAttr("stroke"))
+		}
+		o.Stroke = f
+	}
+	if isDynamic(el, "name") {
+		return runtimeCall(el, o, sel("iconset", "Icon"), nil)
+	}
 	name := el.StaticAttr("name")
-	if !validName.MatchString(name) {
-		return plugin.Result{}, el.Errorf(`icon name %q must look like "set:icon" (lowercase letters, digits, dashes)`, name)
-	}
-	file := filepath.Join(e.dir, filepath.FromSlash(strings.Replace(name, ":", "/", 1))+".svg")
-	src, err := os.ReadFile(file)
+	set := iconset.New(os.DirFS(e.dir))
+	out, err := set.Render(name, o)
 	if err != nil {
 		return plugin.Result{}, el.Errorf("icon %q: %v", name, err)
 	}
-	out, err := inline(src, el.StaticAttr("size"), el.StaticAttr("class"))
+	if len(dynamic) == 0 {
+		return plugin.Result{HTML: out}, nil
+	}
+	src, err := set.SVG(name)
 	if err != nil {
 		return plugin.Result{}, el.Errorf("icon %q: %v", name, err)
 	}
-	return plugin.Result{HTML: out}, nil
+	return runtimeCall(el, o, sel("iconset", "Source"), &goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(string(src))})
 }
 
-var replaced = map[string]bool{"width": true, "height": true, "class": true, "aria-hidden": true}
+func isDynamic(el *ast.Element, name string) bool {
+	a := el.Attr(name)
+	return a != nil && a.Kind == ast.AttrExpr
+}
 
-// inline returns the SVG from its root element on, with width, height, and
-// class replaced and aria-hidden set.
-func inline(src []byte, size, class string) (string, error) {
-	d := xml.NewDecoder(bytes.NewReader(src))
-	for {
-		start := d.InputOffset()
-		tok, err := d.RawToken()
+// runtimeCall returns fn(first, iconset.Options{...}). first is the name
+// expression when it is nil. Constant attributes are passed as the values
+// o holds and Go expressions as written.
+func runtimeCall(el *ast.Element, o iconset.Options, fn goast.Expr, first goast.Expr) (plugin.Result, error) {
+	expr := func(name string) (goast.Expr, error) {
+		a := el.Attr(name)
+		x, err := parser.ParseExpr(a.Value)
 		if err != nil {
-			return "", fmt.Errorf("no <svg> root element: %w", err)
+			return nil, &ast.Error{Pos: a.ValuePos, Msg: fmt.Sprintf("%s: %v", name, err)}
 		}
-		se, ok := tok.(xml.StartElement)
-		if !ok {
+		return x, nil
+	}
+	if first == nil {
+		x, err := expr("name")
+		if err != nil {
+			return plugin.Result{}, err
+		}
+		first = x
+	}
+	fields := []struct {
+		attr, field string
+		lit         goast.Expr
+	}{
+		{"size", "Size", &goast.BasicLit{Kind: token.INT, Value: strconv.Itoa(o.Size)}},
+		{"class", "Class", &goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(o.Class)}},
+		{"stroke", "Stroke", &goast.BasicLit{Kind: token.FLOAT, Value: strconv.FormatFloat(o.Stroke, 'g', -1, 64)}},
+	}
+	var elts []goast.Expr
+	for _, f := range fields {
+		v := f.lit
+		if isDynamic(el, f.attr) {
+			x, err := expr(f.attr)
+			if err != nil {
+				return plugin.Result{}, err
+			}
+			v = x
+		} else if el.Attr(f.attr) == nil {
 			continue
 		}
-		if se.Name.Space != "" || se.Name.Local != "svg" {
-			return "", fmt.Errorf("root element is <%s>, want <svg>", rawName(se.Name))
-		}
-		end := d.InputOffset()
-		var b strings.Builder
-		b.WriteString("<svg")
-		for _, a := range se.Attr {
-			if a.Name.Space == "" && replaced[a.Name.Local] {
-				continue
-			}
-			fmt.Fprintf(&b, ` %s="%s"`, rawName(a.Name), html.EscapeString(a.Value))
-		}
-		fmt.Fprintf(&b, ` width="%s" height="%s"`, size, size)
-		if class != "" {
-			fmt.Fprintf(&b, ` class="%s"`, html.EscapeString(class))
-		}
-		b.WriteString(` aria-hidden="true"`)
-		tag := string(src[start:end])
-		if strings.HasSuffix(tag, "/>") {
-			b.WriteString("/>")
-			return b.String(), nil
-		}
-		b.WriteString(">")
-		b.WriteString(strings.TrimSpace(string(src[end:])))
-		return b.String(), nil
+		elts = append(elts, &goast.KeyValueExpr{Key: goast.NewIdent(f.field), Value: v})
 	}
+	return plugin.Result{Call: &plugin.RuntimeCall{
+		Imports: []string{iconsetPkg},
+		Expr: &goast.CallExpr{
+			Fun:  fn,
+			Args: []goast.Expr{first, &goast.CompositeLit{Type: sel("iconset", "Options"), Elts: elts}},
+		},
+	}}, nil
 }
 
-func rawName(n xml.Name) string {
-	if n.Space == "" {
-		return n.Local
-	}
-	return n.Space + ":" + n.Local
+func sel(pkg, name string) *goast.SelectorExpr {
+	return &goast.SelectorExpr{X: goast.NewIdent(pkg), Sel: goast.NewIdent(name)}
 }
