@@ -24,6 +24,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -44,6 +45,76 @@ type Options struct {
 	// keeps the source's.
 	Stroke float64
 }
+
+// Value is the type of a size or stroke written as a Go expression: any
+// integer, float, or string type.
+type Value interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr |
+		~float32 | ~float64 | ~string
+}
+
+// Size converts the value of a size={...} expression for Options.Size.
+// A string must hold a decimal integer, such as "16"; "" means DefaultSize.
+// A value that is not a whole number of pixels, such as "16px" or 1.5,
+// becomes -1, which Render rejects with an error. Only the parsed number
+// is ever written into the markup, never the string.
+func Size[T Value](v T) int {
+	rv := reflect.ValueOf(v)
+	switch {
+	case rv.CanInt():
+		if n := rv.Int(); n >= math.MinInt && n <= math.MaxInt {
+			return int(n)
+		}
+	case rv.CanUint():
+		if n := rv.Uint(); n <= math.MaxInt {
+			return int(n)
+		}
+	case rv.CanFloat():
+		if f := rv.Float(); f == math.Trunc(f) && math.Abs(f) <= 1<<53 {
+			return int(f)
+		}
+	case rv.Kind() == reflect.String:
+		s := rv.String()
+		if s == "" {
+			return 0
+		}
+		if n, err := strconv.Atoi(s); err == nil {
+			return n
+		}
+	}
+	return -1
+}
+
+// Stroke converts the value of a stroke={...} expression for
+// Options.Stroke. A string must hold a decimal number, such as "1.75";
+// "" keeps the source's stroke-width. Anything else becomes NaN, which
+// Render rejects with an error. Only the parsed number is ever written
+// into the markup, never the string.
+func Stroke[T Value](v T) float64 {
+	rv := reflect.ValueOf(v)
+	switch {
+	case rv.CanInt():
+		return float64(rv.Int())
+	case rv.CanUint():
+		return float64(rv.Uint())
+	case rv.CanFloat():
+		return rv.Float()
+	case rv.Kind() == reflect.String:
+		s := rv.String()
+		if s == "" {
+			return 0
+		}
+		if decimal.MatchString(s) {
+			if f, err := strconv.ParseFloat(s, 64); err == nil {
+				return f
+			}
+		}
+	}
+	return math.NaN()
+}
+
+var decimal = regexp.MustCompile(`^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 
 // Component is the shape of crest.Component, declared here so this package
 // needs nothing from Crest.
@@ -81,7 +152,7 @@ func (s *Set) Render(name string, o Options) (string, error) {
 // SVG returns the source of the icon called name.
 func (s *Set) SVG(name string) ([]byte, error) {
 	if !validName.MatchString(name) {
-		return nil, fmt.Errorf("iconset: icon name %q must look like \"set:icon\" (lowercase letters, digits, dashes)", name)
+		return nil, fmt.Errorf("%w %q: a name must look like \"set:icon\" (lowercase letters, digits, dashes)", ErrUnknownIcon, name)
 	}
 	if b, ok := s.files.Load(name); ok {
 		return b.([]byte), nil
@@ -153,12 +224,12 @@ func render(src []byte, o Options) (string, error) {
 		size = DefaultSize
 	}
 	if size < 0 {
-		return "", fmt.Errorf("iconset: size %d is negative", size)
+		return "", errors.New("iconset: size must be a positive integer")
 	}
 	stroke := ""
 	if o.Stroke != 0 {
 		if o.Stroke < 0 || math.IsNaN(o.Stroke) || math.IsInf(o.Stroke, 0) {
-			return "", fmt.Errorf("iconset: stroke %v must be a positive number", o.Stroke)
+			return "", errors.New("iconset: stroke must be a positive number")
 		}
 		stroke = strconv.FormatFloat(o.Stroke, 'f', -1, 64)
 	}

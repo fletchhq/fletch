@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -71,7 +72,7 @@ func TestRenderErrors(t *testing.T) {
 		t.Errorf("unknown icon: err = %v", err)
 	}
 	for _, name := range []string{"../check", "Check", "lucide/x", "", "a:b:c", `x"><script>`} {
-		if _, err := s.Render(name, iconset.Options{}); err == nil || !strings.Contains(err.Error(), "must look like") {
+		if _, err := s.Render(name, iconset.Options{}); !errors.Is(err, iconset.ErrUnknownIcon) || !strings.Contains(err.Error(), "must look like") {
 			t.Errorf("%q: err = %v", name, err)
 		}
 	}
@@ -105,6 +106,71 @@ func TestIconUsesInstalledSet(t *testing.T) {
 func TestSourceRendersGivenSVG(t *testing.T) {
 	got, err := render(t, iconset.Source(`<svg viewBox="0 0 1 1" stroke-width="3"><path/></svg>`, iconset.Options{Size: 8, Stroke: 0.5}))
 	if err != nil || got != `<svg viewBox="0 0 1 1" width="8" height="8" stroke-width="0.5" aria-hidden="true" focusable="false"><path/></svg>` {
+		t.Fatalf("got %s, %v", got, err)
+	}
+}
+
+type px string
+
+func TestSizeAndStrokeConvertExpressionValues(t *testing.T) {
+	for _, tc := range []struct {
+		got, want int
+	}{
+		{iconset.Size(16), 16},
+		{iconset.Size(int64(24)), 24},
+		{iconset.Size(uint8(8)), 8},
+		{iconset.Size(16.0), 16},
+		{iconset.Size("16"), 16},
+		{iconset.Size(px("12")), 12},
+		{iconset.Size(""), 0},
+		{iconset.Size("0"), 0},
+		{iconset.Size(1.5), -1},
+		{iconset.Size("16px"), -1},
+		{iconset.Size(" 16"), -1},
+		{iconset.Size("1.5"), -1},
+		{iconset.Size(`16" onload="alert(1)`), -1},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("Size = %d, want %d", tc.got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		got, want float64
+	}{
+		{iconset.Stroke(2), 2},
+		{iconset.Stroke(float32(0.5)), 0.5},
+		{iconset.Stroke(1.75), 1.75},
+		{iconset.Stroke("1.75"), 1.75},
+		{iconset.Stroke(".5"), 0.5},
+		{iconset.Stroke("2"), 2},
+		{iconset.Stroke(""), 0},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("Stroke = %v, want %v", tc.got, tc.want)
+		}
+	}
+	for _, bad := range []string{"thick", "NaN", "Inf", "0x1p1", "1_0", "2px", `2" onclick="x`} {
+		if f := iconset.Stroke(bad); !math.IsNaN(f) {
+			t.Errorf("Stroke(%q) = %v, want NaN", bad, f)
+		}
+	}
+}
+
+func TestHostileSizeAndStrokeStringsFailTheRender(t *testing.T) {
+	s := iconset.New(icons)
+	for _, o := range []iconset.Options{
+		{Size: iconset.Size(`16" onload="alert(1)`)},
+		{Stroke: iconset.Stroke(`2" onclick="x`)},
+		{Size: iconset.Size("-4")},
+		{Stroke: iconset.Stroke("-1")},
+	} {
+		got, err := s.Render("check", o)
+		if err == nil || got != "" {
+			t.Errorf("%+v: got %q, %v", o, got, err)
+		}
+	}
+	got, err := render(t, iconset.Source(`<svg viewBox="0 0 1 1"/>`, iconset.Options{Size: iconset.Size("16"), Stroke: iconset.Stroke("1.25")}))
+	if err != nil || got != `<svg viewBox="0 0 1 1" width="16" height="16" stroke-width="1.25" aria-hidden="true" focusable="false"/>` {
 		t.Fatalf("got %s, %v", got, err)
 	}
 }

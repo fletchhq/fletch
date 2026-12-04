@@ -61,8 +61,8 @@ func (e *element) Spec() plugin.ElementSpec {
 		Attrs: []plugin.AttrSpec{
 			{Name: "name", Type: plugin.String, Required: true, Doc: `"set:icon" reads assets/icons/set/icon.svg; a Go expression is looked up in the iconset.Use set at render time`},
 			{Name: "class", Type: plugin.String},
-			{Name: "size", Type: plugin.Int, Default: "20", Doc: "width and height in pixels"},
-			{Name: "stroke", Type: "float64", Doc: "stroke-width of the icon, such as 1.75; unset keeps the SVG's own"},
+			{Name: "size", Type: plugin.Int, Default: "20", Doc: "width and height in pixels; a Go expression may be any integer, float, or string type and goes through iconset.Size"},
+			{Name: "stroke", Type: "float64", Doc: "stroke-width of the icon, such as 1.75; unset keeps the SVG's own; a Go expression may be any integer, float, or string type and goes through iconset.Stroke"},
 		},
 	}
 }
@@ -131,10 +131,11 @@ func runtimeCall(el *ast.Element, o iconset.Options, fn goast.Expr, first goast.
 	fields := []struct {
 		attr, field string
 		lit         goast.Expr
+		convert     string
 	}{
-		{"size", "Size", &goast.BasicLit{Kind: token.INT, Value: strconv.Itoa(o.Size)}},
-		{"class", "Class", &goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(o.Class)}},
-		{"stroke", "Stroke", &goast.BasicLit{Kind: token.FLOAT, Value: strconv.FormatFloat(o.Stroke, 'g', -1, 64)}},
+		{"size", "Size", &goast.BasicLit{Kind: token.INT, Value: strconv.Itoa(o.Size)}, "Size"},
+		{"class", "Class", &goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(o.Class)}, ""},
+		{"stroke", "Stroke", &goast.BasicLit{Kind: token.FLOAT, Value: strconv.FormatFloat(o.Stroke, 'g', -1, 64)}, "Stroke"},
 	}
 	var elts []goast.Expr
 	for _, f := range fields {
@@ -145,6 +146,9 @@ func runtimeCall(el *ast.Element, o iconset.Options, fn goast.Expr, first goast.
 				return plugin.Result{}, err
 			}
 			v = x
+			if f.convert != "" {
+				v = &goast.CallExpr{Fun: sel("iconset", f.convert), Args: []goast.Expr{x}}
+			}
 		} else if el.Attr(f.attr) == nil {
 			continue
 		}

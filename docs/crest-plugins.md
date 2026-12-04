@@ -60,6 +60,8 @@ sub, _ := fs.Sub(icons, "assets/icons")
 iconset.Use(iconset.New(sub))
 ```
 
+A Go expression for `size` or `stroke` may have any integer, float, or string type; the generated code passes it through `iconset.Size` or `iconset.Stroke`. A string must hold a plain decimal number (`"16"`, `"1.75"`); `""` means unset. A value that is not a whole positive size, or not a positive finite stroke, fails the render with an error and writes nothing, and only the parsed number is ever written into the markup. A constant string that is not a number, such as `size={"16px"}`, fails the build.
+
 An unknown or malformed dynamic name, or rendering before `iconset.Use`, fails the render with `iconset.ErrUnknownIcon` or `iconset.ErrNoSet`. `class` is attribute-escaped and a name must match `set:icon` (lowercase letters, digits, dashes), so template data cannot inject markup.
 
 The rendered `<svg>` carries `focusable="false"`, and `aria-hidden="true"` unless the SVG labels itself with `aria-label`, `aria-labelledby`, or a `<title>`.
