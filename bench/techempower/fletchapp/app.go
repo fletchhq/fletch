@@ -5,7 +5,7 @@ package fletchapp
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/binary"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -61,7 +61,9 @@ func New(store Store, opts ...fletch.Option) *fletch.App {
 	return h.app
 }
 
-// WarmCache stores every World row in the app's cache as its JSON.
+// WarmCache stores every World row in the app's cache, as the two int32
+// fields of tfb.World. /cached-worlds decodes them and serializes the list
+// on every request, as the spec asks.
 func WarmCache(ctx context.Context, app *fletch.App, store Store) error {
 	ws, err := store.Worlds(ctx)
 	if err != nil {
@@ -71,11 +73,7 @@ func WarmCache(ctx context.Context, app *fletch.App, store Store) error {
 		return fmt.Errorf("fletchapp: %d world rows, want %d", len(ws), tfb.WorldRows)
 	}
 	for _, w := range ws {
-		b, err := json.Marshal(w)
-		if err != nil {
-			return err
-		}
-		if err := app.Cache().Set(ctx, cacheKey(w.ID), b, 0); err != nil {
+		if err := app.Cache().Set(ctx, cacheKey(w.ID), encodeWorld(w), 0); err != nil {
 			return err
 		}
 	}
@@ -92,11 +90,24 @@ var cacheKeys = func() []string {
 
 func cacheKey(id int32) string { return cacheKeys[id] }
 
-var serverValue = []string{"Fletch"}
+func encodeWorld(w tfb.World) []byte {
+	b := binary.LittleEndian.AppendUint32(make([]byte, 0, 8), uint32(w.ID))
+	return binary.LittleEndian.AppendUint32(b, uint32(w.RandomNumber))
+}
+
+func decodeWorld(b []byte) (tfb.World, bool) {
+	if len(b) != 8 {
+		return tfb.World{}, false
+	}
+	return tfb.World{
+		ID:           int32(binary.LittleEndian.Uint32(b)),
+		RandomNumber: int32(binary.LittleEndian.Uint32(b[4:])),
+	}, true
+}
 
 func serverHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header()["Server"] = serverValue
+		w.Header().Set("Server", "Fletch")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -135,9 +146,7 @@ func (h *handlers) updates(c *router.Ctx, in *QueriesInput) ([]tfb.World, error)
 	if err != nil {
 		return nil, err
 	}
-	for i := range ws {
-		ws[i].RandomNumber = tfb.RandomID()
-	}
+	tfb.NewRandomNumbers(ws)
 	if err := h.store.UpdateWorlds(c.Context(), ws); err != nil {
 		return nil, err
 	}
@@ -154,22 +163,18 @@ func (h *handlers) fortunes(c *router.Ctx, _ *NoInput) (router.Renderer, error) 
 	return views.Fortunes{Rows: fs}, nil
 }
 
-func (h *handlers) cachedWorlds(c *router.Ctx, in *CountInput) (json.RawMessage, error) {
-	n := tfb.Count(in.Count)
+func (h *handlers) cachedWorlds(c *router.Ctx, in *CountInput) ([]tfb.World, error) {
+	ws := make([]tfb.World, tfb.Count(in.Count))
 	ctx, store := c.Context(), h.app.Cache()
-	b := make([]byte, 1, n*34+2)
-	b[0] = '['
-	for i := range n {
-		if i > 0 {
-			b = append(b, ',')
-		}
-		var ok bool
-		var err error
-		if b, ok, err = cache.AppendGet(ctx, store, b, cacheKey(tfb.RandomID())); err != nil {
+	var buf [8]byte
+	for i := range ws {
+		b, ok, err := cache.AppendGet(ctx, store, buf[:0], cacheKey(tfb.RandomID()))
+		if err != nil {
 			return nil, err
-		} else if !ok {
+		}
+		if ws[i], ok = decodeWorld(b); !ok {
 			return nil, fmt.Errorf("fletchapp: world missing from the cache")
 		}
 	}
-	return append(b, ']'), nil
+	return ws, nil
 }

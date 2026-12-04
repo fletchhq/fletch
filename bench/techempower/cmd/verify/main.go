@@ -168,6 +168,14 @@ func checkUpdates(base string) {
 	for _, c := range counts {
 		worldList(base+"/updates?queries="+c.param, c.want)
 	}
+	seen := make(map[int32]bool, 500)
+	for _, w := range worldList(base+"/updates?queries=500", 500) {
+		if seen[w.RandomNumber] {
+			errorf("/updates?queries=500: randomNumber %d given to two rows", w.RandomNumber)
+			break
+		}
+		seen[w.RandomNumber] = true
+	}
 	ws := worldList(base+"/updates?queries=20", 20)
 	dsn := os.Getenv("TFB_DSN")
 	if dsn == "" {

@@ -27,6 +27,8 @@ Baseline: `results/baseline` (Fletch at 0aa34ec). Wave 1: `results/wave1` (85aa6
 
 `/queries` and `/updates` now send their 20 world SELECTs as one pipelined `nock.SendBatch`; the reference servers still make 20 sequential round trips, so those two rows compare Fletch's batch API with plain sequential pgx. Every other row is like for like.
 
+**Correction after QA.** The `/queries` and `/updates` rows above were measured with `RunBatch` on a plain `pgx.Batch`, which ends the batch with a single Sync, so the 20 `SELECT`s shared one implicit transaction. TFB general requirement 7 forbids that. `RunBatch` now sends a Sync after each statement, still in one round trip. A 1-round sanity run on the same machine afterwards (5 s, Fletch and net/http only, noisy) measured `/queries` at 19,703 req/s (p50 10.49 ms, 463% of net/http) and `/updates` at 14,806 req/s (p50 14.42 ms, 367% of net/http), about 30% below the rows above. The other five workloads were within run-to-run spread of the rows above: plaintext 285,189, json 122,372, db 78,042, fortunes 76,503, cached 106,767 req/s. Re-run the full 3-round suite before quoting any of these.
+
 Baseline `/db` and `/fortunes` were bimodal (low p50, 8.5 ms p99): database/sql kept 2 idle connections, so most requests reopened a pool connection and paid a reset round trip. With 256 closed-loop connections the mean latency is 256 ÷ throughput, so the tighter distribution shows as a higher p50 and a halved p99 at 14% more throughput.
 
 The database workloads go through the Docker VM's network on macOS; `/db`, `/fortunes` and the references sit at the same ~75k req/s ceiling, which is that path, not the servers.

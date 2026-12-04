@@ -4,7 +4,7 @@
 # profiles Fletch under each workload. Results land in $OUT.
 #
 # Settings (environment): ROUNDS DURATION WARMUP CONNS SERVERS WORKLOADS
-# SERVER_PROCS LOADGEN_PROCS TFB_POOL PROFILE PROFILE_SECONDS OUT PG_PORT
+# SERVER_PROCS LOADGEN_PROCS TFB_POOL PROFILE PROFILE_SECONDS OUT PG_PORT PORT
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -22,7 +22,7 @@ PG_PORT=${PG_PORT:-55433}
 OUT=${OUT:-results/$(date +%Y%m%d-%H%M%S)}
 export TFB_POOL=${TFB_POOL:-64}
 
-ADDR=127.0.0.1:18080
+ADDR=127.0.0.1:${PORT:-8080}
 PPROF=127.0.0.1:16060
 PG_NAME=tfb-pg-$$
 BIN=$OUT/bin

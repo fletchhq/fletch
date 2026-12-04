@@ -21,7 +21,7 @@ Needs Go, Docker with `postgres:17-alpine`, and curl. `run.sh` builds every bina
 | `profiles/<workload>.cpu.pprof`, `.allocs.pprof` | Fletch under load: CPU, and allocations during the same window (delta profile). Git ignores them; the `.txt` tops below are committed |
 | `profiles/<workload>.*.txt` | `go tool pprof -top` of each: flat CPU, cumulative CPU, `alloc_space`, `alloc_objects` |
 
-Settings are environment variables: `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`.
+Settings are environment variables: `PORT` (8080; TFB requires a 4-digit port), `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`.
 
 Microbenchmarks of the Fletch handler stack, without sockets or a database:
 
@@ -48,9 +48,10 @@ Generated code: `fletchapp/app_bind.go` and `fletchapp/views/fortunes_crest.go` 
 ## Rules each server follows
 
 - Same Postgres, same pool size, same statements in spirit: one `SELECT` per world, `SELECT id, message FROM fortune`, and one `UPDATE ... FROM (VALUES ...)` per `/updates` request with distinct ids sorted ascending, so concurrent batches cannot deadlock.
-- Fletch sends the 1 to 500 world `SELECT`s of `/queries` and `/updates` as one pipelined `nock.SendBatch` (pgx batch: one round trip, still one statement per row, as the TFB rules allow). The reference servers run them one round trip at a time, so on those two workloads the comparison is Fletch's batch API against plain sequential pgx, not like for like.
+- Fletch sends the 1 to 500 world `SELECT`s of `/queries` and `/updates` as one pipelined `nock.SendBatch`: one round trip, one prepared statement per row, and a Sync after each, so every `SELECT` is its own implicit transaction, as TFB general requirement 7 demands ("each query must be separated by a Sync message"). A plain `pgx.Batch` does not qualify: it ends the whole batch with one Sync, so all its statements share one transaction (`txid_current()` is the same for each); `nock/postgres`'s `TestBatchStatementsRunAsIfSentAlone` checks the difference. The reference servers run the `SELECT`s one round trip at a time, so on those two workloads the comparison is Fletch's batch API against plain sequential pgx, not like for like.
+- `/updates` gives every row a new random number in 1..10000 that differs from its old one and from every other row's new one (`tfb.NewRandomNumbers`), per the spec's "each updated row must receive a unique new randomNumber value". `cmd/verify` checks it on 500 rows.
 - `queries` and `count` are clamped to 1..500; a missing or non-numeric value is 1.
-- `/cached-worlds` serves from memory loaded at startup: the app's `cache.Cache` for Fletch, a slice for the references.
+- `/cached-worlds` serves from memory loaded at startup: for Fletch the app's `cache.Cache`, holding each World's two fields, which are decoded and serialized to JSON on every request; for the references a slice. No server caches JSON.
 - Every response carries `Server` and `Date`, and the Content-Type of the spec.
 
 ## Reading the numbers

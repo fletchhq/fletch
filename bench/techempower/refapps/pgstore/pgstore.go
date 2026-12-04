@@ -94,9 +94,9 @@ func (s *Store) Updates(ctx context.Context, n int) ([]tfb.World, error) {
 		if err != nil {
 			return nil, err
 		}
-		w.RandomNumber = tfb.RandomID()
 		ws[i] = w
 	}
+	tfb.NewRandomNumbers(ws)
 	_, err := s.Pool.Exec(ctx, tfb.UpdateSQL(len(ws)), tfb.UpdateArgs(ws)...)
 	return ws, err
 }

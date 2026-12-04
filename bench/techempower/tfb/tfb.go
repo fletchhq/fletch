@@ -123,6 +123,25 @@ func DistinctIDs(n int) []int32 {
 	return ids
 }
 
+// NewRandomNumbers gives each world a new random number in 1..10000 that
+// differs from its old one and from the new number of every other world in
+// ws, as the /updates rules ask: every row really changes, and each gets a
+// value of its own.
+func NewRandomNumbers(ws []World) {
+	var used [WorldRows/64 + 1]uint64
+	for i := range ws {
+		for {
+			n := RandomID()
+			if n == ws[i].RandomNumber || used[n>>6]&(1<<(n&63)) != 0 {
+				continue
+			}
+			used[n>>6] |= 1 << (n & 63)
+			ws[i].RandomNumber = n
+			break
+		}
+	}
+}
+
 // Count parses the queries/count parameter: a number clamped to 1..500,
 // and 1 when it is missing or not a number.
 func Count(s string) int {
