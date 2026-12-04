@@ -280,7 +280,7 @@ func writeErr(c *Ctx, err error, fallback int, msg string) {
 		msg = strings.ToLower(http.StatusText(status))
 	}
 	if status >= 500 {
-		c.report(err)
+		c.reportStatus(err, status)
 	}
 	c.Error(status, msg)
 }

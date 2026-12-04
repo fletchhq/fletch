@@ -193,72 +193,319 @@ var typedRoutes = map[string]string{
 
 type foundRoute struct {
 	method, pattern, name string
+	opaque                bool
 	file                  string
 	line, col             int
+}
+
+// groupVal is what the check knows about a router value: a Group with a
+// literal prefix, or an opaque Group whose prefix is not a string literal.
+type groupVal struct {
+	group  bool
+	prefix string
+	opaque bool
+}
+
+func mergeGroup(old groupVal, had bool, v groupVal) groupVal {
+	if !had || old == v {
+		return v
+	}
+	return groupVal{group: true, opaque: true}
+}
+
+// groupFlow holds group values that cross function, return, and field
+// boundaries inside one package. findRoutes runs several passes so a
+// helper declared after its caller is still resolved.
+type groupFlow struct {
+	params  map[string]map[int]groupVal
+	returns map[string]groupVal
+	fields  map[string]groupVal
+	// rootPrev/rootCur record parameters that some call site feeds a
+	// non-group value; rootCur is rebuilt every pass so early unresolved
+	// arguments do not stick.
+	rootPrev map[string]map[int]bool
+	rootCur  map[string]map[int]bool
+}
+
+func (f *groupFlow) setRoot(fn string, i int) {
+	if f.rootCur[fn] == nil {
+		f.rootCur[fn] = map[int]bool{}
+	}
+	f.rootCur[fn][i] = true
+}
+
+func (f *groupFlow) setParam(fn string, i int, v groupVal) {
+	if f.params[fn] == nil {
+		f.params[fn] = map[int]groupVal{}
+	}
+	old, had := f.params[fn][i]
+	f.params[fn][i] = mergeGroup(old, had, v)
+}
+
+func (f *groupFlow) setReturn(fn string, v groupVal) {
+	old, had := f.returns[fn]
+	f.returns[fn] = mergeGroup(old, had, v)
+}
+
+func (f *groupFlow) setField(name string, v groupVal) {
+	old, had := f.fields[name]
+	f.fields[name] = mergeGroup(old, had, v)
+}
+
+type routeWalker struct {
+	t      *sourceTree
+	flow   *groupFlow
+	scopes []map[string]groupVal
+	pushed []bool
+	funcs  []string
+	out    []foundRoute
+}
+
+func (w *routeWalker) push() { w.scopes = append(w.scopes, map[string]groupVal{}) }
+
+func (w *routeWalker) declare(name string, v groupVal) {
+	if name != "_" {
+		w.scopes[len(w.scopes)-1][name] = v
+	}
+}
+
+func (w *routeWalker) assign(name string, v groupVal) {
+	for i := len(w.scopes) - 1; i >= 0; i-- {
+		if _, ok := w.scopes[i][name]; ok {
+			w.scopes[i][name] = v
+			return
+		}
+	}
+}
+
+func (w *routeWalker) lookup(name string) groupVal {
+	for i := len(w.scopes) - 1; i >= 0; i-- {
+		if v, ok := w.scopes[i][name]; ok {
+			return v
+		}
+	}
+	return groupVal{}
+}
+
+func callName(fun goast.Expr) string {
+	switch f := fun.(type) {
+	case *goast.Ident:
+		return f.Name
+	case *goast.SelectorExpr:
+		return f.Sel.Name
+	}
+	return ""
+}
+
+func (w *routeWalker) eval(e goast.Expr) groupVal {
+	switch e := e.(type) {
+	case *goast.ParenExpr:
+		return w.eval(e.X)
+	case *goast.Ident:
+		return w.lookup(e.Name)
+	case *goast.SelectorExpr:
+		return w.flow.fields[e.Sel.Name]
+	case *goast.CallExpr:
+		if sel, ok := e.Fun.(*goast.SelectorExpr); ok && sel.Sel.Name == "Group" && len(e.Args) > 0 {
+			base := w.eval(sel.X)
+			if lit, ok := stringLit(e.Args[0]); ok {
+				return groupVal{group: true, prefix: base.prefix + lit, opaque: base.opaque}
+			}
+			return groupVal{group: true, opaque: true}
+		}
+		return w.flow.returns[callName(e.Fun)]
+	}
+	return groupVal{}
+}
+
+func (w *routeWalker) define(lhs []goast.Expr, rhs []goast.Expr, declare bool) {
+	for i, l := range lhs {
+		v := groupVal{}
+		if len(lhs) == len(rhs) {
+			v = w.eval(rhs[i])
+		}
+		switch l := l.(type) {
+		case *goast.Ident:
+			if declare {
+				w.declare(l.Name, v)
+			} else {
+				w.assign(l.Name, v)
+			}
+		case *goast.SelectorExpr:
+			if v.group {
+				w.flow.setField(l.Sel.Name, v)
+			}
+		}
+	}
+}
+
+func (w *routeWalker) Visit(n goast.Node) goast.Visitor {
+	if n == nil {
+		if top := len(w.pushed) - 1; top >= 0 {
+			if w.pushed[top] {
+				w.scopes = w.scopes[:len(w.scopes)-1]
+			}
+			w.pushed = w.pushed[:top]
+		}
+		return w
+	}
+	pushed := false
+	switch n := n.(type) {
+	case *goast.FuncDecl:
+		w.push()
+		pushed = true
+		w.funcs = append(w.funcs, n.Name.Name)
+		if n.Recv != nil {
+			for _, f := range n.Recv.List {
+				for _, id := range f.Names {
+					w.declare(id.Name, groupVal{})
+				}
+			}
+		}
+		w.declareParams(n.Name.Name, n.Type)
+	case *goast.FuncLit:
+		w.push()
+		pushed = true
+		w.funcs = append(w.funcs, "")
+		w.declareParams("", n.Type)
+	case *goast.BlockStmt, *goast.IfStmt, *goast.ForStmt, *goast.RangeStmt, *goast.SwitchStmt, *goast.TypeSwitchStmt, *goast.CaseClause, *goast.CommClause:
+		w.push()
+		pushed = true
+		if rs, ok := n.(*goast.RangeStmt); ok && rs.Tok == token.DEFINE {
+			for _, e := range []goast.Expr{rs.Key, rs.Value} {
+				if id, ok := e.(*goast.Ident); ok {
+					w.declare(id.Name, groupVal{})
+				}
+			}
+		}
+	case *goast.AssignStmt:
+		w.define(n.Lhs, n.Rhs, n.Tok == token.DEFINE)
+	case *goast.CompositeLit:
+		for _, el := range n.Elts {
+			if kv, ok := el.(*goast.KeyValueExpr); ok {
+				if id, ok := kv.Key.(*goast.Ident); ok {
+					if v := w.eval(kv.Value); v.group {
+						w.flow.setField(id.Name, v)
+					}
+				}
+			}
+		}
+	case *goast.ValueSpec:
+		lhs := make([]goast.Expr, len(n.Names))
+		for i, id := range n.Names {
+			lhs[i] = id
+		}
+		w.define(lhs, n.Values, true)
+	case *goast.ReturnStmt:
+		if fn := w.funcs[len(w.funcs)-1:]; len(fn) == 1 && fn[0] != "" && len(n.Results) == 1 {
+			if v := w.eval(n.Results[0]); v.group {
+				w.flow.setReturn(fn[0], v)
+			}
+		}
+	case *goast.CallExpr:
+		if name := callName(n.Fun); name != "" {
+			for i, a := range n.Args {
+				if v := w.eval(a); v.group {
+					w.flow.setParam(name, i, v)
+				} else {
+					switch a.(type) {
+					case *goast.Ident, *goast.SelectorExpr, *goast.CallExpr:
+						w.flow.setRoot(name, i)
+					}
+				}
+			}
+		}
+		if r, ok := w.routeCall(n); ok {
+			r.file, r.line, r.col = w.t.pos(n.Pos())
+			w.out = append(w.out, r)
+		}
+	}
+	w.pushed = append(w.pushed, pushed)
+	if _, ok := n.(*goast.FuncDecl); ok {
+		return funcPop{w}
+	}
+	if _, ok := n.(*goast.FuncLit); ok {
+		return funcPop{w}
+	}
+	return w
+}
+
+// funcPop pops the function name stack once a function's children are done.
+type funcPop struct{ w *routeWalker }
+
+func (p funcPop) Visit(n goast.Node) goast.Visitor {
+	if n == nil {
+		p.w.funcs = p.w.funcs[:len(p.w.funcs)-1]
+	}
+	return p.w.Visit(n)
+}
+
+func (w *routeWalker) declareParams(fn string, ft *goast.FuncType) {
+	if ft.Params == nil {
+		return
+	}
+	i := 0
+	for _, f := range ft.Params.List {
+		if len(f.Names) == 0 {
+			i++
+			continue
+		}
+		for _, id := range f.Names {
+			v := w.flow.params[fn][i]
+			if w.flow.rootPrev[fn][i] {
+				v = groupVal{}
+			}
+			w.declare(id.Name, v)
+			i++
+		}
+	}
 }
 
 // findRoutes reads route registrations whose pattern is a string literal:
 // r.Handle(method, pattern, h, router.WithName(n)), router.GetJSON(r, n,
 // pattern, h) and the other typed helpers, fletch.MountLive(r, n, pattern,
-// ...), with prefixes from g := r.Group(prefix) in the same function.
+// ...). Group prefixes follow lexical scope and flow through helper
+// parameters, helper return values, and struct fields in the package.
 func findRoutes(t *sourceTree) []foundRoute {
+	flow := &groupFlow{params: map[string]map[int]groupVal{}, returns: map[string]groupVal{}, fields: map[string]groupVal{}}
 	var out []foundRoute
-	for _, f := range t.files {
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*goast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+	flow.rootCur = map[string]map[int]bool{}
+	for pass := 0; pass < 4; pass++ {
+		out = nil
+		flow.rootPrev, flow.rootCur = flow.rootCur, map[string]map[int]bool{}
+		for _, f := range t.files {
+			w := &routeWalker{t: t, flow: flow}
+			w.push()
+			for _, decl := range f.Decls {
+				goast.Walk(w, decl)
 			}
-			prefix := map[string]string{}
-			goast.Inspect(fn.Body, func(n goast.Node) bool {
-				switch n := n.(type) {
-				case *goast.AssignStmt:
-					if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
-						if call, ok := n.Rhs[0].(*goast.CallExpr); ok {
-							if recv, name := selector(call.Fun); name == "Group" && len(call.Args) > 0 {
-								if lit, ok := stringLit(call.Args[0]); ok {
-									if id, ok := n.Lhs[0].(*goast.Ident); ok {
-										prefix[id.Name] = prefix[recv] + lit
-									}
-								}
-							}
-						}
-					}
-				case *goast.CallExpr:
-					if r, ok := routeCall(n, prefix); ok {
-						r.file, r.line, r.col = t.pos(n.Pos())
-						out = append(out, r)
-					}
-				}
-				return true
-			})
+			out = append(out, w.out...)
 		}
 	}
 	return out
 }
 
-func routeCall(call *goast.CallExpr, prefix map[string]string) (foundRoute, bool) {
+func (w *routeWalker) routeCall(call *goast.CallExpr) (foundRoute, bool) {
 	fun := call.Fun
 	if ix, ok := fun.(*goast.IndexListExpr); ok {
 		fun = ix.X
 	} else if ix, ok := fun.(*goast.IndexExpr); ok {
 		fun = ix.X
 	}
-	recv, name := selector(fun)
-	argIdent := func(i int) string {
-		if id, ok := call.Args[i].(*goast.Ident); ok {
-			return id.Name
-		}
-		return ""
-	}
+	name := callName(fun)
 	switch {
 	case name == "Handle" && len(call.Args) >= 3:
+		sel, ok := fun.(*goast.SelectorExpr)
+		if !ok {
+			return foundRoute{}, false
+		}
 		method, ok := httpMethod(call.Args[0])
 		pattern, ok2 := stringLit(call.Args[1])
 		if !ok || !ok2 {
 			return foundRoute{}, false
 		}
-		r := foundRoute{method: method, pattern: prefix[recv] + pattern}
+		g := w.eval(sel.X)
+		r := foundRoute{method: method, pattern: g.prefix + pattern, opaque: g.opaque}
 		for _, opt := range call.Args[3:] {
 			if c, ok := opt.(*goast.CallExpr); ok {
 				if _, n := selector(c.Fun); n == "WithName" && len(c.Args) == 1 {
@@ -277,7 +524,8 @@ func routeCall(call *goast.CallExpr, prefix map[string]string) (foundRoute, bool
 		if name == "MountLive" {
 			method = http.MethodGet
 		}
-		return foundRoute{method: method, name: routeName, pattern: prefix[argIdent(0)] + pattern}, true
+		g := w.eval(call.Args[0])
+		return foundRoute{method: method, name: routeName, pattern: g.prefix + pattern, opaque: g.opaque}, true
 	}
 	return foundRoute{}, false
 }
@@ -321,9 +569,25 @@ func checkRoutes(t *sourceTree) []ax.Diagnostic {
 	paths := map[string]foundRoute{}
 	rt := router.New()
 	for _, r := range findRoutes(t) {
-		if err := registerRoute(router.New(), r.method, r.pattern, ""); err != nil {
+		check := r.pattern
+		if r.opaque {
+			check = "/_" + check
+		}
+		if err := registerRoute(router.New(), r.method, check, ""); err != nil {
 			diags = append(diags, diag("W0103", ax.SeverityError, r.file, r.line, r.col, err.Error(),
 				"a pattern starts with / and each {param} starts a segment; only a trailing {name...} spans segments"))
+			continue
+		}
+		if r.opaque {
+			if r.name != "" {
+				if first, dup := names[r.name]; dup {
+					diags = append(diags, diag("W0101", ax.SeverityError, r.file, r.line, r.col,
+						fmt.Sprintf("route name %q is already used by %s %s at %s:%d", r.name, first.method, first.pattern, filepath.ToSlash(first.file), first.line),
+						"route names are unique; rename one"))
+				} else {
+					names[r.name] = r
+				}
+			}
 			continue
 		}
 		key := r.method + " " + r.pattern

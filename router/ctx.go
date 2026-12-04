@@ -93,12 +93,24 @@ func (c *Ctx) JSON(status int, v any) error {
 }
 
 // report hands a server-side error to the router's error reporter, if any.
-func (c *Ctx) report(err error) {
+func (c *Ctx) report(err error) { c.reportStatus(err, http.StatusInternalServerError) }
+
+func (c *Ctx) reportStatus(err error, status int) {
 	if err == nil || c.st == nil || c.st.errReporter == nil {
 		return
 	}
 	defer func() { _ = recover() }()
-	c.st.errReporter(c.r.Context(), err)
+	c.st.errReporter(context.WithValue(c.r.Context(), reportedStatusKey{}, status), err)
+}
+
+type reportedStatusKey struct{}
+
+// ReportedStatus returns the HTTP status the router answered with for the
+// error a WithErrorReporter function received, or 0 when ctx is not one the
+// router passed.
+func ReportedStatus(ctx context.Context) int {
+	s, _ := ctx.Value(reportedStatusKey{}).(int)
+	return s
 }
 
 type errorBody struct {

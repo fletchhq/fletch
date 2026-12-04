@@ -1,7 +1,9 @@
 package router
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -340,4 +342,47 @@ func TestMatchDoesNotAllocate(t *testing.T) {
 	if c.params[0].name != "id" || c.params[0].value != "123" {
 		t.Fatalf("params = %+v", c.params[0])
 	}
+}
+
+type groupRootIn struct{ Public }
+
+func (*groupRootIn) Bind(*Ctx) error { return nil }
+
+func TestGroupRootRoute(t *testing.T) {
+	r := New()
+	admin := r.Group("/admin")
+	GetPage(admin, "admin.index", "", func(*Ctx, *groupRootIn) (*PageResult, error) {
+		return &PageResult{Body: textRenderer("admin")}, nil
+	})
+	GetText(admin, "admin.slash", "/slash", func(*Ctx, *groupRootIn) (string, error) { return "slash", nil })
+	GetJSON(admin.Group("/v1"), "v1.index", "/", func(*Ctx, *groupRootIn) (string, error) { return "v1", nil })
+	r.Handle("GET", "/", echo("root"))
+
+	if rec := do(r, "GET", "/admin"); rec.Code != 200 || rec.Body.String() != "admin" {
+		t.Fatalf("/admin = %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do(r, "GET", "/admin/slash"); rec.Body.String() != "slash" {
+		t.Fatalf("/admin/slash = %q", rec.Body.String())
+	}
+	if rec := do(r, "GET", "/admin/v1/"); rec.Code != 200 {
+		t.Fatalf("/admin/v1/ = %d", rec.Code)
+	}
+	for _, info := range r.Routes() {
+		if info.Name == "admin.index" && info.Pattern != "/admin" {
+			t.Fatalf("pattern = %q", info.Pattern)
+		}
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("an empty pattern on the root router must panic")
+		}
+	}()
+	GetPage(New(), "x", "", func(*Ctx, *groupRootIn) (*PageResult, error) { return nil, nil })
+}
+
+type textRenderer string
+
+func (s textRenderer) Render(_ context.Context, w io.Writer) error {
+	_, err := io.WriteString(w, string(s))
+	return err
 }
