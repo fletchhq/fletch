@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 02:59:50 MST
+Duration: 8.10s, Total samples = 46.11s (568.91%)
+Showing nodes accounting for 42.87s, 92.97% of 46.11s total
+Dropped 494 nodes (cum <= 0.23s)
+Showing top 40 nodes out of 126
+      flat  flat%   sum%        cum   cum%
+    35.46s 76.90% 76.90%     35.46s 76.90%  syscall.rawsyscalln
+     2.32s  5.03% 81.93%      2.32s  5.03%  runtime.kevent
+     2.19s  4.75% 86.68%      2.19s  4.75%  runtime.usleep
+     1.12s  2.43% 89.11%      1.12s  2.43%  runtime.pthread_cond_wait
+     0.65s  1.41% 90.52%      0.65s  1.41%  runtime.pthread_cond_signal
+     0.32s  0.69% 91.22%      0.32s  0.69%  runtime.pthread_kill
+     0.25s  0.54% 91.76%      0.32s  0.69%  runtime.tryDeferToSpanScan
+     0.17s  0.37% 92.13%      0.37s   0.8%  runtime.pcvalue
+     0.10s  0.22% 92.34%      0.31s  0.67%  runtime.scanObjectsSmall
+     0.04s 0.087% 92.43%      1.32s  2.86%  runtime.lock2
+     0.04s 0.087% 92.52%      0.43s  0.93%  runtime.mallocgc
+     0.02s 0.043% 92.56%     17.73s 38.45%  net/http.HandlerFunc.ServeHTTP
+     0.02s 0.043% 92.60%      0.42s  0.91%  runtime.scanSpan
+     0.01s 0.022% 92.63%     11.74s 25.46%  bufio.(*Writer).Flush
+     0.01s 0.022% 92.65%      2.70s  5.86%  database/sql.(*DB).conn
+     0.01s 0.022% 92.67%     17.25s 37.41%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+     0.01s 0.022% 92.69%     16.80s 36.43%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }]
+     0.01s 0.022% 92.71%     13.01s 28.22%  github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecStatement
+     0.01s 0.022% 92.73%      2.29s  4.97%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive
+     0.01s 0.022% 92.76%      2.26s  4.90%  github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next
+     0.01s 0.022% 92.78%     10.75s 23.31%  internal/poll.(*FD).Read
+     0.01s 0.022% 92.80%     24.61s 53.37%  internal/poll.(*FD).Write
+     0.01s 0.022% 92.82%     35.78s 77.60%  net/http.(*conn).serve
+     0.01s 0.022% 92.84%      0.34s  0.74%  runtime.gcDrainN
+     0.01s 0.022% 92.86%      0.31s  0.67%  runtime.mallocgcSmallScanSlowPath
+     0.01s 0.022% 92.89%      1.14s  2.47%  runtime.runqgrab
+     0.01s 0.022% 92.91%      0.56s  1.21%  runtime.scanstack
+     0.01s 0.022% 92.93%      5.66s 12.27%  runtime.schedule
+     0.01s 0.022% 92.95%     35.51s 77.01%  syscall.syscalln
+     0.01s 0.022% 92.97%     24.60s 53.35%  syscall.write
+         0     0% 92.97%      6.01s 13.03%  bufio.(*Reader).Peek
+         0     0% 92.97%      6.01s 13.03%  bufio.(*Reader).fill
+         0     0% 92.97%     16.28s 35.31%  database/sql.(*DB).QueryContext
+         0     0% 92.97%     16.28s 35.31%  database/sql.(*DB).QueryContext.func1
+         0     0% 92.97%     16.28s 35.31%  database/sql.(*DB).query
+         0     0% 92.97%     13.53s 29.34%  database/sql.(*DB).queryDC
+         0     0% 92.97%     13.51s 29.30%  database/sql.(*DB).queryDC.func1
+         0     0% 92.97%     16.28s 35.31%  database/sql.(*DB).retry
+         0     0% 92.97%      0.24s  0.52%  database/sql.(*Rows).Next
+         0     0% 92.97%      2.59s  5.62%  database/sql.(*driverConn).resetSession

@@ -1,0 +1,59 @@
+# TechEmpower Framework Benchmarks suite
+
+The seven [TFB](https://github.com/TechEmpower/FrameworkBenchmarks/wiki/Project-Information-Framework-Tests-Overview) workloads, served by Fletch and by four reference servers on the same machine and the same Postgres, measured with a pipelining load generator, with CPU and allocation profiles of Fletch per workload.
+
+This is its own module (`github.com/fletchhq/fletch/bench/techempower`) so that chi, fasthttp, gnet, and the rest stay out of Fletch's modules, `go.work`, and the module graph tests. Run every Go command here with `GOWORK=off`.
+
+## Run
+
+```sh
+cd bench/techempower
+./run.sh                                  # 3 rounds x 5 servers x 7 workloads, then a profiling pass
+ROUNDS=1 DURATION=5s SERVERS="fletch nethttp" ./run.sh
+```
+
+Needs Go, Docker with `postgres:17-alpine`, and curl. `run.sh` builds every binary with `CGO_ENABLED=0`, starts an ephemeral Postgres container (removed on exit, also on Ctrl-C), seeds it, checks each server against the spec with `cmd/verify`, runs the load, profiles Fletch, and writes to `results/<timestamp>/`:
+
+| File | What |
+|---|---|
+| `results.md`, `results.json` | median round per server and workload: req/s, p50, p99; Fletch as a % of each server; spread over rounds; run health |
+| `raw.jsonl` | every loadgen result |
+| `profiles/<workload>.cpu.pprof`, `.allocs.pprof` | Fletch under load: CPU, and allocations during the same window (delta profile) |
+| `profiles/<workload>.*.txt` | `go tool pprof -top` of each: flat CPU, cumulative CPU, `alloc_space`, `alloc_objects` |
+
+Settings are environment variables: `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`.
+
+Microbenchmarks of the Fletch handler stack, without sockets or a database:
+
+```sh
+GOWORK=off go test -run '^$' -bench . -benchmem .
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `tfb/` | schema, seed rows (10,000 worlds, the 12 official fortunes), types, the `queries`/`count` parsing rule |
+| `fletchapp/` | the Fletch app: `fletch.New` with its default middleware, typed routes (`router.GetText`, `GetJSON`, `GetHTML`), Nock queries (`fletchapp/db`), a Crest template (`fletchapp/views`), and the app's cache |
+| `cmd/fletchapp` | the Fletch server binary (`nock/postgres`) |
+| `refapps/{nethttp,chi,fasthttp}` | references with pgx/v5 (pool) and html/template |
+| `refapps/gnet` | event-loop ceiling: `/plaintext` and `/json` only |
+| `cmd/loadgen` | load generator: raw `net.Conn`, prebuilt pipelined request batch, buffered reads, Content-Length and chunked framing, body check, HDR-style latency histogram, own CPU use |
+| `cmd/verify` | spec checks per workload, including that `/updates` persisted |
+| `cmd/seed`, `cmd/report` | seeding, and the tables |
+| `micro_test.go` | `ns/op`, `B/op`, `allocs/op` of `/plaintext`, `/json`, `/fortunes`, `/cached-worlds?count=100` through `app.Handler()` |
+
+Generated code: `fletchapp/app_bind.go` and `fletchapp/views/fortunes_crest.go` come from `fletch gen fletchapp` and `fletch gen fletchapp/views`. `fletchapp/db/schema_gen.go` comes from `fletch gen`, which looks for schemas under `modules/`. To regenerate it, copy `fletchapp/db/schema.go` to `modules/db/` of an empty module, run `fletch gen` there, and copy `schema_gen.go` back.
+
+## Rules each server follows
+
+- Same Postgres, same pool size, same statements in spirit: one `SELECT` per world, `SELECT id, message FROM fortune`, and one `UPDATE ... FROM (VALUES ...)` per `/updates` request with distinct ids sorted ascending, so concurrent batches cannot deadlock.
+- `queries` and `count` are clamped to 1..500; a missing or non-numeric value is 1.
+- `/cached-worlds` serves from memory loaded at startup: the app's `cache.Cache` for Fletch, a slice for the references.
+- Every response carries `Server` and `Date`, and the Content-Type of the spec.
+
+## Reading the numbers
+
+- Server and load generator share the machine; `GOMAXPROCS` splits the cores, and the Docker VM gets the rest. Check `Loadgen CPU` in the run health table: well under 100% means the generator kept up.
+- On macOS the database sits in the Docker VM. `run.sh` connects to the container's IP when the host can route to it (OrbStack, Linux) and falls back to the published port. Either way the VM's network path, not the servers, bounds the database workloads, and its occasional multi-second stalls show up as the 10 s timeouts counted in `Errors`, for every server alike.
+- Compare runs from the same machine only. The spread table shows how much a workload moves between rounds.

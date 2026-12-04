@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 02:59:05 MST
+Duration: 8s, Total samples = 110227190 
+Showing nodes accounting for 110180313, 100% of 110227190 total
+Dropped 44 nodes (cum <= 551135)
+Showing top 30 nodes out of 49
+      flat  flat%   sum%        cum   cum%
+  20448166 18.55% 18.55%   20448166 18.55%  context.WithValue
+  13571730 12.31% 30.86%   13571730 12.31%  net/http.(*Request).WithContext (partial-inline)
+  11379017 10.32% 41.19%   11379017 10.32%  net/textproto.readMIMEHeader
+   9147597  8.30% 49.49%   11080938 10.05%  net/textproto.MIMEHeader.Set (inline)
+   6949271  6.30% 55.79%    6949271  6.30%  net/http.Header.Clone (inline)
+   4620640  4.19% 59.98%   11566585 10.49%  context.withCancel (inline)
+   4590323  4.16% 64.15%   26970675 24.47%  net/http.(*conn).readRequest
+   4520854  4.10% 68.25%    6945945  6.30%  context.(*cancelCtx).propagateCancel
+   4063293  3.69% 71.93%   15629878 14.18%  context.WithCancel
+   4030525  3.66% 75.59%    4030525  3.66%  net/textproto.canonicalMIMEHeaderKey
+   2425091  2.20% 77.79%    2425091  2.20%  context.(*cancelCtx).Done
+   2392137  2.17% 79.96%   11502058 10.43%  github.com/fletchhq/fletch.withRenderEnv
+   2372585  2.15% 82.11%    2372585  2.15%  net.(*conn).Read
+   2348480  2.13% 84.24%   78633686 71.34%  github.com/fletchhq/fletch.(*streamSet).track.func1
+   2281349  2.07% 86.31%   18132645 16.45%  net/http.readRequestLimit
+   2261027  2.05% 88.36%    2261027  2.05%  io.WriteString
+   2250121  2.04% 90.41%    2250121  2.04%  net/textproto.(*Reader).ReadLine (inline)
+   2228259  2.02% 92.43%    2228259  2.02%  net/http.(*connReader).startBackgroundRead
+   2221247  2.02% 94.44%    2221247  2.02%  net/url.parse
+   2162721  1.96% 96.40%   58298884 52.89%  github.com/fletchhq/fletch.RequestID.func1
+   1966124  1.78% 98.19%   38565700 34.99%  github.com/fletchhq/fletch.recoverHandler.func1
+   1949756  1.77%   100%    1949756  1.77%  crypto/rand.Text
+         0     0%   100%   22812891 20.70%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0%   100%   78633686 71.34%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0%   100%    6949271  6.30%  github.com/fletchhq/fletch.(*statusWriter).WriteHeader
+         0     0%   100%    6949271  6.30%  github.com/fletchhq/fletch.(*streamWriter).WriteHeader
+         0     0%   100%   18283534 16.59%  github.com/fletchhq/fletch.dbMiddleware.func1.1
+         0     0%   100%   36599576 33.20%  github.com/fletchhq/fletch.renderEnvMiddleware.func1.1
+         0     0%   100%    2250172  2.04%  github.com/fletchhq/fletch/assets.NewContext (inline)
+         0     0%   100%   13699584 12.43%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1

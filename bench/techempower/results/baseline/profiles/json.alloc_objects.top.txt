@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 02:59:18 MST
+Duration: 8s, Total samples = 49858612 
+Showing nodes accounting for 49836731, 100% of 49858612 total
+Dropped 25 nodes (cum <= 249293)
+Showing top 30 nodes out of 54
+      flat  flat%   sum%        cum   cum%
+   8738534 17.53% 17.53%    8738534 17.53%  context.WithValue
+   5811540 11.66% 29.18%    5811540 11.66%  net/http.(*Request).WithContext (partial-inline)
+   4911189  9.85% 39.03%    4911189  9.85%  net/textproto.readMIMEHeader
+   3919116  7.86% 46.89%    5066014 10.16%  net/textproto.MIMEHeader.Set (inline)
+   2626808  5.27% 52.16%    2626808  5.27%  net/http.Header.Clone (inline)
+   2162721  4.34% 56.50%    2162721  4.34%  net/textproto.canonicalMIMEHeaderKey
+   2130082  4.27% 60.77%    5036576 10.10%  context.withCancel (inline)
+   1834398  3.68% 64.45%    2906494  5.83%  context.(*cancelCtx).propagateCancel
+   1769498  3.55% 68.00%    6806074 13.65%  context.WithCancel
+   1767541  3.55% 71.55%   11789403 23.65%  net/http.(*conn).readRequest
+   1441814  2.89% 74.44%    6870798 13.78%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.struct { Message string "json:\"message\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+   1146915  2.30% 76.74%    4991870 10.01%  github.com/fletchhq/fletch.withRenderEnv
+   1072096  2.15% 78.89%    1072096  2.15%  context.(*cancelCtx).Done
+   1070569  2.15% 81.03%    1070569  2.15%  net/url.parse
+   1048624  2.10% 83.14%   36411706 73.03%  github.com/fletchhq/fletch.(*streamSet).track.func1
+   1048600  2.10% 85.24%    1048600  2.10%  net/textproto.(*Reader).ReadLine (inline)
+   1048592  2.10% 87.34%    1048592  2.10%  reflect.unsafe_New
+   1015824  2.04% 89.38%   27517416 55.19%  github.com/fletchhq/fletch.RequestID.func1
+    971867  1.95% 91.33%    8016108 16.08%  net/http.readRequestLimit
+    895679  1.80% 93.13%   18351184 36.81%  github.com/fletchhq/fletch.recoverHandler.func1
+    884763  1.77% 94.90%     884763  1.77%  crypto/rand.Text
+    868378  1.74% 96.64%     868378  1.74%  bytes.Clone (inline)
+    832371  1.67% 98.31%     832371  1.67%  net.(*conn).Read
+    819212  1.64%   100%     819212  1.64%  net/http.(*connReader).startBackgroundRead
+         0     0%   100%    1917426  3.85%  encoding/json.Marshal (inline)
+         0     0%   100%    1917426  3.85%  encoding/json/v2.Marshal
+         0     0%   100%    1048592  2.10%  encoding/json/v2.marshalEncode
+         0     0%   100%   11529462 23.12%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0%   100%   36411706 73.03%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0%   100%    2626808  5.27%  github.com/fletchhq/fletch.(*statusWriter).WriteHeader

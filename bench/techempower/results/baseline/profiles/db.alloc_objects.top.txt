@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 02:59:32 MST
+Duration: 8s, Total samples = 59600451 
+Showing nodes accounting for 46136535, 77.41% of 59600451 total
+Dropped 47 nodes (cum <= 298002)
+Showing top 30 nodes out of 136
+      flat  flat%   sum%        cum   cum%
+   5527121  9.27%  9.27%    5527121  9.27%  context.WithValue
+   3158161  5.30% 14.57%    3158161  5.30%  net/http.(*Request).WithContext
+   2293794  3.85% 18.42%    3538267  5.94%  database/sql.(*Rows).close
+   2276095  3.82% 22.24%    2702086  4.53%  net/textproto.MIMEHeader.Set (inline)
+   2171787  3.64% 25.88%    2171787  3.64%  github.com/fletchhq/fletch/nock.Caller
+   2121842  3.56% 29.44%    2121842  3.56%  strings.(*Builder).WriteString (inline)
+   2113585  3.55% 32.99%    2113585  3.55%  github.com/jackc/pgx/v5/stdlib.(*Rows).initValueFuncs
+   2083120  3.50% 36.49%    2654281  4.45%  context.(*cancelCtx).propagateCancel
+   2076520  3.48% 39.97%    2076520  3.48%  net/textproto.readMIMEHeader
+   1710620  2.87% 42.84%    3304435  5.54%  context.withCancel (inline)
+   1605657  2.69% 45.53%    4910092  8.24%  context.WithCancel
+   1588983  2.67% 48.20%    1588983  2.67%  net/http.Header.Clone (inline)
+   1587001  2.66% 50.86%    4005071  6.72%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+   1567450  2.63% 53.49%    1567450  2.63%  github.com/fletchhq/fletch/nock.Col[go.shape.int32].cmp (inline)
+   1357604  2.28% 55.77%    2418070  4.06%  context.AfterFunc
+   1155123  1.94% 57.71%    4866703  8.17%  github.com/fletchhq/fletch/bench/techempower/fletchapp.worldByID (inline)
+   1136111  1.91% 59.61%    6057273 10.16%  net/http.(*conn).readRequest
+   1109550  1.86% 61.48%    1109550  1.86%  context.(*cancelCtx).Done
+   1081361  1.81% 63.29%    1081361  1.81%  net/textproto.canonicalMIMEHeaderKey
+   1064993  1.79% 65.08%    1064993  1.79%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.WorldTable.AllColumns (inline)
+   1055188  1.77% 66.85%    8110008 13.61%  github.com/jackc/pgx/v5/stdlib.(*Conn).QueryContext
+   1051889  1.76% 68.61%    1621951  2.72%  github.com/jackc/pgx/v5/stdlib.connector.Connect
+    950286  1.59% 70.21%     950286  1.59%  internal/strconv.FormatInt
+    655374  1.10% 71.31%   41717888 70.00%  github.com/fletchhq/fletch.recoverHandler.func1
+    655369  1.10% 72.41%   15165922 25.45%  database/sql.(*DB).query
+    622602  1.04% 73.45%     622602  1.04%  github.com/fletchhq/fletch/nock.param.build
+    589842  0.99% 74.44%     589842  0.99%  crypto/rand.Text
+    589842  0.99% 75.43%     589842  0.99%  github.com/jackc/pgx/v5/stdlib.(*Rows).Columns
+    589833  0.99% 76.42%     589833  0.99%  github.com/fletchhq/fletch/nock.nonEmpty
+    589832  0.99% 77.41%     589832  0.99%  net/textproto.(*Reader).ReadLine (inline)

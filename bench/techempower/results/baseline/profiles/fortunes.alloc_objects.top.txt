@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 02:59:58 MST
+Duration: 8s, Total samples = 92968141 
+Showing nodes accounting for 80282801, 86.36% of 92968141 total
+Dropped 56 nodes (cum <= 464840)
+Showing top 30 nodes out of 134
+      flat  flat%   sum%        cum   cum%
+   8865626  9.54%  9.54%   30043227 32.32%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }].func1
+   6750311  7.26% 16.80%   11413393 12.28%  github.com/fletchhq/fletch/bench/techempower/fletchapp/views.Fortunes.Render
+   6677429  7.18% 23.98%    6677429  7.18%  github.com/jackc/pgx/v5/pgtype.scanPlanString.Scan
+   6422626  6.91% 30.89%   13100055 14.09%  github.com/jackc/pgx/v5/stdlib.(*Rows).initValueFuncs.func14
+   6193341  6.66% 37.55%   21177601 22.78%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*FortuneRow).ScanRow
+   4948193  5.32% 42.87%    4948193  5.32%  context.WithValue
+   4530241  4.87% 47.75%    4530241  4.87%  strings.(*Builder).WriteString (partial-inline)
+   3125382  3.36% 51.11%    3125382  3.36%  net/http.(*Request).WithContext
+   2544673  2.74% 53.84%   53880950 57.96%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.Fortunes
+   2541246  2.73% 56.58%    2541246  2.73%  net/textproto.readMIMEHeader
+   2204608  2.37% 58.95%    2761673  2.97%  net/textproto.MIMEHeader.Set (inline)
+   2107488  2.27% 61.22%    2585015  2.78%  context.(*cancelCtx).propagateCancel
+   2064415  2.22% 63.44%    3213691  3.46%  database/sql.(*Rows).close
+   2058022  2.21% 65.65%    2058022  2.21%  strings.(*byteStringReplacer).Replace
+   1884205  2.03% 67.68%    1884205  2.03%  github.com/jackc/pgx/v5/stdlib.(*Rows).initValueFuncs
+   1859381  2.00% 69.68%    1859381  2.00%  github.com/fletchhq/fletch/nock.Caller
+   1671193  1.80% 71.47%    4795616  5.16%  context.WithCancel
+   1638524  1.76% 73.24%    3124423  3.36%  context.withCancel (inline)
+   1579552  1.70% 74.94%    1579552  1.70%  net/http.Header.Clone (inline)
+   1516786  1.63% 76.57%    3893924  4.19%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+   1278022  1.37% 77.94%    2377138  2.56%  context.AfterFunc
+   1114129  1.20% 79.14%    1114129  1.20%  net/textproto.canonicalMIMEHeaderKey
+   1061839  1.14% 80.28%    6503788  7.00%  net/http.(*conn).readRequest
+   1044006  1.12% 81.41%    1044006  1.12%  context.(*cancelCtx).Done
+   1042066  1.12% 82.53%    7338824  7.89%  github.com/jackc/pgx/v5/stdlib.(*Conn).QueryContext
+    898983  0.97% 83.49%    1558446  1.68%  github.com/jackc/pgx/v5/stdlib.connector.Connect
+    699066  0.75% 84.25%   54580016 58.71%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).fortunes
+    683476  0.74% 84.98%     837970   0.9%  context.WithDeadlineCause
+    655371   0.7% 85.69%   80158242 86.22%  github.com/fletchhq/fletch.RequestID.func1
+    622601  0.67% 86.36%     622601  0.67%  github.com/jackc/pgx/v5/pgconn.(*PgConn).makeCommandTag (inline)

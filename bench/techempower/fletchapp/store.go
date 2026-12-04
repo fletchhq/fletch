@@ -1,0 +1,49 @@
+package fletchapp
+
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/bench/techempower/fletchapp/db"
+	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"github.com/fletchhq/fletch/nock"
+)
+
+// NockStore reads and writes the TFB tables through Nock.
+type NockStore struct{ DB nock.DB }
+
+func worldByID(id int32) *nock.SelectQuery {
+	return nock.Select(db.World.AllColumns()...).From(db.World).Where(db.World.ID.Eq(id))
+}
+
+// World reads one row by id.
+func (s NockStore) World(ctx context.Context, id int32) (tfb.World, error) {
+	r, err := nock.One[db.WorldRow](ctx, s.DB, worldByID(id))
+	return tfb.World{ID: r.ID, RandomNumber: r.Randomnumber}, err
+}
+
+// Worlds reads every row.
+func (s NockStore) Worlds(ctx context.Context) ([]tfb.World, error) {
+	rows, err := nock.All[db.WorldRow](ctx, s.DB, nock.Select(db.World.AllColumns()...).From(db.World))
+	ws := make([]tfb.World, len(rows))
+	for i, r := range rows {
+		ws[i] = tfb.World{ID: r.ID, RandomNumber: r.Randomnumber}
+	}
+	return ws, err
+}
+
+// Fortunes reads every fortune.
+func (s NockStore) Fortunes(ctx context.Context) ([]tfb.Fortune, error) {
+	rows, err := nock.All[db.FortuneRow](ctx, s.DB, nock.Select(db.Fortune.ID, db.Fortune.Message).From(db.Fortune))
+	fs := make([]tfb.Fortune, len(rows), len(rows)+1)
+	for i, r := range rows {
+		fs[i] = tfb.Fortune{ID: r.ID, Message: r.Message}
+	}
+	return fs, err
+}
+
+// UpdateWorlds writes the random numbers of ws in one statement. The
+// builder has no UPDATE ... FROM (VALUES ...), so this is nock.Raw.
+func (s NockStore) UpdateWorlds(ctx context.Context, ws []tfb.World) error {
+	_, err := nock.Exec(ctx, s.DB, nock.Raw(tfb.UpdateSQLQ(len(ws)), tfb.UpdateArgs(ws)...))
+	return err
+}

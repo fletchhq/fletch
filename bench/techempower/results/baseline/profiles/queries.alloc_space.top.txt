@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 02:59:45 MST
+Duration: 8s, Total samples = 2.18GB 
+Showing nodes accounting for 2GB, 91.84% of 2.18GB total
+Dropped 98 nodes (cum <= 0.01GB)
+Showing top 30 nodes out of 100
+      flat  flat%   sum%        cum   cum%
+    0.46GB 20.89% 20.89%     0.46GB 20.89%  github.com/fletchhq/fletch/nock.Caller
+    0.17GB  8.02% 28.91%     0.17GB  8.02%  github.com/jackc/pgx/v5.(*Conn).getRows
+    0.16GB  7.30% 36.21%     0.16GB  7.30%  strings.(*Builder).WriteString (inline)
+    0.14GB  6.25% 42.45%     0.14GB  6.25%  github.com/fletchhq/fletch/nock.Select (inline)
+    0.11GB  5.04% 47.49%     1.17GB 53.49%  database/sql.(*DB).queryDC
+    0.08GB  3.60% 51.09%     0.16GB  7.30%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+    0.07GB  3.31% 54.41%     0.08GB  3.69%  context.AfterFunc
+    0.07GB  3.07% 57.47%     0.93GB 42.83%  github.com/jackc/pgx/v5/stdlib.(*Conn).QueryContext
+    0.06GB  2.71% 60.18%     0.23GB 10.75%  github.com/fletchhq/fletch/nock.render
+    0.06GB  2.66% 62.85%     0.06GB  2.66%  net/http.(*Request).WithContext
+    0.06GB  2.62% 65.47%     0.54GB 24.76%  github.com/fletchhq/fletch/nock/postgres.(*tracer).TraceQueryStart
+    0.05GB  2.42% 67.88%     0.05GB  2.42%  github.com/fletchhq/fletch/nock.Col[go.shape.int32].cmp (inline)
+    0.05GB  2.33% 70.21%     0.06GB  2.84%  github.com/jackc/pgx/v5/stdlib.connector.Connect
+    0.05GB  2.31% 72.52%     0.29GB 13.23%  github.com/fletchhq/fletch/bench/techempower/fletchapp.worldByID
+    0.05GB  2.24% 74.76%     0.05GB  2.24%  github.com/jackc/pgx/v5/stdlib.(*Rows).initValueFuncs
+    0.05GB  2.17% 76.93%     0.06GB  2.78%  context.withCancel (inline)
+    0.04GB  1.90% 78.83%     0.04GB  1.90%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.WorldTable.AllColumns (inline)
+    0.04GB  1.86% 80.69%     0.04GB  1.86%  context.WithValue
+    0.04GB  1.84% 82.53%     0.10GB  4.37%  database/sql.(*Rows).initContextClose
+    0.04GB  1.63% 84.16%     0.05GB  2.51%  database/sql.(*Rows).close
+    0.03GB  1.25% 85.41%     0.03GB  1.25%  database/sql.driverArgsConnLocked
+    0.02GB  1.01% 86.42%     0.02GB  1.01%  bytes.Clone
+    0.02GB  0.96% 87.38%     1.43GB 65.73%  github.com/fletchhq/fletch/nock.eachSQL
+    0.02GB  0.69% 88.08%     0.02GB  0.99%  context.(*cancelCtx).propagateCancel
+    0.02GB  0.69% 88.77%     0.08GB  3.56%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*WorldRow).ScanRow
+    0.02GB  0.69% 89.47%     0.02GB  0.69%  github.com/jackc/pgx/v5/stdlib.(*Rows).Columns
+    0.01GB  0.67% 90.14%     0.01GB  0.67%  net/textproto.readMIMEHeader
+    0.01GB   0.6% 90.74%     0.07GB  3.38%  context.WithCancel
+    0.01GB  0.56% 91.30%     0.01GB  0.56%  net/http.Header.Clone
+    0.01GB  0.54% 91.84%     0.03GB  1.54%  net/http.readRequestLimit

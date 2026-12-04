@@ -1,0 +1,1 @@
+{"url":"http://127.0.0.1:18080/cached-worlds?count=100","connections":256,"pipeline":1,"duration_sec":10.000026291,"requests":277750,"rps":27774.92697693949,"p50_us":8388.608,"p90_us":15859.712,"p99_us":24641.536,"max_us":55050.24,"errors":0,"non_200":0,"bad_body":0,"bytes_read":934558551,"loadgen_cpu_util":0.1267666500511337}

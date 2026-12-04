@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 03:00:12 MST
+Duration: 8s, Total samples = 34473456 
+Showing nodes accounting for 30813359, 89.38% of 34473456 total
+Dropped 84 nodes (cum <= 172367)
+Showing top 30 nodes out of 120
+      flat  flat%   sum%        cum   cum%
+   2916395  8.46%  8.46%    3146177  9.13%  database/sql.(*Rows).close
+   2568334  7.45% 15.91%    2568334  7.45%  strings.(*Builder).WriteString (inline)
+   2456684  7.13% 23.04%    2456684  7.13%  github.com/fletchhq/fletch/nock.Caller
+   1949742  5.66% 28.69%    1949742  5.66%  github.com/jackc/pgx/v5/stdlib.(*Rows).initValueFuncs
+   1889677  5.48% 34.17%    1889677  5.48%  github.com/fletchhq/fletch/nock.Col[go.shape.int32].cmp (inline)
+   1467640  4.26% 38.43%    2926927  8.49%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+   1423153  4.13% 42.56%    1459287  4.23%  context.AfterFunc
+   1277992  3.71% 46.27%    1277992  3.71%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.WorldTable.AllColumns (inline)
+   1140388  3.31% 49.57%    7822288 22.69%  github.com/jackc/pgx/v5/stdlib.(*Conn).QueryContext
+   1024048  2.97% 52.54%    5397246 15.66%  github.com/fletchhq/fletch/bench/techempower/fletchapp.worldByID
+    824737  2.39% 54.94%    4921560 14.28%  github.com/fletchhq/fletch/nock.render
+    765848  2.22% 57.16%     765848  2.22%  database/sql.driverArgsConnLocked
+    753722  2.19% 59.35%    3636409 10.55%  github.com/fletchhq/fletch/nock/postgres.(*tracer).TraceQueryStart
+    753676  2.19% 61.53%    5288181 15.34%  github.com/fletchhq/fletch/nock.(*SelectQuery).ToSQL
+    753675  2.19% 63.72%    1529847  4.44%  context.WithCancel
+    720908  2.09% 65.81%     720908  2.09%  github.com/fletchhq/fletch/nock.param.build
+    688181  2.00% 67.81%     776172  2.25%  context.withCancel (inline)
+    671764  1.95% 69.75%     671764  1.95%  github.com/jackc/pgx/v5/stdlib.(*Rows).Columns
+    637593  1.85% 71.60%   11041578 32.03%  database/sql.(*DB).queryDC
+    622602  1.81% 73.41%     622602  1.81%  github.com/fletchhq/fletch/nock.(*SelectQuery).Where (inline)
+    622601  1.81% 75.22%     622601  1.81%  github.com/jackc/pgx/v5/stdlib.(*Rows).initValueFuncs.func8
+    589851  1.71% 76.93%     589851  1.71%  context.WithValue
+    589832  1.71% 78.64%     589832  1.71%  internal/strconv.FormatInt
+    582927  1.69% 80.33%     582927  1.69%  github.com/fletchhq/fletch/nock.Select (inline)
+    573597  1.66% 81.99%     573597  1.66%  github.com/jackc/pgx/v5.(*Conn).getRows
+    573457  1.66% 83.66%   19625894 56.93%  github.com/fletchhq/fletch/nock.eachSQL
+    532513  1.54% 85.20%    1849845  5.37%  database/sql.(*Rows).initContextClose
+    524304  1.52% 86.72%    3686479 10.69%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*WorldRow).ScanRow
+    458759  1.33% 88.05%   12129659 35.19%  database/sql.(*DB).query
+    458759  1.33% 89.38%     458759  1.33%  github.com/fletchhq/fletch/nock.nonEmpty

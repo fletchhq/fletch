@@ -67,6 +67,12 @@ FLETCH_BENCH_BINSIZE=1 GOWORK=off CGO_ENABLED=0 go test -run=TestTaskFlowRelease
 - Timings vary by machine and load; compare runs on the same hardware. The allocation counts and the byte sizes are deterministic.
 - The idle-session figure is a floor: it counts a view with a three-row list. A view that holds more state costs more, which `Handler.Stats().MemoryBytes` reports for a running app.
 
+## TechEmpower suite
+
+`bench/techempower` is a separate module that runs the seven TechEmpower Framework Benchmarks workloads (plaintext with 16-deep pipelining, JSON, single query, 20 queries, fortunes, 20 updates, 100 cached worlds) against a Fletch app and against `net/http`, chi, fasthttp, and gnet on the same machine and the same ephemeral `postgres:17-alpine`, then profiles Fletch under each workload. See [its README](../bench/techempower/README.md) to run it.
+
+The baseline in `bench/techempower/results/baseline/` (Apple M5 Pro, 3 rounds, median) has Fletch at 92 to 99% of `net/http` and chi on plaintext, JSON, queries, and updates; 86% on single query and fortunes; and 24% on cached worlds, where every lookup takes the in-memory cache's single mutex. fasthttp and gnet serve pipelined plaintext about 7 times faster than any `net/http` server, which writes each response with its own syscall.
+
 ## Tier 3 TinyGo islands (Phase 4 spike)
 
 Measured by compiling `examples/taskflow/islands/quickparse` for real with the pinned TinyGo. The island shares `examples/taskflow/app/quick` with the server and talks to the page through `live/wasm` and the host glue in `live/client/runtime.js`.

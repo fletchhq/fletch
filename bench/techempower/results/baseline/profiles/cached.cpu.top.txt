@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:00:17 MST
+Duration: 8.10s, Total samples = 30.21s (372.81%)
+Showing nodes accounting for 27.98s, 92.62% of 30.21s total
+Dropped 251 nodes (cum <= 0.15s)
+Showing top 40 nodes out of 92
+      flat  flat%   sum%        cum   cum%
+    10.86s 35.95% 35.95%     10.86s 35.95%  runtime.pthread_cond_wait
+     6.07s 20.09% 56.04%      6.07s 20.09%  syscall.rawsyscalln
+     5.90s 19.53% 75.57%      5.91s 19.56%  runtime.pthread_cond_signal
+     2.69s  8.90% 84.48%      2.69s  8.90%  runtime.usleep
+     0.65s  2.15% 86.63%      0.65s  2.15%  runtime.kevent
+     0.29s  0.96% 87.59%     13.84s 45.81%  runtime.lock2
+     0.17s  0.56% 88.15%      0.17s  0.56%  context.(*valueCtx).Err
+     0.16s  0.53% 88.68%     20.29s 67.16%  github.com/fletchhq/fletch/cache.(*memoryCache).Get
+     0.15s   0.5% 89.18%      0.27s  0.89%  runtime.concatstrings
+     0.14s  0.46% 89.64%      0.17s  0.56%  runtime.tryDeferToSpanScan
+     0.13s  0.43% 90.07%      6.98s 23.10%  internal/sync.(*Mutex).lockSlow
+     0.10s  0.33% 90.40%     12.50s 41.38%  internal/sync.(*Mutex).Unlock (inline)
+     0.10s  0.33% 90.73%      6.14s 20.32%  runtime.unlock2
+     0.08s  0.26% 91.00%      7.06s 23.37%  internal/sync.(*Mutex).Lock (inline)
+     0.07s  0.23% 91.23%     21.02s 69.58%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).cachedWorlds
+     0.07s  0.23% 91.46%      0.17s  0.56%  runtime.slicebytetostring
+     0.06s   0.2% 91.66%     12.40s 41.05%  internal/sync.(*Mutex).unlockSlow
+     0.06s   0.2% 91.86%      0.17s  0.56%  runtime.mallocgcTinySC2
+     0.04s  0.13% 91.99%      0.40s  1.32%  runtime.mallocgc
+     0.04s  0.13% 92.12%         6s 19.86%  runtime.unlock2Wake
+     0.03s 0.099% 92.22%      0.25s  0.83%  internal/strconv.FormatInt
+     0.03s 0.099% 92.32%      0.26s  0.86%  runtime.growslice
+     0.02s 0.066% 92.39%      0.77s  2.55%  runtime.findRunnable
+     0.02s 0.066% 92.45%      6.79s 22.48%  runtime.semacquire1
+     0.01s 0.033% 92.49%     21.35s 70.67%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+     0.01s 0.033% 92.52%     26.63s 88.15%  net/http.(*conn).serve
+     0.01s 0.033% 92.55%      0.57s  1.89%  runtime.gcDrain
+     0.01s 0.033% 92.59%      0.85s  2.81%  runtime.schedule
+     0.01s 0.033% 92.62%     12.34s 40.85%  runtime.semrelease1
+         0     0% 92.62%      1.50s  4.97%  bufio.(*Reader).Peek
+         0     0% 92.62%      1.50s  4.97%  bufio.(*Reader).fill
+         0     0% 92.62%      3.68s 12.18%  bufio.(*Writer).Flush
+         0     0% 92.62%      0.17s  0.56%  encoding/json.Marshal (inline)
+         0     0% 92.62%      0.17s  0.56%  encoding/json/v2.Marshal
+         0     0% 92.62%     21.31s 70.54%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0% 92.62%     21.38s 70.77%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 92.62%     21.38s 70.77%  github.com/fletchhq/fletch.(*streamSet).track.func1
+         0     0% 92.62%     21.34s 70.64%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 92.62%     21.29s 70.47%  github.com/fletchhq/fletch.dbMiddleware.func1.1
+         0     0% 92.62%     21.33s 70.61%  github.com/fletchhq/fletch.recoverHandler.func1
