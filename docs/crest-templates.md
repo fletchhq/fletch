@@ -62,4 +62,4 @@ A component declares a named slot with `<slot name="head" />` and a `Head crest.
 
 - `fletch gen` (or `crest gen` without Fletch) writes `_crest.go` files.
 - `fletch check --json` compiles every template and type-checks the generated code. A Go error in a `_crest.go` file is reported at its `.crest` line and column (code `GO`).
-- W0300 parse error, W0301 invalid expression, W0302 form field not in the action input, W0303 unknown signal, W0304 to W0313 handler, binding, and slot rules.
+- W0300 parse error, W0301 invalid expression, W0302 form field not in the action input, W0303 unknown signal, W0304 to W0313 handler, binding, and slot rules. W0313 also rejects a Go value in an Alpine directive (`x-data={...}`, `@click={...}`, `:class={...}`); quoted Alpine attributes pass through unchanged (see `alpine.md`).
