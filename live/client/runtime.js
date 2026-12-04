@@ -569,9 +569,10 @@ export function boot(root) {
     }
   };
   rescans.add(hooks);
-  const pushEvent = (n, p) => {
-    send({ t: "push", ref: ++st.ref, n, p });
-    return st.ref;
+  const pushEvent = (n, p, cb) => {
+    const ref = ++st.ref;
+    if (cb) cb(ref);
+    send({ t: "push", ref, n, p });
   };
   const emit = (events) => {
     for (const [n, p] of events || []) root.dispatchEvent(new CustomEvent("fletch:event:" + n, { detail: p, bubbles: true }));
@@ -827,7 +828,7 @@ export function boot(root) {
   root.fletch = {
     sig,
     push: (n, p) => { pushEvent(n, p); },
-    call: (n, p) => new Promise((resolve, reject) => calls.set(pushEvent(n, p), [resolve, reject])),
+    call: (n, p) => new Promise((resolve, reject) => pushEvent(n, p, (ref) => calls.set(ref, [resolve, reject]))),
     set: (id, v) => { sig[id] = v; bindings(); },
     watch: (fn) => (watchers.add(fn), () => watchers.delete(fn)),
   };

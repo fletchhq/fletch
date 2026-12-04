@@ -525,10 +525,15 @@ fx.push("open")`)
 				t.Fatalf("before connect: res+count = %q, want []0", got)
 			}
 
+			// The queue holds 32 events; a call past that rejects at once.
+			page.eval(`for (let i = 0; i < 30; i++) fx.push("pad");
+fx.call("over").then(() => res.push("over ok"), (e) => res.push("over " + e.code + ":" + e.message))`)
+			page.waitFor("33rd call rejected before connect", `JSON.stringify(res)`, `["over W6014:too many events before connect"]`)
+
 			release()
-			page.waitFor("call resolved once connected", `JSON.stringify(res)`, `["ok 1"]`)
+			page.waitFor("call resolved once connected", `JSON.stringify(res)`, `["over W6014:too many events before connect","ok 1"]`)
 			page.waitFor("call payload reached HandleEvent", `document.querySelector("#a-echo").textContent`, "41")
-			page.waitFor("push reached the server after the call", `document.querySelector("#count").textContent + "/" + document.querySelector("#a-open").textContent`, "2/yes")
+			page.waitFor("queued events reached the server in order", `document.querySelector("#count").textContent + "/" + document.querySelector("#a-open").textContent`, "32/yes")
 			page.noProblems()
 
 			page.eval(`fx.call("stall").then(() => res.push("stall ok"), (e) => res.push("stall " + e.code + ":" + e.message))`)
@@ -537,7 +542,7 @@ fx.push("open")`)
 				(<-hc.conns).Close()
 			}
 			srv.CloseClientConnections()
-			page.waitFor("in-flight call rejected on disconnect", `JSON.stringify(res)`, `["ok 1","stall W6014:connection lost"]`)
+			page.waitFor("in-flight call rejected on disconnect", `JSON.stringify(res)`, `["over W6014:too many events before connect","ok 1","stall W6014:connection lost"]`)
 		})
 	}
 }
