@@ -233,6 +233,7 @@ func TestRequiresAdmin(t *testing.T) {
 		{"module x\n\nrequire github.com/fletchhq/fletch v0.1.0\n", false},
 		{"module x\n\nreplace github.com/fletchhq/fletch/admin => ../admin\n", false},
 		{"module x\n\nrequire github.com/fletchhq/fletch/adminx v0.1.0\n", false},
+		{"module x\n\nrequire github.com/fletchhq/fletch v0.1.0\n\nreplace (\n\tgithub.com/fletchhq/fletch/admin => /src/admin\n)\n", false},
 	} {
 		if got := requiresAdmin([]byte(c.gomod)); got != c.want {
 			t.Errorf("requiresAdmin(%q) = %v", c.gomod, got)

@@ -37,12 +37,27 @@ const (
 var fieldConstructors = []string{"Text", "Textarea", "Markdown", "Number", "Money", "Boolean", "Toggle", "Select", "Status", "Badge",
 	"MultiSelect", "Tags", "Date", "DateTime", "JSON", "KeyValue", "BelongsTo", "BelongsToMany", "File", "Image"}
 
-// requiresAdmin reports whether go.mod requires the admin module.
+// requiresAdmin reports whether go.mod requires the admin module, in a
+// require line or block; replace directives do not count.
 func requiresAdmin(gomod []byte) bool {
+	inRequire := false
 	for line := range strings.Lines(string(gomod)) {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
 		f := strings.Fields(line)
-		for i, w := range f {
-			if strings.Trim(w, `"`) == adminModule && (i == 0 || f[i-1] == "require") {
+		switch {
+		case len(f) == 0:
+		case inRequire:
+			if f[0] == ")" {
+				inRequire = false
+			} else if strings.Trim(f[0], `"`) == adminModule {
+				return true
+			}
+		case f[0] == "require" && len(f) >= 2:
+			if f[1] == "(" {
+				inRequire = true
+			} else if strings.Trim(f[1], `"`) == adminModule {
 				return true
 			}
 		}
