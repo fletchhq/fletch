@@ -33,13 +33,13 @@ GOWORK=off go test -run '^$' -bench . -benchmem .
 
 | Path | What |
 |---|---|
-| `tfb/` | schema, seed rows (10,000 worlds, the 12 official fortunes), types, the `queries`/`count` parsing rule |
+| `tfb/` | schema, seed rows (10,000 rows each in `world` and `cached_world`, the 12 official fortunes), types, the `queries`/`count` parsing rule |
 | `fletchapp/` | the Fletch app: `fletch.New` with its default middleware, typed routes (`router.GetText`, `GetJSON`, `GetHTML`), Nock queries (`fletchapp/db`), a Crest template (`fletchapp/views`), and the app's cache |
 | `cmd/fletchapp` | the Fletch server binary (`nock/postgres`) |
 | `refapps/{nethttp,chi,fasthttp}` | references with pgx/v5 (pool) and html/template |
 | `refapps/gnet` | event-loop ceiling: `/plaintext` and `/json` only |
 | `cmd/loadgen` | load generator: raw `net.Conn`, prebuilt pipelined request batch, buffered reads, Content-Length and chunked framing, body check, HDR-style latency histogram, own CPU use |
-| `cmd/verify` | spec checks per workload, including that `/updates` persisted |
+| `cmd/verify` | spec checks per workload, including that `/updates` persisted and that `/cached-worlds` matches `cached_world` |
 | `cmd/seed`, `cmd/report` | seeding, and the tables |
 | `micro_test.go` | `ns/op`, `B/op`, `allocs/op` of `/plaintext`, `/json`, `/fortunes`, `/cached-worlds?count=100` through `app.Handler()` |
 
@@ -51,7 +51,7 @@ Generated code: `fletchapp/app_bind.go` and `fletchapp/views/fortunes_crest.go` 
 - Fletch sends the 1 to 500 world `SELECT`s of `/queries` and `/updates` as one pipelined `nock.SendBatch`: one round trip, one prepared statement per row, and a Sync after each, so every `SELECT` is its own implicit transaction, as TFB general requirement 7 demands ("each query must be separated by a Sync message"). A plain `pgx.Batch` does not qualify: it ends the whole batch with one Sync, so all its statements share one transaction (`txid_current()` is the same for each); `nock/postgres`'s `TestBatchStatementsRunAsIfSentAlone` checks the difference. The reference servers run the `SELECT`s one round trip at a time, so on those two workloads the comparison is Fletch's batch API against plain sequential pgx, not like for like.
 - `/updates` gives every row a new random number in 1..10000 that differs from its old one and from every other row's new one (`tfb.NewRandomNumbers`), per the spec's "each updated row must receive a unique new randomNumber value". `cmd/verify` checks it on 500 rows.
 - `queries` and `count` are clamped to 1..500; a missing or non-numeric value is 1.
-- `/cached-worlds` serves from memory loaded at startup: for Fletch the app's `cache.Cache`, holding each World's two fields, which are decoded and serialized to JSON on every request; for the references a slice. No server caches JSON.
+- `/cached-worlds` serves from memory loaded at startup from `cached_world`, a table of its own as the spec asks, so `/updates` never changes what it serves: for Fletch the app's `cache.Cache`, holding each World's two fields, which are decoded and serialized to JSON on every request; for the references a slice. No server caches JSON.
 - Every response carries `Server` and `Date`, and the Content-Type of the spec.
 
 ## Reading the numbers

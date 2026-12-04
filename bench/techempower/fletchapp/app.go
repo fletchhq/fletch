@@ -22,7 +22,9 @@ type Store interface {
 	World(ctx context.Context, id int32) (tfb.World, error)
 	// WorldsByID reads one row per id, each with its own statement.
 	WorldsByID(ctx context.Context, ids []int32) ([]tfb.World, error)
-	Worlds(ctx context.Context) ([]tfb.World, error)
+	// CachedWorlds reads every row of cached_world, the table behind
+	// /cached-worlds.
+	CachedWorlds(ctx context.Context) ([]tfb.World, error)
 	Fortunes(ctx context.Context) ([]tfb.Fortune, error)
 	UpdateWorlds(ctx context.Context, ws []tfb.World) error
 }
@@ -61,16 +63,16 @@ func New(store Store, opts ...fletch.Option) *fletch.App {
 	return h.app
 }
 
-// WarmCache stores every World row in the app's cache, as the two int32
+// WarmCache stores every cached_world row in the app's cache, as the two int32
 // fields of tfb.World. /cached-worlds decodes them and serializes the list
 // on every request, as the spec asks.
 func WarmCache(ctx context.Context, app *fletch.App, store Store) error {
-	ws, err := store.Worlds(ctx)
+	ws, err := store.CachedWorlds(ctx)
 	if err != nil {
 		return err
 	}
 	if len(ws) != tfb.WorldRows {
-		return fmt.Errorf("fletchapp: %d world rows, want %d", len(ws), tfb.WorldRows)
+		return fmt.Errorf("fletchapp: %d cached_world rows, want %d", len(ws), tfb.WorldRows)
 	}
 	for _, w := range ws {
 		if err := app.Cache().Set(ctx, cacheKey(w.ID), encodeWorld(w), 0); err != nil {

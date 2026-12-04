@@ -1,6 +1,7 @@
 // Command verify checks a running server against the TFB requirements of
 // each workload: status, headers, body shape, parameter clamping, HTML
-// escaping and sort order, and that /updates really wrote to the database.
+// escaping and sort order, that /updates really wrote to the database, and
+// that /cached-worlds serves the rows of cached_world.
 // It exits 1 when any check fails.
 package main
 
@@ -35,7 +36,7 @@ func main() {
 		"queries":   func(b string) { checkWorldList(b, "/queries?queries=") },
 		"updates":   checkUpdates,
 		"fortunes":  checkFortunes,
-		"cached":    func(b string) { checkWorldList(b, "/cached-worlds?count=") },
+		"cached":    checkCached,
 	}
 	for name := range strings.SplitSeq(*only, ",") {
 		fn, ok := checks[name]
@@ -176,10 +177,20 @@ func checkUpdates(base string) {
 		}
 		seen[w.RandomNumber] = true
 	}
-	ws := worldList(base+"/updates?queries=20", 20)
+	matchTable("/updates", "world", worldList(base+"/updates?queries=20", 20))
+}
+
+func checkCached(base string) {
+	checkWorldList(base, "/cached-worlds?count=")
+	matchTable("/cached-worlds", "cached_world", worldList(base+"/cached-worlds?count=500", 500))
+}
+
+// matchTable checks that each of ws has the random number table holds for
+// its id.
+func matchTable(route, table string, ws []tfb.World) {
 	dsn := os.Getenv("TFB_DSN")
 	if dsn == "" {
-		errorf("TFB_DSN is not set: cannot check that /updates persisted")
+		errorf("TFB_DSN is not set: cannot check %s against %s", route, table)
 		return
 	}
 	ctx := context.Background()
@@ -191,10 +202,10 @@ func checkUpdates(base string) {
 	defer conn.Close(ctx)
 	for _, w := range ws {
 		var rn int32
-		if err := conn.QueryRow(ctx, "SELECT randomnumber FROM world WHERE id = $1", w.ID).Scan(&rn); err != nil {
-			errorf("world %d: %v", w.ID, err)
+		if err := conn.QueryRow(ctx, "SELECT randomnumber FROM "+table+" WHERE id = $1", w.ID).Scan(&rn); err != nil {
+			errorf("%s %d: %v", table, w.ID, err)
 		} else if rn != w.RandomNumber {
-			errorf("world %d: database has %d, response said %d", w.ID, rn, w.RandomNumber)
+			errorf("%s: %s %d: database has %d, response said %d", route, table, w.ID, rn, w.RandomNumber)
 		}
 	}
 }

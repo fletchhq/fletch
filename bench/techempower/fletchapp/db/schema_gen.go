@@ -6,6 +6,78 @@ import (
 	"github.com/fletchhq/fletch/nock"
 )
 
+// CachedWorldRow is a row of cached_world.
+type CachedWorldRow struct {
+	ID           int32 `db:"id"`
+	Randomnumber int32 `db:"randomnumber"`
+}
+
+// ScanRow scans the current row by column name; unknown columns are skipped.
+func (r *CachedWorldRow) ScanRow(s nock.RowScanner) error {
+	cols, err := s.Columns()
+	if err != nil {
+		return err
+	}
+	dest := make([]any, len(cols))
+	for i, c := range cols {
+		switch c {
+		case "id":
+			dest[i] = &r.ID
+		case "randomnumber":
+			dest[i] = &r.Randomnumber
+		default:
+			dest[i] = new(any)
+		}
+	}
+	return s.Scan(dest...)
+}
+
+// CachedWorldNew is the input of an insert into cached_world. Optional fields left unset use the column default.
+type CachedWorldNew struct {
+	ID           nock.Optional[int32]
+	Randomnumber nock.Optional[int32]
+}
+
+// Assignments lists the set columns, for nock.Insert(...).Row.
+func (n CachedWorldNew) Assignments() []nock.Assignment {
+	return []nock.Assignment{
+		CachedWorld.ID.SetOptional(n.ID),
+		CachedWorld.Randomnumber.SetOptional(n.Randomnumber),
+	}
+}
+
+// CachedWorldPatch is a partial update of cached_world; only set fields are written.
+type CachedWorldPatch struct {
+	Randomnumber nock.Optional[int32]
+}
+
+// Assignments lists the set columns, for nock.Update(...).Patch.
+func (p CachedWorldPatch) Assignments() []nock.Assignment {
+	return []nock.Assignment{
+		CachedWorld.Randomnumber.SetOptional(p.Randomnumber),
+	}
+}
+
+// CachedWorldTable describes the columns of cached_world.
+type CachedWorldTable struct {
+	ID           nock.Col[int32]
+	Randomnumber nock.Col[int32]
+}
+
+// TableName returns "cached_world".
+func (CachedWorldTable) TableName() string { return "cached_world" }
+
+// AllColumns lists every column, in declared order, for a select list.
+func (t CachedWorldTable) AllColumns() []nock.Expr {
+	return []nock.Expr{t.ID, t.Randomnumber}
+}
+
+// CachedWorld is the cached_world table.
+var CachedWorld = CachedWorldTable{
+	ID:           nock.NewCol[int32]("cached_world", "id"),
+	Randomnumber: nock.NewCol[int32]("cached_world", "randomnumber"),
+}
+
 // FortuneRow is a row of fortune.
 type FortuneRow struct {
 	ID      int32  `db:"id"`

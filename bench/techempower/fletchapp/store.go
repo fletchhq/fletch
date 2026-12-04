@@ -39,9 +39,9 @@ func (s NockStore) WorldsByID(ctx context.Context, ids []int32) ([]tfb.World, er
 	return ws, nil
 }
 
-// Worlds reads every row.
-func (s NockStore) Worlds(ctx context.Context) ([]tfb.World, error) {
-	rows, err := nock.All[db.WorldRow](ctx, s.DB, nock.Select(db.World.AllColumns()...).From(db.World))
+// CachedWorlds reads every row of cached_world.
+func (s NockStore) CachedWorlds(ctx context.Context) ([]tfb.World, error) {
+	rows, err := nock.All[db.CachedWorldRow](ctx, s.DB, nock.Select(db.CachedWorld.AllColumns()...).From(db.CachedWorld))
 	ws := make([]tfb.World, len(rows))
 	for i, r := range rows {
 		ws[i] = tfb.World{ID: r.ID, RandomNumber: r.Randomnumber}

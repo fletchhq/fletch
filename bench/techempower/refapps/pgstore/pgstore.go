@@ -19,7 +19,7 @@ type Store struct {
 }
 
 // Open connects to $TFB_DSN with the suite's pool size and loads the
-// World table into Cached.
+// cached_world table into Cached.
 func Open(ctx context.Context) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(os.Getenv("TFB_DSN"))
 	if err != nil {
@@ -31,7 +31,7 @@ func Open(ctx context.Context) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{Pool: pool, Cached: make([]tfb.World, tfb.WorldRows+1)}
-	rows, err := pool.Query(ctx, "SELECT id, randomnumber FROM world")
+	rows, err := pool.Query(ctx, "SELECT id, randomnumber FROM cached_world")
 	if err != nil {
 		return nil, err
 	}

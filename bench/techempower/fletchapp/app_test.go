@@ -88,7 +88,7 @@ func TestCachedWorldsMatchTheStore(t *testing.T) {
 	if err := fletchapp.WarmCache(context.Background(), app, store); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := store.Worlds(context.Background())
+	rows, _ := store.CachedWorlds(context.Background())
 	var ws []tfb.World
 	if err := json.Unmarshal([]byte(get(t, app.Handler(), "/cached-worlds?count=500", "application/json")), &ws); err != nil {
 		t.Fatal(err)

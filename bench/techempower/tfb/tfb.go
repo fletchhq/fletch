@@ -56,11 +56,19 @@ var Fortunes = []Fortune{
 	{12, "フレームワークのベンチマーク"},
 }
 
-// Schema creates the two tables, as the official Postgres setup does.
+// Schema creates the three tables, as the official Postgres setup does.
+// /cached-worlds reads cached_world, a copy of world's shape with its own
+// rows, so the cached workload never sees rows /updates rewrites.
 const Schema = `
 DROP TABLE IF EXISTS world;
+DROP TABLE IF EXISTS cached_world;
 DROP TABLE IF EXISTS fortune;
 CREATE TABLE world (
+  id integer NOT NULL,
+  randomnumber integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+);
+CREATE TABLE cached_world (
   id integer NOT NULL,
   randomnumber integer NOT NULL DEFAULT 0,
   PRIMARY KEY (id)
@@ -71,7 +79,7 @@ CREATE TABLE fortune (
   PRIMARY KEY (id)
 );`
 
-// Seed creates the schema and fills both tables.
+// Seed creates the schema and fills every table.
 func Seed(ctx context.Context, dsn string) error {
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -81,12 +89,14 @@ func Seed(ctx context.Context, dsn string) error {
 	if _, err := conn.Exec(ctx, Schema); err != nil {
 		return fmt.Errorf("schema: %w", err)
 	}
-	worlds := make([][]any, WorldRows)
-	for i := range worlds {
-		worlds[i] = []any{int32(i + 1), RandomID()}
-	}
-	if _, err := conn.CopyFrom(ctx, pgx.Identifier{"world"}, []string{"id", "randomnumber"}, pgx.CopyFromRows(worlds)); err != nil {
-		return fmt.Errorf("seed world: %w", err)
+	for _, t := range []string{"world", "cached_world"} {
+		worlds := make([][]any, WorldRows)
+		for i := range worlds {
+			worlds[i] = []any{int32(i + 1), RandomID()}
+		}
+		if _, err := conn.CopyFrom(ctx, pgx.Identifier{t}, []string{"id", "randomnumber"}, pgx.CopyFromRows(worlds)); err != nil {
+			return fmt.Errorf("seed %s: %w", t, err)
+		}
 	}
 	fortunes := make([][]any, len(Fortunes))
 	for i, f := range Fortunes {
@@ -95,7 +105,7 @@ func Seed(ctx context.Context, dsn string) error {
 	if _, err := conn.CopyFrom(ctx, pgx.Identifier{"fortune"}, []string{"id", "message"}, pgx.CopyFromRows(fortunes)); err != nil {
 		return fmt.Errorf("seed fortune: %w", err)
 	}
-	for _, t := range []string{"world", "fortune"} {
+	for _, t := range []string{"world", "cached_world", "fortune"} {
 		if _, err := conn.Exec(ctx, "VACUUM ANALYZE "+t); err != nil {
 			return err
 		}

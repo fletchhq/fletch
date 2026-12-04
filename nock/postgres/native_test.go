@@ -214,3 +214,45 @@ func TestBatchStatementCacheEvicts(t *testing.T) {
 		t.Fatalf("batch after DEALLOCATE ALL and one failure: %d, %v", got, err)
 	}
 }
+
+func TestBatchLargerThanStatementCache(t *testing.T) {
+	dsn := testDB(t)
+	ctx := context.Background()
+	db := must(postgres.Open(ctx, dsn, postgres.WithMaxConns(1)))
+	defer db.Close()
+	for _, n := range []int{257, 600} {
+		var b nock.Batch
+		got := make([]int, n)
+		for i := range got {
+			nock.QueueOne(&b, nock.Raw(fmt.Sprintf("SELECT %d", i)), &got[i])
+		}
+		if err := nock.SendBatch(ctx, db, &b); err != nil {
+			t.Fatalf("batch of %d distinct statements: %v", n, err)
+		}
+		for i, v := range got {
+			if v != i {
+				t.Fatalf("batch of %d: statement %d scanned %d", n, i, v)
+			}
+		}
+	}
+	prepared := must(nock.Scalar[int](ctx, db, nock.Raw("SELECT count(*) FROM pg_prepared_statements WHERE name LIKE 'nock_batch_%'")))
+	if prepared > 256 {
+		t.Fatalf("%d batch statements prepared on one connection", prepared)
+	}
+
+	must(db.ExecContext(ctx, `CREATE TABLE t (v integer NOT NULL)`))
+	var w nock.Batch
+	noRows := func(nock.RowScanner) error { return nil }
+	w.Queue(nock.Raw("SELECT 1 / 0"), noRows)
+	for i := range 300 {
+		w.Queue(nock.Raw(fmt.Sprintf("INSERT INTO t VALUES (%d)", i)), noRows)
+	}
+	err := nock.SendBatch(ctx, db, &w)
+	var pg interface{ SQLState() string }
+	if !errors.As(err, &pg) || pg.SQLState() != "22012" {
+		t.Fatalf("batch error = %v, want division_by_zero", err)
+	}
+	if n := must(nock.Scalar[int](ctx, db, nock.Raw("SELECT count(*) FROM t"))); n != 300 {
+		t.Fatalf("%d of 300 inserts ran after a failure in an earlier chunk", n)
+	}
+}

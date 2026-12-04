@@ -9,15 +9,18 @@ import (
 
 // MemStore is a Store in memory, for tests and microbenchmarks that
 // measure the app without a database.
-type MemStore struct{ worlds []tfb.World }
+type MemStore struct{ worlds, cached []tfb.World }
 
-// NewMemStore holds every World id with a fixed random number.
+// NewMemStore holds every World id with a fixed random number, and a
+// cached_world table whose numbers differ from world's.
 func NewMemStore() *MemStore {
 	ws := make([]tfb.World, tfb.WorldRows)
+	cs := make([]tfb.World, tfb.WorldRows)
 	for i := range ws {
 		ws[i] = tfb.World{ID: int32(i + 1), RandomNumber: int32(i%tfb.WorldRows + 1)}
+		cs[i] = tfb.World{ID: int32(i + 1), RandomNumber: int32(tfb.WorldRows - i)}
 	}
-	return &MemStore{worlds: ws}
+	return &MemStore{worlds: ws, cached: cs}
 }
 
 func (m *MemStore) World(_ context.Context, id int32) (tfb.World, error) {
@@ -32,7 +35,9 @@ func (m *MemStore) WorldsByID(_ context.Context, ids []int32) ([]tfb.World, erro
 	return ws, nil
 }
 
-func (m *MemStore) Worlds(context.Context) ([]tfb.World, error) { return slices.Clone(m.worlds), nil }
+func (m *MemStore) CachedWorlds(context.Context) ([]tfb.World, error) {
+	return slices.Clone(m.cached), nil
+}
 
 func (m *MemStore) Fortunes(context.Context) ([]tfb.Fortune, error) {
 	fs := make([]tfb.Fortune, len(tfb.Fortunes), len(tfb.Fortunes)+1)
