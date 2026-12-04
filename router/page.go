@@ -167,7 +167,7 @@ func addPage[In any, P interface {
 // becomes a clean error response.
 func writePage(c *Ctx, p *PageResult) {
 	if p == nil {
-		c.w.WriteHeader(http.StatusNoContent)
+		c.rw().WriteHeader(http.StatusNoContent)
 		return
 	}
 	b := getBuffer()
@@ -178,7 +178,7 @@ func writePage(c *Ctx, p *PageResult) {
 			return
 		}
 	}
-	h := c.w.Header()
+	h := c.rw().Header()
 	for k, vs := range p.Header {
 		if k == "Set-Cookie" {
 			h[k] = append(h[k], vs...)
@@ -202,8 +202,8 @@ func writePage(c *Ctx, p *PageResult) {
 	if status == http.StatusUnprocessableEntity && p.Header.Get("Cache-Control") == "" {
 		h.Set("Cache-Control", "no-store")
 	}
-	c.w.WriteHeader(status)
-	c.w.Write(b.Bytes())
+	c.rw().WriteHeader(status)
+	c.rw().Write(b.Bytes())
 }
 
 // writePageErr answers err with the error page, or as text/plain. Only a
@@ -228,5 +228,5 @@ func writePageErr(c *Ctx, err error, fallback int) {
 	if writeErrorPage(c, status, err) {
 		return
 	}
-	http.Error(c.w, msg, status)
+	http.Error(c.rw(), msg, status)
 }

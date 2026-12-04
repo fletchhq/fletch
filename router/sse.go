@@ -126,22 +126,22 @@ func SSE(c *Ctx, fn func(ctx context.Context, s *SSEStream) error, opts ...SSEOp
 	for _, o := range opts {
 		o(&cfg)
 	}
-	if !canFlush(c.w) {
+	if !canFlush(c.rw()) {
 		return ErrSSEUnsupported
 	}
-	rc := http.NewResponseController(c.w)
-	ctx, cancel := context.WithCancel(c.r.Context())
+	rc := http.NewResponseController(c.rw())
+	ctx, cancel := context.WithCancel(c.req().Context())
 	defer cancel()
 	if cfg.shutdown != nil {
 		stop := context.AfterFunc(cfg.shutdown, cancel)
 		defer stop()
 	}
-	h := c.w.Header()
+	h := c.rw().Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
-	c.w.WriteHeader(http.StatusOK)
-	s := &SSEStream{rc: rc, w: c.w, cancel: cancel, last: c.r.Header.Get("Last-Event-ID")}
+	c.rw().WriteHeader(http.StatusOK)
+	s := &SSEStream{rc: rc, w: c.rw(), cancel: cancel, last: c.req().Header.Get("Last-Event-ID")}
 	if err := s.write(""); err != nil {
 		return nil
 	}

@@ -68,7 +68,7 @@ func writeErrorPage(c *Ctx, status int, err error) bool {
 	if c.st == nil || c.st.errorPage == nil {
 		return false
 	}
-	page := c.st.errorPage(c.r, status, err)
+	page := c.st.errorPage(c.req(), status, err)
 	if page == nil {
 		return false
 	}
@@ -77,8 +77,8 @@ func writeErrorPage(c *Ctx, status int, err error) bool {
 		c.report(rerr)
 		return false
 	}
-	c.w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	c.w.WriteHeader(status)
-	io.WriteString(c.w, b.String())
+	c.rw().Header().Set("Content-Type", "text/html; charset=utf-8")
+	c.rw().WriteHeader(status)
+	io.WriteString(c.rw(), b.String())
 	return true
 }

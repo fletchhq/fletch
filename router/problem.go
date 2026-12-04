@@ -93,5 +93,5 @@ func WriteProblem(w http.ResponseWriter, p Problem) error {
 // Problem writes p as application/problem+json with its status.
 func (c *Ctx) Problem(p Problem) error {
 	c.check()
-	return WriteProblem(c.w, p)
+	return WriteProblem(c.rw(), p)
 }

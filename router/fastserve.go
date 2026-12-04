@@ -1,0 +1,93 @@
+package router
+
+import (
+	"context"
+	"net/http"
+)
+
+// FastExchange is one request and its response on a server that does not
+// build an *http.Request up front, such as httpengine. Request and
+// ResponseWriter build the net/http view on first call; it shares the
+// status, headers, and body already set.
+type FastExchange interface {
+	Method() string
+	Path() string
+	RawQuery() string
+	SetStatus(code int)
+	SetContentType(ct string)
+	SetHeader(key, value string)
+	Write(b []byte) (int, error)
+	Request() *http.Request
+	ResponseWriter() http.ResponseWriter
+}
+
+// FastScope does, on ServeFast, what the middleware added with
+// UseFastBypass does on ServeHTTP.
+type FastScope interface {
+	// Enter runs before the route and returns its request context.
+	Enter(x FastExchange) context.Context
+	// Exit runs after the route with the value recover() returned, nil
+	// unless the route panicked.
+	Exit(ctx context.Context, x FastExchange, recovered any)
+	// ResponseWriter wraps the net/http writer a route asks for, as the
+	// bypassed middleware wrap theirs.
+	ResponseWriter(ctx context.Context, w http.ResponseWriter) http.ResponseWriter
+}
+
+// UseFastBypass is Use for middleware that a ServeFast caller applies
+// itself, through its FastScope. ServeHTTP runs them as Use does.
+func (rt *Router) UseFastBypass(mw ...func(http.Handler) http.Handler) {
+	rt.st.mustNotBeFrozen()
+	rt.sc.mws = append(rt.sc.mws, mw...)
+	for range mw {
+		rt.sc.bypass = append(rt.sc.bypass, true)
+	}
+}
+
+func onlyBypassed(sc *scope) bool {
+	for s := sc; s != nil; s = s.parent {
+		for _, b := range s.bypass {
+			if !b {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ServeFast serves x when its route can run without net/http types: a
+// typed route (GetJSON, GetText, GetHTML, and the rest) whose middleware
+// were all added with UseFastBypass, on a router without an Observer.
+// scope stands in for those middleware; nil means none. For any other
+// request it returns false having done nothing, and the caller serves the
+// request with ServeHTTP.
+func (rt *Router) ServeFast(x FastExchange, scope FastScope) (served bool) {
+	s := rt.st
+	s.freeze()
+	if s.observer != nil {
+		return false
+	}
+	root := s.trees[x.Method()]
+	if root == nil {
+		return false
+	}
+	c := s.acquire(nil, nil)
+	r := root.find(x.Path(), c)
+	if r == nil || !r.fast {
+		s.release(c)
+		return false
+	}
+	c.fx, c.st, c.pattern = x, s, r.info.Pattern
+	defer s.release(c)
+	if scope == nil {
+		c.fctx = context.Background()
+		r.typed(c)
+		return true
+	}
+	ctx := scope.Enter(x)
+	c.fctx, c.fscope = ctx, scope
+	served = true
+	defer func() { scope.Exit(ctx, x, recover()) }()
+	r.typed(c)
+	return true
+}
