@@ -223,7 +223,7 @@ func writePageErr(c *Ctx, err error, fallback int) {
 		msg = http.StatusText(status)
 	}
 	if status >= 500 {
-		c.report(err)
+		c.reportStatus(err, status)
 	}
 	if writeErrorPage(c, status, err) {
 		return

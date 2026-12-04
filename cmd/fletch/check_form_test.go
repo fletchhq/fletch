@@ -86,3 +86,46 @@ func TestCheckTypedFormRoutes(t *testing.T) {
 		t.Errorf("unexpected diagnostics: %v", got)
 	}
 }
+
+const groupRootSrc = `package main
+
+import (
+	"github.com/fletchhq/fletch/router"
+)
+
+func routes(r *router.Router, dyn string) {
+	staff := r.Group("/admin")
+	router.GetPage(staff, "admin.index", "", adminIndex)
+	router.GetPage(staff, "admin.slash", "/", adminSlash)
+	api := r.Group("/api", mw)
+	nested := api.Group("/v1")
+	router.GetJSON(nested, "v1.index", "", v1Index)
+	opaque := r.Group(dyn)
+	router.GetPage(opaque, "opaque.index", "", opaqueIndex)
+	r.Handle("GET", "", home)
+	router.GetPage(r, "root", "", rootIndex)
+}
+`
+
+func TestCheckGroupRootRoutes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/routes.go", []byte(groupRootSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	tree, err := scanTree(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []int
+	for _, d := range checkRoutes(tree) {
+		if d.Code != "W0103" {
+			t.Errorf("unexpected %s at line %d: %s", d.Code, d.Line, d.Message)
+			continue
+		}
+		lines = append(lines, d.Line)
+	}
+	if !slices.Equal(lines, []int{16, 17}) {
+		t.Errorf("W0103 at lines %v, want [16 17]", lines)
+	}
+}

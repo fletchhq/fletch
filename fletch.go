@@ -67,6 +67,7 @@ type (
 // App is a configured Fletch application.
 type App struct {
 	routes   []func(*router.Router)
+	ropts    []router.Option
 	router   *router.Router
 	assets   assets.Resolver
 	images   images.Service
@@ -115,6 +116,25 @@ type App struct {
 	stopping atomic.Bool
 }
 
+// logServerError is the default router.WithErrorReporter. The router reports
+// only server-side errors, so a 4xx is never logged here.
+func logServerError(ctx context.Context, err error) {
+	attrs := []any{"status", router.ReportedStatus(ctx), "request_id", RequestIDFrom(ctx), "error", err}
+	if m, p := requestLine(ctx); m != "" {
+		attrs = append([]any{"method", m, "path", p}, attrs...)
+	}
+	slog.ErrorContext(ctx, "fletch: handler error", attrs...)
+}
+
+type requestLineKey struct{}
+
+func requestLine(ctx context.Context) (method, path string) {
+	if r, _ := ctx.Value(requestLineKey{}).(*http.Request); r != nil {
+		return r.Method, r.URL.Path
+	}
+	return "", ""
+}
+
 // devAX mounts the runtime AX tools; it is set only in fletchdev builds.
 var devAX func(*App)
 
@@ -125,6 +145,15 @@ type Option func(*App)
 // once; the functions run in order.
 func WithRoutes(fn func(*router.Router)) Option {
 	return func(a *App) { a.routes = append(a.routes, fn) }
+}
+
+// WithRouterOptions passes options to the app's router: router.MapError,
+// router.WithErrorMapper, router.WithErrorPage, router.WithErrorReporter.
+// It may be given more than once; the options apply in order, after the
+// defaults, so a router.WithErrorReporter here replaces the default one that
+// logs 5xx errors.
+func WithRouterOptions(opts ...router.Option) Option {
+	return func(a *App) { a.ropts = append(a.ropts, opts...) }
 }
 
 // WithAssets sets the asset Resolver. Default: an empty manifest.
@@ -287,10 +316,11 @@ func New(opts ...Option) *App {
 	if a.mailer == nil {
 		a.mailer = defaultMailer()
 	}
-	var ropts []router.Option
+	ropts := []router.Option{router.WithErrorReporter(logServerError)}
 	if o := a.routerObserver(); o != nil {
 		ropts = append(ropts, router.WithObserver(o))
 	}
+	ropts = append(ropts, a.ropts...)
 	a.router = router.New(ropts...)
 	a.router.Use(RequestID, recoverMiddleware(a.redactPanics), renderEnvMiddleware(a.assets, a.images), a.appContext)
 	if a.obs != nil {
@@ -1020,7 +1050,9 @@ func RequestID(next http.Handler) http.Handler {
 			id = rand.Text()
 		}
 		w.Header().Set(RequestIDHeader, id)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
+		ctx = context.WithValue(ctx, requestLineKey{}, r)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

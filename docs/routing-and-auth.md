@@ -12,14 +12,14 @@ fletch.WithRoutes(func(r *router.Router) {
 })
 ```
 
-- Patterns start with `/`. A `{param}` starts a segment: `/users/{id}`, not `/u{id}`.
+- Patterns start with `/`. On a group, `""` and `"/"` are allowed: `r.Group("/admin")` with `""` serves `/admin`, with `"/"` serves `/admin/`. On the root router `""` is invalid (W0103). A `{param}` starts a segment: `/users/{id}`, not `/u{id}`.
 - A static suffix may follow it in the same segment: `/rt/o/{token}.gif` gives `token` without `.gif`.
 - `{name:regexp}` adds a constraint, compiled at registration: `/exports/{id:[0-9]+}`. A segment that does not match falls through to the other routes, and to 404 when none matches. The constraint must match the whole segment.
 - A trailing `{path...}` captures the rest of the path.
 - At one position the router tries a suffix (longest first), then a constraint, then a plain parameter, then a catch-all; static segments always win.
 - `r.URL("pixel", "token", "abc")` builds `/rt/o/abc.gif`; a value that breaks the constraint is an error.
 - Route names are unique. Duplicate names or method + path pairs panic at startup.
-- `fletch check --json` finds these statically: W0101 duplicate name, W0102 duplicate method and path, W0103 invalid pattern.
+- `fletch check --json` finds these statically: W0101 duplicate name, W0102 duplicate method and path, W0103 invalid pattern. A group made with a prefix that is not a string literal (`r.Group(prefix)`) has an unknown prefix, so `check` skips the duplicate-path test and accepts `""` on it.
 
 ## Typed inputs
 
@@ -55,14 +55,20 @@ A typed route's handler or `Authorize` may return any error. The status is chose
 Wrapped errors match. Only a `StatusError` or bind error message reaches the client; other errors show the status text, so map domain errors once instead of wrapping them in every handler:
 
 ```go
-r := router.New(
-	router.MapError(tasks.ErrForbidden, http.StatusForbidden),
-	router.MapError(tasks.ErrConflict, http.StatusConflict),
-	router.WithErrorPage(func(req *http.Request, status int, err error) router.Renderer {
-		return pages.Error(status)
-	}),
+app := fletch.New(
+	fletch.WithRouterOptions(
+		router.MapError(tasks.ErrForbidden, http.StatusForbidden),
+		router.MapError(tasks.ErrConflict, http.StatusConflict),
+		router.WithErrorPage(func(req *http.Request, status int, err error) router.Renderer {
+			return pages.Error(status)
+		}),
+	),
 )
 ```
+
+`fletch.WithRouterOptions(opts ...router.Option)` may be given more than once; options apply in order. With `router.New` directly, pass the same options to it.
+
+`fletch.New` installs a reporter that logs every 5xx a typed route returns through `slog` at error level, with `method`, `path`, `status`, `request_id`, and `error`. 4xx answers are not logged. Pass `router.WithErrorReporter(fn)` in `WithRouterOptions` to replace it; `router.ReportedStatus(ctx)` gives the status inside `fn`.
 
 `WithErrorPage` renders HTML errors for `GetPage` and the form routes, and handler errors of `GetHTML`. It gets the original error: do not show it for a 5xx. A nil page, or one that fails to render, falls back to plain text. JSON routes answer `{"error": "..."}` with the same status. 5xx errors go to `WithErrorReporter`.
 

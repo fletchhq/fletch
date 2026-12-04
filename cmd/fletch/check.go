@@ -193,6 +193,7 @@ var typedRoutes = map[string]string{
 
 type foundRoute struct {
 	method, pattern, name string
+	opaque                bool
 	file                  string
 	line, col             int
 }
@@ -210,22 +211,26 @@ func findRoutes(t *sourceTree) []foundRoute {
 				continue
 			}
 			prefix := map[string]string{}
+			opaque := map[string]bool{}
 			goast.Inspect(fn.Body, func(n goast.Node) bool {
 				switch n := n.(type) {
 				case *goast.AssignStmt:
 					if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
 						if call, ok := n.Rhs[0].(*goast.CallExpr); ok {
 							if recv, name := selector(call.Fun); name == "Group" && len(call.Args) > 0 {
-								if lit, ok := stringLit(call.Args[0]); ok {
-									if id, ok := n.Lhs[0].(*goast.Ident); ok {
+								if id, ok := n.Lhs[0].(*goast.Ident); ok {
+									if lit, ok := stringLit(call.Args[0]); ok {
 										prefix[id.Name] = prefix[recv] + lit
+										opaque[id.Name] = opaque[recv]
+									} else {
+										opaque[id.Name] = true
 									}
 								}
 							}
 						}
 					}
 				case *goast.CallExpr:
-					if r, ok := routeCall(n, prefix); ok {
+					if r, ok := routeCall(n, prefix, opaque); ok {
 						r.file, r.line, r.col = t.pos(n.Pos())
 						out = append(out, r)
 					}
@@ -237,7 +242,7 @@ func findRoutes(t *sourceTree) []foundRoute {
 	return out
 }
 
-func routeCall(call *goast.CallExpr, prefix map[string]string) (foundRoute, bool) {
+func routeCall(call *goast.CallExpr, prefix map[string]string, opaque map[string]bool) (foundRoute, bool) {
 	fun := call.Fun
 	if ix, ok := fun.(*goast.IndexListExpr); ok {
 		fun = ix.X
@@ -258,7 +263,7 @@ func routeCall(call *goast.CallExpr, prefix map[string]string) (foundRoute, bool
 		if !ok || !ok2 {
 			return foundRoute{}, false
 		}
-		r := foundRoute{method: method, pattern: prefix[recv] + pattern}
+		r := foundRoute{method: method, pattern: prefix[recv] + pattern, opaque: opaque[recv]}
 		for _, opt := range call.Args[3:] {
 			if c, ok := opt.(*goast.CallExpr); ok {
 				if _, n := selector(c.Fun); n == "WithName" && len(c.Args) == 1 {
@@ -277,7 +282,7 @@ func routeCall(call *goast.CallExpr, prefix map[string]string) (foundRoute, bool
 		if name == "MountLive" {
 			method = http.MethodGet
 		}
-		return foundRoute{method: method, name: routeName, pattern: prefix[argIdent(0)] + pattern}, true
+		return foundRoute{method: method, name: routeName, pattern: prefix[argIdent(0)] + pattern, opaque: opaque[argIdent(0)]}, true
 	}
 	return foundRoute{}, false
 }
@@ -321,9 +326,16 @@ func checkRoutes(t *sourceTree) []ax.Diagnostic {
 	paths := map[string]foundRoute{}
 	rt := router.New()
 	for _, r := range findRoutes(t) {
-		if err := registerRoute(router.New(), r.method, r.pattern, ""); err != nil {
+		check := r.pattern
+		if r.opaque {
+			check = "/_" + check
+		}
+		if err := registerRoute(router.New(), r.method, check, ""); err != nil {
 			diags = append(diags, diag("W0103", ax.SeverityError, r.file, r.line, r.col, err.Error(),
 				"a pattern starts with / and each {param} starts a segment; only a trailing {name...} spans segments"))
+			continue
+		}
+		if r.opaque {
 			continue
 		}
 		key := r.method + " " + r.pattern
