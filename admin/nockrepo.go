@@ -18,6 +18,7 @@ func (f nockOptionFunc) applyNock(c *nockConfig) { f(c) }
 type nockConfig struct {
 	sel        func(ctx context.Context) *nock.SelectQuery
 	scope      func(ctx context.Context) (nock.Expr, error)
+	unscoped   bool
 	version    *nock.Col[time.Time]
 	softDelete *nock.Col[time.Time]
 	before     func(ctx context.Context, tx any, id any, ch *Changes) error
@@ -34,6 +35,13 @@ func BaseQuery(fn func(ctx context.Context) *nock.SelectQuery) NockOption {
 // tenant filter. An error denies the call.
 func Scope(fn func(ctx context.Context) (nock.Expr, error)) NockOption {
 	return nockOptionFunc(func(c *nockConfig) { c.scope = fn })
+}
+
+// Unscoped marks a repository that deliberately lists every row, such as
+// one on an internal panel. It changes nothing at run time; it tells
+// fletch check (W0708) that the missing Scope is intended.
+func Unscoped() NockOption {
+	return nockOptionFunc(func(c *nockConfig) { c.unscoped = true })
 }
 
 // Version enables optimistic locking on col: an update applies only if the

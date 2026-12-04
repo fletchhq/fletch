@@ -42,6 +42,7 @@ type Registry struct {
 	assets     *AssetsInspect
 	images     *ImagesInspect
 	config     *ConfigInspect
+	admin      []AdminPanelInspect
 }
 
 // NewRegistry returns an empty Registry reporting the given Fletch version.
@@ -248,6 +249,9 @@ func (r *Registry) Report() InspectReport {
 		Assets:     r.assets,
 		Images:     r.images,
 		Config:     r.config,
+	}
+	for _, p := range r.admin {
+		rep.Admin = append(rep.Admin, cloneAdminPanel(p))
 	}
 	for name, info := range r.subsystems {
 		rep.Subsystems[name] = cloneSubsystem(info)

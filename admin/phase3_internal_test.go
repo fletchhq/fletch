@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fletchhq/fletch/auth/rbac"
+	"github.com/fletchhq/fletch/quiver"
 )
 
 var handlerAttr = regexp.MustCompile(`\son[a-z]+\s*=`)
@@ -202,5 +203,21 @@ func TestWidgetBudgetAndCache(t *testing.T) {
 	ws := p.computeWidgets(ctx, []*Metric{slow, m}, "")
 	if ws[0].Error == "" || ws[1].Error != "" || time.Since(start) > widgetBudget+time.Second {
 		t.Errorf("slow widget: %+v in %v", ws, time.Since(start))
+	}
+}
+
+type pingJob struct{}
+
+func (pingJob) Kind() string { return "ping" }
+
+func TestQueuedJobMustMatchItsJobKind(t *testing.T) {
+	a := Action[struct{}, int64, struct{}]("touch", "Touch").JobKind("pong").
+		Queue(func(context.Context, []int64, struct{}, RunInfo) (quiver.JobArgs, error) { return pingJob{}, nil })
+	in := struct{}{}
+	if _, err := a.enqueue(context.Background(), []int64{1}, &in, RunInfo{}); err == nil || !strings.Contains(err.Error(), `queued a "ping" job, but declares JobKind "pong"`) {
+		t.Fatalf("a job of another kind was accepted: %v", err)
+	}
+	if args, err := a.JobKind("ping").enqueue(context.Background(), []int64{1}, &in, RunInfo{}); err != nil || args.Kind() != "ping" {
+		t.Fatalf("matching kind: %v %v", args, err)
 	}
 }

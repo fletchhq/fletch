@@ -16,6 +16,8 @@ type InspectReport struct {
 	Jobs    *JobsInspect    `json:"jobs,omitempty"`
 	PubSub  *PubSubInspect  `json:"pubsub,omitempty"`
 	Storage *StorageInspect `json:"storage,omitempty"`
+	// Admin lists the admin panels mounted with fletch.MountAdmin.
+	Admin []AdminPanelInspect `json:"admin,omitempty"`
 }
 
 // JobsInspect is the jobs section: the queue provider, the job kinds with

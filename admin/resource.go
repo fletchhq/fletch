@@ -323,6 +323,7 @@ type resourceRT interface {
 	paletteSearchable(ctx context.Context) bool
 	paletteSearch(ctx context.Context, term string) ([]views.PaletteItem, error)
 	recordPage(slug string) *pageDef
+	inspect() resourceInspect
 }
 
 func (rt *resRT[T, ID]) canUpdate(ctx context.Context, rawID string) bool {

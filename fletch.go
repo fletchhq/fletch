@@ -102,6 +102,7 @@ type App struct {
 	seeders      []migrate.Seeder
 	auditRec     audit.Recorder
 	adminBundle  *alpine.Bundle
+	adminPanels  []AdminPanel
 	auditOnce    sync.Once
 	audited      map[string]string
 	openapi      []byte
@@ -777,7 +778,7 @@ func DB(ctx context.Context) *sql.DB {
 }
 
 // inspectSections are the sections --fletch-inspect can print.
-var inspectSections = []string{"assets", "commands", "components", "config", "elements", "images", "jobs", "live", "pubsub", "routes", "storage", "subsystems"}
+var inspectSections = []string{"admin", "assets", "commands", "components", "config", "elements", "images", "jobs", "live", "pubsub", "routes", "storage", "subsystems"}
 
 // HandleInspectFlag answers --fletch-inspect [section] (or
 // --fletch-inspect=section) in args by writing the inspect document as JSON
@@ -843,6 +844,8 @@ func (a *App) inspectSection(section string) (any, bool) {
 		return rep.Jobs, true
 	case "pubsub":
 		return rep.PubSub, true
+	case "admin":
+		return orEmpty(rep.Admin), true
 	}
 	return nil, false
 }
@@ -883,6 +886,9 @@ func (a *App) Registry() *ax.Registry {
 
 	if a.configReport != nil {
 		reg.SetConfig(configInspect(a.configReport))
+	}
+	if len(a.adminPanels) > 0 {
+		reg.SetAdmin(adminInspect(a.adminPanels))
 	}
 
 	if a.obs != nil {

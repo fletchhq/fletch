@@ -78,7 +78,9 @@ type actionMeta struct {
 	destructive   bool
 	transactional bool
 	queued        bool
+	jobKind       string
 	hasInputs     bool
+	inputs        []string
 	timeout       time.Duration
 	errs          []error
 }
@@ -194,6 +196,14 @@ func (a *ActionBuilder[T, ID, In]) Queue(fn func(ctx context.Context, ids []ID, 
 	return a
 }
 
+// JobKind declares the kind of the job Queue returns. A run whose job has
+// another kind fails before it is enqueued, and fletch check (W0702)
+// verifies the app handles the kind.
+func (a *ActionBuilder[T, ID, In]) JobKind(kind string) *ActionBuilder[T, ID, In] {
+	a.m.jobKind = kind
+	return a
+}
+
 func (a *ActionBuilder[T, ID, In]) actionMeta() *actionMeta {
 	if !a.finalErr {
 		a.finalErr = true
@@ -202,6 +212,8 @@ func (a *ActionBuilder[T, ID, In]) actionMeta() *actionMeta {
 			a.m.errs = append(a.m.errs, fmt.Errorf("action %q has no Run or Queue", a.m.key))
 		case a.fn != nil && a.queueFn != nil:
 			a.m.errs = append(a.m.errs, fmt.Errorf("action %q has both Run and Queue", a.m.key))
+		case a.m.jobKind != "" && a.queueFn == nil:
+			a.m.errs = append(a.m.errs, fmt.Errorf("action %q has JobKind without Queue", a.m.key))
 		}
 		names := map[string]bool{}
 		for _, in := range a.inputs {
@@ -214,6 +226,7 @@ func (a *ActionBuilder[T, ID, In]) actionMeta() *actionMeta {
 				a.m.errs = append(a.m.errs, fmt.Errorf("action %q: duplicate input %q", a.m.key, in.name))
 			}
 			names[in.name] = true
+			a.m.inputs = append(a.m.inputs, in.name)
 		}
 		a.m.hasInputs = len(a.inputs) > 0
 	}
@@ -299,7 +312,11 @@ func (a *ActionBuilder[T, ID, In]) run(ctx context.Context, rows []*T, x any, in
 }
 
 func (a *ActionBuilder[T, ID, In]) enqueue(ctx context.Context, ids []ID, x any, info RunInfo) (quiver.JobArgs, error) {
-	return a.queueFn(ctx, ids, *x.(*In), info)
+	args, err := a.queueFn(ctx, ids, *x.(*In), info)
+	if err == nil && args != nil && a.m.jobKind != "" && args.Kind() != a.m.jobKind {
+		return nil, fmt.Errorf("admin: action %q queued a %q job, but declares JobKind %q", a.m.key, args.Kind(), a.m.jobKind)
+	}
+	return args, err
 }
 
 func newRunID() string {

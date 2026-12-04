@@ -1,6 +1,7 @@
 package fletch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"github.com/fletchhq/fletch/alpine"
 	"github.com/fletchhq/fletch/audit"
 	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/images"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/nock"
@@ -101,6 +103,7 @@ func MountAdmin(a *App, panels ...AdminPanel) error {
 		return err
 	}
 	for _, p := range panels {
+		a.adminPanels = append(a.adminPanels, p)
 		a.router.Mount(p.Path(), p.Handler())
 		if lh, ok := p.(interface{ LiveHandlers() []*live.Handler }); ok {
 			for _, h := range lh.LiveHandlers() {
@@ -109,4 +112,23 @@ func MountAdmin(a *App, panels ...AdminPanel) error {
 		}
 	}
 	return nil
+}
+
+// adminInspect describes the mounted panels. A panel without InspectJSON
+// is listed by its path only.
+func adminInspect(panels []AdminPanel) []ax.AdminPanelInspect {
+	out := make([]ax.AdminPanelInspect, 0, len(panels))
+	for _, p := range panels {
+		pi := ax.AdminPanelInspect{Path: p.Path()}
+		if ins, ok := p.(interface{ InspectJSON() ([]byte, error) }); ok {
+			if b, err := ins.InspectJSON(); err == nil {
+				var got ax.AdminPanelInspect
+				if json.Unmarshal(b, &got) == nil {
+					pi = got
+				}
+			}
+		}
+		out = append(out, pi)
+	}
+	return out
 }

@@ -406,6 +406,7 @@ func approveRun() admin.ActionDef[PayoutRun, string] {
 			return r.Status == "pending_approval" && !strings.EqualFold(r.CreatedBy, admin.Actor(ctx))
 		}).
 		Confirm("Approve this run?", "Approving posts every line to the partners' wallets.").Transactional().
+		JobKind(PostWallets{}.Kind()).
 		Queue(func(ctx context.Context, ids []string, _ struct{}, _ admin.RunInfo) (quiver.JobArgs, error) {
 			if err := (Payouts{}).Approve(ctx, admin.Exec(ctx), ids[0], admin.Actor(ctx)); err != nil {
 				return nil, err
