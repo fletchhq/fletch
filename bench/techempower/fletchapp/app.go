@@ -14,6 +14,7 @@ import (
 	"github.com/fletchhq/fletch/bench/techempower/fletchapp/views"
 	"github.com/fletchhq/fletch/bench/techempower/tfb"
 	"github.com/fletchhq/fletch/cache"
+	"github.com/fletchhq/fletch/httpengine"
 	"github.com/fletchhq/fletch/router"
 )
 
@@ -49,14 +50,16 @@ type handlers struct {
 	app   *fletch.App
 }
 
-// New builds the app on store. opts come after the app's own, so a caller
-// can add WithNock or replace the cache.
+// New builds the app on store, served by httpengine (WithFastServer).
+// opts come after the app's own, so a caller can add WithNock, replace the
+// cache, or add server options with another WithFastServer.
 func New(store Store, opts ...fletch.Option) *fletch.App {
 	h := &handlers{store: store}
 	base := []fletch.Option{
 		fletch.WithoutQueueWorker(),
 		fletch.WithAllowMemoryQueue(),
 		fletch.WithoutHealthChecks(),
+		fletch.WithFastServer(httpengine.WithServerName(serverName)),
 		fletch.WithRoutes(h.routes),
 	}
 	h.app = fletch.New(append(base, opts...)...)
@@ -107,15 +110,19 @@ func decodeWorld(b []byte) (tfb.World, bool) {
 	}, true
 }
 
+const serverName = "Fletch"
+
 func serverHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Server", "Fletch")
+		w.Header().Set("Server", serverName)
 		next.ServeHTTP(w, r)
 	})
 }
 
+// routes adds serverHeader with UseFastBypass: on the fast path httpengine
+// writes the same header itself (WithServerName), so the routes stay on it.
 func (h *handlers) routes(r *router.Router) {
-	r.Use(serverHeader)
+	r.UseFastBypass(serverHeader)
 	router.GetText(r, "plaintext", "/plaintext", h.plaintext)
 	router.GetJSON(r, "json", "/json", h.json)
 	router.GetJSON(r, "db", "/db", h.db)

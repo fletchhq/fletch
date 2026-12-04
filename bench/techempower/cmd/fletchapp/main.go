@@ -13,12 +13,15 @@ import (
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/bench/techempower/fletchapp"
 	"github.com/fletchhq/fletch/bench/techempower/internal/serve"
+	"github.com/fletchhq/fletch/httpengine"
 	"github.com/fletchhq/fletch/nock/postgres"
 )
 
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	pprofAddr := flag.String("pprof", "", "serve net/http/pprof on this address")
+	reactor := flag.Bool("reactor", true, "serve fast-path requests on epoll/kqueue event loops")
+	inline := flag.Bool("inline", false, "run handlers on the event loops instead of a goroutine per busy connection")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -30,7 +33,8 @@ func main() {
 	}
 	defer db.Close()
 	store := fletchapp.NockStore{DB: db}
-	app := fletchapp.New(store, fletch.WithNock(db))
+	app := fletchapp.New(store, fletch.WithNock(db),
+		fletch.WithFastServer(httpengine.WithReactor(*reactor), httpengine.WithInlineDispatch(*inline)))
 	if err := fletchapp.WarmCache(ctx, app, store); err != nil {
 		log.Fatal(err)
 	}
