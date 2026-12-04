@@ -570,6 +570,13 @@ func (g *gen) file(nodes []irNode) string {
 		}
 		fmt.Fprintf(&b, "\nfunc (%s) CrestSignals() []any {\nreturn []any{%s}\n}\n", recv, strings.Join(refs, ", "))
 	}
+	if len(u.typ.signals) > 0 {
+		var names []string
+		for _, s := range u.typ.signals {
+			names = append(names, strconv.Quote(s.field))
+		}
+		fmt.Fprintf(&b, "\nfunc (%s) CrestSignalNames() []string {\nreturn []string{%s}\n}\n", recv, strings.Join(names, ", "))
+	}
 	body := b.String()
 	if usesPackage(body, "crest") {
 		head = strings.Replace(head, `"github.com/fletchhq/fletch/crest/slot"`, `"github.com/fletchhq/fletch/crest"`+"\n"+`"github.com/fletchhq/fletch/crest/slot"`, 1)

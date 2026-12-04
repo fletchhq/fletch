@@ -165,3 +165,7 @@ func (c *Counter) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 func (c *Counter) CrestSignals() []any {
 	return []any{&c.Open, &c.Note, &c.Draft, &c.Saving}
 }
+
+func (c *Counter) CrestSignalNames() []string {
+	return []string{"Open", "Note", "Draft", "Saving"}
+}

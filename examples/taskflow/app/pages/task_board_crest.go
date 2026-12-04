@@ -34,9 +34,9 @@ var crestTplTaskBoard1 = slot.Template{
 }
 
 var crestTplTaskBoard2 = slot.Template{
-	Fingerprint: "f21cf2b122e4c7e6",
+	Fingerprint: "386109347d2cd00d",
 	Statics: []string{
-		"<span class=\"due\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"14\" height=\"14\" aria-hidden=\"true\"><path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/></svg> <!--f0-->",
+		"<span class=\"due\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"14\" height=\"14\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/></svg> <!--f0-->",
 		"<!--/f0--></span>",
 	},
 	Kinds: []slot.SlotKind{slot.Text},
@@ -44,7 +44,7 @@ var crestTplTaskBoard2 = slot.Template{
 }
 
 var crestTplTaskBoard3 = slot.Template{
-	Fingerprint: "66eb80236904088f",
+	Fingerprint: "e88c7e84cf79479f",
 	Statics: []string{
 		"\n      <li data-fa=\"0:class\"",
 		">\n        <input type=\"checkbox\" data-fa=\"1:checked 2:data-f-change\"",
@@ -60,14 +60,14 @@ var crestTplTaskBoard3 = slot.Template{
 }
 
 var crestTplTaskBoard4 = slot.Template{
-	Fingerprint: "42feeddc7ed7cd93",
+	Fingerprint: "0b71835862631790",
 	Statics: []string{
 		"<main class=\"board\">\n  <header class=\"board-head\">\n    <img class=\"logo\" sizes=\"32px\" width=\"64\" height=\"64\" alt=\"TaskFlow\" fetchpriority=\"high\" decoding=\"async\" data-fa=\"0:src 1:srcset\"",
 		"",
 		">\n    <h1><!--f2-->",
 		"<!--/f2--></h1>\n    <p class=\"count\"><!--f3-->",
 		"<!--/f3--> of <!--f4-->",
-		"<!--/f4--> done</p>\n    <button class=\"primary\" data-f-click-op=\"[[&#34;c&#34;,true],[&#34;s&#34;,0]]\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg> New task</button>\n  </header>\n  <!--f5-->",
+		"<!--/f4--> done</p>\n    <button class=\"primary\" data-f-click-op=\"[[&#34;c&#34;,true],[&#34;s&#34;,0]]\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"16\" height=\"16\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg> New task</button>\n  </header>\n  <!--f5-->",
 		"<!--/f5-->\n  <ul class=\"tasks\">\n    <!--f6-->",
 		"<!--/f6-->\n  </ul>\n  <dialog data-f-show=\"[[&#34;g&#34;,0]]\" data-f-keydown-op=\"[[&#34;c&#34;,false],[&#34;s&#34;,0]]\" data-f-keydown-mod=\"escape\" data-fa=\"7:hidden\"",
 		">\n    <form data-f-submit-op=\"[[&#34;c&#34;,true],[&#34;s&#34;,1]]\" data-fa=\"8:data-f-submit\"",
@@ -90,7 +90,7 @@ func (b *TaskBoard) Render(ctx context.Context, crestW io.Writer) error {
 	crestCW.Text(b.DoneCount())
 	crestCW.Raw(" of ")
 	crestCW.Text(len(b.Tasks))
-	crestCW.Raw(" done</p>\n    <button class=\"primary\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg> New task</button>\n  </header>\n  ")
+	crestCW.Raw(" done</p>\n    <button class=\"primary\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"16\" height=\"16\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg> New task</button>\n  </header>\n  ")
 	if b.Notice != "" {
 		crestCW.Raw("<p class=\"notice\">")
 		crestCW.TextString(b.Notice)
@@ -113,7 +113,7 @@ func (b *TaskBoard) Render(ctx context.Context, crestW io.Writer) error {
 		}
 		crestCW.Raw("\n        ")
 		if t.DueOn != "" {
-			crestCW.Raw("<span class=\"due\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"14\" height=\"14\" aria-hidden=\"true\"><path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/></svg> ")
+			crestCW.Raw("<span class=\"due\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"14\" height=\"14\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/></svg> ")
 			crestCW.Text(t.DueOn)
 			crestCW.Raw("</span>")
 		}
@@ -240,4 +240,8 @@ func (b *TaskBoard) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 
 func (b *TaskBoard) CrestSignals() []any {
 	return []any{&b.Open, &b.Saving, &b.Draft}
+}
+
+func (b *TaskBoard) CrestSignalNames() []string {
+	return []string{"Open", "Saving", "Draft"}
 }

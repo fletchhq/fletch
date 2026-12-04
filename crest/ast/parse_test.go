@@ -212,3 +212,36 @@ func TestParseOptionalAndSpreadAttrs(t *testing.T) {
 		}
 	}
 }
+
+// Alpine.js directives parse as plain attributes: quoted values, braces
+// included, are static text and never Crest expressions.
+func TestParseAlpineAttributes(t *testing.T) {
+	src := `<div x-data="{ open: false, n: {a: 1} }" x-on:click.prevent="open = !open" @click.outside="open = false" :class="{ 'on': open }" x-transition:enter="ease-out" x-data2='{ "k": "}" }' x-cloak class:on={d.On}></div>`
+	f := Parse("a.crest", []byte(src))
+	if len(f.Errors) > 0 {
+		t.Fatalf("errors: %v", f.Errors)
+	}
+	el := f.Nodes[0].(*Element)
+	for name, want := range map[string]string{
+		"x-data":             "{ open: false, n: {a: 1} }",
+		"x-on:click.prevent": "open = !open",
+		"@click.outside":     "open = false",
+		":class":             "{ 'on': open }",
+		"x-transition:enter": "ease-out",
+		"x-data2":            `{ "k": "}" }`,
+	} {
+		a := el.Attr(name)
+		if a == nil || a.Kind != AttrStatic || a.Value != want {
+			t.Errorf("%s = %+v, want static %q", name, a, want)
+		}
+	}
+	if a := el.Attr("x-cloak"); a == nil || a.Kind != AttrBare {
+		t.Errorf("x-cloak = %+v", a)
+	}
+	if a := el.Attr("class:on"); a == nil || a.Kind != AttrExpr || a.Value != "d.On" {
+		t.Errorf("class:on = %+v", a)
+	}
+	if len(el.Attrs) != 8 {
+		t.Errorf("attrs = %d", len(el.Attrs))
+	}
+}

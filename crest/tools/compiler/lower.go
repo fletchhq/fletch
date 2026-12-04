@@ -476,6 +476,8 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 			open.static += " " + a.Name
 		case isEventAttr(a.Name):
 			u.report("W0313", plugin.SeverityError, pos, fmt.Sprintf("dynamic %s is not allowed: inline event handlers run as script; use on:%s={...}", a.Name, strings.ToLower(a.Name[2:])))
+		case isAlpineDirective(a.Name):
+			u.report("W0313", plugin.SeverityError, pos, fmt.Sprintf("dynamic %s is not allowed: Alpine evaluates it as JavaScript, so a Go value there is script injection; pass data in a data-* attribute or with $fletch.signal", a.Name))
 		case strings.EqualFold(a.Name, "srcdoc"):
 			u.report("W0313", plugin.SeverityError, pos, "dynamic "+a.Name+" is not allowed: its document runs its own scripts; use a static srcdoc or src")
 		default:
@@ -534,6 +536,19 @@ func (u *unit) lowerElement(el *ast.Element, sc lowerScope) []irNode {
 // such as onclick.
 func isEventAttr(name string) bool {
 	return len(name) > 2 && strings.EqualFold(name[:2], "on")
+}
+
+// isAlpineDirective reports whether Alpine.js evaluates the value of
+// attribute name as an expression: x-*, @event, and :attr, except
+// x-transition and x-ref, whose values are class lists and names.
+func isAlpineDirective(name string) bool {
+	switch {
+	case strings.HasPrefix(name, "@"), strings.HasPrefix(name, ":"):
+		return true
+	case strings.HasPrefix(name, "x-transition"), name == "x-ref":
+		return false
+	}
+	return strings.HasPrefix(name, "x-")
 }
 
 func hasContent(nodes []ast.Node) bool {
