@@ -48,7 +48,7 @@ func TestTextareaHasNoAnchors(t *testing.T) {
 	if ta == nil {
 		t.Fatalf("textarea content is not plain text:\n%s", html)
 	}
-	if ta[2] != "a &lt;b&gt; &amp; c" || !regexp.MustCompile(` + "`" + `data-fa="\d+:value"` + "`" + `).MatchString(ta[1]) {
+	if ta[2] != "\na &lt;b&gt; &amp; c" || !regexp.MustCompile(` + "`" + `data-fa="\d+:value"` + "`" + `).MatchString(ta[1]) {
 		t.Fatalf("textarea = %q", ta[0])
 	}
 
@@ -56,6 +56,32 @@ func TestTextareaHasNoAnchors(t *testing.T) {
 	note().Render(context.Background(), &plain)
 	if got := liveOnly.ReplaceAllString(html, ""); got != plain.String() {
 		t.Fatalf("live and plain differ:\n%s\n%s", got, plain.String())
+	}
+}
+
+func TestTextareaKeepsLeadingNewline(t *testing.T) {
+	n := note()
+	n.Draft.Set("\nfirst")
+	var plain, live bytes.Buffer
+	n.Render(context.Background(), &plain)
+	r := n.RenderSlots(nil)
+	slot.WriteHTML(&live, &r)
+	for _, html := range []string{plain.String(), live.String()} {
+		if !regexp.MustCompile(` + "`" + `<textarea[^>]*>\n\nfirst</textarea>` + "`" + `).MatchString(html) {
+			t.Fatalf("the parser would drop the value's leading newline:\n%s", html)
+		}
+	}
+	found := false
+	for _, v := range r.Dynamic {
+		if s, ok := v.(string); ok && strings.HasSuffix(s, "first") {
+			found = s == "\nfirst"
+			if !found {
+				t.Fatalf("Live patches set the value to %q, want %q", s, "\nfirst")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no value slot in %#v", r.Dynamic)
 	}
 }
 

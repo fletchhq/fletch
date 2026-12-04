@@ -1,0 +1,99 @@
+package fletch
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/fletchhq/fletch/alpine"
+	"github.com/fletchhq/fletch/audit"
+	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/live"
+	"github.com/fletchhq/fletch/nock"
+)
+
+// AdminHost is what MountAdmin hands a panel. admin.Host is the same
+// interface literal, so the two types are identical without either module
+// importing the other.
+type AdminHost = interface {
+	NockDB() nock.DB
+	AuditRecorder() audit.Recorder
+	Authenticator() auth.Authenticator
+	AlpineBundle() *alpine.Bundle
+}
+
+// AdminPanel is satisfied by *admin.Panel from github.com/fletchhq/fletch/admin.
+type AdminPanel interface {
+	Path() string
+	Handler() http.Handler
+	Adopt(AdminHost) error
+}
+
+type adminHost struct {
+	a      *App
+	alpine *alpine.Bundle
+}
+
+func (h adminHost) NockDB() nock.DB {
+	if db := h.a.Nock(); db != nil {
+		return db
+	}
+	return nil
+}
+
+func (h adminHost) AuditRecorder() audit.Recorder     { return h.a.auditRec }
+func (h adminHost) Authenticator() auth.Authenticator { return h.a.Auth() }
+func (h adminHost) AlpineBundle() *alpine.Bundle      { return h.alpine }
+
+// adminAlpine is the app's Alpine bundle, or, without WithAlpine, a
+// CSP-build bundle that only admin panels load.
+func (a *App) adminAlpine() *alpine.Bundle {
+	if a.alpine != nil {
+		return a.alpine
+	}
+	if a.adminBundle == nil {
+		a.adminBundle = alpine.New()
+		h := a.adminBundle.Handler()
+		for _, p := range a.adminBundle.Paths() {
+			a.router.Handle(http.MethodGet, p, h)
+		}
+	}
+	return a.adminBundle
+}
+
+// MountAdmin mounts admin panels on the app. Each panel takes the app's
+// Nock database, audit recorder, authenticator, and Alpine bundle unless it
+// was given its own, and is served under its Path. A panel's Live sessions
+// join the app's, so logout eviction (App.EvictLiveBinding) and graceful
+// shutdown reach them. Configuration errors of
+// every panel are returned together, before anything is mounted.
+func MountAdmin(a *App, panels ...AdminPanel) error {
+	var errs []error
+	host := adminHost{a: a, alpine: a.adminAlpine()}
+	seen := map[string]bool{}
+	for _, p := range panels {
+		if p == nil {
+			errs = append(errs, errors.New("fletch: MountAdmin: nil panel"))
+			continue
+		}
+		if seen[p.Path()] {
+			errs = append(errs, fmt.Errorf("fletch: MountAdmin: two panels at %s", p.Path()))
+		}
+		seen[p.Path()] = true
+		if err := p.Adopt(host); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	for _, p := range panels {
+		a.router.Mount(p.Path(), p.Handler())
+		if lh, ok := p.(interface{ LiveHandlers() []*live.Handler }); ok {
+			for _, h := range lh.LiveHandlers() {
+				a.lives.add(h)
+			}
+		}
+	}
+	return nil
+}

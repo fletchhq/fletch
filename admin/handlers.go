@@ -1,0 +1,805 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/fletchhq/fletch/admin/internal/assets"
+	"github.com/fletchhq/fletch/admin/internal/views"
+	"github.com/fletchhq/fletch/alpine"
+	"github.com/fletchhq/fletch/audit"
+	"github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/auth/rbac"
+	"github.com/fletchhq/fletch/crest"
+	"github.com/fletchhq/fletch/live"
+	"github.com/fletchhq/fletch/router/secure"
+)
+
+var urlQueryEscape = url.QueryEscape
+
+type route struct {
+	view   string
+	res    resourceRT
+	id     string
+	action string
+}
+
+func (r route) perm() rbac.Permission {
+	if r.res == nil {
+		return ""
+	}
+	k := r.res.info().kind
+	switch r.view {
+	case "index":
+		return rbac.Permission(k + ":list")
+	case "new":
+		return rbac.Permission(k + ":create")
+	case "edit":
+		return rbac.Permission(k + ":update")
+	}
+	return ""
+}
+
+// StrictCSP is the policy standalone panels send: no inline script without
+// the request nonce, and no inline style at all.
+func StrictCSP() secure.Config {
+	return secure.Config{
+		ContentTypeNoSniff: true,
+		FrameOptions:       "DENY",
+		ReferrerPolicy:     "strict-origin-when-cross-origin",
+		CSP: map[string][]string{
+			"default-src":     {"'self'"},
+			"script-src":      {"'self'", secure.NonceSource},
+			"style-src":       {"'self'"},
+			"img-src":         {"'self'", "data:"},
+			"connect-src":     {"'self'"},
+			"font-src":        {"'self'"},
+			"object-src":      {"'none'"},
+			"base-uri":        {"'none'"},
+			"form-action":     {"'self'"},
+			"frame-ancestors": {"'none'"},
+		},
+	}
+}
+
+func (p *Panel) build() (http.Handler, error) {
+	if p.state == nil {
+		p.state = MemoryState()
+		if p.db != nil {
+			p.state = NockState(p.db)
+		}
+	}
+	p.files = assets.Server{}
+	css, js := assets.CSS(), assets.JS()
+	theme := assets.Hashed("theme", "css", "text/css; charset=utf-8", []byte(p.theme.css()))
+	for _, f := range append([]assets.File{css, js, theme}, assets.Fonts()...) {
+		p.files.Add(f)
+	}
+	p.styles = append([]string{p.path + "/_assets/" + css.Name, p.path + "/_assets/" + theme.Name}, p.theme.Stylesheets...)
+	p.script = p.path + "/_assets/" + js.Name
+	extra, err := p.extraIcons()
+	if err != nil {
+		return nil, err
+	}
+	p.sprite = assets.Sprite(extra)
+
+	// The panel's options come after the caller's so none of them can be
+	// replaced. SSE+POST only: every client write is a POST, which
+	// serveAuthed checks for the CSRF token; a WebSocket could only be
+	// checked by Origin.
+	opts := append(slices.Clone(p.liveOpts),
+		live.WithLayout(p.liveLayout),
+		live.WithCSRFToken(p.csrfToken),
+		live.WithNonce(func(r *http.Request) string { return secure.Nonce(r.Context()) }),
+		live.WithEventAuthorizer(p.authorizeEvent),
+		live.WithSignalNames(func(*http.Request) bool { return true }),
+		live.WithSessionBinding(p.bindingKey),
+		live.WithTransport(live.TransportSSE),
+	)
+	p.indexLive = live.New(func() live.Component { return &views.IndexPage{Backend: p} }, opts...)
+	p.formLive = live.New(func() live.Component { return &views.FormPage{Backend: p} }, opts...)
+
+	p.authed = http.HandlerFunc(p.serveAuthed)
+	if p.csrfSecret != nil {
+		mw, err := auth.CSRF(p.csrfSecret, auth.WithCSRFPath(p.path))
+		if err != nil {
+			return nil, err
+		}
+		p.authed = mw(p.authed)
+	}
+	var h http.Handler = http.HandlerFunc(p.serve)
+	if p.secure && !p.hosted {
+		h = secure.New(StrictCSP())(h)
+	}
+	return h, nil
+}
+
+// bindingKey ties a Live session to the caller's auth session, so logging
+// out ends it: the authenticator's BindingKey (auth.SessionCookie has one),
+// else the session in the request context, else the user ID.
+func (p *Panel) bindingKey(r *http.Request) string {
+	if b, ok := p.auth.(interface{ BindingKey(*http.Request) string }); ok {
+		if k := b.BindingKey(r); k != "" {
+			return k
+		}
+	}
+	if s, ok := auth.SessionFromContext(r.Context()); ok && s.ID != "" {
+		return s.ID
+	}
+	return userOf(r)
+}
+
+// LiveHandlers returns the panel's Live handlers once it serves, so a host
+// can close their sessions on logout and shutdown. fletch.MountAdmin adds
+// them to the app's set.
+func (p *Panel) LiveHandlers() []*live.Handler {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.indexLive == nil {
+		return nil
+	}
+	return []*live.Handler{p.indexLive, p.formLive}
+}
+
+func (p *Panel) extraIcons() (string, error) {
+	if p.icons == nil {
+		return "", nil
+	}
+	var b strings.Builder
+	err := fs.WalkDir(p.icons, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || path.Ext(name) != ".svg" {
+			return err
+		}
+		data, err := fs.ReadFile(p.icons, name)
+		if err != nil {
+			return err
+		}
+		s := string(data)
+		if !strings.Contains(s, "<symbol") || strings.Contains(strings.ToLower(s), "<script") || strings.Contains(strings.ToLower(s), " on") {
+			return errors.New("icon " + name + " must hold only <symbol> elements")
+		}
+		b.WriteString(s)
+		return nil
+	})
+	return b.String(), err
+}
+
+func (p *Panel) serve(w http.ResponseWriter, r *http.Request) {
+	rel, ok := strings.CutPrefix(r.URL.Path, p.path)
+	if !ok || rel != "" && rel[0] != '/' {
+		http.NotFound(w, r)
+		return
+	}
+	if rest, ok := strings.CutPrefix(rel, "/_assets/"); ok && !strings.Contains(rest, "/") {
+		p.files.ServeHTTP(w, r)
+		return
+	}
+	r, ok = p.gate(w, r)
+	if !ok {
+		return
+	}
+	p.authed.ServeHTTP(w, r)
+}
+
+func (p *Panel) serveAuthed(w http.ResponseWriter, r *http.Request) {
+	if !safeMethod(r.Method) && !p.csrfOK(r) {
+		p.recordDenied(r.Context(), audit.Event{Action: "admin.csrf", Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id}})
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	segs, ok := splitPath(r.URL.EscapedPath()[len(p.path):])
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	rt, ok := p.resolve(segs)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), routeKey, rt))
+	ctx := r.Context()
+	switch rt.view {
+	case "dashboard":
+		if !safeMethod(r.Method) {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		p.serveDashboard(w, r)
+	case "index", "new", "edit":
+		// A Live event POST is checked by authorizeEvent, which answers
+		// with an error frame the runtime shows; pages and joins here.
+		liveEvent := r.Method == http.MethodPost && !strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+		if err := p.require(ctx, rt.perm(), nil); err != nil && !liveEvent {
+			p.recordDenied(ctx, audit.Event{Action: "admin." + rt.res.info().kind + "." + rt.view, Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "permission": string(rt.perm())}})
+			httpError(w, err)
+			return
+		}
+		r = r.WithContext(context.WithValue(ctx, titleKey{}, new(string)))
+		if rt.view == "index" {
+			p.indexLive.ServeHTTP(w, r)
+		} else {
+			p.formLive.ServeHTTP(w, r)
+		}
+	case "detail":
+		if !safeMethod(r.Method) {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		p.serveDetail(w, r, rt)
+	case "delete":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		p.serveDelete(w, r, rt)
+	case "action":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		p.serveAction(w, r, rt)
+	}
+}
+
+func splitPath(escaped string) ([]string, bool) {
+	escaped = strings.Trim(escaped, "/")
+	if escaped == "" {
+		return nil, true
+	}
+	parts := strings.Split(escaped, "/")
+	for i, s := range parts {
+		u, err := url.PathUnescape(s)
+		if err != nil || u == "" || u == "." || u == ".." {
+			return nil, false
+		}
+		parts[i] = u
+	}
+	return parts, true
+}
+
+func (p *Panel) resolve(segs []string) (route, bool) {
+	if len(segs) == 0 {
+		return route{view: "dashboard"}, true
+	}
+	res, ok := p.bySlug[segs[0]]
+	if !ok {
+		return route{}, false
+	}
+	switch len(segs) {
+	case 1:
+		return route{view: "index", res: res}, true
+	case 2:
+		if segs[1] == "new" {
+			return route{view: "new", res: res}, res.writable()
+		}
+		return route{view: "detail", res: res, id: segs[1]}, true
+	case 3:
+		switch segs[2] {
+		case "edit":
+			return route{view: "edit", res: res, id: segs[1]}, res.writable()
+		case "delete":
+			return route{view: "delete", res: res, id: segs[1]}, res.writable()
+		}
+	case 4:
+		if segs[2] == "actions" {
+			return route{view: "action", res: res, id: segs[1], action: segs[3]}, true
+		}
+	}
+	return route{}, false
+}
+
+func methodNotAllowed(w http.ResponseWriter, allow string) {
+	w.Header().Set("Allow", allow)
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+}
+
+func httpError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, rbac.ErrUnauthenticated):
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	case errors.Is(err, rbac.ErrForbidden):
+		http.Error(w, "forbidden", http.StatusForbidden)
+	case isNotFound(err):
+		http.Error(w, "not found", http.StatusNotFound)
+	default:
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}
+}
+
+func liveStatus(err error) error {
+	switch {
+	case errors.Is(err, rbac.ErrUnauthenticated):
+		return &live.StatusError{Code: http.StatusUnauthorized, Err: err}
+	case errors.Is(err, rbac.ErrForbidden):
+		return &live.StatusError{Code: http.StatusForbidden, Err: err}
+	case isNotFound(err):
+		return &live.StatusError{Code: http.StatusNotFound, Err: err}
+	}
+	return err
+}
+
+// shell builds the chrome for a page of r.
+func (p *Panel) shell(r *http.Request, title string, crumbs []views.Crumb, body crest.Component) views.Shell {
+	ctx := r.Context()
+	s, _ := rbac.SubjectFrom(ctx)
+	name := p.brand.Name
+	if name == "" {
+		name = humanize(p.id)
+	}
+	sh := views.Shell{
+		Title: title + " · " + name, PanelID: p.id, BrandName: name, BrandSub: humanize(p.id),
+		BrandInitial: initials(name, 1), LogoURL: p.brand.LogoURL, Logo: p.brand.Logo,
+		HomeURL: p.brand.HomeURL, Favicon: p.brand.Favicon, Stylesheets: p.styles, Script: p.script,
+		Nonce: secure.Nonce(ctx), Crumbs: crumbs, Children: body,
+		UserName: s.ID, UserInitials: initials(s.ID, 2),
+	}
+	if sh.HomeURL == "" {
+		sh.HomeURL = p.path
+	}
+	if p.theme.Mode == ThemeLight || p.theme.Mode == ThemeDark {
+		sh.Theme = string(p.theme.Mode)
+	}
+	if p.theme.Density == Compact {
+		sh.Density = string(Compact)
+	}
+	if name, ok := s.Attrs["name"].(string); ok && name != "" {
+		sh.UserName, sh.UserInitials = name, initials(name, 2)
+	}
+	if role, ok := s.Attrs["title"].(string); ok {
+		sh.UserRole = role
+	} else if len(s.Roles) > 0 {
+		sh.UserRole = humanize(s.Roles[0])
+	}
+	if tags, err := p.alpineBundle().Tags(alpine.ModeCSP, sh.Nonce); err == nil {
+		sh.Alpine = crest.RawString(tags)
+	}
+	sh.Sprite = crest.RawString(p.sprite)
+	sh.Nav = p.nav(ctx, r.URL.Path)
+	return sh
+}
+
+func initials(s string, n int) string {
+	var out []rune
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(out) == n {
+			break
+		}
+		out = append(out, unicode.ToUpper([]rune(w)[0]))
+	}
+	if len(out) == 0 {
+		return "?"
+	}
+	return string(out)
+}
+
+func (p *Panel) nav(ctx context.Context, current string) []views.NavGroup {
+	s, _ := rbac.SubjectFrom(ctx)
+	var items []resourceRT
+	for _, rt := range p.resources {
+		m := rt.info()
+		if !m.hidden && p.policy.Can(s.Roles, rbac.Permission(m.kind+":list")) {
+			items = append(items, rt)
+		}
+	}
+	badges := p.badges.get(ctx, s.Roles, items)
+	groups := slices.Clone(p.groups)
+	slices.SortStableFunc(groups, func(a, b NavGroup) int { return a.order - b.order })
+	order := map[string]int{}
+	for i, g := range groups {
+		order[g.label] = i
+	}
+	out := []views.NavGroup{{Items: []views.NavItem{{Label: "Overview", Href: p.path, Icon: "layout-dashboard", Active: current == p.path || current == p.path+"/"}}}}
+	byGroup := map[int][]resourceRT{}
+	var extra []string
+	for _, rt := range items {
+		g := rt.info().group
+		i, ok := order[g]
+		if !ok {
+			i = len(groups) + len(extra)
+			order[g] = i
+			extra = append(extra, g)
+		}
+		byGroup[i] = append(byGroup[i], rt)
+	}
+	labels := make([]string, 0, len(groups)+len(extra))
+	for _, g := range groups {
+		labels = append(labels, g.label)
+	}
+	labels = append(labels, extra...)
+	for i, label := range labels {
+		list := byGroup[i]
+		if len(list) == 0 {
+			continue
+		}
+		slices.SortStableFunc(list, func(a, b resourceRT) int { return a.info().navOrder - b.info().navOrder })
+		g := views.NavGroup{Label: label}
+		for _, rt := range list {
+			m := rt.info()
+			href := p.path + "/" + m.slug
+			it := views.NavItem{Label: m.plural, Href: href, Icon: m.icon, Active: current == href || strings.HasPrefix(current, href+"/")}
+			if b, ok := badges[m.slug]; ok && b.Text != "" {
+				it.Badge, it.BadgeTone = b.Text, string(b.Tone)
+				if !b.Tone.valid() {
+					it.BadgeTone = string(Neutral)
+				}
+			}
+			g.Items = append(g.Items, it)
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+func (p *Panel) crumbs(rt route, title string) []views.Crumb {
+	out := []views.Crumb{{Label: p.brandName(), Href: p.path}}
+	if rt.res == nil {
+		return []views.Crumb{{Label: p.brandName(), Href: p.path}, {Label: "Overview"}}
+	}
+	m := rt.res.info()
+	base := p.path + "/" + m.slug
+	switch rt.view {
+	case "index":
+		return append(out, views.Crumb{Label: m.plural})
+	case "new":
+		return append(out, views.Crumb{Label: m.plural, Href: base}, views.Crumb{Label: "New"})
+	case "edit":
+		return append(out, views.Crumb{Label: m.plural, Href: base}, views.Crumb{Label: title, Href: base + "/" + url.PathEscape(rt.id)}, views.Crumb{Label: "Edit"})
+	}
+	return append(out, views.Crumb{Label: m.plural, Href: base}, views.Crumb{Label: title})
+}
+
+func (p *Panel) brandName() string {
+	if p.brand.Name != "" {
+		return p.brand.Name
+	}
+	return humanize(p.id)
+}
+
+var notices = map[string]string{
+	"created":   "%s created.",
+	"updated":   "%s saved.",
+	"unchanged": "No changes to save.",
+	"deleted":   "%s deleted.",
+}
+
+func (p *Panel) notice(r *http.Request, rt route) string {
+	q := r.URL.Query()
+	if tok := q.Get("flash"); tok != "" {
+		if msg, ok := p.flashes.take(tok, userOf(r)); ok {
+			return msg
+		}
+	}
+	f, ok := notices[q.Get("n")]
+	if !ok {
+		return ""
+	}
+	noun := "Record"
+	if rt.res != nil {
+		noun = rt.res.info().singular
+	}
+	return strings.Replace(f, "%s", noun, 1)
+}
+
+func userOf(r *http.Request) string {
+	u, _ := r.Context().Value(userKey{}).(string)
+	return u
+}
+
+func (p *Panel) render(w http.ResponseWriter, r *http.Request, sh views.Shell) {
+	var buf bytes.Buffer
+	if err := sh.Render(r.Context(), &buf); err != nil {
+		slog.ErrorContext(r.Context(), "admin: render failed", "panel", p.id, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(buf.Bytes())
+}
+
+// liveLayout wraps Live dead renders in the shell.
+func (p *Panel) liveLayout(w io.Writer, r *http.Request, root []byte) error {
+	rt, _ := r.Context().Value(routeKey).(route)
+	title := humanize(p.id)
+	if t, ok := r.Context().Value(titleKey{}).(*string); ok && *t != "" {
+		title = *t
+	} else if rt.res != nil {
+		title = rt.res.info().plural
+	}
+	sh := p.shell(r, title, p.crumbs(rt, title), crest.Raw(root))
+	sh.Notice = p.notice(r, rt)
+	return sh.Render(r.Context(), w)
+}
+
+type titleKey struct{}
+
+func (p *Panel) serveDashboard(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	d := views.Dashboard{Heading: "Overview", Lead: "Everything you can manage in " + p.brandName() + "."}
+	for _, rt := range p.resources {
+		m := rt.info()
+		if m.hidden || !p.can(ctx, rbac.Permission(m.kind+":list")) {
+			continue
+		}
+		d.Cards = append(d.Cards, views.DashCard{Label: m.plural, Href: p.path + "/" + m.slug, Icon: m.icon})
+	}
+	p.render(w, r, p.shell(r, "Overview", p.crumbs(route{view: "dashboard"}, ""), d))
+}
+
+func (p *Panel) serveDetail(w http.ResponseWriter, r *http.Request, rt route) {
+	res, err := rt.res.detail(r.Context(), rt.id)
+	if err != nil {
+		switch {
+		case errors.Is(err, rbac.ErrForbidden):
+			p.recordDenied(r.Context(), audit.Event{Action: "admin." + rt.res.info().kind + ".view", Resource: rt.res.info().kind + "/" + rt.id, Metadata: map[string]any{"panel": p.id}})
+		case !isNotFound(err):
+			slog.ErrorContext(r.Context(), "admin: detail failed", "resource", rt.res.info().slug, "err", err)
+		}
+		httpError(w, err)
+		return
+	}
+	res.data.CSRF = p.csrfToken(r)
+	sh := p.shell(r, res.title, p.crumbs(rt, res.title), res.data)
+	sh.Notice = p.notice(r, rt)
+	p.render(w, r, sh)
+}
+
+func (p *Panel) serveDelete(w http.ResponseWriter, r *http.Request, rt route) {
+	if err := rt.res.deleteRow(r.Context(), rt.id); err != nil {
+		if errors.Is(err, errStillReferenced) {
+			tok := p.flashes.put("This "+strings.ToLower(rt.res.info().singular)+" is still referenced by other records and was not deleted.", userOf(r))
+			http.Redirect(w, r, p.path+"/"+rt.res.info().slug+"/"+url.PathEscape(rt.id)+"?flash="+tok, http.StatusSeeOther)
+			return
+		}
+		httpError(w, err)
+		return
+	}
+	http.Redirect(w, r, p.path+"/"+rt.res.info().slug+"?n=deleted", http.StatusSeeOther)
+}
+
+func (p *Panel) serveAction(w http.ResponseWriter, r *http.Request, rt route) {
+	back := p.path + "/" + rt.res.info().slug + "/" + url.PathEscape(rt.id)
+	res, err := rt.res.runAction(r.Context(), rt.id, rt.action)
+	switch {
+	case errors.Is(err, errActionUnavailable):
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	case errors.Is(err, rbac.ErrForbidden), errors.Is(err, rbac.ErrUnauthenticated), isNotFound(err):
+		httpError(w, err)
+		return
+	case err != nil:
+		var fe *FieldErrors
+		msg := "The action failed. Try again."
+		if errors.As(err, &fe) {
+			msg = fe.Error()
+		} else {
+			slog.ErrorContext(r.Context(), "admin: action failed", "action", rt.action, "err", err)
+		}
+		http.Redirect(w, r, back+"?flash="+p.flashes.put(msg, userOf(r)), http.StatusSeeOther)
+		return
+	}
+	switch x := res.(type) {
+	case redirectResult:
+		if strings.HasPrefix(x.url, "/") && !strings.HasPrefix(x.url, "//") {
+			http.Redirect(w, r, x.url, http.StatusSeeOther)
+			return
+		}
+	case toastResult:
+		http.Redirect(w, r, back+"?flash="+p.flashes.put(x.msg, userOf(r)), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// MountIndex and the other Live backend methods are called by the views;
+// they are not part of the admin API.
+func (p *Panel) MountIndex(c *live.Ctx, v *views.IndexPage) error {
+	r := c.Request()
+	rt, ok := r.Context().Value(routeKey).(route)
+	if !ok || rt.res == nil {
+		return &live.StatusError{Code: http.StatusNotFound}
+	}
+	res := rt.res.index(r.Context(), parseIndexQuery(r.URL.Query()))
+	v.State, v.Data = &indexSession{res: rt.res, q: res.q}, res.data
+	return nil
+}
+
+type indexSession struct {
+	res resourceRT
+	q   indexQuery
+}
+
+func (p *Panel) IndexEvent(c *live.Ctx, v *views.IndexPage, name string, payload json.RawMessage) error {
+	st, ok := v.State.(*indexSession)
+	if !ok {
+		return errors.New("admin: index not mounted")
+	}
+	ctx, err := p.eventContext(c)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Q    string `json:"q"`
+		Key  string `json:"key"`
+		Add  bool   `json:"add"`
+		Page int    `json:"page"`
+		Per  int    `json:"per"`
+	}
+	if len(payload) > 0 && json.Unmarshal(payload, &in) != nil {
+		return errors.New("admin: bad event payload")
+	}
+	q := st.q
+	switch name {
+	case "index.search":
+		q.search, q.page = strings.TrimSpace(in.Q), 1
+	case "index.sort":
+		q.toggleSort(in.Key, in.Add)
+		q.page = 1
+	case "index.page":
+		q.page = in.Page
+	case "index.per":
+		q.per, q.page = in.Per, 1
+	default:
+		return errors.New("admin: unknown event " + name)
+	}
+	res := st.res.index(ctx, q)
+	st.q, v.Data = res.q, res.data
+	return c.PushEvent("admin:url", map[string]string{"url": res.url})
+}
+
+func (p *Panel) MountForm(c *live.Ctx, v *views.FormPage) error {
+	r := c.Request()
+	rt, ok := r.Context().Value(routeKey).(route)
+	if !ok || rt.res == nil {
+		return &live.StatusError{Code: http.StatusNotFound}
+	}
+	h, err := rt.res.openForm(r.Context(), rt.id)
+	if err != nil {
+		if !errors.Is(err, rbac.ErrForbidden) && !errors.Is(err, rbac.ErrUnauthenticated) && !isNotFound(err) {
+			slog.ErrorContext(r.Context(), "admin: opening form failed", "resource", rt.res.info().slug, "err", err)
+		}
+		return liveStatus(err)
+	}
+	v.State, v.Data = h, h.data(r.Context())
+	if t, ok := r.Context().Value(titleKey{}).(*string); ok {
+		*t = v.Data.Title
+		if v.Data.Subtitle != "" {
+			*t = v.Data.Subtitle
+		}
+	}
+	return nil
+}
+
+func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload json.RawMessage) error {
+	h, ok := v.State.(formHandle)
+	if !ok {
+		return errors.New("admin: form not mounted")
+	}
+	ctx, err := p.eventContext(c)
+	if err != nil {
+		return err
+	}
+	if err := h.authorize(ctx, name); err != nil {
+		if errors.Is(err, errRowGone) {
+			v.Data = h.data(ctx)
+			return nil
+		}
+		return err
+	}
+	switch name {
+	case "form.change", "form.save":
+		vals, err := decodeFormPayload(payload)
+		if err != nil {
+			return err
+		}
+		if name == "form.change" {
+			h.change(ctx, vals)
+			v.Data = h.data(ctx)
+			return nil
+		}
+		to, err := h.save(ctx, vals)
+		v.Data = h.data(ctx)
+		if err != nil {
+			return err
+		}
+		if to != "" {
+			return c.Redirect(to)
+		}
+		return nil
+	case "form.preview":
+		var in struct{ Field, Text string }
+		if json.Unmarshal(payload, &in) != nil {
+			return errors.New("admin: bad event payload")
+		}
+		html, ok := h.preview(ctx, in.Field, in.Text)
+		if !ok {
+			return errors.New("admin: no preview")
+		}
+		return c.PushEvent("admin:preview", map[string]string{"field": in.Field, "html": html})
+	}
+	return errors.New("admin: unknown event " + name)
+}
+
+const maxFormFields = 500
+
+// decodeFormPayload reads {"name": "v" | ["v", ...]}.
+func decodeFormPayload(b json.RawMessage) (map[string][]string, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return nil, errors.New("admin: form payload must be an object")
+	}
+	if len(raw) > maxFormFields {
+		return nil, errors.New("admin: too many form fields")
+	}
+	out := make(map[string][]string, len(raw))
+	for k, v := range raw {
+		var s string
+		if json.Unmarshal(v, &s) == nil {
+			out[k] = []string{s}
+			continue
+		}
+		var l []string
+		if err := json.Unmarshal(v, &l); err != nil {
+			return nil, errors.New("admin: form values must be strings")
+		}
+		out[k] = l
+	}
+	return out, nil
+}
+
+// flashStore keeps one-time messages for the next page of the same user.
+type flashStore struct {
+	mu sync.Mutex
+	m  map[string]flash
+}
+
+type flash struct {
+	msg, user string
+	exp       time.Time
+}
+
+func (f *flashStore) put(msg, user string) string {
+	var b [12]byte
+	rand.Read(b[:])
+	tok := hex.EncodeToString(b[:])
+	now := time.Now()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.m == nil {
+		f.m = map[string]flash{}
+	}
+	for k, v := range f.m {
+		if now.After(v.exp) {
+			delete(f.m, k)
+		}
+	}
+	f.m[tok] = flash{msg: msg, user: user, exp: now.Add(time.Minute)}
+	return tok
+}
+
+func (f *flashStore) take(tok, user string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.m[tok]
+	if !ok || v.user != user || time.Now().After(v.exp) {
+		return "", false
+	}
+	delete(f.m, tok)
+	return v.msg, true
+}

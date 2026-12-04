@@ -101,6 +101,7 @@ type App struct {
 	migrations   fs.FS
 	seeders      []migrate.Seeder
 	auditRec     audit.Recorder
+	adminBundle  *alpine.Bundle
 	auditOnce    sync.Once
 	audited      map[string]string
 	openapi      []byte
