@@ -101,8 +101,8 @@ func TestStrictCSPInBrowser(t *testing.T) {
 					p.waitFor("Live search", `String(location.search.includes("q=torque") && !document.body.innerText.includes("Hex nut"))`, "true")
 				}
 				if v.name == "form" {
-					p.eval(`(() => { const w = document.querySelector('.md-edit[data-field="description"]'); w.querySelector("textarea").value = "Hello *there*"; [...w.querySelectorAll("button")].find((b) => b.textContent.trim() === "Preview").click(); return "" })()`)
-					p.waitFor("Markdown preview", `document.querySelector('.md-edit[data-field="description"] .md-preview').innerHTML`, "<p>Hello *there*</p>")
+					p.eval(`(() => { const w = document.querySelector('.md-edit[data-field="description"]'); w.querySelector("textarea").value = "Hello *` + mode.scheme + `*"; [...w.querySelectorAll("button")].find((b) => b.textContent.trim() === "Preview").click(); return "" })()`)
+					p.waitFor("Markdown preview", `document.querySelector('.md-edit[data-field="description"] .md-preview').innerHTML`, "<p>Hello *"+mode.scheme+"*</p>")
 					p.eval(`(() => { const i = document.querySelector('input[name="name"]'); i.value = "Anchor bolt ` + mode.scheme + `"; i.dispatchEvent(new Event("input", {bubbles: true})); return "" })()`)
 					p.waitFor("dirty counter", `document.querySelector(".dirty-note").innerText.trim()`, "2 unsaved changes")
 					if dir != "" {
