@@ -434,3 +434,13 @@ func TestParseProjectRefusesBothSchemaLocations(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestParseProjectIgnoresUnrelatedSchemaPackage(t *testing.T) {
+	s := parse(t, map[string]string{
+		"modules/agents/schema.go":        agentsSrc,
+		"modules/agents/schema/schema.go": "package schema\n\nconst JSONSchema = `{}`\n",
+	})
+	if len(s.Modules) != 1 || s.Modules[0].SchemaDir != "" || len(s.Tables) != 1 {
+		t.Fatalf("modules = %+v", s.Modules)
+	}
+}

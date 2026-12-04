@@ -60,9 +60,9 @@ func (s *Schema) Table(name string) (*schema.TableSpec, bool) {
 	return nil, false
 }
 
-// SchemaFiles lists the schema files under root, sorted: each module's
-// modules/<name>/schema/schema.go or modules/<name>/schema.go, then
-// database/schema.go. A module may keep its tables in only one of the two.
+// SchemaFiles lists the schema files under root, sorted:
+// modules/<name>/schema/schema.go and modules/<name>/schema.go, then
+// database/schema.go.
 func SchemaFiles(root string) ([]string, error) {
 	sub, err := filepath.Glob(filepath.Join(root, "modules", "*", "schema", "schema.go"))
 	if err != nil {
@@ -71,13 +71,6 @@ func SchemaFiles(root string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(root, "modules", "*", "schema.go"))
 	if err != nil {
 		return nil, err
-	}
-	for _, f := range sub {
-		legacy := filepath.Join(filepath.Dir(filepath.Dir(f)), "schema.go")
-		if slices.Contains(files, legacy) {
-			rel, _ := filepath.Rel(root, filepath.Dir(filepath.Dir(f)))
-			return nil, fmt.Errorf("%s declares tables in both schema.go and schema/schema.go; keep one", filepath.ToSlash(rel))
-		}
 	}
 	files = append(files, sub...)
 	slices.Sort(files)
@@ -91,13 +84,15 @@ func SchemaFiles(root string) ([]string, error) {
 // compiled or run. Tables are sorted by name and validated: unique names,
 // typed columns, known foreign key targets, and indexes on existing columns.
 // A table's Module is the module that owns it, "modules/tours", even when
-// its schema.go is in modules/tours/schema.
+// its schema.go is in modules/tours/schema. A module may declare tables in
+// only one of the two.
 func ParseProject(root string) (*Schema, error) {
 	files, err := SchemaFiles(root)
 	if err != nil {
 		return nil, err
 	}
 	out := &Schema{}
+	declares := map[string]bool{}
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {
@@ -116,6 +111,10 @@ func ParseProject(root string) (*Schema, error) {
 		info.SchemaDir = schemaDir
 		out.Tables = append(out.Tables, tables...)
 		if len(tables) > 0 {
+			if declares[mod] {
+				return nil, fmt.Errorf("%s declares tables in both schema.go and schema/schema.go; keep one", mod)
+			}
+			declares[mod] = true
 			if mod != "database" {
 				if err := addPackageDecls(&info, filepath.Dir(f)); err != nil {
 					return nil, err
