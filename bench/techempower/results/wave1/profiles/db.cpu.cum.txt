@@ -1,0 +1,68 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:50:37 MST
+Duration: 8.10s, Total samples = 38.92s (480.27%)
+Showing nodes accounting for 34.76s, 89.31% of 38.92s total
+Dropped 315 nodes (cum <= 0.19s)
+Showing top 60 nodes out of 86
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     30.83s 79.21%  internal/poll.ignoringEINTRIO (inline)
+    30.83s 79.21% 79.21%     30.83s 79.21%  syscall.rawsyscalln
+         0     0% 79.21%     30.83s 79.21%  syscall.syscall
+         0     0% 79.21%     30.83s 79.21%  syscall.syscalln
+         0     0% 79.21%     27.51s 70.68%  net/http.(*conn).serve
+         0     0% 79.21%     17.52s 45.02%  internal/poll.(*FD).Write
+         0     0% 79.21%     17.52s 45.02%  net.(*conn).Write
+         0     0% 79.21%     17.52s 45.02%  net.(*netFD).Write
+         0     0% 79.21%     17.51s 44.99%  syscall.Write (inline)
+         0     0% 79.21%     17.51s 44.99%  syscall.write
+         0     0% 79.21%     13.40s 34.43%  net.(*conn).Read
+         0     0% 79.21%     13.33s 34.25%  internal/poll.(*FD).Read
+         0     0% 79.21%     13.33s 34.25%  net.(*netFD).Read
+         0     0% 79.21%     13.32s 34.22%  syscall.Read (inline)
+         0     0% 79.21%     13.32s 34.22%  syscall.read
+         0     0% 79.21%     11.42s 29.34%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 79.21%     11.42s 29.34%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 79.21%     11.42s 29.34%  net/http.HandlerFunc.ServeHTTP
+         0     0% 79.21%     11.42s 29.34%  net/http.serverHandler.ServeHTTP
+         0     0% 79.21%     11.38s 29.24%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+         0     0% 79.21%     11.38s 29.24%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 79.21%     11.35s 29.16%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 79.21%     11.35s 29.16%  github.com/fletchhq/fletch/router.(*state).freeze.func1.1
+         0     0% 79.21%     11.35s 29.16%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.struct { ID int32 "json:\"id\""; RandomNumber int32 "json:\"randomNumber\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 79.21%     11.35s 29.16%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 79.21%     11.28s 28.98%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).db
+         0     0% 79.21%     11.28s 28.98%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.World
+         0     0% 79.21%     11.24s 28.88%  github.com/fletchhq/fletch/nock.One[go.shape.struct { ID int32 "db:\"id\""; Randomnumber int32 "db:\"randomnumber\"" }]
+         0     0% 79.21%     11.24s 28.88%  github.com/fletchhq/fletch/nock.each
+         0     0% 79.21%     11.24s 28.88%  github.com/fletchhq/fletch/nock.eachSQL
+         0     0% 79.21%     11.24s 28.88%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+         0     0% 79.21%     11.12s 28.57%  github.com/jackc/pgx/v5/pgxpool.(*Pool).Query
+         0     0% 79.21%     10.94s 28.11%  github.com/jackc/pgx/v5.(*Conn).Query
+         0     0% 79.21%     10.94s 28.11%  github.com/jackc/pgx/v5/pgxpool.(*Conn).Query
+         0     0% 79.21%     10.88s 27.95%  github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecStatement
+         0     0% 79.21%     10.81s 27.77%  github.com/jackc/pgx/v5/pgconn.(*PgConn).execExtendedSuffix
+         0     0% 79.21%      8.88s 22.82%  github.com/jackc/pgx/v5/pgconn.(*PgConn).flushWithPotentialWriteReadDeadlock
+         0     0% 79.21%      8.85s 22.74%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Flush
+     0.01s 0.026% 79.24%      8.76s 22.51%  net/http.(*response).finishRequest
+         0     0% 79.24%      8.74s 22.46%  bufio.(*Writer).Flush
+         0     0% 79.24%      8.67s 22.28%  net/http.checkConnErrorWriter.Write
+         0     0% 79.24%      7.18s 18.45%  bufio.(*Reader).Peek
+         0     0% 79.24%      7.18s 18.45%  bufio.(*Reader).fill
+         0     0% 79.24%      7.18s 18.45%  net/http.(*connReader).Read
+         0     0% 79.24%      6.38s 16.39%  runtime.mcall
+     0.01s 0.026% 79.27%      6.36s 16.34%  runtime.schedule
+         0     0% 79.27%      6.31s 16.21%  runtime.findRunnable
+         0     0% 79.27%      6.27s 16.11%  runtime.park_m
+         0     0% 79.27%      4.29s 11.02%  net/http.(*connReader).backgroundRead
+     2.02s  5.19% 84.46%      2.03s  5.22%  runtime.kevent
+         0     0% 84.46%      2.01s  5.16%  runtime.netpoll
+         0     0% 84.46%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage
+         0     0% 84.46%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*PgConn).receiveMessage
+         0     0% 84.46%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).readUntilRowDescription
+         0     0% 84.46%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).receiveMessage
+         0     0% 84.46%      1.93s  4.96%  github.com/jackc/pgx/v5/pgconn/internal/bgreader.(*BGReader).Read
+         0     0% 84.46%      1.93s  4.96%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive
+         0     0% 84.46%      1.93s  4.96%  github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next
+         0     0% 84.46%      1.93s  4.96%  io.ReadAtLeast
+     1.89s  4.86% 89.31%      1.89s  4.86%  runtime.usleep

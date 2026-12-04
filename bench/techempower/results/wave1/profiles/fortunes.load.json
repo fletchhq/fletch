@@ -1,0 +1,1 @@
+{"url":"http://127.0.0.1:18080/fortunes","connections":256,"pipeline":1,"duration_sec":10.000146834,"requests":691942,"rps":69193.18400880192,"p50_us":3178.496,"p90_us":3964.928,"p99_us":5832.704,"max_us":335544.32,"errors":0,"non_200":0,"bad_body":0,"bytes_read":979789872,"loadgen_cpu_util":0.36662741666299015}

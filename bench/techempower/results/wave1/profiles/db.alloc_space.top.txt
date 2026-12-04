@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 03:50:45 MST
+Duration: 8s, Total samples = 3.30GB 
+Showing nodes accounting for 3.20GB, 97.13% of 3.30GB total
+Dropped 59 nodes (cum <= 0.02GB)
+Showing top 30 nodes out of 69
+      flat  flat%   sum%        cum   cum%
+    0.38GB 11.41% 11.41%     0.38GB 11.41%  net/http.(*Request).WithContext
+    0.30GB  9.17% 20.59%     0.30GB  9.17%  net/textproto.readMIMEHeader
+    0.27GB  8.12% 28.71%     0.32GB  9.60%  context.(*cancelCtx).propagateCancel
+    0.27GB  8.11% 36.82%     2.22GB 67.33%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+    0.26GB  7.90% 44.71%     0.26GB  7.90%  net/http.Header.Clone (inline)
+    0.19GB  5.69% 50.41%     0.58GB 17.46%  net/http.readRequestLimit
+    0.18GB  5.32% 55.73%     0.18GB  5.32%  github.com/jackc/pgx/v5.(*Conn).getRows
+    0.15GB  4.52% 60.25%     0.78GB 23.80%  net/http.(*conn).readRequest
+    0.13GB  3.84% 64.09%     0.13GB  3.84%  context.(*cancelCtx).Done
+    0.12GB  3.76% 67.85%     0.12GB  3.76%  github.com/fletchhq/fletch/nock.Select (inline)
+    0.11GB  3.20% 71.05%     0.29GB  8.73%  context.withCancel (inline)
+    0.10GB  3.01% 74.06%     0.30GB  9.11%  github.com/jackc/pgx/v5/pgconn/ctxwatch.(*ContextWatcher).Watch
+    0.08GB  2.36% 76.41%     0.08GB  2.36%  net/url.parse
+    0.07GB  2.22% 78.64%     0.07GB  2.22%  internal/bytealg.MakeNoZero
+    0.07GB  2.03% 80.67%     0.20GB  6.11%  context.AfterFunc
+    0.06GB  1.82% 82.49%     0.14GB  4.28%  github.com/fletchhq/fletch/nock.render
+    0.06GB  1.78% 84.27%     0.06GB  1.78%  github.com/fletchhq/fletch/nock.Col[go.shape.int32].cmp (inline)
+    0.06GB  1.73% 86.00%     0.09GB  2.59%  golang.org/x/sync/semaphore.(*Weighted).Acquire
+    0.06GB  1.69% 87.69%     0.28GB  8.46%  github.com/fletchhq/fletch/bench/techempower/fletchapp.worldByID (inline)
+    0.05GB  1.47% 89.16%     0.05GB  1.47%  net.(*conn).Read
+    0.04GB  1.36% 90.52%     0.04GB  1.36%  github.com/jackc/pgx/v5.(*baseRows).Scan
+    0.03GB  0.89% 91.41%     0.03GB  0.89%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.WorldTable.AllColumns (inline)
+    0.03GB  0.87% 92.29%     1.05GB 31.97%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+    0.03GB  0.86% 93.14%     0.03GB  0.86%  container/list.(*List).insertValue (inline)
+    0.03GB  0.84% 93.99%     0.03GB  0.84%  context.WithValue
+    0.03GB   0.8% 94.79%     0.03GB   0.8%  github.com/jackc/pgx/v5/pgxpool.(*connResource).getPoolRows (inline)
+    0.02GB  0.74% 95.53%     1.23GB 37.19%  github.com/fletchhq/fletch/nock.One[go.shape.struct { ID int32 "db:\"id\""; Randomnumber int32 "db:\"randomnumber\"" }]
+    0.02GB  0.64% 96.17%     0.31GB  9.37%  context.WithCancel
+    0.02GB  0.59% 96.76%     0.27GB  8.21%  github.com/fletchhq/fletch.(*requestCtx).cancelable
+    0.01GB  0.37% 97.13%     0.07GB  2.19%  github.com/fletchhq/fletch/bench/techempower/fletchapp/db.(*WorldRow).ScanRow

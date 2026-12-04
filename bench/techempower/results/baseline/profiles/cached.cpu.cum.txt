@@ -1,0 +1,68 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:00:17 MST
+Duration: 8.10s, Total samples = 30.21s (372.81%)
+Showing nodes accounting for 26.60s, 88.05% of 30.21s total
+Dropped 251 nodes (cum <= 0.15s)
+Showing top 60 nodes out of 92
+      flat  flat%   sum%        cum   cum%
+     0.01s 0.033% 0.033%     26.63s 88.15%  net/http.(*conn).serve
+         0     0% 0.033%     21.38s 70.77%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 0.033%     21.38s 70.77%  github.com/fletchhq/fletch.(*streamSet).track.func1
+         0     0% 0.033%     21.38s 70.77%  net/http.HandlerFunc.ServeHTTP
+         0     0% 0.033%     21.38s 70.77%  net/http.serverHandler.ServeHTTP
+     0.01s 0.033% 0.066%     21.35s 70.67%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 0.066%     21.34s 70.64%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 0.066%     21.34s 70.64%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 0.066%     21.33s 70.61%  github.com/fletchhq/fletch.recoverHandler.func1
+         0     0% 0.066%     21.33s 70.61%  github.com/fletchhq/fletch.renderEnvMiddleware.func1.1
+         0     0% 0.066%     21.31s 70.54%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0% 0.066%     21.29s 70.47%  github.com/fletchhq/fletch.dbMiddleware.func1.1
+         0     0% 0.066%     21.29s 70.47%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 0.066%     21.29s 70.47%  github.com/fletchhq/fletch/router.(*state).freeze.func1.1
+         0     0% 0.066%     21.28s 70.44%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.[]uint8,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+         0     0% 0.066%     21.28s 70.44%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+     0.07s  0.23%   0.3%     21.02s 69.58%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).cachedWorlds
+     0.16s  0.53%  0.83%     20.29s 67.16%  github.com/fletchhq/fletch/cache.(*memoryCache).Get
+     0.29s  0.96%  1.79%     13.84s 45.81%  runtime.lock2
+         0     0%  1.79%     13.84s 45.81%  runtime.lockWithRank (inline)
+     0.10s  0.33%  2.12%     12.50s 41.38%  internal/sync.(*Mutex).Unlock (inline)
+         0     0%  2.12%     12.50s 41.38%  sync.(*Mutex).Unlock
+     0.06s   0.2%  2.32%     12.40s 41.05%  internal/sync.(*Mutex).unlockSlow
+         0     0%  2.32%     12.34s 40.85%  internal/sync.runtime_Semrelease
+     0.01s 0.033%  2.35%     12.34s 40.85%  runtime.semrelease1
+         0     0%  2.35%     10.87s 35.98%  runtime.semasleep
+    10.86s 35.95% 38.30%     10.86s 35.95%  runtime.pthread_cond_wait
+     0.08s  0.26% 38.56%      7.06s 23.37%  internal/sync.(*Mutex).Lock (inline)
+         0     0% 38.56%      7.06s 23.37%  sync.(*Mutex).Lock (inline)
+     0.13s  0.43% 38.99%      6.98s 23.10%  internal/sync.(*Mutex).lockSlow
+         0     0% 38.99%      6.79s 22.48%  internal/sync.runtime_SemacquireMutex
+     0.02s 0.066% 39.06%      6.79s 22.48%  runtime.semacquire1
+         0     0% 39.06%      6.14s 20.32%  runtime.unlock (inline)
+     0.10s  0.33% 39.39%      6.14s 20.32%  runtime.unlock2
+         0     0% 39.39%      6.14s 20.32%  runtime.unlockWithRank (inline)
+         0     0% 39.39%      6.08s 20.13%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 39.39%      6.08s 20.13%  syscall.syscall
+         0     0% 39.39%      6.08s 20.13%  syscall.syscalln
+     6.07s 20.09% 59.48%      6.07s 20.09%  syscall.rawsyscalln
+     0.04s  0.13% 59.62%         6s 19.86%  runtime.unlock2Wake
+         0     0% 59.62%      5.99s 19.83%  runtime.semawakeup
+     5.90s 19.53% 79.15%      5.91s 19.56%  runtime.pthread_cond_signal
+         0     0% 79.15%      3.69s 12.21%  net/http.(*response).finishRequest
+         0     0% 79.15%      3.68s 12.18%  bufio.(*Writer).Flush
+         0     0% 79.15%      3.68s 12.18%  internal/poll.(*FD).Write
+         0     0% 79.15%      3.68s 12.18%  net.(*conn).Write
+         0     0% 79.15%      3.68s 12.18%  net.(*netFD).Write
+         0     0% 79.15%      3.68s 12.18%  net/http.checkConnErrorWriter.Write
+         0     0% 79.15%      3.68s 12.18%  syscall.Write (inline)
+         0     0% 79.15%      3.68s 12.18%  syscall.write
+     2.69s  8.90% 88.05%      2.69s  8.90%  runtime.usleep
+         0     0% 88.05%      2.62s  8.67%  runtime.osyield (inline)
+         0     0% 88.05%      2.42s  8.01%  net.(*conn).Read
+         0     0% 88.05%      2.41s  7.98%  internal/poll.(*FD).Read
+         0     0% 88.05%      2.41s  7.98%  net.(*netFD).Read
+         0     0% 88.05%      2.40s  7.94%  syscall.Read (inline)
+         0     0% 88.05%      2.40s  7.94%  syscall.read
+         0     0% 88.05%      1.86s  6.16%  runtime.mcall
+         0     0% 88.05%      1.78s  5.89%  runtime.park_m
+         0     0% 88.05%      1.50s  4.97%  bufio.(*Reader).Peek

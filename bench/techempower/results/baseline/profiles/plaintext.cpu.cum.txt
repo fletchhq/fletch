@@ -1,0 +1,68 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 02:58:57 MST
+Duration: 8.10s, Total samples = 40s (493.68%)
+Showing nodes accounting for 36.99s, 92.47% of 40s total
+Dropped 300 nodes (cum <= 0.20s)
+Showing top 60 nodes out of 86
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     31.86s 79.65%  net/http.(*conn).serve
+    31.85s 79.62% 79.62%     31.85s 79.62%  syscall.rawsyscalln
+         0     0% 79.62%     31.85s 79.62%  syscall.syscall
+         0     0% 79.62%     31.85s 79.62%  syscall.syscalln
+         0     0% 79.62%     29.23s 73.08%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 79.62%     26.91s 67.27%  net/http.(*response).finishRequest
+         0     0% 79.62%     26.89s 67.22%  bufio.(*Writer).Flush
+     0.01s 0.025% 79.65%     26.74s 66.85%  internal/poll.(*FD).Write
+         0     0% 79.65%     26.74s 66.85%  net.(*conn).Write
+         0     0% 79.65%     26.74s 66.85%  net.(*netFD).Write
+         0     0% 79.65%     26.74s 66.85%  net/http.checkConnErrorWriter.Write
+         0     0% 79.65%     26.72s 66.80%  syscall.Write (inline)
+         0     0% 79.65%     26.72s 66.80%  syscall.write
+         0     0% 79.65%      4.99s 12.47%  runtime.mcall
+     0.01s 0.025% 79.67%      4.87s 12.17%  runtime.schedule
+         0     0% 79.67%      4.66s 11.65%  runtime.park_m
+         0     0% 79.67%      4.63s 11.58%  runtime.findRunnable
+     0.01s 0.025% 79.70%      3.19s  7.98%  net/http.serverHandler.ServeHTTP
+     0.02s  0.05% 79.75%      3.18s  7.95%  net/http.HandlerFunc.ServeHTTP
+         0     0% 79.75%      3.17s  7.92%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 79.75%      3.17s  7.92%  github.com/fletchhq/fletch.(*streamSet).track.func1
+         0     0% 79.75%      3.09s  7.72%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 79.75%      3.08s  7.70%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 79.75%      3.06s  7.65%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 79.75%      2.64s  6.60%  crypto/rand.Text
+         0     0% 79.75%      2.63s  6.58%  crypto/internal/fips140/drbg.Read
+     0.01s 0.025% 79.77%      2.63s  6.58%  crypto/internal/sysrand.Read
+         0     0% 79.77%      2.63s  6.58%  crypto/rand.Read
+         0     0% 79.77%      2.62s  6.55%  crypto/internal/sysrand.read (inline)
+         0     0% 79.77%      2.62s  6.55%  internal/syscall/unix.ARC4Random
+         0     0% 79.77%      2.53s  6.33%  net.(*conn).Read
+         0     0% 79.77%      2.51s  6.28%  internal/poll.(*FD).Read
+         0     0% 79.77%      2.51s  6.28%  net.(*netFD).Read
+         0     0% 79.77%      2.51s  6.28%  syscall.Read (inline)
+         0     0% 79.77%      2.51s  6.28%  syscall.read
+     2.35s  5.88% 85.65%      2.35s  5.88%  runtime.usleep
+     2.09s  5.22% 90.88%      2.09s  5.22%  runtime.kevent
+     0.01s 0.025% 90.90%      2.06s  5.15%  runtime.netpoll
+     0.01s 0.025% 90.92%      1.87s  4.67%  runtime.systemstack
+     0.01s 0.025% 90.95%      1.75s  4.38%  runtime.stealWork
+         0     0% 90.95%      1.72s  4.30%  runtime.runqgrab
+         0     0% 90.95%      1.72s  4.30%  runtime.runqsteal
+     0.01s 0.025% 90.97%      1.33s  3.33%  bufio.(*Reader).Peek
+         0     0% 90.97%      1.32s  3.30%  bufio.(*Reader).fill
+         0     0% 90.97%      1.32s  3.30%  net/http.(*connReader).Read
+         0     0% 90.97%      1.23s  3.08%  net/http.(*connReader).backgroundRead
+         0     0% 90.97%      0.94s  2.35%  runtime.gcBgMarkWorker.func2
+     0.01s 0.025% 91.00%      0.94s  2.35%  runtime.gcDrain
+         0     0% 91.00%      0.81s  2.02%  runtime.gcDrainMarkWorkerDedicated (inline)
+         0     0% 91.00%      0.73s  1.82%  runtime.lock (partial-inline)
+         0     0% 91.00%      0.73s  1.82%  runtime.lock2
+         0     0% 91.00%      0.73s  1.82%  runtime.lockWithRank (inline)
+         0     0% 91.00%      0.68s  1.70%  runtime.gcBgMarkWorker
+         0     0% 91.00%      0.63s  1.57%  runtime.osyield (inline)
+         0     0% 91.00%      0.62s  1.55%  runtime.semasleep
+     0.58s  1.45% 92.45%      0.58s  1.45%  runtime.pthread_cond_wait
+         0     0% 92.45%      0.50s  1.25%  runtime.stopm
+         0     0% 92.45%      0.48s  1.20%  runtime.mPark (inline)
+         0     0% 92.45%      0.48s  1.20%  runtime.notesleep
+     0.01s 0.025% 92.47%      0.43s  1.07%  runtime.wakep

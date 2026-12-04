@@ -83,13 +83,14 @@ func (c *Ctx) ResponseWriter() http.ResponseWriter {
 // when encoding fails.
 func (c *Ctx) JSON(status int, v any) error {
 	c.check()
-	b, err := json.Marshal(v)
+	e, b, err := encodeJSON(v)
 	if err != nil {
 		return err
 	}
 	c.w.Header().Set("Content-Type", "application/json")
 	c.w.WriteHeader(status)
 	_, err = c.w.Write(b)
+	e.release()
 	return err
 }
 

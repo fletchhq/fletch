@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 02:59:05 MST
+Duration: 8s, Total samples = 11.24GB 
+Showing nodes accounting for 11.11GB, 98.87% of 11.24GB total
+Dropped 49 nodes (cum <= 0.06GB)
+Showing top 30 nodes out of 44
+      flat  flat%   sum%        cum   cum%
+    4.04GB 36.00% 36.00%     4.04GB 36.00%  net/http.(*Request).WithContext (partial-inline)
+    1.05GB  9.33% 45.33%     1.05GB  9.33%  net/textproto.readMIMEHeader
+    0.94GB  8.39% 53.72%     0.94GB  8.39%  net/http.Header.Clone (inline)
+    0.91GB  8.14% 61.85%     0.91GB  8.14%  context.WithValue
+    0.84GB  7.43% 69.29%     0.86GB  7.69%  net/textproto.MIMEHeader.Set (inline)
+    0.68GB  6.05% 75.34%     2.08GB 18.49%  net/http.readRequestLimit
+    0.60GB  5.38% 80.72%     2.88GB 25.67%  net/http.(*conn).readRequest
+    0.54GB  4.78% 85.50%     0.79GB  7.03%  context.(*cancelCtx).propagateCancel
+    0.34GB  3.06% 88.56%     1.13GB 10.10%  context.withCancel (inline)
+    0.30GB  2.65% 91.21%     0.30GB  2.65%  net/url.parse
+    0.25GB  2.25% 93.46%     0.25GB  2.25%  context.(*cancelCtx).Done
+    0.18GB  1.57% 95.04%     0.18GB  1.57%  net.(*conn).Read
+    0.10GB  0.93% 95.97%     8.14GB 72.41%  github.com/fletchhq/fletch.(*streamSet).track.func1
+    0.07GB  0.63% 96.61%     0.48GB  4.26%  github.com/fletchhq/fletch.withRenderEnv
+    0.06GB  0.54% 97.14%     1.19GB 10.64%  context.WithCancel
+    0.06GB  0.53% 97.68%     0.06GB  0.53%  net/textproto.canonicalMIMEHeaderKey
+    0.06GB  0.52% 98.20%     0.06GB  0.52%  crypto/rand.Text
+    0.04GB  0.39% 98.59%     3.83GB 34.07%  github.com/fletchhq/fletch.recoverHandler.func1
+    0.03GB  0.29% 98.87%     5.62GB 50.02%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 98.87%     2.62GB 23.36%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0% 98.87%     8.14GB 72.41%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 98.87%     0.94GB  8.39%  github.com/fletchhq/fletch.(*statusWriter).WriteHeader
+         0     0% 98.87%     0.94GB  8.39%  github.com/fletchhq/fletch.(*streamWriter).WriteHeader
+         0     0% 98.87%     1.82GB 16.22%  github.com/fletchhq/fletch.dbMiddleware.func1.1
+         0     0% 98.87%     3.78GB 33.68%  github.com/fletchhq/fletch.renderEnvMiddleware.func1.1
+         0     0% 98.87%     0.10GB   0.9%  github.com/fletchhq/fletch/assets.NewContext (inline)
+         0     0% 98.87%     1.04GB  9.28%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 98.87%     0.10GB  0.93%  github.com/fletchhq/fletch/crest.WithAssetResolver (inline)
+         0     0% 98.87%     0.10GB  0.92%  github.com/fletchhq/fletch/data.WithDB
+         0     0% 98.87%     0.10GB  0.89%  github.com/fletchhq/fletch/elements/img/rt.WithService (inline)

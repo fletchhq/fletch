@@ -1,0 +1,30 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/fletchhq/fletch/bench/techempower
+cpu: Apple M5 Pro
+BenchmarkPlaintext-18          	 1281966	       949.6 ns/op	    2328 B/op	      26 allocs/op
+BenchmarkPlaintext-18          	  946244	      1068 ns/op	    2328 B/op	      26 allocs/op
+BenchmarkPlaintext-18          	 1000000	      1005 ns/op	    2328 B/op	      26 allocs/op
+BenchmarkPlaintext-18          	 1000000	      1002 ns/op	    2328 B/op	      26 allocs/op
+BenchmarkPlaintext-18          	 1235940	       967.9 ns/op	    2328 B/op	      26 allocs/op
+BenchmarkPlaintext-18          	 1265523	       948.8 ns/op	    2328 B/op	      26 allocs/op
+BenchmarkJSON-18               	 1095290	      1073 ns/op	    2377 B/op	      28 allocs/op
+BenchmarkJSON-18               	 1000000	      1030 ns/op	    2377 B/op	      28 allocs/op
+BenchmarkJSON-18               	 1000000	      1088 ns/op	    2377 B/op	      28 allocs/op
+BenchmarkJSON-18               	 1000000	      1056 ns/op	    2377 B/op	      28 allocs/op
+BenchmarkJSON-18               	 1000000	      1149 ns/op	    2377 B/op	      28 allocs/op
+BenchmarkJSON-18               	 1000000	      1130 ns/op	    2377 B/op	      28 allocs/op
+BenchmarkFortunesCrest-18      	  373045	      3008 ns/op	    7762 B/op	      51 allocs/op
+BenchmarkFortunesCrest-18      	  419294	      2945 ns/op	    7762 B/op	      51 allocs/op
+BenchmarkFortunesCrest-18      	  370366	      3054 ns/op	    7762 B/op	      51 allocs/op
+BenchmarkFortunesCrest-18      	  397332	      3148 ns/op	    7762 B/op	      51 allocs/op
+BenchmarkFortunesCrest-18      	  348098	      3355 ns/op	    7762 B/op	      51 allocs/op
+BenchmarkFortunesCrest-18      	  401598	      3041 ns/op	    7762 B/op	      51 allocs/op
+BenchmarkCachedWorlds100-18    	   61393	     17251 ns/op	   14043 B/op	     332 allocs/op
+BenchmarkCachedWorlds100-18    	   72168	     16304 ns/op	   14044 B/op	     332 allocs/op
+BenchmarkCachedWorlds100-18    	   77350	     15731 ns/op	   14042 B/op	     332 allocs/op
+BenchmarkCachedWorlds100-18    	   70394	     15617 ns/op	   14047 B/op	     332 allocs/op
+BenchmarkCachedWorlds100-18    	   77565	     15679 ns/op	   14043 B/op	     332 allocs/op
+BenchmarkCachedWorlds100-18    	   69414	     19557 ns/op	   14039 B/op	     332 allocs/op
+PASS
+ok  	github.com/fletchhq/fletch/bench/techempower	27.803s

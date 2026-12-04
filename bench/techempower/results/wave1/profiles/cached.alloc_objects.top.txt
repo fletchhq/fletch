@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 03:51:40 MST
+Duration: 8s, Total samples = 24935329 
+Showing nodes accounting for 24908274, 99.89% of 24935329 total
+Dropped 44 nodes (cum <= 124676)
+Showing top 30 nodes out of 40
+      flat  flat%   sum%        cum   cum%
+   4323777 17.34% 17.34%    4323777 17.34%  net/textproto.readMIMEHeader
+   2682373 10.76% 28.10%    2682373 10.76%  net/http.Header.Clone (inline)
+   1887436  7.57% 35.67%    1887436  7.57%  net/url.parseQuery
+   1813107  7.27% 42.94%   11532138 46.25%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+   1740512  6.98% 49.92%    1740512  6.98%  net/http.(*Request).WithContext (partial-inline)
+   1446383  5.80% 55.72%    9790190 39.26%  net/http.(*conn).readRequest
+   1048592  4.21% 59.92%    1049958  4.21%  net/http.(*chunkWriter).Write
+   1042102  4.18% 64.10%    1042102  4.18%  net.(*conn).Read
+    928469  3.72% 67.83%     928469  3.72%  context.WithValue
+    858280  3.44% 71.27%     858280  3.44%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).cachedWorlds
+    851981  3.42% 74.69%    8881553 35.62%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    850589  3.41% 78.10%    6821108 27.36%  net/http.readRequestLimit
+    830141  3.33% 81.43%    5421207 21.74%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.[]uint8,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    822954  3.30% 84.73%     822954  3.30%  net/url.parse
+    819237  3.29% 88.01%     819237  3.29%  net/textproto.(*Reader).ReadLine (inline)
+    766829  3.08% 91.09%     766829  3.08%  context.withCancel (inline)
+    753676  3.02% 94.11%    1520505  6.10%  context.WithCancel
+    720929  2.89% 97.00%    2608365 10.46%  net/url.ParseQuery (inline)
+    720907  2.89% 99.89%     720907  2.89%  net/http.(*connReader).startBackgroundRead
+         0     0% 99.89%    1049958  4.21%  bufio.(*Writer).Write
+         0     0% 99.89%   13367737 53.61%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 99.89%    1049958  4.21%  github.com/fletchhq/fletch.(*respWriter).Write
+         0     0% 99.89%    2682373 10.76%  github.com/fletchhq/fletch.(*respWriter).WriteHeader
+         0     0% 99.89%    2608365 10.46%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*CountInput).Bind
+         0     0% 99.89%    8881553 35.62%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 99.89%    3732786 14.97%  github.com/fletchhq/fletch/router.(*Ctx).JSON
+         0     0% 99.89%    2608365 10.46%  github.com/fletchhq/fletch/router.(*Ctx).Query
+         0     0% 99.89%    2608365 10.46%  github.com/fletchhq/fletch/router.(*Ctx).QueryAll (inline)
+         0     0% 99.89%   13367737 53.61%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 99.89%   13363641 53.59%  github.com/fletchhq/fletch/router.(*route).serve

@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 02:59:37 MST
+Duration: 8.10s, Total samples = 26.84s (331.22%)
+Showing nodes accounting for 24.96s, 93.00% of 26.84s total
+Dropped 358 nodes (cum <= 0.13s)
+Showing top 40 nodes out of 135
+      flat  flat%   sum%        cum   cum%
+    14.65s 54.58% 54.58%     14.65s 54.58%  syscall.rawsyscalln
+     3.29s 12.26% 66.84%      3.29s 12.26%  runtime.usleep
+     2.78s 10.36% 77.20%      2.78s 10.36%  runtime.kevent
+     2.72s 10.13% 87.33%      2.72s 10.13%  runtime.pthread_cond_wait
+     0.85s  3.17% 90.50%      0.85s  3.17%  runtime.pthread_cond_signal
+     0.20s  0.75% 91.24%      0.20s  0.75%  runtime.step
+     0.13s  0.48% 91.73%      0.41s  1.53%  runtime.pcvalue
+     0.09s  0.34% 92.06%      0.16s   0.6%  runtime.scanObjectsSmall
+     0.03s  0.11% 92.18%      1.44s  5.37%  runtime.lock2
+     0.02s 0.075% 92.25%      0.25s  0.93%  runtime.(*Frames).Next
+     0.02s 0.075% 92.32%      0.19s  0.71%  runtime.mallocgc
+     0.02s 0.075% 92.40%      0.19s  0.71%  runtime.newInlineUnwinder
+     0.02s 0.075% 92.47%      2.12s  7.90%  runtime.runqgrab
+     0.02s 0.075% 92.55%      0.22s  0.82%  runtime.scanSpan
+     0.02s 0.075% 92.62%      0.29s  1.08%  runtime.tracebackPCs
+     0.01s 0.037% 92.66%     14.31s 53.32%  database/sql.(*DB).queryDC
+     0.01s 0.037% 92.70%      0.16s   0.6%  database/sql.(*Rows).close
+     0.01s 0.037% 92.73%     15.61s 58.16%  github.com/fletchhq/fletch.dbMiddleware.func1.1
+     0.01s 0.037% 92.77%     15.63s 58.23%  github.com/fletchhq/fletch/router.(*route).serve
+     0.01s 0.037% 92.81%     15.60s 58.12%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Queries string "query:\"queries\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.QueriesInput].func1
+     0.01s 0.037% 92.85%      0.32s  1.19%  github.com/jackc/pgx/v5/pgconn.(*PgConn).enterPotentialWriteReadDeadlock (inline)
+     0.01s 0.037% 92.88%      2.39s  8.90%  github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage
+     0.01s 0.037% 92.92%     11.84s 44.11%  net.(*netFD).Write
+     0.01s 0.037% 92.96%      0.14s  0.52%  runtime.(*unwinder).resolveInternal
+     0.01s 0.037% 93.00%      9.18s 34.20%  runtime.schedule
+         0     0% 93.00%      0.29s  1.08%  bufio.(*Reader).Peek
+         0     0% 93.00%      0.29s  1.08%  bufio.(*Reader).fill
+         0     0% 93.00%      0.51s  1.90%  bufio.(*Writer).Flush
+         0     0% 93.00%     15.19s 56.59%  database/sql.(*DB).QueryContext
+         0     0% 93.00%     15.19s 56.59%  database/sql.(*DB).QueryContext.func1
+         0     0% 93.00%      0.88s  3.28%  database/sql.(*DB).conn
+         0     0% 93.00%     15.19s 56.59%  database/sql.(*DB).query
+         0     0% 93.00%     14.25s 53.09%  database/sql.(*DB).queryDC.func1
+         0     0% 93.00%     15.19s 56.59%  database/sql.(*DB).retry
+         0     0% 93.00%      0.14s  0.52%  database/sql.(*Rows).Next
+         0     0% 93.00%      0.77s  2.87%  database/sql.(*driverConn).resetSession
+         0     0% 93.00%     14.24s 53.06%  database/sql.ctxDriverQuery
+         0     0% 93.00%     14.29s 53.24%  database/sql.withLock
+         0     0% 93.00%     15.61s 58.16%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0% 93.00%     15.63s 58.23%  github.com/fletchhq/fletch.(*App).outerHandler.func1

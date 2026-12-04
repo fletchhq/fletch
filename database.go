@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"reflect"
 	"time"
 
@@ -88,14 +87,6 @@ func sqlView(v any) *sql.DB {
 		return db
 	}
 	return nil
-}
-
-// appContext puts the app in every request's context, for Pool, ReadDB, and
-// the Live pages it serves.
-func (a *App) appContext(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), appKey{}, a)))
-	})
 }
 
 // requestApp is the app serving ctx's request; it works with a *live.Ctx too.

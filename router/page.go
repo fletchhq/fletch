@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"reflect"
-	"strings"
 )
 
 // PageResult is the answer of a page or form route: a rendered body, a
@@ -171,9 +170,10 @@ func writePage(c *Ctx, p *PageResult) {
 		c.w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	var b strings.Builder
+	b := getBuffer()
+	defer putBuffer(b)
 	if p.Body != nil {
-		if err := p.Body.Render(c.Context(), &b); err != nil {
+		if err := p.Body.Render(c.Context(), b); err != nil {
 			writePageErr(c, err, http.StatusInternalServerError)
 			return
 		}
@@ -203,7 +203,7 @@ func writePage(c *Ctx, p *PageResult) {
 		h.Set("Cache-Control", "no-store")
 	}
 	c.w.WriteHeader(status)
-	io.WriteString(c.w, b.String())
+	c.w.Write(b.Bytes())
 }
 
 // writePageErr answers err with the error page, or as text/plain. Only a

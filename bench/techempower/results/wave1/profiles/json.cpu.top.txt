@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:50:23 MST
+Duration: 8.10s, Total samples = 30.41s (375.34%)
+Showing nodes accounting for 29.57s, 97.24% of 30.41s total
+Dropped 202 nodes (cum <= 0.15s)
+Showing top 40 nodes out of 55
+      flat  flat%   sum%        cum   cum%
+    20.96s 68.92% 68.92%     20.96s 68.92%  syscall.rawsyscalln
+     2.71s  8.91% 77.84%      2.71s  8.91%  runtime.usleep
+     2.43s  7.99% 85.83%      2.43s  7.99%  runtime.pthread_cond_wait
+     2.22s  7.30% 93.13%      2.22s  7.30%  runtime.kevent
+     1.14s  3.75% 96.88%      1.14s  3.75%  runtime.pthread_cond_signal
+     0.03s 0.099% 96.97%      1.38s  4.54%  runtime.stealWork
+     0.02s 0.066% 97.04%      8.14s 26.77%  runtime.findRunnable
+     0.02s 0.066% 97.11%      1.62s  5.33%  runtime.lock2
+     0.01s 0.033% 97.14%      9.06s 29.79%  bufio.(*Reader).Peek
+     0.01s 0.033% 97.17%     11.34s 37.29%  bufio.(*Writer).Flush
+     0.01s 0.033% 97.20%      0.16s  0.53%  net/http.(*conn).readRequest
+     0.01s 0.033% 97.24%      1.35s  4.44%  runtime.runqgrab
+         0     0% 97.24%      9.05s 29.76%  bufio.(*Reader).fill
+         0     0% 97.24%      9.69s 31.86%  internal/poll.(*FD).Read
+         0     0% 97.24%     11.29s 37.13%  internal/poll.(*FD).Write
+         0     0% 97.24%     20.97s 68.96%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 97.24%      9.70s 31.90%  net.(*conn).Read
+         0     0% 97.24%     11.29s 37.13%  net.(*conn).Write
+         0     0% 97.24%      9.69s 31.86%  net.(*netFD).Read
+         0     0% 97.24%     11.29s 37.13%  net.(*netFD).Write
+         0     0% 97.24%     20.84s 68.53%  net/http.(*conn).serve
+         0     0% 97.24%      9.05s 29.76%  net/http.(*connReader).Read
+         0     0% 97.24%      0.65s  2.14%  net/http.(*connReader).backgroundRead
+         0     0% 97.24%     11.36s 37.36%  net/http.(*response).finishRequest
+         0     0% 97.24%     11.29s 37.13%  net/http.checkConnErrorWriter.Write
+         0     0% 97.24%      0.22s  0.72%  runtime.gcBgMarkWorker.func2
+         0     0% 97.24%      0.22s  0.72%  runtime.gcDrain
+         0     0% 97.24%      0.16s  0.53%  runtime.gcDrainMarkWorkerDedicated (inline)
+         0     0% 97.24%      0.77s  2.53%  runtime.injectglist
+         0     0% 97.24%      0.72s  2.37%  runtime.injectglist.func1
+         0     0% 97.24%      1.62s  5.33%  runtime.lock (inline)
+         0     0% 97.24%      1.62s  5.33%  runtime.lockWithRank (inline)
+         0     0% 97.24%      2.21s  7.27%  runtime.mPark (inline)
+         0     0% 97.24%      8.38s 27.56%  runtime.mcall
+         0     0% 97.24%      2.18s  7.17%  runtime.netpoll
+         0     0% 97.24%      0.20s  0.66%  runtime.newproc.func1
+         0     0% 97.24%      2.21s  7.27%  runtime.notesleep
+         0     0% 97.24%      1.08s  3.55%  runtime.notewakeup
+         0     0% 97.24%      1.37s  4.51%  runtime.osyield (inline)
+         0     0% 97.24%      8.29s 27.26%  runtime.park_m

@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_objects
+Time: 2026-12-04 03:00:25 MST
+Duration: 8s, Total samples = 57326238 
+Showing nodes accounting for 55291621, 96.45% of 57326238 total
+Dropped 76 nodes (cum <= 286631)
+Showing top 30 nodes out of 51
+      flat  flat%   sum%        cum   cum%
+  23069024 40.24% 40.24%   23167329 40.41%  github.com/fletchhq/fletch/bench/techempower/fletchapp.cacheKey (inline)
+  22004384 38.38% 78.63%   22009065 38.39%  github.com/fletchhq/fletch/cache.(*memoryCache).Get
+   1769552  3.09% 81.71%    1769552  3.09%  context.WithValue
+   1283259  2.24% 83.95%    1283259  2.24%  net/http.(*Request).WithContext (partial-inline)
+   1188190  2.07% 86.02%    1188190  2.07%  net/textproto.readMIMEHeader
+    901212  1.57% 87.60%    1228897  2.14%  net/textproto.MIMEHeader.Set (inline)
+    656946  1.15% 88.74%     656946  1.15%  net/http.Header.Clone (inline)
+    500540  0.87% 89.62%     500540  0.87%  net/url.parseQuery
+    425990  0.74% 90.36%     425990  0.74%  net/textproto.canonicalMIMEHeaderKey
+    412909  0.72% 91.08%    1013010  1.77%  context.withCancel (inline)
+    394108  0.69% 91.77%     600101  1.05%  context.(*cancelCtx).propagateCancel
+    393222  0.69% 92.45%     393222  0.69%  net/http.(*chunkWriter).Write
+    316808  0.55% 93.00%    2511544  4.38%  net/http.(*conn).readRequest
+    294917  0.51% 93.52%    1307927  2.28%  context.WithCancel
+    262152  0.46% 93.98%    1048621  1.83%  github.com/fletchhq/fletch.withRenderEnv
+    262148  0.46% 94.43%   48129400 83.96%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    240304  0.42% 94.85%   47191941 82.32%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.[]uint8,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    227807   0.4% 95.25%    1892995  3.30%  net/http.readRequestLimit
+    196611  0.34% 95.59%   52542052 91.65%  github.com/fletchhq/fletch.RequestID.func1
+    174771   0.3% 95.90%     675311  1.18%  net/url.ParseQuery (inline)
+    163847  0.29% 96.18%   54361024 94.83%  github.com/fletchhq/fletch.(*streamSet).track.func1
+    152920  0.27% 96.45%   50590536 88.25%  github.com/fletchhq/fletch.recoverHandler.func1
+         0     0% 96.45%     393222  0.69%  bufio.(*Writer).Write
+         0     0% 96.45%     350385  0.61%  encoding/json.Marshal (inline)
+         0     0% 96.45%     350385  0.61%  encoding/json/v2.Marshal
+         0     0% 96.45%   49162826 85.76%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0% 96.45%   54361024 94.83%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 96.45%     393222  0.69%  github.com/fletchhq/fletch.(*statusWriter).Write
+         0     0% 96.45%     656946  1.15%  github.com/fletchhq/fletch.(*statusWriter).WriteHeader
+         0     0% 96.45%     393222  0.69%  github.com/fletchhq/fletch.(*streamWriter).Write

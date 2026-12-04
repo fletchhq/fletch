@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 02:59:24 MST
+Duration: 8.11s, Total samples = 42.52s (524.59%)
+Showing nodes accounting for 40.28s, 94.73% of 42.52s total
+Dropped 402 nodes (cum <= 0.21s)
+Showing top 40 nodes out of 121
+      flat  flat%   sum%        cum   cum%
+    32.09s 75.47% 75.47%     32.09s 75.47%  syscall.rawsyscalln
+     2.83s  6.66% 82.13%      2.83s  6.66%  runtime.usleep
+     2.38s  5.60% 87.72%      2.38s  5.60%  runtime.kevent
+     1.64s  3.86% 91.58%      1.65s  3.88%  runtime.pthread_cond_wait
+     0.78s  1.83% 93.41%      0.78s  1.83%  runtime.pthread_cond_signal
+     0.22s  0.52% 93.93%      0.22s  0.52%  runtime.pthread_kill
+     0.13s  0.31% 94.24%      0.29s  0.68%  runtime.pcvalue
+     0.05s  0.12% 94.36%      1.81s  4.26%  runtime.lock2
+     0.03s 0.071% 94.43%      1.34s  3.15%  runtime.runqgrab
+     0.02s 0.047% 94.47%      2.84s  6.68%  database/sql.(*DB).conn
+     0.02s 0.047% 94.52%      0.43s  1.01%  runtime.markroot
+     0.01s 0.024% 94.54%     13.61s 32.01%  database/sql.(*DB).queryDC
+     0.01s 0.024% 94.57%     16.47s 38.73%  database/sql.(*DB).retry
+     0.01s 0.024% 94.59%     16.82s 39.56%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).db
+     0.01s 0.024% 94.61%     12.98s 30.53%  github.com/jackc/pgx/v5/pgconn.(*PgConn).execExtendedSuffix
+     0.01s 0.024% 94.64%     13.35s 31.40%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Flush
+     0.01s 0.024% 94.66%      2.17s  5.10%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive
+     0.01s 0.024% 94.68%      2.16s  5.08%  github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next
+     0.01s 0.024% 94.71%      8.39s 19.73%  net/http.checkConnErrorWriter.Write
+     0.01s 0.024% 94.73%      0.22s  0.52%  runtime.mallocgc
+         0     0% 94.73%      5.79s 13.62%  bufio.(*Reader).Peek
+         0     0% 94.73%      5.79s 13.62%  bufio.(*Reader).fill
+         0     0% 94.73%      8.44s 19.85%  bufio.(*Writer).Flush
+         0     0% 94.73%      0.25s  0.59%  crypto/internal/fips140/drbg.Read
+         0     0% 94.73%      0.25s  0.59%  crypto/internal/sysrand.Read
+         0     0% 94.73%      0.25s  0.59%  crypto/internal/sysrand.read (inline)
+         0     0% 94.73%      0.25s  0.59%  crypto/rand.Read
+         0     0% 94.73%      0.25s  0.59%  crypto/rand.Text
+         0     0% 94.73%     16.47s 38.73%  database/sql.(*DB).QueryContext
+         0     0% 94.73%     16.46s 38.71%  database/sql.(*DB).QueryContext.func1
+         0     0% 94.73%     16.46s 38.71%  database/sql.(*DB).query
+         0     0% 94.73%     13.52s 31.80%  database/sql.(*DB).queryDC.func1
+         0     0% 94.73%      2.74s  6.44%  database/sql.(*driverConn).resetSession
+         0     0% 94.73%     13.51s 31.77%  database/sql.ctxDriverQuery
+         0     0% 94.73%     13.54s 31.84%  database/sql.withLock
+         0     0% 94.73%     16.93s 39.82%  github.com/fletchhq/fletch.(*App).appContext.func1
+         0     0% 94.73%     17.38s 40.87%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 94.73%     17.38s 40.87%  github.com/fletchhq/fletch.(*streamSet).track.func1
+         0     0% 94.73%     17.27s 40.62%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 94.73%     16.92s 39.79%  github.com/fletchhq/fletch.dbMiddleware.func1.1

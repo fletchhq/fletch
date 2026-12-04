@@ -6,7 +6,6 @@ package fletch
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -325,15 +324,11 @@ func New(opts ...Option) *App {
 	}
 	ropts = append(ropts, a.ropts...)
 	a.router = router.New(ropts...)
-	a.router.Use(RequestID, recoverMiddleware(a.redactPanics), renderEnvMiddleware(&renderEnv{assets: a.assets, images: a.images, alpine: a.alpine}), a.appContext)
+	a.router.Use(a.defaultMiddleware(a.requestEnv(&renderEnv{assets: a.assets, images: a.images, alpine: a.alpine})))
 	if a.obs != nil {
-		a.router.Use(liveObserverMiddleware(a.obs.LiveObserver()))
 		if path := a.obs.MetricsPath(); path != "" {
 			a.router.Handle(http.MethodGet, path, a.obs.MetricsHandler(), router.WithName("fletch.metrics"))
 		}
-	}
-	if a.db != nil {
-		a.router.Use(dbMiddleware(a.db))
 	}
 	if a.auditRec != nil {
 		a.router.Use(a.auditMiddleware)
@@ -583,15 +578,6 @@ type liveObserverKey struct{}
 
 type liveTarget struct{ live.Observer }
 
-func liveObserverMiddleware(o live.Observer) func(http.Handler) http.Handler {
-	t := &liveTarget{o}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), liveObserverKey{}, t)))
-		})
-	}
-}
-
 // liveForward is the live.Observer of every Live page. A page is built
 // before any app serves it, so it binds to the app's observer on its first
 // mount, which always comes before the session's other callbacks and runs
@@ -661,14 +647,6 @@ type renderEnv struct {
 }
 
 type renderEnvKey struct{}
-
-func renderEnvMiddleware(env *renderEnv) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(withRenderEnv(r.Context(), env)))
-		})
-	}
-}
 
 func withRenderEnv(ctx context.Context, env *renderEnv) context.Context {
 	ctx = context.WithValue(ctx, renderEnvKey{}, env)
@@ -784,14 +762,6 @@ func DB(ctx context.Context) *sql.DB {
 		}
 	}
 	return nil
-}
-
-func dbMiddleware(db *sql.DB) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(data.WithDB(r.Context(), db)))
-		})
-	}
 }
 
 // inspectSections are the sections --fletch-inspect can print.
@@ -1071,7 +1041,7 @@ func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(RequestIDHeader)
 		if !validRequestID(id) {
-			id = rand.Text()
+			id = newRequestID()
 		}
 		w.Header().Set(RequestIDHeader, id)
 		ctx := context.WithValue(r.Context(), requestIDKey{}, id)

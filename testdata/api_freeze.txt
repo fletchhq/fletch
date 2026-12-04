@@ -635,16 +635,19 @@ cache: const DefaultMaxBytes untyped int = 67108864
 cache: const Redacted untyped string = "[redacted]"
 cache: field Description.Provider string `json:"provider"`
 cache: field Description.Settings map[string]string `json:"settings,omitempty"`
+cache: func AppendGet(context.Context, Cache, []byte, string) ([]byte, bool, error)
 cache: func Memory(...MemoryOption) Cache
 cache: func SQLite(*database/sql.DB, ...SQLiteOption) Cache
 cache: func WithClock(func() time.Time) MemoryOption
 cache: func WithMaxBytes(int64) MemoryOption
 cache: func WithSQLiteClock(func() time.Time) SQLiteOption
 cache: func WithTable(string) SQLiteOption
+cache: imethod Appender.AppendGet(context.Context, []byte, string) ([]byte, bool, error)
 cache: imethod Cache.Delete(context.Context, string) error
 cache: imethod Cache.Describe() Description
 cache: imethod Cache.Get(context.Context, string) ([]byte, bool, error)
 cache: imethod Cache.Set(context.Context, string, []byte, time.Duration) error
+cache: type Appender interface
 cache: type Cache interface
 cache: type Description struct
 cache: type MemoryOption func(*memoryConfig)

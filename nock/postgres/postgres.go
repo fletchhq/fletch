@@ -26,8 +26,10 @@ import (
 // DB is a nock database on a pgx pool.
 type DB struct {
 	*nock.Database
-	pool    *pgxpool.Pool
-	replica *pgxpool.Pool
+	pool           *pgxpool.Pool
+	replica        *pgxpool.Pool
+	acquireTimeout time.Duration
+	stmts          stmtCache
 }
 
 // Pool returns the primary pgx pool, for pgx-native work such as COPY.
@@ -111,24 +113,25 @@ func Open(ctx context.Context, dsn string, opts ...Option) (*DB, error) {
 		o(&cfg)
 	}
 	tr := &tracer{}
-	pool, err := newPool(ctx, dsn, &cfg, tr)
+	out := &DB{acquireTimeout: cfg.acquireTimeout}
+	pool, err := newPool(ctx, dsn, &cfg, tr, &out.stmts)
 	if err != nil {
 		return nil, err
 	}
-	out := &DB{pool: pool}
+	out.pool = pool
 	nockOpts := []nock.Option{nock.WithErrorMapper(NormalizeError), nock.WithDriverEvents(), nock.WithBeginHook(statementTimeoutHook)}
 	for _, h := range cfg.txHooks {
 		nockOpts = append(nockOpts, nock.WithBeginHook(h))
 	}
 	if cfg.replicaDSN != "" {
-		out.replica, err = newPool(ctx, cfg.replicaDSN, &cfg, tr)
+		out.replica, err = newPool(ctx, cfg.replicaDSN, &cfg, tr, &out.stmts)
 		if err != nil {
 			pool.Close()
 			return nil, fmt.Errorf("postgres: replica: %w", err)
 		}
-		nockOpts = append(nockOpts, nock.WithReplica(sql.OpenDB(acquireConnector{stdlib.GetPoolConnector(out.replica), cfg.acquireTimeout})))
+		nockOpts = append(nockOpts, nock.WithReplica(sqlView(out.replica, cfg.acquireTimeout)))
 	}
-	out.Database = nock.Wrap(sql.OpenDB(acquireConnector{stdlib.GetPoolConnector(pool), cfg.acquireTimeout}), nock.Postgres, nockOpts...)
+	out.Database = nock.Wrap(sqlView(pool, cfg.acquireTimeout), nock.Postgres, nockOpts...)
 	tr.db = out.Database
 	for _, o := range cfg.observers {
 		out.AddObserver(o)
@@ -136,7 +139,7 @@ func Open(ctx context.Context, dsn string, opts ...Option) (*DB, error) {
 	return out, nil
 }
 
-func newPool(ctx context.Context, dsn string, cfg *config, tr *tracer) (*pgxpool.Pool, error) {
+func newPool(ctx context.Context, dsn string, cfg *config, tr *tracer, stmts *stmtCache) (*pgxpool.Pool, error) {
 	pc, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, errors.New("postgres: invalid DSN (details withheld because the DSN may hold a password)")
@@ -154,7 +157,18 @@ func newPool(ctx context.Context, dsn string, cfg *config, tr *tracer) (*pgxpool
 		pc.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(cfg.statementTimeout.Milliseconds(), 10)
 	}
 	pc.ConnConfig.Tracer = tr
+	pc.BeforeClose = stmts.forget
 	return pgxpool.NewWithConfig(ctx, pc)
+}
+
+// sqlView is a *sql.DB over pool. It keeps no idle connections of its own:
+// pool already keeps them warm, and a connection idle in database/sql is one
+// the native pgx paths (QueryRows, SendBatch) cannot acquire. Closing a view
+// connection only releases it to pool.
+func sqlView(pool *pgxpool.Pool, acquireTimeout time.Duration) *sql.DB {
+	db := sql.OpenDB(acquireConnector{stdlib.GetPoolConnector(pool), acquireTimeout})
+	db.SetMaxIdleConns(0)
+	return db
 }
 
 type acquireConnector struct {
@@ -183,6 +197,9 @@ type traceStart struct {
 }
 
 func (t *tracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if t.db == nil || !t.db.Observed() {
+		return ctx
+	}
 	return context.WithValue(ctx, traceKey{}, traceStart{sql: data.SQL, args: data.Args, start: time.Now(), caller: nock.Caller()})
 }
 

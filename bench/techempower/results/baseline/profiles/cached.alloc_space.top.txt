@@ -1,0 +1,38 @@
+File: fletch
+Type: alloc_space
+Time: 2026-12-04 03:00:25 MST
+Duration: 8s, Total samples = 3590.82MB 
+Showing nodes accounting for 3545.48MB, 98.74% of 3590.82MB total
+Dropped 75 nodes (cum <= 17.95MB)
+Showing top 30 nodes out of 52
+      flat  flat%   sum%        cum   cum%
+  710.16MB 19.78% 19.78%   710.16MB 19.78%  bytes.Clone (inline)
+  671.52MB 18.70% 38.48%   672.02MB 18.71%  github.com/fletchhq/fletch/cache.(*memoryCache).Get
+  644.51MB 17.95% 56.43%   644.51MB 17.95%  bytes.growSlice
+  391.62MB 10.91% 67.33%   391.62MB 10.91%  net/http.(*Request).WithContext (partial-inline)
+  352.01MB  9.80% 77.14%   353.51MB  9.84%  github.com/fletchhq/fletch/bench/techempower/fletchapp.cacheKey (inline)
+  103.03MB  2.87% 80.01%   103.03MB  2.87%  net/textproto.readMIMEHeader
+   97.03MB  2.70% 82.71%    97.03MB  2.70%  net/http.Header.Clone (inline)
+   92.53MB  2.58% 85.28%    97.53MB  2.72%  net/textproto.MIMEHeader.Set (inline)
+   84.03MB  2.34% 87.62%    84.03MB  2.34%  net/url.parseQuery
+      81MB  2.26% 89.88%       81MB  2.26%  context.WithValue
+   69.52MB  1.94% 91.82%   214.05MB  5.96%  net/http.readRequestLimit
+   51.51MB  1.43% 93.25%    73.51MB  2.05%  context.(*cancelCtx).propagateCancel
+   50.51MB  1.41% 94.66%   282.06MB  7.86%  net/http.(*conn).readRequest
+   31.50MB  0.88% 95.53%   105.01MB  2.92%  context.withCancel (inline)
+   29.50MB  0.82% 96.36%    29.50MB  0.82%  net/url.parse
+      22MB  0.61% 96.97%       22MB  0.61%  context.(*cancelCtx).Done
+   19.50MB  0.54% 97.51%    19.50MB  0.54%  net.(*conn).Read
+       8MB  0.22% 97.73%    92.03MB  2.56%  net/url.ParseQuery (inline)
+       8MB  0.22% 97.96%       44MB  1.23%  github.com/fletchhq/fletch.withRenderEnv
+    7.50MB  0.21% 98.17%  3281.37MB 91.38%  github.com/fletchhq/fletch.(*streamSet).track.func1
+    5.50MB  0.15% 98.32%  2494.18MB 69.46%  github.com/fletchhq/fletch/router.addJSON[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.[]uint8,go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    4.50MB  0.13% 98.44%   109.51MB  3.05%  context.WithCancel
+       4MB  0.11% 98.56%  2590.21MB 72.13%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public; Count string "query:\"count\"" },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.CountInput].func1
+    3.50MB 0.097% 98.65%  2850.77MB 79.39%  github.com/fletchhq/fletch.recoverHandler.func1
+       3MB 0.084% 98.74%  3032.32MB 84.45%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 98.74%   643.46MB 17.92%  bytes.(*Buffer).Grow (inline)
+         0     0% 98.74%   644.51MB 17.95%  bytes.(*Buffer).grow
+         0     0% 98.74%   714.17MB 19.89%  encoding/json.Marshal (inline)
+         0     0% 98.74%   714.17MB 19.89%  encoding/json/v2.Marshal
+         0     0% 98.74%  2734.25MB 76.15%  github.com/fletchhq/fletch.(*App).appContext.func1

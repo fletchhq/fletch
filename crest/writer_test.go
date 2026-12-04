@@ -104,3 +104,29 @@ func TestOptionalAttrStringsOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestWriterTextMatchesEscapeHTML(t *testing.T) {
+	cases := []any{"", "plain", `<script>alert("x");</script>`, "a & b's", "&", "trailing<", "フレームワーク — ok", 0, 7, int32(-42), int64(1) << 40, 3.5, true, nil}
+	for _, v := range cases {
+		var b bytes.Buffer
+		w := NewWriter(&b)
+		w.Text(v)
+		if got, want := b.String(), EscapeHTML(Stringify(v)); got != want {
+			t.Errorf("Text(%#v) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestWriterTextStringAllocs(t *testing.T) {
+	var b bytes.Buffer
+	b.Grow(1 << 10)
+	w := NewWriter(&b)
+	allocs := testing.AllocsPerRun(100, func() {
+		b.Reset()
+		w.TextString("A computer scientist is someone who fixes things that aren't broken.")
+		w.TextInt(12345)
+	})
+	if allocs != 0 {
+		t.Fatalf("allocated %v times", allocs)
+	}
+}

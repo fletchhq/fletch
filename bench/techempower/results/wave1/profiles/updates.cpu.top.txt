@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:51:18 MST
+Duration: 8.11s, Total samples = 25.05s (308.94%)
+Showing nodes accounting for 22.71s, 90.66% of 25.05s total
+Dropped 417 nodes (cum <= 0.13s)
+Showing top 40 nodes out of 156
+      flat  flat%   sum%        cum   cum%
+    15.32s 61.16% 61.16%     15.32s 61.16%  syscall.rawsyscalln
+     1.80s  7.19% 68.34%      1.80s  7.19%  runtime.kevent
+     1.75s  6.99% 75.33%      1.75s  6.99%  runtime.usleep
+     1.60s  6.39% 81.72%      1.60s  6.39%  runtime.pthread_cond_wait
+     0.80s  3.19% 84.91%      0.80s  3.19%  runtime.pthread_cond_signal
+     0.40s  1.60% 86.51%      0.51s  2.04%  runtime.tryDeferToSpanScan
+     0.28s  1.12% 87.62%      0.28s  1.12%  runtime.pthread_kill
+     0.24s  0.96% 88.58%      0.54s  2.16%  runtime.scanObjectsSmall
+     0.09s  0.36% 88.94%      0.16s  0.64%  runtime.pcvalue
+     0.06s  0.24% 89.18%      0.21s  0.84%  github.com/fletchhq/fletch/nock.(*RawExpr).build
+     0.06s  0.24% 89.42%      0.17s  0.68%  runtime.scanObject
+     0.03s  0.12% 89.54%      0.13s  0.52%  runtime.(*mcache).refill
+     0.03s  0.12% 89.66%      0.24s  0.96%  runtime.mallocgcSmallScanSlowPath
+     0.02s  0.08% 89.74%      4.04s 16.13%  github.com/jackc/pgx/v5.(*Conn).sendBatch
+     0.02s  0.08% 89.82%      2.22s  8.86%  github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive
+     0.02s  0.08% 89.90%      0.72s  2.87%  runtime.mallocgc
+     0.02s  0.08% 89.98%      0.92s  3.67%  runtime.runqgrab
+     0.02s  0.08% 90.06%      0.13s  0.52%  runtime.scanblock
+     0.01s  0.04% 90.10%     10.75s 42.91%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).updates
+     0.01s  0.04% 90.14%     10.82s 43.19%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+     0.01s  0.04% 90.18%      6.37s 25.43%  github.com/fletchhq/fletch/nock.SendBatch
+     0.01s  0.04% 90.22%      1.98s  7.90%  github.com/fletchhq/fletch/nock/postgres.scanBatch
+     0.01s  0.04% 90.26%      0.19s  0.76%  github.com/jackc/pgx/v5/pgconn.(*Pipeline).SendQueryStatement
+     0.01s  0.04% 90.30%      1.72s  6.87%  github.com/jackc/pgx/v5/pgconn.(*Pipeline).getResultsQueryStatement
+     0.01s  0.04% 90.34%     10.87s 43.39%  net/http.HandlerFunc.ServeHTTP
+     0.01s  0.04% 90.38%      0.15s   0.6%  runtime.(*mcache).nextFree
+     0.01s  0.04% 90.42%      5.26s 21.00%  runtime.findRunnable
+     0.01s  0.04% 90.46%      0.19s  0.76%  runtime.growslice
+     0.01s  0.04% 90.50%      0.96s  3.83%  runtime.lock2
+     0.01s  0.04% 90.54%      1.63s  6.51%  runtime.netpoll
+     0.01s  0.04% 90.58%      0.66s  2.63%  runtime.scanSpan
+     0.01s  0.04% 90.62%      0.23s  0.92%  runtime.scanframeworker
+     0.01s  0.04% 90.66%      0.32s  1.28%  runtime.scanstack
+         0     0% 90.66%      1.50s  5.99%  bufio.(*Reader).Peek
+         0     0% 90.66%      1.50s  5.99%  bufio.(*Reader).fill
+         0     0% 90.66%      2.52s 10.06%  bufio.(*Writer).Flush
+         0     0% 90.66%     10.85s 43.31%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+         0     0% 90.66%     10.86s 43.35%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 90.66%      4.07s 16.25%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.UpdateWorlds
+         0     0% 90.66%      6.62s 26.43%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.WorldsByID

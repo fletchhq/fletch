@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 02:59:10 MST
+Duration: 8.10s, Total samples = 33.25s (410.39%)
+Showing nodes accounting for 32.30s, 97.14% of 33.25s total
+Dropped 241 nodes (cum <= 0.17s)
+Showing top 40 nodes out of 69
+      flat  flat%   sum%        cum   cum%
+    23.91s 71.91% 71.91%     23.91s 71.91%  syscall.rawsyscalln
+     2.81s  8.45% 80.36%      2.81s  8.45%  runtime.usleep
+     2.21s  6.65% 87.01%      2.21s  6.65%  runtime.pthread_cond_wait
+     2.05s  6.17% 93.17%      2.05s  6.17%  runtime.kevent
+     1.09s  3.28% 96.45%      1.09s  3.28%  runtime.pthread_cond_signal
+     0.18s  0.54% 96.99%      0.18s  0.54%  runtime.pthread_kill
+     0.03s  0.09% 97.08%      1.49s  4.48%  runtime.stealWork
+     0.01s  0.03% 97.11%      0.37s  1.11%  runtime.gcDrain
+     0.01s  0.03% 97.14%      1.55s  4.66%  runtime.lock2
+         0     0% 97.14%      9.46s 28.45%  bufio.(*Reader).Peek
+         0     0% 97.14%      9.46s 28.45%  bufio.(*Reader).fill
+         0     0% 97.14%     13.38s 40.24%  bufio.(*Writer).Flush
+         0     0% 97.14%      0.68s  2.05%  crypto/internal/fips140/drbg.Read
+         0     0% 97.14%      0.68s  2.05%  crypto/internal/sysrand.Read
+         0     0% 97.14%      0.68s  2.05%  crypto/internal/sysrand.read (inline)
+         0     0% 97.14%      0.68s  2.05%  crypto/rand.Read
+         0     0% 97.14%      0.68s  2.05%  crypto/rand.Text
+         0     0% 97.14%      0.87s  2.62%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 97.14%      0.87s  2.62%  github.com/fletchhq/fletch.(*streamSet).track.func1
+         0     0% 97.14%      0.80s  2.41%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 97.14%      0.83s  2.50%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 97.14%      0.81s  2.44%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 97.14%      9.95s 29.92%  internal/poll.(*FD).Read
+         0     0% 97.14%     13.28s 39.94%  internal/poll.(*FD).Write
+         0     0% 97.14%     23.23s 69.86%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 97.14%      0.68s  2.05%  internal/syscall/unix.ARC4Random
+         0     0% 97.14%      9.95s 29.92%  net.(*conn).Read
+         0     0% 97.14%     13.28s 39.94%  net.(*conn).Write
+         0     0% 97.14%      9.95s 29.92%  net.(*netFD).Read
+         0     0% 97.14%     13.28s 39.94%  net.(*netFD).Write
+         0     0% 97.14%     23.93s 71.97%  net/http.(*conn).serve
+         0     0% 97.14%      9.46s 28.45%  net/http.(*connReader).Read
+         0     0% 97.14%      0.50s  1.50%  net/http.(*connReader).backgroundRead
+         0     0% 97.14%     13.39s 40.27%  net/http.(*response).finishRequest
+         0     0% 97.14%      0.87s  2.62%  net/http.HandlerFunc.ServeHTTP
+         0     0% 97.14%     13.28s 39.94%  net/http.checkConnErrorWriter.Write
+         0     0% 97.14%      0.87s  2.62%  net/http.serverHandler.ServeHTTP
+         0     0% 97.14%      7.64s 22.98%  runtime.findRunnable
+         0     0% 97.14%      0.26s  0.78%  runtime.gcBgMarkWorker
+         0     0% 97.14%      0.37s  1.11%  runtime.gcBgMarkWorker.func2

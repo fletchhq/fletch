@@ -1,0 +1,68 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 02:59:10 MST
+Duration: 8.10s, Total samples = 33.25s (410.39%)
+Showing nodes accounting for 32.11s, 96.57% of 33.25s total
+Dropped 241 nodes (cum <= 0.17s)
+Showing top 60 nodes out of 69
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     23.93s 71.97%  net/http.(*conn).serve
+    23.91s 71.91% 71.91%     23.91s 71.91%  syscall.rawsyscalln
+         0     0% 71.91%     23.91s 71.91%  syscall.syscall
+         0     0% 71.91%     23.91s 71.91%  syscall.syscalln
+         0     0% 71.91%     23.23s 69.86%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 71.91%     13.39s 40.27%  net/http.(*response).finishRequest
+         0     0% 71.91%     13.38s 40.24%  bufio.(*Writer).Flush
+         0     0% 71.91%     13.28s 39.94%  internal/poll.(*FD).Write
+         0     0% 71.91%     13.28s 39.94%  net.(*conn).Write
+         0     0% 71.91%     13.28s 39.94%  net.(*netFD).Write
+         0     0% 71.91%     13.28s 39.94%  net/http.checkConnErrorWriter.Write
+         0     0% 71.91%     13.28s 39.94%  syscall.Write (inline)
+         0     0% 71.91%     13.28s 39.94%  syscall.write
+         0     0% 71.91%      9.95s 29.92%  internal/poll.(*FD).Read
+         0     0% 71.91%      9.95s 29.92%  net.(*conn).Read
+         0     0% 71.91%      9.95s 29.92%  net.(*netFD).Read
+         0     0% 71.91%      9.95s 29.92%  syscall.Read (inline)
+         0     0% 71.91%      9.95s 29.92%  syscall.read
+         0     0% 71.91%      9.46s 28.45%  bufio.(*Reader).Peek
+         0     0% 71.91%      9.46s 28.45%  bufio.(*Reader).fill
+         0     0% 71.91%      9.46s 28.45%  net/http.(*connReader).Read
+         0     0% 71.91%      7.86s 23.64%  runtime.mcall
+         0     0% 71.91%      7.78s 23.40%  runtime.schedule
+         0     0% 71.91%      7.72s 23.22%  runtime.park_m
+         0     0% 71.91%      7.64s 22.98%  runtime.findRunnable
+     2.81s  8.45% 80.36%      2.81s  8.45%  runtime.usleep
+         0     0% 80.36%      2.22s  6.68%  runtime.semasleep
+     2.21s  6.65% 87.01%      2.21s  6.65%  runtime.pthread_cond_wait
+         0     0% 87.01%      2.11s  6.35%  runtime.stopm
+     2.05s  6.17% 93.17%      2.05s  6.17%  runtime.kevent
+         0     0% 93.17%      2.03s  6.11%  runtime.mPark (inline)
+         0     0% 93.17%      2.03s  6.11%  runtime.notesleep
+         0     0% 93.17%         2s  6.02%  runtime.netpoll
+     0.01s  0.03% 93.20%      1.55s  4.66%  runtime.lock2
+         0     0% 93.20%      1.55s  4.66%  runtime.lockWithRank (inline)
+         0     0% 93.20%      1.53s  4.60%  runtime.lock (inline)
+     0.03s  0.09% 93.29%      1.49s  4.48%  runtime.stealWork
+         0     0% 93.29%      1.45s  4.36%  runtime.runqgrab
+         0     0% 93.29%      1.45s  4.36%  runtime.runqsteal
+         0     0% 93.29%      1.36s  4.09%  runtime.osyield (inline)
+         0     0% 93.29%      1.14s  3.43%  runtime.semawakeup
+     1.09s  3.28% 96.57%      1.09s  3.28%  runtime.pthread_cond_signal
+         0     0% 96.57%      1.02s  3.07%  runtime.notewakeup
+         0     0% 96.57%      1.02s  3.07%  runtime.startm
+         0     0% 96.57%      0.87s  2.62%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 96.57%      0.87s  2.62%  github.com/fletchhq/fletch.(*streamSet).track.func1
+         0     0% 96.57%      0.87s  2.62%  net/http.HandlerFunc.ServeHTTP
+         0     0% 96.57%      0.87s  2.62%  net/http.serverHandler.ServeHTTP
+         0     0% 96.57%      0.87s  2.62%  runtime.systemstack
+         0     0% 96.57%      0.83s  2.50%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 96.57%      0.81s  2.44%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 96.57%      0.80s  2.41%  github.com/fletchhq/fletch.RequestID.func1
+         0     0% 96.57%      0.72s  2.17%  runtime.injectglist
+         0     0% 96.57%      0.68s  2.05%  crypto/internal/fips140/drbg.Read
+         0     0% 96.57%      0.68s  2.05%  crypto/internal/sysrand.Read
+         0     0% 96.57%      0.68s  2.05%  crypto/internal/sysrand.read (inline)
+         0     0% 96.57%      0.68s  2.05%  crypto/rand.Read
+         0     0% 96.57%      0.68s  2.05%  crypto/rand.Text
+         0     0% 96.57%      0.68s  2.05%  internal/syscall/unix.ARC4Random
+         0     0% 96.57%      0.66s  1.98%  runtime.injectglist.func1

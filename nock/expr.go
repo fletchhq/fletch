@@ -41,15 +41,35 @@ func (b *builder) arg(v any) {
 		e.build(b)
 		return
 	}
+	b.placeholder(v)
+}
+
+// placeholder binds v and writes its marker: $n on Postgres, ? on SQLite.
+func (b *builder) placeholder(v any) {
 	b.args = append(b.args, v)
 	if b.d == Postgres {
-		b.sb.WriteString("$" + strconv.Itoa(len(b.args)))
+		b.sb.WriteByte('$')
+		b.sb.WriteString(strconv.Itoa(len(b.args)))
 		return
 	}
 	b.sb.WriteByte('?')
 }
 
-func (b *builder) ident(name string) { b.sb.WriteString(QuoteIdent(name)) }
+// ident writes name as QuoteIdent does, without building the string.
+func (b *builder) ident(name string) {
+	b.sb.WriteByte('"')
+	for {
+		i := strings.IndexByte(name, '"')
+		if i < 0 {
+			break
+		}
+		b.sb.WriteString(name[:i+1])
+		b.sb.WriteByte('"')
+		name = name[i+1:]
+	}
+	b.sb.WriteString(name)
+	b.sb.WriteByte('"')
+}
 
 func (b *builder) list(es []Expr) {
 	for i, e := range es {
@@ -72,6 +92,7 @@ func render(d Dialect, e Expr) (string, []any, error) {
 		return "", nil, fmt.Errorf("nock: unknown dialect %q", d)
 	}
 	b := &builder{d: d}
+	b.sb.Grow(128)
 	e.build(b)
 	return b.finish()
 }
@@ -137,14 +158,7 @@ func (r *RawExpr) ToSQL(d Dialect) (string, []any, error) { return render(d, r) 
 
 type param struct{ v any }
 
-func (p param) build(b *builder) {
-	b.args = append(b.args, p.v)
-	if b.d == Postgres {
-		b.sb.WriteString("$" + strconv.Itoa(len(b.args)))
-		return
-	}
-	b.sb.WriteByte('?')
-}
+func (p param) build(b *builder) { b.placeholder(p.v) }
 
 type binary struct {
 	l  Expr
@@ -154,7 +168,9 @@ type binary struct {
 
 func (e binary) build(b *builder) {
 	e.l.build(b)
-	b.write(" " + e.op + " ")
+	b.sb.WriteByte(' ')
+	b.write(e.op)
+	b.sb.WriteByte(' ')
 	e.r.build(b)
 }
 
@@ -256,6 +272,13 @@ func isEmpty(e Expr) bool {
 }
 
 func nonEmpty(es []Expr) []Expr {
+	i := 0
+	for i < len(es) && !isEmpty(es[i]) {
+		i++
+	}
+	if i == len(es) {
+		return es
+	}
 	out := make([]Expr, 0, len(es))
 	for _, e := range es {
 		if !isEmpty(e) {

@@ -1,0 +1,1 @@
+{"url":"http://127.0.0.1:18080/updates?queries=20","connections":256,"pipeline":1,"duration_sec":10.000203416,"requests":194768,"rps":19476.40381878408,"p50_us":11141.12,"p90_us":13762.56,"p99_us":26738.688,"max_us":507510.784,"errors":0,"non_200":0,"bad_body":0,"bytes_read":156510354,"loadgen_cpu_util":0.10521867635043981}

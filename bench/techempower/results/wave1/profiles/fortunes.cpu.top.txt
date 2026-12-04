@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:51:04 MST
+Duration: 8.10s, Total samples = 39.57s (488.35%)
+Showing nodes accounting for 37.72s, 95.32% of 39.57s total
+Dropped 341 nodes (cum <= 0.20s)
+Showing top 40 nodes out of 96
+      flat  flat%   sum%        cum   cum%
+    31.33s 79.18% 79.18%     31.33s 79.18%  syscall.rawsyscalln
+     2.04s  5.16% 84.33%      2.04s  5.16%  runtime.usleep
+     1.72s  4.35% 88.68%      1.72s  4.35%  runtime.pthread_cond_wait
+     1.52s  3.84% 92.52%      1.52s  3.84%  runtime.kevent
+     0.83s  2.10% 94.62%      0.83s  2.10%  runtime.pthread_cond_signal
+     0.18s  0.45% 95.07%      0.22s  0.56%  runtime.tryDeferToSpanScan
+     0.02s 0.051% 95.12%      1.42s  3.59%  runtime.lock2
+     0.01s 0.025% 95.15%      7.12s 17.99%  bufio.(*Reader).Peek
+     0.01s 0.025% 95.17%      1.39s  3.51%  runtime.lock (inline)
+     0.01s 0.025% 95.20%      1.51s  3.82%  runtime.mPark (inline)
+     0.01s 0.025% 95.22%      0.36s  0.91%  runtime.mallocgc
+     0.01s 0.025% 95.25%      0.21s  0.53%  runtime.scanSpan
+     0.01s 0.025% 95.27%      5.86s 14.81%  runtime.schedule
+     0.01s 0.025% 95.30%      0.89s  2.25%  runtime.stealWork
+     0.01s 0.025% 95.32%      0.25s  0.63%  runtime.wakep
+         0     0% 95.32%      7.11s 17.97%  bufio.(*Reader).fill
+         0     0% 95.32%      9.81s 24.79%  bufio.(*Writer).Flush
+         0     0% 95.32%     11.79s 29.80%  github.com/fletchhq/fletch.(*App).defaultMiddleware.func1.1
+         0     0% 95.32%     11.80s 29.82%  github.com/fletchhq/fletch.(*App).outerHandler.func1
+         0     0% 95.32%     11.48s 29.01%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).fortunes
+         0     0% 95.32%     11.46s 28.96%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.Fortunes
+         0     0% 95.32%     11.74s 29.67%  github.com/fletchhq/fletch/bench/techempower/fletchapp.serverHeader.func1
+         0     0% 95.32%     11.45s 28.94%  github.com/fletchhq/fletch/nock.All[go.shape.struct { ID int32 "db:\"id\""; Message string "db:\"message\"" }]
+         0     0% 95.32%     11.42s 28.86%  github.com/fletchhq/fletch/nock.each
+         0     0% 95.32%     11.40s 28.81%  github.com/fletchhq/fletch/nock.eachSQL
+         0     0% 95.32%     11.40s 28.81%  github.com/fletchhq/fletch/nock/postgres.(*DB).QueryRows
+         0     0% 95.32%     11.80s 29.82%  github.com/fletchhq/fletch/router.(*Router).ServeHTTP
+         0     0% 95.32%     11.79s 29.80%  github.com/fletchhq/fletch/router.(*route).serve
+         0     0% 95.32%     11.74s 29.67%  github.com/fletchhq/fletch/router.(*state).freeze.func1.1
+         0     0% 95.32%     11.74s 29.67%  github.com/fletchhq/fletch/router.GetHTML[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 95.32%     11.74s 29.67%  github.com/fletchhq/fletch/router.add[go.shape.struct { github.com/fletchhq/fletch/router.Public },go.shape.*github.com/fletchhq/fletch/bench/techempower/fletchapp.NoInput].func1
+         0     0% 95.32%     11.10s 28.05%  github.com/jackc/pgx/v5.(*Conn).Query
+         0     0% 95.32%     11.08s 28.00%  github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecStatement
+         0     0% 95.32%     11.02s 27.85%  github.com/jackc/pgx/v5/pgconn.(*PgConn).execExtendedSuffix
+         0     0% 95.32%      9.03s 22.82%  github.com/jackc/pgx/v5/pgconn.(*PgConn).flushWithPotentialWriteReadDeadlock
+         0     0% 95.32%      1.99s  5.03%  github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage
+         0     0% 95.32%      1.99s  5.03%  github.com/jackc/pgx/v5/pgconn.(*PgConn).receiveMessage
+         0     0% 95.32%      1.99s  5.03%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).readUntilRowDescription
+         0     0% 95.32%      1.99s  5.03%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).receiveMessage
+         0     0% 95.32%      1.99s  5.03%  github.com/jackc/pgx/v5/pgconn/internal/bgreader.(*BGReader).Read

@@ -150,15 +150,16 @@ func GetHTML[In any, P interface {
 			}
 			return
 		}
-		var b strings.Builder
-		if err := page.Render(c.Context(), &b); err != nil {
+		b := getBuffer()
+		defer putBuffer(b)
+		if err := page.Render(c.Context(), b); err != nil {
 			c.report(err)
 			c.Error(http.StatusInternalServerError, "internal server error")
 			return
 		}
 		c.w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		c.w.WriteHeader(http.StatusOK)
-		io.WriteString(c.w, b.String())
+		c.w.Write(b.Bytes())
 	})
 }
 

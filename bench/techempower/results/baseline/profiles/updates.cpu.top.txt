@@ -1,0 +1,48 @@
+File: fletch
+Type: cpu
+Time: 2026-12-04 03:00:04 MST
+Duration: 8.10s, Total samples = 27.80s (343.01%)
+Showing nodes accounting for 25.72s, 92.52% of 27.80s total
+Dropped 353 nodes (cum <= 0.14s)
+Showing top 40 nodes out of 159
+      flat  flat%   sum%        cum   cum%
+    15.70s 56.47% 56.47%     15.70s 56.47%  syscall.rawsyscalln
+     3.16s 11.37% 67.84%      3.16s 11.37%  runtime.usleep
+     2.43s  8.74% 76.58%      2.43s  8.74%  runtime.kevent
+     2.30s  8.27% 84.86%      2.30s  8.27%  runtime.pthread_cond_wait
+     1.12s  4.03% 88.88%      1.12s  4.03%  runtime.pthread_cond_signal
+     0.24s  0.86% 89.75%      0.61s  2.19%  runtime.pcvalue
+     0.15s  0.54% 90.29%      0.18s  0.65%  runtime.step
+     0.10s  0.36% 90.65%      0.15s  0.54%  runtime.tryDeferToSpanScan
+     0.05s  0.18% 90.83%      0.28s  1.01%  runtime.(*unwinder).resolveInternal
+     0.05s  0.18% 91.01%      0.17s  0.61%  runtime.mallocgc
+     0.04s  0.14% 91.15%      0.36s  1.29%  runtime.(*Frames).Next
+     0.04s  0.14% 91.29%      0.14s   0.5%  runtime.funcInfo.entry (inline)
+     0.04s  0.14% 91.44%      0.14s   0.5%  runtime.scanObjectsSmall
+     0.03s  0.11% 91.55%      2.19s  7.88%  runtime.runqgrab
+     0.03s  0.11% 91.65%      0.17s  0.61%  runtime.unlock2
+     0.02s 0.072% 91.73%      0.65s  2.34%  runtime.gcDrain
+     0.02s 0.072% 91.80%      2.13s  7.66%  runtime.netpoll
+     0.02s 0.072% 91.87%      2.22s  7.99%  runtime.stealWork
+     0.01s 0.036% 91.91%     15.47s 55.65%  database/sql.(*DB).QueryContext.func1
+     0.01s 0.036% 91.94%     15.42s 55.47%  database/sql.withLock
+     0.01s 0.036% 91.98%     16.95s 60.97%  github.com/fletchhq/fletch/bench/techempower/fletchapp.(*handlers).updates
+     0.01s 0.036% 92.01%     15.91s 57.23%  github.com/fletchhq/fletch/bench/techempower/fletchapp.NockStore.World
+     0.01s 0.036% 92.05%     15.84s 56.98%  github.com/fletchhq/fletch/nock.each
+     0.01s 0.036% 92.09%      0.86s  3.09%  github.com/jackc/pgx/v5.(*Conn).exec
+     0.01s 0.036% 92.12%      2.09s  7.52%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).readUntilRowDescription
+     0.01s 0.036% 92.16%      0.34s  1.22%  runtime.(*unwinder).next
+     0.01s 0.036% 92.19%      0.19s  0.68%  runtime.funcline1
+     0.01s 0.036% 92.23%      1.25s  4.50%  runtime.lock2
+     0.01s 0.036% 92.27%      0.20s  0.72%  runtime.newInlineUnwinder
+     0.01s 0.036% 92.30%      0.18s  0.65%  runtime.pcdatavalue1
+     0.01s 0.036% 92.34%      0.19s  0.68%  runtime.scanSpan
+     0.01s 0.036% 92.37%      1.16s  4.17%  runtime.semawakeup
+     0.01s 0.036% 92.41%      1.65s  5.94%  runtime.systemstack
+     0.01s 0.036% 92.45%      0.34s  1.22%  runtime.wakeNetpoll
+     0.01s 0.036% 92.48%      0.39s  1.40%  runtime.wakep
+     0.01s 0.036% 92.52%      0.32s  1.15%  time.(*Timer).Reset
+         0     0% 92.52%      0.30s  1.08%  bufio.(*Reader).Peek
+         0     0% 92.52%      0.30s  1.08%  bufio.(*Reader).fill
+         0     0% 92.52%      0.46s  1.65%  bufio.(*Writer).Flush
+         0     0% 92.52%      0.99s  3.56%  database/sql.(*DB).ExecContext
