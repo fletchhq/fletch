@@ -42,6 +42,17 @@ const (
 	})()`
 )
 
+// openPalette presses K with modifier until the palette shows: a key sent
+// before the page's scripts bind their listener is lost.
+func openPalette(modifier string) string {
+	return fmt.Sprintf(`(() => {
+	const b = document.querySelector(".palette-box");
+	if (b && getComputedStyle(b).display !== "none") return "true";
+	window.dispatchEvent(new KeyboardEvent("keydown", {key: "k", %s: true, bubbles: true}));
+	return "false";
+})()`, modifier)
+}
+
 // TestPhase3InBrowser loads the dashboard, an index, a detail page with a
 // relation, a form, the custom pages, and the partner portal in headless
 // Chrome under admin.StrictCSP, in light and dark mode, then drives the
@@ -138,8 +149,7 @@ func TestPhase3InBrowser(t *testing.T) {
 			p.t = t
 			as("olive")
 			open("/admin/orders")
-			p.eval(`(() => { window.dispatchEvent(new KeyboardEvent("keydown", {key: "k", metaKey: true, bubbles: true})); return "" })()`)
-			p.waitFor("palette open", `String(getComputedStyle(document.querySelector(".palette-box")).display !== "none")`, "true")
+			p.waitFor("palette open", openPalette("metaKey"), "true")
 			p.eval(`(() => { const i = document.querySelector(".palette-input input"); i.value = "sable"; i.dispatchEvent(new Event("input", {bubbles: true})); return "" })()`)
 			p.waitFor("palette result", `[...document.querySelectorAll(".palette-item")].map((a) => a.getAttribute("href")).join(",")`, "/admin/partners/south")
 			p.waitFor("no page overflow", noOverflow, "true")
@@ -153,8 +163,7 @@ func TestPhase3InBrowser(t *testing.T) {
 			p.t = t
 			as("olive")
 			open("/admin")
-			p.eval(`(() => { window.dispatchEvent(new KeyboardEvent("keydown", {key: "k", ctrlKey: true, bubbles: true})); return "" })()`)
-			p.waitFor("palette open", `String(getComputedStyle(document.querySelector(".palette-box")).display !== "none")`, "true")
+			p.waitFor("palette open", openPalette("ctrlKey"), "true")
 			p.eval(`(() => { const i = document.querySelector(".palette-input input"); i.value = "Ursula"; i.dispatchEvent(new Event("input", {bubbles: true})); return "" })()`)
 			p.waitFor("no match on a Sensitive field", `String(!!document.querySelector(".palette-empty") && !document.querySelector(".palette-item"))`, "true")
 			p.noProblems()
@@ -179,8 +188,7 @@ func TestPhase3InBrowser(t *testing.T) {
 		p.t = t
 		as("olive")
 		open("/admin/payout_runs/pr-2026-11-1")
-		p.eval(`(() => { window.dispatchEvent(new KeyboardEvent("keydown", {key: "k", metaKey: true, bubbles: true})); return "" })()`)
-		p.waitFor("palette open", `String(getComputedStyle(document.querySelector(".palette-box")).display !== "none")`, "true")
+		p.waitFor("palette open", openPalette("metaKey"), "true")
 		p.waitFor("palette fits", `String(document.querySelector(".palette-box").getBoundingClientRect().right <= window.innerWidth)`, "true")
 		p.waitFor("no page overflow", noOverflow, "true")
 		shot("phone-palette")
