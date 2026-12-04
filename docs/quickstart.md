@@ -212,7 +212,7 @@ func (h *Handlers) Index(ctx context.Context, _ ListTasksInput) (*router.PageRes
 	if err != nil {
 		return nil, err
 	}
-	return router.Page(views.Index{Tasks: list}), nil
+	return router.Page(views.Index{Tasks: toTaskItems(list)}), nil
 }
 
 func (h *Handlers) Create(ctx context.Context, in CreateTaskInput) (*router.PageResult, error) {
@@ -222,7 +222,7 @@ func (h *Handlers) Create(ctx context.Context, in CreateTaskInput) (*router.Page
 			return nil, err
 		}
 		return router.Page(views.Index{
-			Tasks:  list,
+			Tasks:  toTaskItems(list),
 			Title:  in.Title,
 			Errors: in.FormErrors,
 		}), nil
@@ -233,36 +233,66 @@ func (h *Handlers) Create(ctx context.Context, in CreateTaskInput) (*router.Page
 	}
 	return router.SeeOther("/tasks"), nil
 }
+
+func toTaskItems(rows []TasksRow) []views.TaskItem {
+	items := make([]views.TaskItem, len(rows))
+	for i, r := range rows {
+		items[i] = views.TaskItem{ID: r.ID, Title: r.Title}
+	}
+	return items
+}
 ```
 
 When `!in.Valid()` and `Create` returns `router.Page(...)` without an explicit status code, the router responds with `422 Unprocessable Entity` and `Cache-Control: no-store`. On success, `router.SeeOther("/tasks")` returns a `303 See Other` redirect.
 
 ## 7. Render the Crest view
 
-Write `modules/tasks/views/index.crest` using the shared layout from `ui/layouts/app.crest`, a `{for ...}` loop, and `<f:csrf />` inside the form:
+Define the view props struct in `modules/tasks/views/index.go` (importing `myapp/ui/layouts` so `<layouts.App>` resolves):
+
+```go
+package views
+
+import (
+	"github.com/fletchhq/fletch/router"
+	_ "myapp/ui/layouts"
+)
+
+type TaskItem struct {
+	ID    int64
+	Title string
+}
+
+type Index struct {
+	Tasks  []TaskItem
+	Title  string
+	Errors router.FormErrors
+}
+```
+
+Then write `modules/tasks/views/index.crest` using the shared layout from `ui/layouts/app.crest`, a keyed `{for ...}` loop, and `<f:csrf />` inside the form:
 
 ```html
-<app.Layout title="Tasks">
+<layouts.App title="Tasks">
   <main>
     <h1>Tasks</h1>
 
     <form method="post" action="/tasks">
       <f:csrf />
       <label for="title">New task</label>
-      <input id="title" name="title" type="text" value={title} />
-      {if err := errors.FieldError("title"); err != ""}
+      <input id="title" name="title" type="text" value={i.Title} />
+      {if err := i.Errors.FieldError("title"); err != ""}
         <p class="error">{err}</p>
       {/if}
       <button type="submit">Add task</button>
     </form>
 
     <ul>
-      {for t in tasks}
+      {for _, t := range i.Tasks key t.ID}
         <li>{t.Title}</li>
       {/for}
     </ul>
   </main>
-</app.Layout>
+</layouts.App>
 ```
 
 Re-run `fletch gen` whenever you add or edit `.crest` templates or route input structs outside `fletch dev`.
