@@ -30,3 +30,26 @@ type Cache interface {
 	// Describe reports the provider for AX inspection.
 	Describe() Description
 }
+
+// Appender is implemented by caches that can copy a value into a buffer the
+// caller owns, such as Memory, so reading many values costs no allocation
+// per value.
+type Appender interface {
+	// AppendGet appends the value of key to dst and returns the extended
+	// slice and true, or dst unchanged and false for a missing or expired
+	// key.
+	AppendGet(ctx context.Context, dst []byte, key string) ([]byte, bool, error)
+}
+
+// AppendGet appends the value of key in c to dst, through Appender when c
+// implements it and through Get otherwise.
+func AppendGet(ctx context.Context, c Cache, dst []byte, key string) ([]byte, bool, error) {
+	if a, ok := c.(Appender); ok {
+		return a.AppendGet(ctx, dst, key)
+	}
+	v, ok, err := c.Get(ctx, key)
+	if !ok || err != nil {
+		return dst, ok, err
+	}
+	return append(dst, v...), true, nil
+}

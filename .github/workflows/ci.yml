@@ -60,6 +60,7 @@ jobs:
           - data/postgres
           - obs
           - bench
+          - bench/techempower
           - testkit
           - audit
           - audit/postgres

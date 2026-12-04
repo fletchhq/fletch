@@ -24,6 +24,14 @@ func (m *MemStore) World(_ context.Context, id int32) (tfb.World, error) {
 	return m.worlds[id-1], nil
 }
 
+func (m *MemStore) WorldsByID(_ context.Context, ids []int32) ([]tfb.World, error) {
+	ws := make([]tfb.World, len(ids))
+	for i, id := range ids {
+		ws[i] = m.worlds[id-1]
+	}
+	return ws, nil
+}
+
 func (m *MemStore) Worlds(context.Context) ([]tfb.World, error) { return slices.Clone(m.worlds), nil }
 
 func (m *MemStore) Fortunes(context.Context) ([]tfb.Fortune, error) {

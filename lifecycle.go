@@ -1,7 +1,6 @@
 package fletch
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -374,9 +372,9 @@ func writeHealth(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// outerHandler is what the server serves: the health endpoints, incoming
-// trace propagation, and streaming-response tracking in front of the
-// router.
+// outerHandler is what the server serves: the health endpoints and
+// incoming trace propagation in front of the router. Streaming responses
+// are tracked by the router's default middleware.
 func (a *App) outerHandler() http.Handler {
 	var h http.Handler = a.router
 	if a.obs != nil {
@@ -386,7 +384,6 @@ func (a *App) outerHandler() http.Handler {
 			h = mw.Middleware()(h)
 		}
 	}
-	h = a.streams.track(h)
 	inner := h
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -410,16 +407,6 @@ type streamSet struct {
 	mu   sync.Mutex
 	next int
 	m    map[int]context.CancelFunc
-}
-
-func (s *streamSet) track(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-		sw := &streamWriter{ResponseWriter: w, set: s, cancel: cancel, id: -1}
-		defer sw.untrack()
-		next.ServeHTTP(sw, r.WithContext(ctx))
-	})
 }
 
 func (s *streamSet) add(cancel context.CancelFunc) int {
@@ -450,50 +437,3 @@ func (s *streamSet) cancelAll() {
 		fn()
 	}
 }
-
-// streamWriter registers its request's cancel func once the response turns
-// out to be an event stream.
-type streamWriter struct {
-	http.ResponseWriter
-	set     *streamSet
-	cancel  context.CancelFunc
-	id      int
-	checked bool
-}
-
-func (w *streamWriter) check() {
-	if w.checked {
-		return
-	}
-	w.checked = true
-	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
-		w.id = w.set.add(w.cancel)
-	}
-}
-
-func (w *streamWriter) untrack() {
-	if w.id >= 0 {
-		w.set.remove(w.id)
-	}
-}
-
-func (w *streamWriter) WriteHeader(code int) {
-	w.check()
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *streamWriter) Write(b []byte) (int, error) {
-	w.check()
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *streamWriter) Flush() {
-	w.check()
-	http.NewResponseController(w.ResponseWriter).Flush()
-}
-
-func (w *streamWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return http.NewResponseController(w.ResponseWriter).Hijack()
-}
-
-func (w *streamWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -21,6 +21,24 @@ func (s NockStore) World(ctx context.Context, id int32) (tfb.World, error) {
 	return tfb.World{ID: r.ID, RandomNumber: r.Randomnumber}, err
 }
 
+// WorldsByID reads one row per id, each with its own SELECT, pipelined in
+// one round trip with nock.SendBatch.
+func (s NockStore) WorldsByID(ctx context.Context, ids []int32) ([]tfb.World, error) {
+	rows := make([]db.WorldRow, len(ids))
+	var b nock.Batch
+	for i, id := range ids {
+		nock.QueueOne(&b, worldByID(id), &rows[i])
+	}
+	if err := nock.SendBatch(ctx, s.DB, &b); err != nil {
+		return nil, err
+	}
+	ws := make([]tfb.World, len(rows))
+	for i, r := range rows {
+		ws[i] = tfb.World{ID: r.ID, RandomNumber: r.Randomnumber}
+	}
+	return ws, nil
+}
+
 // Worlds reads every row.
 func (s NockStore) Worlds(ctx context.Context) ([]tfb.World, error) {
 	rows, err := nock.All[db.WorldRow](ctx, s.DB, nock.Select(db.World.AllColumns()...).From(db.World))

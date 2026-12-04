@@ -103,6 +103,9 @@ func each(ctx context.Context, ex Executor, q Query, fn func(RowScanner) error) 
 }
 
 func eachSQL(ctx context.Context, ex Executor, s string, args []any, fn func(RowScanner) error) error {
+	if rq, ok := ex.(RowsQuerier); ok {
+		return rq.QueryRows(ctx, s, args, fn)
+	}
 	rows, err := ex.QueryContext(ctx, s, args...)
 	if err != nil {
 		return err

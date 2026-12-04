@@ -171,8 +171,9 @@ func ClassList(parts ...string) string {
 
 // Writer is the sticky-error writer that generated Render methods use.
 type Writer struct {
-	w   io.Writer
-	err error
+	w       io.Writer
+	err     error
+	scratch [24]byte
 }
 
 func NewWriter(w io.Writer) *Writer { return &Writer{w: w} }
@@ -184,14 +185,60 @@ func (w *Writer) Raw(s string) {
 	}
 }
 
-// Text writes v as escaped text.
-func (w *Writer) Text(v any) { w.Raw(EscapeHTML(Stringify(v))) }
+// Text writes v as escaped text. Strings and integers skip Stringify.
+func (w *Writer) Text(v any) {
+	switch x := v.(type) {
+	case string:
+		w.TextString(x)
+	case int:
+		w.TextInt(int64(x))
+	case int32:
+		w.TextInt(int64(x))
+	case int64:
+		w.TextInt(x)
+	default:
+		w.TextString(Stringify(v))
+	}
+}
 
 // TextString writes s as escaped text without boxing it into an interface.
-func (w *Writer) TextString(s string) { w.Raw(EscapeHTML(s)) }
+// Text with nothing to escape is written as is; otherwise the runs between
+// special characters go straight to the underlying writer.
+func (w *Writer) TextString(s string) {
+	last := 0
+	for i := 0; i < len(s); i++ {
+		var esc string
+		switch s[i] {
+		case '&':
+			esc = "&amp;"
+		case '<':
+			esc = "&lt;"
+		case '>':
+			esc = "&gt;"
+		case '"':
+			esc = "&#34;"
+		case '\'':
+			esc = "&#39;"
+		default:
+			continue
+		}
+		if last < i {
+			w.Raw(s[last:i])
+		}
+		w.Raw(esc)
+		last = i + 1
+	}
+	if last < len(s) || last == 0 {
+		w.Raw(s[last:])
+	}
+}
 
 // TextInt writes n as text.
-func (w *Writer) TextInt(n int64) { w.Raw(strconv.FormatInt(n, 10)) }
+func (w *Writer) TextInt(n int64) {
+	if w.err == nil {
+		_, w.err = w.w.Write(strconv.AppendInt(w.scratch[:0], n, 10))
+	}
+}
 
 // Attr writes ` name="v"`; a bool v writes ` name` or nothing, except on
 // aria-* attributes, where it writes ` name="true"` or ` name="false"`.

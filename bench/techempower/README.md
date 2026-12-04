@@ -18,7 +18,7 @@ Needs Go, Docker with `postgres:17-alpine`, and curl. `run.sh` builds every bina
 |---|---|
 | `results.md`, `results.json` | median round per server and workload: req/s, p50, p99; Fletch as a % of each server; spread over rounds; run health |
 | `raw.jsonl` | every loadgen result |
-| `profiles/<workload>.cpu.pprof`, `.allocs.pprof` | Fletch under load: CPU, and allocations during the same window (delta profile) |
+| `profiles/<workload>.cpu.pprof`, `.allocs.pprof` | Fletch under load: CPU, and allocations during the same window (delta profile). Git ignores them; the `.txt` tops below are committed |
 | `profiles/<workload>.*.txt` | `go tool pprof -top` of each: flat CPU, cumulative CPU, `alloc_space`, `alloc_objects` |
 
 Settings are environment variables: `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`.
@@ -48,6 +48,7 @@ Generated code: `fletchapp/app_bind.go` and `fletchapp/views/fortunes_crest.go` 
 ## Rules each server follows
 
 - Same Postgres, same pool size, same statements in spirit: one `SELECT` per world, `SELECT id, message FROM fortune`, and one `UPDATE ... FROM (VALUES ...)` per `/updates` request with distinct ids sorted ascending, so concurrent batches cannot deadlock.
+- Fletch sends the 1 to 500 world `SELECT`s of `/queries` and `/updates` as one pipelined `nock.SendBatch` (pgx batch: one round trip, still one statement per row, as the TFB rules allow). The reference servers run them one round trip at a time, so on those two workloads the comparison is Fletch's batch API against plain sequential pgx, not like for like.
 - `queries` and `count` are clamped to 1..500; a missing or non-numeric value is 1.
 - `/cached-worlds` serves from memory loaded at startup: the app's `cache.Cache` for Fletch, a slice for the references.
 - Every response carries `Server` and `Date`, and the Content-Type of the spec.

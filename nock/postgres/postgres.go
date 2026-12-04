@@ -26,8 +26,9 @@ import (
 // DB is a nock database on a pgx pool.
 type DB struct {
 	*nock.Database
-	pool    *pgxpool.Pool
-	replica *pgxpool.Pool
+	pool           *pgxpool.Pool
+	replica        *pgxpool.Pool
+	acquireTimeout time.Duration
 }
 
 // Pool returns the primary pgx pool, for pgx-native work such as COPY.
@@ -115,7 +116,7 @@ func Open(ctx context.Context, dsn string, opts ...Option) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &DB{pool: pool}
+	out := &DB{pool: pool, acquireTimeout: cfg.acquireTimeout}
 	nockOpts := []nock.Option{nock.WithErrorMapper(NormalizeError), nock.WithDriverEvents(), nock.WithBeginHook(statementTimeoutHook)}
 	for _, h := range cfg.txHooks {
 		nockOpts = append(nockOpts, nock.WithBeginHook(h))
@@ -126,9 +127,9 @@ func Open(ctx context.Context, dsn string, opts ...Option) (*DB, error) {
 			pool.Close()
 			return nil, fmt.Errorf("postgres: replica: %w", err)
 		}
-		nockOpts = append(nockOpts, nock.WithReplica(sql.OpenDB(acquireConnector{stdlib.GetPoolConnector(out.replica), cfg.acquireTimeout})))
+		nockOpts = append(nockOpts, nock.WithReplica(sqlView(out.replica, cfg.acquireTimeout)))
 	}
-	out.Database = nock.Wrap(sql.OpenDB(acquireConnector{stdlib.GetPoolConnector(pool), cfg.acquireTimeout}), nock.Postgres, nockOpts...)
+	out.Database = nock.Wrap(sqlView(pool, cfg.acquireTimeout), nock.Postgres, nockOpts...)
 	tr.db = out.Database
 	for _, o := range cfg.observers {
 		out.AddObserver(o)
@@ -157,6 +158,16 @@ func newPool(ctx context.Context, dsn string, cfg *config, tr *tracer) (*pgxpool
 	return pgxpool.NewWithConfig(ctx, pc)
 }
 
+// sqlView is a *sql.DB over pool. It keeps as many idle connections as
+// the pool may hold: with database/sql's default of 2, a busy app closes
+// and reopens pool connections constantly, and each reopened one pays a
+// session reset round trip.
+func sqlView(pool *pgxpool.Pool, acquireTimeout time.Duration) *sql.DB {
+	db := sql.OpenDB(acquireConnector{stdlib.GetPoolConnector(pool), acquireTimeout})
+	db.SetMaxIdleConns(int(pool.Config().MaxConns))
+	return db
+}
+
 type acquireConnector struct {
 	driver.Connector
 	timeout time.Duration
@@ -183,6 +194,9 @@ type traceStart struct {
 }
 
 func (t *tracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if t.db == nil || !t.db.Observed() {
+		return ctx
+	}
 	return context.WithValue(ctx, traceKey{}, traceStart{sql: data.SQL, args: data.Args, start: time.Now(), caller: nock.Caller()})
 }
 
