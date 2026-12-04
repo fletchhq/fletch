@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"unsafe"
 )
@@ -22,30 +23,27 @@ type Context struct {
 	req *request
 
 	method, path, rawQuery string
-	target                 string
 
-	status   int
-	ctype    string
-	hdrs     []kv
-	useMap   bool
-	hmap     http.Header
-	body     []byte
-	jsonEnc  *json.Encoder
-	sentHead bool
+	status  int
+	ctype   string
+	hdrs    []kv
+	useMap  bool
+	hmap    http.Header
+	body    []byte
+	jsonEnc *json.Encoder
 
 	keyScratch []string
 
-	rw    responseWriter
-	hreq  *http.Request
-	rctx  *reqContext
-	ended bool
+	rw   responseWriter
+	hreq *http.Request
+	rctx *reqContext
 }
 
 type kv struct{ key, value string }
 
 func (x *Context) reset(c *conn, req *request) {
 	x.c, x.req = c, req
-	x.method, x.path, x.rawQuery, x.target = "", "", "", ""
+	x.method, x.path, x.rawQuery = "", "", ""
 	x.status, x.ctype = 0, ""
 	clear(x.hdrs)
 	x.hdrs = x.hdrs[:0]
@@ -57,10 +55,8 @@ func (x *Context) reset(c *conn, req *request) {
 		x.body = nil
 	}
 	x.body = x.body[:0]
-	x.sentHead = false
 	x.rw = responseWriter{x: x}
 	x.hreq, x.rctx = nil, nil
-	x.ended = false
 }
 
 const maxRetainedBody = 256 << 10
@@ -101,7 +97,7 @@ func (x *Context) splitTarget() {
 	s := unsafe.String(unsafe.SliceData(buf), len(buf))
 	x.path, x.rawQuery = s[:len(p)], s[len(p):]
 	if bytes.IndexByte(p, '%') >= 0 {
-		if u, err := unescapePath(x.path); err == nil {
+		if u, err := url.PathUnescape(x.path); err == nil {
 			x.path = u
 		}
 	}
@@ -142,7 +138,7 @@ func (x *Context) QueryBytes(key string) []byte {
 // without regard to case, or nil. It aliases the read buffer.
 func (x *Context) Header(name string) []byte {
 	for i := range x.req.headers {
-		if asciiEqualFold(x.req.headers[i].name, name) {
+		if equalFold(x.req.headers[i].name, name) {
 			return x.req.headers[i].value
 		}
 	}
@@ -158,7 +154,8 @@ func (x *Context) VisitHeaders(fn func(name, value []byte)) {
 
 // Body returns the whole request body, reading the rest of it from the
 // connection when it is not yet buffered. A body over the server's
-// MaxBodyBytes is an error.
+// MaxBodyBytes is an error. The slice may alias the read buffer: it is
+// valid until ServeFast returns.
 func (x *Context) Body() ([]byte, error) { return x.c.readWholeBody() }
 
 // Context returns the request context. It is canceled when the handler
@@ -350,18 +347,6 @@ func internMethod(b []byte) string {
 		return http.MethodOptions
 	}
 	return string(b)
-}
-
-func asciiEqualFold(b []byte, s string) bool {
-	if len(b) != len(s) {
-		return false
-	}
-	for i := range len(b) {
-		if lower(b[i]) != lower(s[i]) {
-			return false
-		}
-	}
-	return true
 }
 
 func equalFoldString(a, b string) bool {

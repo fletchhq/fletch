@@ -306,18 +306,13 @@ func trimOWS(b []byte) []byte {
 	return b
 }
 
-// equalFold reports whether b equals the lower-case ASCII string s,
-// ignoring ASCII case in b.
+// equalFold reports whether b equals s, ignoring ASCII case.
 func equalFold(b []byte, s string) bool {
 	if len(b) != len(s) {
 		return false
 	}
-	for i := 0; i < len(b); i++ {
-		c := b[i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lower(s[i]) {
+	for i := range len(b) {
+		if lower(b[i]) != lower(s[i]) {
 			return false
 		}
 	}

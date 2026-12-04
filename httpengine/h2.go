@@ -55,7 +55,6 @@ type h2Conn struct {
 	streams   map[uint32]*h2Stream
 	lastID    uint32
 	goingAway bool
-	idle      chan struct{}
 
 	recvUnacked atomic.Int64
 	maxHeader   uint32
@@ -908,11 +907,11 @@ func (hc *h2Conn) writeData(st *h2Stream, p []byte, endStream bool) error {
 // h2Body is a stream's request body: DATA frames in, handler reads out.
 // Reads give the window back to the client.
 type h2Body struct {
-	st     *h2Stream
-	mu     sync.Mutex
-	cond   *sync.Cond
-	buf    []byte
-	err    error
+	st      *h2Stream
+	mu      sync.Mutex
+	cond    *sync.Cond
+	buf     []byte
+	err     error
 	unacked int
 }
 

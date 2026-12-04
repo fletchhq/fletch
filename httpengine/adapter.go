@@ -397,14 +397,6 @@ func parseTarget(method, target string) *url.URL {
 	return u
 }
 
-func unescapePath(p string) (string, error) {
-	u, err := url.PathUnescape(p)
-	if err != nil {
-		return "", err
-	}
-	return u, nil
-}
-
 // requestBody is Request.Body: it reads through the connection's buffer
 // and fails once its request is over.
 type requestBody struct {

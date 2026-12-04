@@ -26,12 +26,12 @@ func newFake(method, target string) *fakeExchange {
 	return &fakeExchange{method: method, path: u.Path, query: u.RawQuery, headers: map[string]string{}}
 }
 
-func (f *fakeExchange) Method() string             { return f.method }
-func (f *fakeExchange) Path() string               { return f.path }
-func (f *fakeExchange) RawQuery() string           { return f.query }
-func (f *fakeExchange) SetStatus(code int)         { f.status = code }
-func (f *fakeExchange) SetContentType(ct string)   { f.ctype = ct }
-func (f *fakeExchange) SetHeader(k, v string)      { f.headers[k] = v }
+func (f *fakeExchange) Method() string              { return f.method }
+func (f *fakeExchange) Path() string                { return f.path }
+func (f *fakeExchange) RawQuery() string            { return f.query }
+func (f *fakeExchange) SetStatus(code int)          { f.status = code }
+func (f *fakeExchange) SetContentType(ct string)    { f.ctype = ct }
+func (f *fakeExchange) SetHeader(k, v string)       { f.headers[k] = v }
 func (f *fakeExchange) Write(b []byte) (int, error) { return f.body.Write(b) }
 func (f *fakeExchange) Request() *http.Request {
 	f.built = true

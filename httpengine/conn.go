@@ -56,7 +56,6 @@ type conn struct {
 	hijacked   bool
 	h2         bool
 	readErr    error
-	bg         *bgRead
 
 	rc *reactorConn
 

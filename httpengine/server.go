@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"log/slog"
 	"net"
 	"net/http"
 	"runtime"
@@ -381,5 +380,3 @@ func (c *conn) forceClose() {
 		c.closeLoop.wake()
 	}
 }
-
-func logf(msg string, args ...any) { slog.Warn("httpengine: "+msg, args...) }

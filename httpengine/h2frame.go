@@ -61,7 +61,9 @@ type connError struct {
 	msg  string
 }
 
-func (e connError) Error() string { return fmt.Sprintf("http2: connection error %d: %s", e.code, e.msg) }
+func (e connError) Error() string {
+	return fmt.Sprintf("http2: connection error %d: %s", e.code, e.msg)
+}
 
 // streamError ends one stream with a RST_STREAM.
 type streamError struct {

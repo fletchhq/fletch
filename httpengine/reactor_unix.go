@@ -39,7 +39,6 @@ type reactorConn struct {
 	loop        *loop
 	fd          int
 	sa          unix.Sockaddr
-	remote      string
 	busy        atomic.Bool
 	lastActive  atomic.Int64
 	headSince   atomic.Int64
@@ -261,10 +260,8 @@ func (l *loop) accept(now time.Time) {
 	for range 64 {
 		fd, sa, err := acceptConn(l.lfd)
 		if err != nil {
-			if err != unix.EAGAIN && err != unix.ECONNABORTED && err != unix.EINTR {
-				if err == unix.EMFILE || err == unix.ENFILE {
-					logf("accept: out of file descriptors")
-				}
+			if err == unix.EMFILE || err == unix.ENFILE {
+				slog.Warn("httpengine: accept: out of file descriptors")
 			}
 			return
 		}

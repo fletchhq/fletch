@@ -124,8 +124,7 @@ func TestH2CPriorKnowledge(t *testing.T) {
 		if resp.ProtoMajor != 2 || body != "hello h2c" || resp.Header.Get("Date") == "" {
 			t.Fatalf("h2c: %s %q %v", resp.Proto, body, resp.Header)
 		}
-		resp, body = get(t, c, "http://"+ts.addr+"/stream")
-		if body != "chunk0\nchunk1\nchunk2\n" {
+		if _, body = get(t, c, "http://"+ts.addr+"/stream"); body != "chunk0\nchunk1\nchunk2\n" {
 			t.Fatalf("h2c stream: %q", body)
 		}
 	})
