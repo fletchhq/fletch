@@ -4,16 +4,16 @@ Fletch's data layer is Nock (`github.com/fletchhq/fletch/nock`): a declarative G
 
 ## The flow
 
-1. Declare tables in `modules/<domain>/schema.go`.
+1. Declare tables in `modules/<domain>/schema/schema.go` (or `modules/<domain>/schema.go`; see [Module schemas](modules.md#module-schemas)).
 2. `fletch db generate [name]` diffs them against `database/migrations/snapshot.json` and writes a timestamped migration.
 3. `fletch db migrate` applies it.
-4. `fletch gen` writes `modules/<domain>/schema_gen.go`: typed rows, inputs, and columns.
+4. `fletch gen` writes `schema_gen.go` next to the schema: typed rows, inputs, and columns.
 5. Query through the module's `store.go` with `nock.Select`, `nock.Insert`, and the rest.
 
 ## Declaring a schema
 
 ```go
-package posts
+package schema
 
 import "github.com/fletchhq/fletch/nock/schema"
 
@@ -55,7 +55,7 @@ schema.Table("nearby_homes", ...).GoName("NearbyHomeRecords")
 
 | Command | Does |
 | --- | --- |
-| `fletch db generate [name] [--dialect sqlite\|postgres] [--rename table.old:new]... [--non-interactive] [--dry-run] [--json]` | Parses every `modules/*/schema.go` (and an optional `database/schema.go`) by Go AST, diffs it against `database/migrations/snapshot.json`, writes `database/migrations/<timestamp>_<name>.sql` and updates the snapshot. A dropped column plus an added one that looks like a rename asks first; `--rename` answers it and `--non-interactive` never asks. `--dry-run` prints the SQL and writes nothing. The dialect defaults from `DATABASE_URL`, else SQLite. |
+| `fletch db generate [name] [--dialect sqlite\|postgres] [--rename table.old:new]... [--non-interactive] [--dry-run] [--json]` | Parses every `modules/*/schema/schema.go` and `modules/*/schema.go` (and an optional `database/schema.go`) by Go AST, diffs it against `database/migrations/snapshot.json`, writes `database/migrations/<timestamp>_<name>.sql` and updates the snapshot. A dropped column plus an added one that looks like a rename asks first; `--rename` answers it and `--non-interactive` never asks. `--dry-run` prints the SQL and writes nothing. The dialect defaults from `DATABASE_URL`, else SQLite. |
 | `fletch db migrate [--dsn <url\|file>] [--json]` | Applies pending migrations in order. |
 | `fletch db rollback [--steps N]` | Runs the `down` section of the last N migrations. |
 | `fletch db status` | Each migration as applied or pending, with checksum drift. |

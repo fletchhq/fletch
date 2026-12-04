@@ -39,12 +39,12 @@ func TestMakeGeneratesCompilingParts(t *testing.T) {
 	newScaffoldApp(t)
 
 	r := mustMake(t, "module", "posts")
-	for _, want := range []string{"module.go", "routes.go", "handlers.go", "service.go", "schema.go", "store.go", "views/index.crest", "jobs.go", "events.go", "policy.go", "module_test.go"} {
+	for _, want := range []string{"module.go", "routes.go", "handlers.go", "service.go", "schema/schema.go", "store.go", "views/index.crest", "jobs.go", "events.go", "policy.go", "module_test.go"} {
 		if !contains(r.Files, "modules/posts/"+want) {
 			t.Errorf("make module did not write %s: %v", want, r.Files)
 		}
 	}
-	for _, generated := range []string{"modules/posts/schema_gen.go", "modules/posts/views/index_crest.go"} {
+	for _, generated := range []string{"modules/posts/schema/schema_gen.go", "modules/posts/views/index_crest.go"} {
 		if !fileExists(generated) {
 			t.Errorf("make module did not generate %s", generated)
 		}

@@ -96,7 +96,7 @@ func TestFletchbuildCompiler(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &specs); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if len(specs) != 1 || specs[0].Tag != "f:icon" || specs[0].Mode != "static_only" || len(specs[0].Attrs) != 3 ||
+	if len(specs) != 1 || specs[0].Tag != "f:icon" || specs[0].Mode != "static_or_runtime" || len(specs[0].Attrs) != 4 ||
 		!specs[0].Attrs[0].Required || specs[0].Attrs[2].Default != "20" {
 		t.Fatalf("describe = %s", out)
 	}
@@ -106,7 +106,7 @@ func TestFletchbuildCompiler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(code), `width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg> done`) {
+	if !strings.Contains(string(code), `width=\"16\" height=\"16\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M20 6 9 17l-5-5\"/></svg> done`) {
 		t.Fatalf("icon not inlined:\n%s", code)
 	}
 	run(t, dir, "go", "vet", "./...")

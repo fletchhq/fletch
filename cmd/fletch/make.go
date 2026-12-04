@@ -19,7 +19,7 @@ import (
 )
 
 const makeUsage = `usage:
-  fletch make module <name>                 modules/<name>/: module, routes, handlers, service, schema, store, views, jobs, events, policy, test
+  fletch make module <name>                 modules/<name>/: module, routes, handlers, service, schema/, store, views, jobs, events, policy, test
   fletch make handler <module> <name> [--method GET] [--path /<module>/<name>]
                                             an HTTP handler, registered in the module's routes
   fletch make live <module> <name>          a Live component with its template

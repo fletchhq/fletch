@@ -64,8 +64,8 @@ func TestAxInspectJSON(t *testing.T) {
 		t.Fatalf("elements = %+v", rep.Elements)
 	}
 	e := rep.Elements[0]
-	if e.Tag != "f:icon" || e.Source != "github.com/fletchhq/fletch/elements/icon" || e.Mode != "static_only" ||
-		len(e.Attrs) != 3 || e.Attrs[0].Name != "name" || e.Attrs[2].Type != "int" {
+	if e.Tag != "f:icon" || e.Source != "github.com/fletchhq/fletch/elements/icon" || e.Mode != "static_or_runtime" ||
+		len(e.Attrs) != 4 || e.Attrs[0].Name != "name" || e.Attrs[2].Type != "int" {
 		t.Errorf("element = %+v", e)
 	}
 }
@@ -183,7 +183,7 @@ func genOK(t *testing.T, dirs ...string) string {
 	return errOut.String()
 }
 
-const inlinedIcon = `width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg> done`
+const inlinedIcon = `width=\"16\" height=\"16\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M20 6 9 17l-5-5\"/></svg> done`
 
 func checkGenerated(t *testing.T, dir string) {
 	t.Helper()

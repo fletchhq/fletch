@@ -96,13 +96,14 @@ func (s *Service) Count(ctx context.Context) (int, error) {
 	return len(rows), err
 }
 `},
-	{"schema.go", `package {{pkg}}
+	{"schema/schema.go", `package schema
 
 import "github.com/fletchhq/fletch/nock/schema"
 
 // Tables are the tables this module owns. fletch db generate diffs them
 // against database/migrations/snapshot.json, and fletch gen writes
-// schema_gen.go from them.
+// schema_gen.go from them into this package, which any package of the
+// module may import.
 var Tables = []*schema.TableDef{
 	schema.Table("{{pkg}}",
 		schema.Col("id").BigInt().PrimaryKey(),
@@ -116,16 +117,18 @@ import (
 	"context"
 
 	"github.com/fletchhq/fletch/nock"
+
+	"{{module}}/modules/{{pkg}}/schema"
 )
 
-// store is the module's data access. Only this package reads its tables.
+// store is the module's data access. Only this module reads its tables.
 type store struct {
 	db nock.DB
 }
 
-func (s store) list(ctx context.Context, limit int) ([]{{Gen}}Row, error) {
-	return nock.All[{{Gen}}Row](ctx, s.db,
-		nock.Select({{Gen}}.AllColumns()...).From({{Gen}}).OrderBy({{Gen}}.ID.Desc()).Limit(limit))
+func (s store) list(ctx context.Context, limit int) ([]schema.{{Gen}}Row, error) {
+	return nock.All[schema.{{Gen}}Row](ctx, s.db,
+		nock.Select(schema.{{Gen}}.AllColumns()...).From(schema.{{Gen}}).OrderBy(schema.{{Gen}}.ID.Desc()).Limit(limit))
 }
 `},
 	{"views/index.go", `// Package views holds the templates of the {{pkg}} module.

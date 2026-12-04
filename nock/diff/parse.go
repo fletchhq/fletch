@@ -11,6 +11,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -26,16 +27,20 @@ const SchemaImport = "github.com/fletchhq/fletch/nock/schema"
 // Module is a directory whose schema.go declares tables.
 type Module struct {
 	// Dir is the slash path from the project root: "modules/listings" or
-	// "database".
+	// "database". It owns the module's tables.
 	Dir string
+	// SchemaDir is set when schema.go sits in a sub-package of Dir, such as
+	// "modules/tours/schema", so the module's other packages can import the
+	// generated tables. Generated code goes next to it.
+	SchemaDir string
 	// Package is the Go package name of schema.go.
 	Package string
 	// Declared lists the top-level names of the package's files other than
 	// schema_gen.go, so generated code can avoid them.
 	Declared []string
-	// DeclaredIn maps each name in Declared to the file, relative to Dir,
-	// that declares it. ParseSource fills it for schema.go; ParseProject adds
-	// the package's other files.
+	// DeclaredIn maps each name in Declared to the file, relative to the
+	// directory of schema.go, that declares it. ParseSource fills it for
+	// schema.go; ParseProject adds the package's other files.
 	DeclaredIn map[string]string
 }
 
@@ -55,20 +60,39 @@ func (s *Schema) Table(name string) (*schema.TableSpec, bool) {
 	return nil, false
 }
 
-// ParseProject reads modules/*/schema.go and database/schema.go under root.
-// Nothing is compiled or run. Tables are sorted by name and validated:
-// unique names, typed columns, known foreign key targets, and indexes on
-// existing columns.
-func ParseProject(root string) (*Schema, error) {
+// SchemaFiles lists the schema files under root, sorted:
+// modules/<name>/schema/schema.go and modules/<name>/schema.go, then
+// database/schema.go.
+func SchemaFiles(root string) ([]string, error) {
+	sub, err := filepath.Glob(filepath.Join(root, "modules", "*", "schema", "schema.go"))
+	if err != nil {
+		return nil, err
+	}
 	files, err := filepath.Glob(filepath.Join(root, "modules", "*", "schema.go"))
 	if err != nil {
 		return nil, err
 	}
+	files = append(files, sub...)
 	slices.Sort(files)
 	if _, err := os.Stat(filepath.Join(root, "database", "schema.go")); err == nil {
 		files = append(files, filepath.Join(root, "database", "schema.go"))
 	}
+	return files, nil
+}
+
+// ParseProject reads the files SchemaFiles lists under root. Nothing is
+// compiled or run. Tables are sorted by name and validated: unique names,
+// typed columns, known foreign key targets, and indexes on existing columns.
+// A table's Module is the module that owns it, "modules/tours", even when
+// its schema.go is in modules/tours/schema. A module may declare tables in
+// only one of the two.
+func ParseProject(root string) (*Schema, error) {
+	files, err := SchemaFiles(root)
+	if err != nil {
+		return nil, err
+	}
 	out := &Schema{}
+	declares := map[string]bool{}
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {
@@ -76,12 +100,21 @@ func ParseProject(root string) (*Schema, error) {
 		}
 		rel, _ := filepath.Rel(root, filepath.Dir(f))
 		mod := filepath.ToSlash(rel)
+		schemaDir := ""
+		if strings.HasPrefix(mod, "modules/") && path.Base(mod) == "schema" && strings.Count(mod, "/") == 2 {
+			schemaDir, mod = mod, path.Dir(mod)
+		}
 		tables, info, err := ParseSource(f, src, mod)
 		if err != nil {
 			return nil, err
 		}
+		info.SchemaDir = schemaDir
 		out.Tables = append(out.Tables, tables...)
 		if len(tables) > 0 {
+			if declares[mod] {
+				return nil, fmt.Errorf("%s declares tables in both schema.go and schema/schema.go; keep one", mod)
+			}
+			declares[mod] = true
 			if mod != "database" {
 				if err := addPackageDecls(&info, filepath.Dir(f)); err != nil {
 					return nil, err

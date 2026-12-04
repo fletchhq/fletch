@@ -52,7 +52,7 @@ func nockSchema(root, only string) (schemaResult, error) {
 	if err != nil {
 		return schemaResult{}, &ax.ToolError{Code: "bad_schema", Message: err.Error(), Hint: "fix the schema.go declaration"}
 	}
-	res := schemaResult{File: "modules/*/schema.go", Source: "nock", Tables: []schemaTable{}}
+	res := schemaResult{File: "modules/*/schema.go, modules/*/schema/schema.go", Source: "nock", Tables: []schemaTable{}}
 	if _, err := os.Stat(filepath.Join(root, "database", "schema.go")); err == nil {
 		res.File += ", database/schema.go"
 	}

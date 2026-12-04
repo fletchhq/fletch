@@ -321,6 +321,12 @@ func importBoundary(fset *token.FileSet, af *goast.File, rel, modPath string, m 
 			continue
 		}
 		pos := fset.Position(imp.Pos())
+		if len(parts) > 1 && parts[1] == "schema" {
+			diags = append(diags, diag(codeTableOwnership, ax.SeverityError, rel, pos.Line, pos.Column,
+				fmt.Sprintf("module %q imports %s, the tables of module %q", m.Name, p, other.Name),
+				fmt.Sprintf("go through the Service of modules/%s; only the owner queries its tables", other.Name)))
+			continue
+		}
 		if len(parts) > 1 && parts[1] != "events" {
 			diags = append(diags, diag(codeModuleBoundary, ax.SeverityError, rel, pos.Line, pos.Column,
 				fmt.Sprintf("module %q imports %s, a package inside module %q", m.Name, p, other.Name),
