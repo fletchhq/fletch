@@ -21,3 +21,4 @@ coverage.out
 
 # go build ./cmd/fletch at the repo root
 /fletch
+/cmd/fletch/fletch

@@ -493,7 +493,7 @@ func (p *Panel) nav(ctx context.Context, current string) []views.NavGroup {
 	for i, e := range entries {
 		items[i] = badgeItem{key: e.key, fn: e.badge}
 	}
-	badges := p.badges.get(ctx, s.Roles, items)
+	badges := p.badges.get(ctx, subjectKey(s), items)
 	groups := slices.Clone(p.groups)
 	slices.SortStableFunc(groups, func(a, b NavGroup) int { return a.order - b.order })
 	order := map[string]int{}

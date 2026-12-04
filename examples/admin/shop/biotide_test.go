@@ -330,7 +330,8 @@ func TestSettingsPage(t *testing.T) {
 // TestPartnerPortalLeaksNothing is G3.1: LeakScan crawls the partner
 // portal as each partner, through index, detail, relations, search, the
 // palette, and exports, and finds nothing of the other partner, no margin,
-// and no upline.
+// and no upline. Revenue widgets are cached per subject, so each partner's
+// dashboard shows only their own revenue.
 func TestPartnerPortalLeaksNothing(t *testing.T) {
 	bioBackends(t, func(t *testing.T, e *bioEnv) {
 		southLine := e.scalar(`SELECT id FROM payout_lines WHERE partner_id = 'south'`)
@@ -339,16 +340,23 @@ func TestPartnerPortalLeaksNothing(t *testing.T) {
 		search := admintest.Searches("buyer", "Upline", "Sable", "Northwind", "ord_1", "Ursula")
 
 		rep := admintest.LeakScan(t, e.c, "/partners", []string{"pat"},
-			append([]string{"Sable Wellness Co.", "buyer1@example.com", "buyer3@example.com", "$7,777.77", "ord_101", "ord_103"}, common...),
+			append([]string{"Sable Wellness Co.", "buyer1@example.com", "buyer3@example.com", "$7,777.77", "$275.77", "ord_101", "ord_103"}, common...),
 			search, admintest.Probe("/partners/orders/ord_101", "/partners/partners/south", "/partners/payout_lines/"+southLine))
 		if rep.Pages < 5 || rep.Searches == 0 {
 			t.Errorf("the scan of pat reached too little: %+v", rep)
 		}
 		admintest.LeakScan(t, e.c, "/partners", []string{"sid"},
-			append([]string{"Northwind Clinic", "buyer0@example.com", "buyer2@example.com", "$12,345.00", "ord_100", "ord_102"}, common...),
+			append([]string{"Northwind Clinic", "buyer0@example.com", "buyer2@example.com", "$12,345.00", "$300.84", "ord_100", "ord_102"}, common...),
 			search, admintest.Probe("/partners/orders/ord_100", "/partners/partners/north", "/partners/payout_lines/"+northLine))
 
-		pat := e.c.As("pat")
+		pat, sid := e.c.As("pat"), e.c.As("sid")
+		for range 2 {
+			patHome, sidHome := pat.Get("/partners"), sid.Get("/partners")
+			bodyHas(t, patHome, "pat dashboard", "$300.84")
+			bodyLacks(t, patHome, "pat dashboard", "$275.77")
+			bodyHas(t, sidHome, "sid dashboard", "$275.77")
+			bodyLacks(t, sidHome, "sid dashboard", "$300.84")
+		}
 		bodyHas(t, pat.Get("/partners/orders"), "pat orders", "10422")
 		bodyHas(t, pat.Get("/partners/partners/north"), "pat profile", "Northwind Clinic", "$12,345.00")
 		for _, p := range []string{"/partners/orders/ord_101", "/partners/partners/south", "/partners/payout_lines/" + southLine} {

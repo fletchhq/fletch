@@ -3,8 +3,6 @@ package admin
 import (
 	"context"
 	"log/slog"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -114,11 +112,8 @@ type badgeCache struct {
 
 // get returns the badges of items keyed by slug, computing missing ones
 // concurrently. A slow or failing badge yields nothing and is logged once.
-func (c *badgeCache) get(ctx context.Context, roles []string, items []badgeItem) map[string]BadgeValue {
+func (c *badgeCache) get(ctx context.Context, subject string, items []badgeItem) map[string]BadgeValue {
 	out := map[string]BadgeValue{}
-	sorted := slices.Clone(roles)
-	slices.Sort(sorted)
-	roleKey := strings.Join(sorted, ",")
 	now := time.Now()
 	type job struct {
 		key, slug string
@@ -133,7 +128,7 @@ func (c *badgeCache) get(ctx context.Context, roles []string, items []badgeItem)
 		if it.fn == nil {
 			continue
 		}
-		key := it.key + "|" + roleKey
+		key := it.key + "\x00" + subject
 		if e, ok := c.m[key]; ok && now.Before(e.exp) {
 			if e.ok {
 				out[it.key] = e.v
@@ -172,6 +167,13 @@ collect:
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(c.m) > 2000 {
+		for key, e := range c.m {
+			if now.After(e.exp) {
+				delete(c.m, key)
+			}
+		}
+	}
 	for _, j := range jobs {
 		r, done := got[j.key]
 		ok := done && r.err == nil

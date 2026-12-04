@@ -527,9 +527,7 @@ func (p *Panel) widget(ctx context.Context, m *Metric, rangeKey string) (d ui.Wi
 	now := p.now()
 	def := m.rangeDef(rangeKey)
 	s, _ := rbac.SubjectFrom(ctx)
-	roles := slices.Clone(s.Roles)
-	slices.Sort(roles)
-	ck := p.id + "\x00" + m.key + "\x00" + def.Key + "\x00" + strings.Join(roles, ",")
+	ck := p.id + "\x00" + m.key + "\x00" + def.Key + "\x00" + subjectKey(s)
 	if m.refresh > 0 {
 		if d, ok := p.widgetCache.get(ck, now); ok {
 			return d
