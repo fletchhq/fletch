@@ -65,6 +65,7 @@ jobs:
           - bench
           - bench/techempower
           - testkit
+          - admin
           - audit
           - audit/postgres
           - auth/apikey
@@ -196,6 +197,7 @@ jobs:
       matrix:
         module:
           - .
+          - admin
           - examples/taskflow
           - examples/taskflow/tools/buildassets
     steps:

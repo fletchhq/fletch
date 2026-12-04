@@ -1,0 +1,1 @@
+<section class="card">{if c.Title != "" || c.Actions != nil}<header class="card-head">{if c.Title != ""}<h2 class="card-title">{c.Title}</h2>{/if}<slot name="actions" /></header>{/if}<slot /></section>

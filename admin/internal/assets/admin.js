@@ -180,6 +180,18 @@
       };
     });
 
+    Alpine.data("adminDialog", function () {
+      return {
+        open: false,
+        show: function () {
+          this.open = true;
+        },
+        hide: function () {
+          this.open = false;
+        },
+      };
+    });
+
     Alpine.data("adminTags", function () {
       return {
         name: "",

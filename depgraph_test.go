@@ -269,6 +269,41 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 	}
 }
 
+// TestAdminDependsOnlyOnLeaves: admin requires, from Fletch, only the leaf
+// modules its views, auth, and data layers use, tests included. It never
+// requires the root meta-module.
+func TestAdminDependsOnlyOnLeaves(t *testing.T) {
+	t.Setenv("CGO_ENABLED", "0")
+	self := modulePath(t, "admin")
+	allowed := []string{self}
+	for _, m := range []string{"alpine", "audit", "auth", "auth/rbac", "crest", "live", "nock", "router"} {
+		allowed = append(allowed, root+"/"+m)
+	}
+	for _, m := range requiredModules(t, "admin") {
+		if isFletch(m) && !slices.Contains(allowed, m) {
+			t.Errorf("%s requires %s", self, m)
+		}
+	}
+	for _, p := range deps(t, "admin", true, "./...") {
+		if isFletch(p.path) && !slices.Contains(allowed, p.module) {
+			t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
+		}
+	}
+}
+
+// TestRootDoesNotRequireAdmin: fletch.MountAdmin takes panels through a
+// structural interface, so the meta-module never pulls admin in.
+func TestRootDoesNotRequireAdmin(t *testing.T) {
+	if slices.Contains(requiredModules(t, "."), root+"/admin") {
+		t.Errorf("%s requires %s/admin", root, root)
+	}
+	for _, p := range deps(t, ".", true, ".") {
+		if p.module == root+"/admin" {
+			t.Errorf("%s imports %s", root, p.path)
+		}
+	}
+}
+
 // TestCrestShotUsesOnlyThePublicPluginAPI: the third-party <CodeShot>
 // plugin imports only crest/ast and crest/plugin from Fletch.
 func TestCrestShotUsesOnlyThePublicPluginAPI(t *testing.T) {

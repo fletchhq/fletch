@@ -348,13 +348,6 @@ func (p *Panel) Mount(r *router.Router) {
 	}
 }
 
-// AlpinePaths lists the script paths the panel's pages load from
-// /_fletch/alpine/.
-func (p *Panel) AlpinePaths() []string { return p.alpineBundle().Paths() }
-
-// AlpineHandler serves AlpinePaths.
-func (p *Panel) AlpineHandler() http.Handler { return p.alpineBundle().Handler() }
-
 var defaultAlpine = sync.OnceValue(func() *alpine.Bundle { return alpine.New() })
 
 func (p *Panel) alpineBundle() *alpine.Bundle {

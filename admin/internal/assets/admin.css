@@ -307,3 +307,17 @@ select { appearance: none; padding-right: 34px; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* admin/ui */
+.field.has-error input, .field.has-error textarea, .field.has-error select { border-color: var(--admin-danger); }
+.stat { display: grid; gap: 4px; padding: 16px; }
+.stat p { margin: 0; }
+.stat-label { color: var(--admin-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.stat-value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--admin-ink); }
+.stat-delta { justify-self: start; padding: 1px 8px; border: 1px solid; border-radius: 999px; font-size: 12px; }
+.toast { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid; border-radius: var(--admin-radius); box-shadow: var(--admin-shadow-pop); }
+.toast p { margin: 0; color: var(--admin-ink); }
+.dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: light-dark(rgb(24 24 27 / 32%), rgb(0 0 0 / 60%)); }
+.dialog { width: min(520px, 100%); box-shadow: var(--admin-shadow-pop); }
+.dialog-body { padding: 16px; }
+.dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--admin-hairline); }
