@@ -256,6 +256,18 @@ type FormLimiter interface {
 
 When an input implements `router.FormLimiter`, the binder calls `c.ParseFormLimit(in.MaxFormBytes())` before reading the request body. The limit covers the whole request body, including the other fields and the multipart boundaries and part headers, so set it above the largest file you accept and check the file size separately.
 
+The `fletch.CSRF` middleware runs before the binder. When the token arrives in the `_csrf` form field, CSRF parses the multipart body itself, capped at 1 MiB by default, and answers `413` for anything larger, so a 5 MiB upload never reaches `MaxFormBytes`. Raise the CSRF cap to your largest upload route's limit, here `maxAvatarRequestBytes` from the handler below (or send the token in the `X-CSRF-Token` header instead):
+
+```go
+csrf, err := fletch.CSRF(secret, auth.WithCSRFMaxBodyBytes(maxAvatarRequestBytes))
+if err != nil {
+	return nil, err
+}
+r.Use(csrf)
+```
+
+For multipart forms, this cap replaces the route's limit, because the handler sees the form CSRF already parsed. Keep the per-field size checks in the handler.
+
 ### Complete upload handler with `storage.Store`
 
 Always verify the file size, sniff the actual content type from the file bytes instead of trusting the client header, validate the destination key with `storage.ValidateKey`, and write the file through `storage.Store`. `RequireUser` stands for your app's own authorization mixin, which implements `Authorize` and exposes the signed-in user's ID:

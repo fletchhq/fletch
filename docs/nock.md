@@ -13,21 +13,25 @@ package billing
 
 import "github.com/fletchhq/fletch/nock/schema"
 
-var Invoices = schema.Table("invoices",
-	schema.Col("id").UUID().PrimaryKey(),
-	schema.Col("org_id").UUID().NotNull().References("orgs.id").OnDelete("CASCADE"),
-	schema.Col("number").VarChar(64).NotNull().Unique(),
-	schema.Col("status").Text().NotNull().Default("'draft'").Check("status IN ('draft','open','paid','void')"),
-	schema.Col("amount_cents").BigInt().NotNull().Check("amount_cents >= 0"),
-	schema.Col("tax_rate").Numeric(5, 4).NotNull().Default("0"),
-	schema.Col("metadata").JSONB().Null(),
-	schema.Col("issued_at").Timestamptz().Null(),
-	schema.Timestamps(),
-	schema.Index("org_id", "status"),
-	schema.UniqueNamed("invoices_org_number_uniq", "org_id", "number"),
-	schema.PartialIndex("invoices_open_org_idx", "status = 'open'", "org_id"),
-)
+var Tables = []*schema.TableDef{
+	schema.Table("invoices",
+		schema.Col("id").UUID().PrimaryKey(),
+		schema.Col("org_id").UUID().NotNull().References("orgs.id").OnDelete("CASCADE"),
+		schema.Col("number").VarChar(64).NotNull().Unique(),
+		schema.Col("status").Text().NotNull().Default("'draft'").Check("status IN ('draft','open','paid','void')"),
+		schema.Col("amount_cents").BigInt().NotNull().Check("amount_cents >= 0"),
+		schema.Col("tax_rate").Numeric(5, 4).NotNull().Default("0"),
+		schema.Col("metadata").JSONB().Null(),
+		schema.Col("issued_at").Timestamptz().Null(),
+		schema.Timestamps(),
+	).
+		Index("org_id", "status").
+		UniqueNamed("invoices_org_number_uniq", "org_id", "number").
+		PartialIndex("invoices_open_org_idx", "status = 'open'", "org_id"),
+}
 ```
+
+Indexes are methods on the `*schema.TableDef` that `schema.Table` returns. Hold the tables in a list such as `Tables`, as the scaffold does: `fletch gen` writes the `Invoices` table descriptor plus `InvoicesRow`, `InvoicesNew`, and `InvoicesPatch` into `schema_gen.go` in the same package, so a hand-written `var Invoices` would collide with them. To pick a different generated prefix, chain `.GoName("Bill")` on the table.
 
 ### Column Types
 

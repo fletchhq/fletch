@@ -11,6 +11,8 @@ fletch new myapp
 cd myapp
 ```
 
+To test against an unreleased local checkout of Fletch, pass `--fletch-path /path/to/fletch` to `fletch new`.
+
 A default Fletch application compiles as pure Go with `CGO_ENABLED=0` and requires zero Node tooling. Development runs against an embedded SQLite database at `storage/app.db` with `auto_migrate: true`. Production config in `config/environments/production.yaml` sets `auto_migrate: false` so schema changes run explicitly during deploys.
 
 If a project needs JavaScript bundling or an import map, pass `--js esbuild|importmap|vite` and `--pm npm|pnpm|bun` when running `fletch new`. See [Assets & Images](assets-and-images.md) for frontend pipeline options.

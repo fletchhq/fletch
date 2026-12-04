@@ -152,18 +152,30 @@ document.addEventListener("alpine:init", function () {
 
 ### Listening to Server Events
 
-Use `$fletch.on` inside `x-init` or an `Alpine.data` `init()` hook to react to `c.PushEvent(name, payload)` calls from Go:
+Subscribe with `$fletch.on` in an `Alpine.data` `init()` hook to react to `c.PushEvent(name, payload)` calls from Go. Keeping the callback in JavaScript keeps it working under the default `@alpinejs/csp` build, which rejects inline function expressions in `x-init`:
+
+```js
+document.addEventListener("alpine:init", function () {
+	Alpine.data("savedNotice", function () {
+		return {
+			notice: "",
+			init() {
+				this.$fletch.on("saved", (detail) => {
+					this.notice = detail.message;
+				});
+			},
+		};
+	});
+});
+```
 
 ```html
-<div
-	x-data="{ notice: '' }"
-	x-init="$fletch.on('saved', function (detail) { notice = detail.message })"
->
+<div x-data="savedNotice">
 	<p x-show="notice" x-text="notice"></p>
 </div>
 ```
 
-Because `$fletch.on` returns `undefined`, Alpine does not treat the return value of `x-init` as a cleanup callback. Teardown cleanup is wired automatically when Alpine destroys the element tree.
+`$fletch.on` returns `undefined`, so it is also safe as an `x-init` expression under `alpine.Standard()`, where Alpine would otherwise call a returned function as cleanup. The listener is removed automatically when Alpine destroys the element tree.
 
 ### Signal Entanglement with `$fletch.signal`
 

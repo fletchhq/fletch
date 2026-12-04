@@ -70,6 +70,14 @@ func assetResolver() assets.Resolver {
 
 Set `FLETCH_ENV=production` in your deployment environment. Fletch overlays `config/environments/production.yaml` on top of your base configuration. In generated apps, `production.yaml` sets `auto_migrate: false` and requires `APP_URL` to be present at boot.
 
+Also set `STORAGE_SIGNING_KEY` (32 random bytes, hex-encoded, for example from `openssl rand -hex 32`) when the app uses the default local storage disk. `config/storage.yaml` falls back to a public development signing secret, and in production the app refuses to boot with `set STORAGE_SIGNING_KEY: the development signing secret is public`.
+
+```bash
+FLETCH_ENV=production
+APP_URL=https://app.example.com
+STORAGE_SIGNING_KEY=<64 hex characters>
+```
+
 Leave `FLETCH_DEV` unset in production. Dev-only behavior such as the loopback dev dashboard and permissive queue fallbacks stays disabled whenever `FLETCH_DEV` is not `1`.
 
 Supply production secrets using whichever mechanism fits your infrastructure:
