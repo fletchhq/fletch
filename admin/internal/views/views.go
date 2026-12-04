@@ -130,6 +130,9 @@ type IndexData struct {
 	CanSelectAll      bool
 	BulkActions       []ActionButton
 	RowActions        bool
+	// RowEdit and RowDelete offer Edit and Delete on each row of a
+	// relation manager.
+	RowEdit, RowDelete bool
 }
 
 // FilterControl is one filter of the filter bar.
@@ -243,13 +246,32 @@ type DetailPage struct {
 	Backend DetailBackend
 	State   any
 	Data    Detail
-	Tabs    []RelationTab
-	Rel     IndexData
-	RelOn   bool
-	RelNote string
-	Attach  Combo
+	R       RelationView
 	Modal   ActionModal
 	Runs    []RunItem
+}
+
+// RelationView is a record's relation managers: the tabs, the active
+// manager, and the child form or delete confirmation open over it.
+type RelationView struct {
+	Tabs   []RelationTab
+	Rel    IndexData
+	On     bool
+	Note   string
+	Attach Combo
+	Form   RelForm
+	Delete RelDelete
+}
+
+// RelForm is a child's create or edit form in a modal.
+type RelForm struct {
+	Open bool
+	Data FormData
+}
+
+// RelDelete asks to confirm deleting a child.
+type RelDelete struct {
+	ID, Title, Singular string
 }
 
 func (v *DetailPage) Mount(c *live.Ctx) error { return v.Backend.MountDetail(c, v) }
@@ -324,6 +346,7 @@ type FormPage struct {
 	Backend FormBackend
 	State   any
 	Data    FormData
+	R       RelationView
 }
 
 // FormData is what the form shows.

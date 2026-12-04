@@ -36,6 +36,11 @@ type DataTable struct {
 	Detach bool
 }
 
+// RelationManager renders a record's relation managers.
+type RelationManager struct {
+	R RelationView
+}
+
 // FilterBar renders an index's lenses, filters, saved views, and columns.
 type FilterBar struct {
 	D IndexData

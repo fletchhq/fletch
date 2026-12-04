@@ -167,6 +167,44 @@ func TestPhase2UIInBrowser(t *testing.T) {
 			p.waitFor("lot row", `String(document.querySelector("#rel-panel[role=tabpanel]").innerText.includes("TQW-2610"))`, "true")
 		})
 
+		run("relation-modal", func() {
+			lot := "ANC-27" + map[string]string{"light": "01", "dark": "02"}[mode.scheme]
+			open("/admin/products/1?tab=coa_lots")
+			click(`.rel-end a.btn`)
+			p.waitFor("child form modal", `String(!!document.querySelector(".modal [name=lot]"))`, "true")
+			p.waitFor("parent locked", `(() => { const f = document.querySelector('.modal [data-field="product_id"]'); return String(!!f && f.innerText.includes("Anchor bolt") && !f.querySelector("input:not([type=hidden])")) })()`, "true")
+			shot("p2-relation-create-" + mode.scheme)
+			type_(`.modal [name=lot]`, lot)
+			type_(`.modal [name=lab]`, "SGS")
+			click(`.modal button[type=submit]`)
+			toast("CoA lot created.")
+			p.waitFor("modal closed", `String(!document.querySelector(".modal"))`, "true")
+			if got := scalar(`SELECT product_id || '|' || lab FROM coa_lots WHERE lot = '` + lot + `'`); got != "1|SGS" {
+				t.Fatalf("lot created from the modal = %q", got)
+			}
+			row := `[...document.querySelectorAll("#rel-panel tbody tr")].find((r) => r.innerText.includes(` + jsq(lot) + `))`
+			p.waitFor("new lot listed", `String(!!`+row+`)`, "true")
+			item := func(label string) string {
+				return `(() => { [...` + row + `.querySelectorAll(".menu-item")].find((b) => b.textContent.trim() === ` + jsq(label) + `).click(); return "" })()`
+			}
+			p.eval(item("Edit"))
+			p.waitFor("edit modal", `String(document.querySelector(".modal [name=lot]")?.value === `+jsq(lot)+`)`, "true")
+			type_(`.modal [name=lab]`, "Eurofins")
+			click(`.modal button[type=submit]`)
+			toast("CoA lot saved.")
+			if got := scalar(`SELECT lab FROM coa_lots WHERE lot = '` + lot + `'`); got != "Eurofins" {
+				t.Fatalf("lab after the modal edit = %q", got)
+			}
+			p.waitFor("edit modal closed", `String(!document.querySelector(".modal"))`, "true")
+			p.eval(item("Delete"))
+			p.waitFor("delete confirmation", `String(!!document.querySelector(".modal[role=alertdialog]"))`, "true")
+			click(`.modal .btn-danger`)
+			toast("CoA lot deleted.")
+			if got := scalar(`SELECT count(*) FROM coa_lots WHERE lot = '` + lot + `'`); got != "0" {
+				t.Fatalf("the lot survived its delete: %s", got)
+			}
+		})
+
 		run("refund-run-tray", func() {
 			order := map[string]string{"light": "ord_103", "dark": "ord_104"}[mode.scheme]
 			open("/admin/orders/" + order)
@@ -209,6 +247,17 @@ func TestPhase2UIInBrowser(t *testing.T) {
 	p.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": "light"}}})
 	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false})
 	noOverflow := `String(document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth)`
+	// crumbsApart compares the boxes of every shown breadcrumb part, in
+	// order, and checks each fits inside the bar.
+	crumbsApart := `(() => {
+		const bar = document.querySelector(".crumbs ol").getBoundingClientRect();
+		const parts = [...document.querySelectorAll(".crumbs li")].filter((li) => getComputedStyle(li).display !== "none")
+			.flatMap((li) => [...li.children]).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+		if (parts.length === 0) return "no crumbs";
+		for (let i = 1; i < parts.length; i++) if (parts[i].left < parts[i - 1].right - 0.5) return "crumb " + i + " overlaps the one before";
+		for (const r of parts) if (r.left < bar.left - 0.5 || r.right > bar.right + 0.5) return "a crumb leaves the bar";
+		return "apart";
+	})()`
 	for _, v := range []struct{ name, path, setup string }{
 		{"index-filters", "/admin/products?lens=low-stock&f.status=draft", `.filter-bar > .menu > button`},
 		{"bulk-modal", "/admin/products", ""},
@@ -230,6 +279,7 @@ func TestPhase2UIInBrowser(t *testing.T) {
 				p.waitFor("modal fits", `String(document.querySelector(".modal").getBoundingClientRect().right <= window.innerWidth)`, "true")
 			}
 			p.waitFor("no page overflow", noOverflow, "true")
+			p.waitFor("breadcrumbs apart", crumbsApart, "apart")
 			shot("p2-phone-" + v.name)
 			p.noProblems()
 		})

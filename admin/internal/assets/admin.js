@@ -191,6 +191,21 @@
         detach: function (e) {
           this.$fletch.push("rel.detach", { id: e.currentTarget.getAttribute("data-id") });
         },
+        create: function () {
+          this.$fletch.push("rel.create", {});
+        },
+        editRow: function (e) {
+          this.$fletch.push("rel.edit", { id: e.currentTarget.getAttribute("data-id") });
+        },
+        deleteRow: function (e) {
+          this.$fletch.push("rel.delete", { id: e.currentTarget.getAttribute("data-id") });
+        },
+        confirmDelete: function () {
+          this.$fletch.push("rel.deleteConfirm", {});
+        },
+        closeRel: function () {
+          this.$fletch.push("rel.close", {});
+        },
       };
     });
 
@@ -478,6 +493,9 @@
           this.timer = window.setTimeout(function () {
             self.$fletch.push("form.change", formObject(self.$root.querySelector("form")));
           }, 300);
+        },
+        close: function () {
+          this.$fletch.push("rel.close", {});
         },
         save: function () {
           var self = this;

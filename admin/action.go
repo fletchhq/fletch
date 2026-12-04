@@ -376,6 +376,9 @@ type actionTarget struct {
 	row string
 	ids []string
 	all *indexQuery
+	// within, when set, is checked before the rows load: a related row's
+	// action needs the row to stay in its parent's relation.
+	within func(ctx context.Context) error
 }
 
 // actionState is an open action dialog. The generic resource fills its
@@ -506,6 +509,11 @@ var errBulkTooBig = errors.New("admin: too many records for one action")
 func (rt *resRT[T, ID]) rowsFor(ctx context.Context, def ActionDef[T, ID], t actionTarget, limit int) ([]*T, []ID, error) {
 	am := def.actionMeta()
 	perm := am.perm(rt.m.kind)
+	if t.within != nil {
+		if err := t.within(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
 	var rows []*T
 	var ids []ID
 	add := func(id ID, row *T) error {
@@ -606,18 +614,6 @@ func (rt *resRT[T, ID]) submitAction(ctx context.Context, def ActionDef[T, ID], 
 		return actionOutcome{}, nil
 	}
 	rec := RunRecord{ID: st.run, Panel: p.id, Resource: rt.m.slug, Action: am.key, Subject: Actor(ctx), State: RunRunning, RunProgress: RunProgress{Total: len(rows)}}
-	if am.queued {
-		rec.State = RunQueued
-	}
-	got, created, err := p.state.BeginRun(ctx, rec)
-	if err != nil {
-		return actionOutcome{}, err
-	}
-	if !created {
-		return actionOutcome{again: true, queued: queuedOf(got, am.queued)}, nil
-	}
-	st.done = true
-
 	idText := make([]string, 0, min(len(ids), 100))
 	for _, id := range ids[:min(len(ids), 100)] {
 		idText = append(idText, rt.formatID(id))
@@ -637,38 +633,17 @@ func (rt *resRT[T, ID]) submitAction(ctx context.Context, def ActionDef[T, ID], 
 	info := RunInfo{ID: st.run}
 
 	if am.queued {
-		var late *quiver.EnqueueItem
-		exec := func(ctx context.Context) error {
-			args, err := def.enqueue(ctx, ids, in, info)
-			if err != nil {
-				return err
-			}
-			item := quiver.NewEnqueueItem(args, RunMeta(info)...)
-			if tx := CurrentTx(ctx); tx != nil {
-				_, err = p.queue.EnqueueRawTx(ctx, tx, item)
-				if errors.Is(err, quiver.ErrNoTx) {
-					late, err = &item, nil
-				}
-				return err
-			}
-			_, err = p.queue.EnqueueRaw(ctx, item)
-			return err
-		}
-		if am.transactional {
-			err = p.mutate(ctx, &ev, exec)
-		} else {
-			err = p.mutateNoTx(ctx, &ev, exec)
-		}
-		if err == nil && late != nil {
-			_, err = p.queue.EnqueueRaw(ctx, *late)
-		}
-		if err != nil {
-			p.updateRun(ctx, st.run, RunUpdate{State: RunFailed, Error: "could not queue the action"})
-			return actionOutcome{}, err
-		}
-		got, _ = p.state.Run(ctx, st.run)
-		return actionOutcome{queued: &got}, nil
+		rec.State = RunQueued
+		return rt.queueRun(ctx, def, st, &ev, rec, ids, in)
 	}
+	got, created, err := p.state.BeginRun(ctx, rec)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	if !created {
+		return actionOutcome{again: true, queued: queuedOf(got, am.queued)}, nil
+	}
+	st.done = true
 
 	ctx, cancel := context.WithTimeout(ctx, am.timeout)
 	defer cancel()
@@ -701,6 +676,84 @@ func (rt *resRT[T, ID]) submitAction(ctx context.Context, def ActionDef[T, ID], 
 	}
 	p.updateRun(ctx, st.run, RunUpdate{State: RunSucceeded, Result: resultText(res), Progress: &RunProgress{Done: len(rows), Total: len(rows)}})
 	return actionOutcome{result: res}, nil
+}
+
+var errRunExists = errors.New("admin: the run already exists")
+
+// queueRun records a queued run and enqueues its job. On a queue that takes
+// the panel's transaction, the run, the job, the action's writes, and the
+// audit event commit together. Otherwise the job is enqueued after the
+// transaction, and the run is audited only once the queue has the job; a
+// failed enqueue marks the run failed.
+func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *actionState, ev *audit.Event, rec RunRecord, ids []ID, in any) (actionOutcome, error) {
+	p, am := rt.p, def.actionMeta()
+	info := RunInfo{ID: rec.ID}
+	var existing RunRecord
+	begin := func(ctx context.Context) (quiver.EnqueueItem, error) {
+		got, created, err := p.state.BeginRun(ctx, rec)
+		if err != nil {
+			return quiver.EnqueueItem{}, err
+		}
+		if !created {
+			existing = got
+			return quiver.EnqueueItem{}, errRunExists
+		}
+		args, err := def.enqueue(ctx, ids, in, info)
+		if err != nil {
+			return quiver.EnqueueItem{}, err
+		}
+		return quiver.NewEnqueueItem(args, RunMeta(info)...), nil
+	}
+	var late *quiver.EnqueueItem
+	var err error
+	inTx := am.transactional && p.hasTx()
+	if inTx {
+		err = p.runTx(ctx, func(ctx context.Context, tx any) error {
+			item, err := begin(ctx)
+			if err != nil {
+				return err
+			}
+			if _, err := p.queue.EnqueueRawTx(ctx, tx, item); err != nil {
+				if !errors.Is(err, quiver.ErrNoTx) {
+					return err
+				}
+				late = &item
+				return nil
+			}
+			if p.txRec != nil {
+				return audit.Record(audit.WithRecorder(ctx, p.txRec(tx)), *ev)
+			}
+			return nil
+		})
+	} else {
+		var item quiver.EnqueueItem
+		if item, err = begin(ctx); err == nil {
+			late = &item
+		}
+	}
+	if errors.Is(err, errRunExists) {
+		return actionOutcome{again: true, queued: &existing}, nil
+	}
+	if err == nil && late != nil {
+		_, err = p.queue.EnqueueRaw(ctx, *late)
+	}
+	if err != nil {
+		p.recordFailure(ctx, *ev)
+		if _, rerr := p.state.Run(ctx, rec.ID); rerr == nil {
+			p.updateRun(ctx, rec.ID, RunUpdate{State: RunFailed, Error: "could not queue the action"})
+		}
+		st.run, st.formErr = newRunID(), "Could not queue the action. Try again."
+		return actionOutcome{}, err
+	}
+	switch {
+	case late != nil:
+		p.recordOutside(ctx, *ev)
+	case p.txRec == nil:
+		p.recordAfter(ctx, *ev)
+	}
+	st.done = true
+	got, _ := p.state.Run(ctx, rec.ID)
+	return actionOutcome{queued: &got}, nil
 }
 
 func queuedOf(r RunRecord, queued bool) *RunRecord {

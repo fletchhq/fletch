@@ -43,11 +43,13 @@ type p2env struct {
 	store storage.Store
 	gw    *shop.MemoryGateway
 	drv   quiver.Driver
+	opts  []admin.PanelOption
 }
 
 type p2opts struct {
 	store  storage.Store
 	broker pubsub.Broker
+	panel  []admin.PanelOption
 }
 
 func p2backends(t *testing.T, fn func(t *testing.T, e *p2env)) {
@@ -76,7 +78,7 @@ func newP2Env(t *testing.T, db shopDB, std *sql.DB, d nock.Dialect, o p2opts) *p
 	if o.broker == nil {
 		o.broker = pubsub.Memory()
 	}
-	e := &p2env{store: o.store, gw: &shop.MemoryGateway{}, drv: quiver.NewMemoryDriver()}
+	e := &p2env{store: o.store, gw: &shop.MemoryGateway{}, drv: quiver.NewMemoryDriver(), opts: o.panel}
 	e.node = e.newNode(t, db, std, d, o.broker)
 	e.env = &env{t: t, db: db, sql: std, d: d, c: e.node.web}
 	return e
@@ -88,11 +90,11 @@ func (e *p2env) newNode(t *testing.T, db shopDB, std *sql.DB, d nock.Dialect, br
 	t.Helper()
 	q := quiver.New(e.drv)
 	shop.RegisterJobs(q, db, e.gw)
-	panel, err := shop.NewPanel(std, d,
+	panel, err := shop.NewPanel(std, d, append([]admin.PanelOption{
 		admin.WithSubject(admintest.Subjects(subjects)),
 		admin.WithSubjectTTL(0),
 		admin.WithUploadKey([]byte("shop-upload-signing-key-0123456789abcdef")),
-	)
+	}, e.opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

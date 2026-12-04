@@ -16,6 +16,7 @@ require (
 	github.com/fletchhq/fletch/quiver v0.1.0
 	github.com/fletchhq/fletch/router v0.1.0
 	github.com/fletchhq/fletch/storage v0.1.0
+	github.com/fletchhq/fletch/storage/s3 v0.1.0
 	github.com/fletchhq/fletch/testkit v0.0.0-00010101000000-000000000000
 )
 

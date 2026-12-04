@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -85,6 +86,11 @@ func (q indexQuery) values(defaultPer int) string {
 // toggleSort applies a click on column key: alone it replaces the sort and
 // flips the direction of an already sorted key; with add it appends the
 // key, flips it, or removes it after descending.
+func (q indexQuery) clone() indexQuery {
+	q.sort, q.filters = slices.Clone(q.sort), maps.Clone(q.filters)
+	return q
+}
+
 func (q *indexQuery) toggleSort(key string, add bool) {
 	i := slices.IndexFunc(q.sort, func(s SortKey) bool { return s.Key == key })
 	if !add {
@@ -122,6 +128,9 @@ type parentScope struct {
 	ref     *ParentRef
 	cols    []string
 	perPage int
+	// hide is the child's field that holds the parent, which a HasMany
+	// manager does not show by default.
+	hide string
 }
 
 type indexResult struct {
@@ -245,7 +254,7 @@ func (rt *resRT[T, ID]) prepare(ctx context.Context, q indexQuery, o indexOpts) 
 	}
 	if len(pr.cols) == 0 {
 		for _, f := range pr.choices {
-			if f.meta().onIndex {
+			if f.meta().onIndex && (o.parent == nil || f.meta().name != o.parent.hide) {
 				pr.cols = append(pr.cols, f)
 			}
 		}

@@ -302,7 +302,8 @@ func (p *Panel) beginUpload(ctx context.Context, resource string, f *fieldMeta, 
 	tok := p.signUpload(uploadClaims{Panel: p.id, Resource: resource, Field: f.name, Subject: Actor(ctx), Key: key, Type: mt, Exp: now.Add(uploadTTL).Unix()})
 	st := uploadStart{Field: f.name, Token: tok, Method: http.MethodPut, URL: p.path + "/_upload/" + tok}
 	if signer, ok := p.store.(storage.UploadSigner); ok {
-		pu, err := signer.PresignPut(ctx, key, storage.UploadSignOptions{ContentType: mt, MaxSize: u.MaxBytes, Expires: uploadTTL})
+		// The exact size: an S3 PUT signature can pin one length but not a range.
+		pu, err := signer.PresignPut(ctx, key, storage.UploadSignOptions{ContentType: mt, MinSize: size, MaxSize: size, Expires: uploadTTL})
 		switch {
 		case err == nil:
 			st.Method, st.URL, st.Headers = pu.Method, pu.URL, pu.Headers
@@ -487,40 +488,96 @@ func (rt *resRT[T, ID]) fieldForColumn(col string) string {
 	return ""
 }
 
-// commitUploads marks the keys a save stored as kept, and deletes the files
-// they replaced when the panel minted those.
-func (p *Panel) commitUploads(ctx context.Context, kept, replaced []string) {
+type uploadRef struct{ field, key string }
+
+// errUploadLost means a save named an upload the ledger no longer holds,
+// such as one a sweep claimed; the save is refused.
+var errUploadLost = errors.New("admin: an upload expired before it was saved")
+
+type lostUploads struct{ fields []string }
+
+func (e *lostUploads) Error() string   { return errUploadLost.Error() }
+func (e *lostUploads) Is(t error) bool { return t == errUploadLost }
+
+func uploadFields(err error) []string {
+	var lu *lostUploads
+	if errors.As(err, &lu) {
+		return lu.fields
+	}
+	return nil
+}
+
+// commitUploads marks the uploads a save keeps as saved, in the save's
+// transaction when the ledger joins it. Any failure fails the save.
+func (p *Panel) commitUploads(ctx context.Context, kept []uploadRef) error {
 	led := p.stateStore().Uploads()
-	for _, k := range kept {
-		if err := led.Commit(ctx, k); err != nil {
-			slog.WarnContext(ctx, "admin: committing upload failed", "key", k, "err", err)
+	lost := &lostUploads{}
+	for _, u := range kept {
+		err := led.Commit(ctx, u.key)
+		switch {
+		case isNotFound(err):
+			lost.fields = append(lost.fields, u.field)
+		case err != nil:
+			return err
 		}
 	}
+	if len(lost.fields) > 0 {
+		return lost
+	}
+	return nil
+}
+
+// releaseUploads claims the replaced uploads the panel minted, in the
+// save's transaction; keys the ledger never saw are left alone.
+func (p *Panel) releaseUploads(ctx context.Context, replaced []string) ([]string, error) {
+	led := p.stateStore().Uploads()
+	var out []string
 	for _, k := range replaced {
-		if _, err := led.Get(ctx, k); err != nil {
-			continue
+		err := led.Release(ctx, k)
+		switch {
+		case isNotFound(err):
+		case err != nil:
+			return nil, err
+		default:
+			out = append(out, k)
 		}
-		if err := p.store.Delete(context.WithoutCancel(ctx), k); err != nil {
-			slog.WarnContext(ctx, "admin: deleting a replaced upload failed", "key", k, "err", err)
+	}
+	return out, nil
+}
+
+// deleteReleased deletes the objects a committed save released. A failure
+// leaves the claim for SweepUploads to retry.
+func (p *Panel) deleteReleased(ctx context.Context, keys []string) {
+	ctx = context.WithoutCancel(ctx)
+	for _, k := range keys {
+		if err := p.deleteClaimed(ctx, k); err != nil {
+			slog.WarnContext(ctx, "admin: deleting a replaced upload failed; the next sweep retries", "key", k, "err", err)
 		}
 	}
 }
 
+func (p *Panel) deleteClaimed(ctx context.Context, key string) error {
+	if err := p.store.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	return p.stateStore().Uploads().Forget(ctx, key)
+}
+
 // SweepUploads deletes files uploaded through the panel but never saved,
-// begun more than olderThan ago, and returns how many it deleted. Run it
-// periodically, such as from a daily quiver.Every job.
+// begun more than olderThan ago, and the files saves replaced, and returns
+// how many it deleted. Only uploads it claims from the ledger are deleted,
+// so a save that commits an upload first keeps it; a failed delete is
+// retried by the next sweep. Run it periodically, such as from a daily
+// quiver.Every job.
 func SweepUploads(ctx context.Context, p *Panel, olderThan time.Duration) (int, error) {
 	if p.store == nil {
 		return 0, errors.New("admin: SweepUploads needs a panel WithStorage")
 	}
 	recs, err := p.stateStore().Uploads().Sweep(ctx, time.Now().Add(-olderThan))
-	if err != nil {
-		return 0, err
-	}
 	n := 0
-	var errs []error
+	errs := []error{err}
 	for _, r := range recs {
-		if err := p.store.Delete(ctx, r.Key); err != nil {
+		if err := p.deleteClaimed(ctx, r.Key); err != nil {
 			errs = append(errs, err)
 			continue
 		}

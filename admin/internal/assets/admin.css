@@ -102,10 +102,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .crumbs { flex: 1; min-width: 0; }
 .crumbs ol { list-style: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; white-space: nowrap; overflow: hidden; }
 .crumbs li { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.crumbs a { color: var(--admin-ink-2); text-decoration: none; font-size: 14.5px; }
+.crumbs a { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--admin-ink-2); text-decoration: none; font-size: 14.5px; }
 .crumbs a:hover { color: var(--admin-ink); text-decoration: underline; text-underline-offset: 3px; }
-.crumb-sep { color: var(--admin-muted); width: 14px; height: 14px; }
-.crumb-current { font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; }
+.crumb-sep { flex: none; color: var(--admin-muted); width: 14px; height: 14px; }
+.crumb-current { min-width: 0; font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 600px) {
+  .crumbs li:not(:nth-last-child(-n+2)) { display: none; }
+}
 .topbar-end { display: flex; align-items: center; gap: 8px; }
 .nav-toggle { display: none; }
 .content { padding: 24px 22px 40px; display: grid; gap: 20px; align-content: start; }
@@ -378,6 +381,7 @@ select { appearance: none; padding-right: 34px; }
 /* action dialog */
 .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px 14px; background: light-dark(rgb(24 24 27 / 38%), rgb(0 0 0 / 66%)); overflow-y: auto; }
 .modal { width: min(560px, 100%); background: var(--admin-raised); border: 1px solid var(--admin-hairline-strong); border-radius: var(--admin-radius-lg); box-shadow: 0 24px 60px light-dark(rgb(24 24 27 / 22%), rgb(0 0 0 / 60%)); }
+.modal-wide { width: min(720px, 100%); }
 .modal-form { display: grid; }
 .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--admin-hairline); }
 .modal-heading { min-width: 0; }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -108,6 +109,52 @@ func (rt *resRT[T, ID]) titleOf(ctx context.Context, rawID string) (string, stri
 	return rt.r.title(row), href, nil
 }
 
+// authorizeRow finds a row through the repository's scope and checks perm
+// on it as the subject in ctx.
+func (rt *resRT[T, ID]) authorizeRow(ctx context.Context, rawID string, perm rbac.Permission) error {
+	if err := rt.p.require(ctx, perm, nil); err != nil {
+		return err
+	}
+	_, row, err := rt.find(ctx, rawID)
+	if err != nil {
+		return err
+	}
+	return rt.p.require(ctx, perm, row)
+}
+
+// maxMemberScan bounds the pages inParent reads from a repository that
+// cannot filter by key.
+const maxMemberScan = 100
+
+// inParent reports, as ErrNotFound, whether rawID is not a row of sc: a
+// row the subject can see that the relation lists for its parent.
+func (rt *resRT[T, ID]) inParent(ctx context.Context, sc parentScope, rawID string) error {
+	id, _, err := rt.find(ctx, rawID)
+	if err != nil {
+		return err
+	}
+	lq := ListQuery{Where: slices.Clone(sc.where), Parent: sc.ref, Page: 1, PerPage: 100}
+	if nr, ok := rt.r.repo.(*NockRepository[T, ID]); ok {
+		lq.Where, lq.PerPage = append(lq.Where, nr.pk.Eq(id)), 1
+	}
+	for range maxMemberScan {
+		page, err := rt.r.repo.List(ctx, lq)
+		if err != nil {
+			return err
+		}
+		for i := range page.Items {
+			if rt.r.key(&page.Items[i]) == id {
+				return nil
+			}
+		}
+		if !page.HasNext || len(page.Items) == 0 {
+			break
+		}
+		lq.Page++
+	}
+	return ErrNotFound
+}
+
 func (rt *resRT[T, ID]) findAny(ctx context.Context, rawID string) (any, error) {
 	_, row, err := rt.find(ctx, rawID)
 	return row, err
@@ -120,6 +167,7 @@ type RelationDef[ID comparable] struct {
 	kind        string
 	can         rbac.Permission
 	perPage     int
+	inline      bool
 	cols        []string
 	fk          string
 	target      func(p *Panel) (resourceRT, error)
@@ -247,6 +295,9 @@ func (r *RelationDef[ID]) Label(s string) *RelationDef[ID] { r.label = s; return
 // Can shows the relation only to subjects with perm.
 func (r *RelationDef[ID]) Can(perm rbac.Permission) *RelationDef[ID] { r.can = perm; return r }
 
+// Inline shows the manager on the parent's edit view too.
+func (r *RelationDef[ID]) Inline() *RelationDef[ID] { r.inline = true; return r }
+
 // PerPage sets the manager's page size. Default 10.
 func (r *RelationDef[ID]) PerPage(n int) *RelationDef[ID] {
 	if n < 1 || n > 100 {
@@ -277,10 +328,18 @@ type relationRT interface {
 	label() string
 	target() (resourceRT, error)
 	canAttach() bool
+	// inline reports whether the manager shows on the edit view too.
+	inline() bool
+	// children reports whether the related rows belong to the parent, so
+	// the manager may edit and delete them.
+	children() bool
 	list(ctx context.Context, parent string, q indexQuery) (views.IndexData, indexQuery, error)
 	createURL(ctx context.Context, parent string) string
 	attach(ctx context.Context, parent, related string) error
 	detach(ctx context.Context, parent, related string) error
+	// member checks that related is a row the relation lists for parent,
+	// as the subject in ctx.
+	member(ctx context.Context, parent, related string) error
 }
 
 type relHandle[T any, ID comparable] struct {
@@ -318,6 +377,8 @@ func (h relHandle[T, ID]) key() string                 { return h.def.name }
 func (h relHandle[T, ID]) label() string               { return h.def.displayLabel() }
 func (h relHandle[T, ID]) target() (resourceRT, error) { return h.def.target(h.rt.p) }
 func (h relHandle[T, ID]) canAttach() bool             { return h.def.attach != nil }
+func (h relHandle[T, ID]) inline() bool                { return h.def.inline }
+func (h relHandle[T, ID]) children() bool              { return h.def.kind != relBelongsToMany }
 
 // parent loads the parent row as the subject and checks perm on it.
 func (h relHandle[T, ID]) parent(ctx context.Context, raw string, perm rbac.Permission) (ID, *T, error) {
@@ -348,8 +409,26 @@ func (h relHandle[T, ID]) list(ctx context.Context, parent string, q indexQuery)
 	}
 	sc := h.def.scope(id)
 	sc.cols, sc.perPage = h.def.cols, h.def.perPage
+	if h.def.kind == relHasMany {
+		sc.hide = trt.fieldForColumn(h.def.fk)
+	}
 	res := trt.index(ctx, q, indexOpts{parent: &sc})
 	return res.data, res.q, nil
+}
+
+func (h relHandle[T, ID]) member(ctx context.Context, parent, related string) error {
+	id, _, err := h.parent(ctx, parent, h.rt.perm("view"))
+	if err != nil {
+		return err
+	}
+	trt, err := h.target()
+	if err != nil {
+		return err
+	}
+	if err := h.rt.p.require(ctx, rbac.Permission(trt.info().kind+":list"), nil); err != nil {
+		return err
+	}
+	return trt.inParent(ctx, h.def.scope(id), related)
 }
 
 func (h relHandle[T, ID]) createURL(ctx context.Context, parent string) string {
@@ -380,11 +459,14 @@ func (h relHandle[T, ID]) mutatePivot(ctx context.Context, verb, parent, related
 	if err != nil {
 		return err
 	}
-	if verb == "attach" {
-		if _, _, err := trt.titleOf(ctx, related); err != nil {
+	// The related row must be one the subject may view through its scope,
+	// to link it and to unlink it alike.
+	if err := trt.authorizeRow(ctx, related, rbac.Permission(trt.info().kind+":view")); err != nil {
+		if errors.Is(err, rbac.ErrForbidden) || isNotFound(err) {
 			p.recordDenied(ctx, ev)
 			return ErrNotFound
 		}
+		return err
 	}
 	ev.Resource = kind + "/" + h.rt.formatID(id)
 	ev.Outcome = audit.Success

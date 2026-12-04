@@ -639,7 +639,12 @@ func (p *Panel) MountForm(c *live.Ctx, v *views.FormPage) error {
 		}
 		return liveStatus(err)
 	}
-	v.State, v.Data = h, h.data(r.Context())
+	st := &formSession{h: h}
+	if rt.id != "" {
+		st.rel = newRelManager(p, rt.res, rt.id, r.URL.Query().Get("tab"), true)
+		st.rel.render(r.Context(), &v.R)
+	}
+	v.State, v.Data = st, h.data(r.Context())
 	if t, ok := r.Context().Value(titleKey{}).(*string); ok {
 		*t = v.Data.Title
 		if v.Data.Subtitle != "" {
@@ -649,8 +654,15 @@ func (p *Panel) MountForm(c *live.Ctx, v *views.FormPage) error {
 	return nil
 }
 
+// formSession is a Live create or edit form, and on an edit form the
+// parent's Inline relation managers.
+type formSession struct {
+	h   formHandle
+	rel *relManager
+}
+
 func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload json.RawMessage) error {
-	h, ok := v.State.(formHandle)
+	st, ok := v.State.(*formSession)
 	if !ok {
 		return errors.New("admin: form not mounted")
 	}
@@ -658,50 +670,66 @@ func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload j
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(name, "rel.") && st.rel != nil {
+		in, err := decodeEvent(payload)
+		if err != nil {
+			return err
+		}
+		if err := st.rel.event(c, ctx, name, in); err != nil {
+			return err
+		}
+		st.rel.render(ctx, &v.R)
+		return nil
+	}
+	data, to, err := p.formEvent(c, ctx, st.h, name, payload)
+	if data != nil {
+		v.Data = *data
+	}
+	if err != nil || to == "" {
+		return err
+	}
+	return c.Redirect(to)
+}
+
+// formEvent runs one form event on h: it returns the form to show when it
+// changed, and where to go after a save.
+func (p *Panel) formEvent(c *live.Ctx, ctx context.Context, h formHandle, name string, payload json.RawMessage) (*views.FormData, string, error) {
+	show := func() *views.FormData { d := h.data(ctx); return &d }
 	if err := h.authorize(ctx, name); err != nil {
 		if errors.Is(err, errRowGone) {
-			v.Data = h.data(ctx)
-			return nil
+			return show(), "", nil
 		}
-		return err
+		return nil, "", err
 	}
 	switch name {
 	case "form.change", "form.save":
 		vals, err := decodeFormPayload(payload)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
 		if name == "form.change" {
 			h.change(ctx, vals)
-			v.Data = h.data(ctx)
-			return nil
+			return show(), "", nil
 		}
 		to, err := h.save(ctx, vals)
-		v.Data = h.data(ctx)
-		if err != nil {
-			return err
-		}
-		if to != "" {
-			return c.Redirect(to)
-		}
-		return nil
+		return show(), to, err
 	case "form.preview":
 		var in struct{ Field, Text string }
 		if json.Unmarshal(payload, &in) != nil {
-			return errors.New("admin: bad event payload")
+			return nil, "", errors.New("admin: bad event payload")
 		}
 		html, ok := h.preview(ctx, in.Field, in.Text)
 		if !ok {
-			return errors.New("admin: no preview")
+			return nil, "", errors.New("admin: no preview")
 		}
-		return c.PushEvent("admin:preview", map[string]string{"field": in.Field, "html": html})
+		return nil, "", c.PushEvent("admin:preview", map[string]string{"field": in.Field, "html": html})
 	case "upload.begin", "upload.done", "upload.clear", "belongs.search", "belongs.pick":
 		var in struct {
 			Field, Type, Token, Q, ID string
 			Size                      int64
 		}
 		if json.Unmarshal(payload, &in) != nil {
-			return errors.New("admin: bad event payload")
+			return nil, "", errors.New("admin: bad event payload")
 		}
 		var err error
 		switch name {
@@ -709,7 +737,7 @@ func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload j
 			var st uploadStart
 			st, err = h.beginUpload(ctx, in.Field, in.Type, in.Size)
 			if err == nil {
-				return c.PushEvent("admin:upload", st)
+				return nil, "", c.PushEvent("admin:upload", st)
 			}
 		case "upload.done":
 			err = h.finishUpload(ctx, in.Field, in.Token)
@@ -722,21 +750,28 @@ func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload j
 		}
 		var fe *FieldErrors
 		if errors.As(err, &fe) {
-			v.Data = h.data(ctx)
-			for i := range v.Data.Fields {
-				if msg := fe.Get(v.Data.Fields[i].Name); msg != "" {
-					v.Data.Fields[i].Error = msg
+			d := show()
+			for i := range d.Fields {
+				if msg := fe.Get(d.Fields[i].Name); msg != "" {
+					d.Fields[i].Error = msg
 				}
 			}
-			return nil
+			return d, "", nil
 		}
 		if err != nil {
-			return err
+			return nil, "", err
 		}
-		v.Data = h.data(ctx)
-		return nil
+		return show(), "", nil
 	}
-	return errors.New("admin: unknown event " + name)
+	return nil, "", errors.New("admin: unknown event " + name)
+}
+
+func isFormEvent(name string) bool {
+	switch name {
+	case "form.change", "form.save", "form.preview", "upload.begin", "upload.done", "upload.clear", "belongs.search", "belongs.pick":
+		return true
+	}
+	return false
 }
 
 const maxFormFields = 500

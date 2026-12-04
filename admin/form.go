@@ -387,7 +387,14 @@ func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]strin
 	}
 	ev := audit.Event{Action: "admin." + rt.m.kind + "." + verb, Resource: resource, Outcome: audit.Success, Metadata: meta}
 	id := st.id
+	kept, replaced := st.uploadChanges(ch)
+	var released []string
 	err := p.mutate(ctx, &ev, func(ctx context.Context) error {
+		// Committing first means that without a transaction a failed write
+		// leaks the upload rather than leaving a record without its object.
+		if err := p.commitUploads(ctx, kept); err != nil {
+			return err
+		}
 		if st.create {
 			newID, err := rt.writer.Create(ctx, ch)
 			if err != nil {
@@ -395,32 +402,18 @@ func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]strin
 			}
 			id = newID
 			ev.Resource = rt.m.kind + "/" + rt.formatID(newID)
-			return nil
+		} else if err := rt.writer.Update(ctx, st.id, ch); err != nil {
+			return err
 		}
-		return rt.writer.Update(ctx, st.id, ch)
+		var err error
+		released, err = p.releaseUploads(ctx, replaced)
+		return err
 	})
 	if err != nil {
 		st.mapSaveError(ctx, err)
 		return "", nil
 	}
-	var kept, replaced []string
-	for _, name := range ch.Names() {
-		f := rt.byName[name]
-		if f.meta().upload == nil {
-			continue
-		}
-		if cv := ch.vals[name]; !cv.null {
-			kept = append(kept, cv.v.(string))
-		}
-		if st.row != nil {
-			if ov, ok := f.rowValue(st.row); ok && ov.(string) != "" {
-				replaced = append(replaced, ov.(string))
-			}
-		}
-	}
-	if len(kept)+len(replaced) > 0 {
-		p.commitUploads(ctx, kept, replaced)
-	}
+	p.deleteReleased(ctx, released)
 	notice := "updated"
 	if st.create {
 		notice = "created"
@@ -431,11 +424,37 @@ func (st *formState[T, ID]) save(ctx context.Context, payload map[string][]strin
 	return rt.rowPath(id) + "?n=" + notice, nil
 }
 
+// uploadChanges lists the upload keys a save keeps and the ones it replaces.
+func (st *formState[T, ID]) uploadChanges(ch Changes) (kept []uploadRef, replaced []string) {
+	for _, name := range ch.Names() {
+		f := st.rt.byName[name]
+		if f.meta().upload == nil {
+			continue
+		}
+		if cv := ch.vals[name]; !cv.null && cv.v.(string) != "" {
+			kept = append(kept, uploadRef{field: name, key: cv.v.(string)})
+		}
+		if st.row != nil {
+			if ov, ok := f.rowValue(st.row); ok && ov.(string) != "" {
+				replaced = append(replaced, ov.(string))
+			}
+		}
+	}
+	return kept, replaced
+}
+
 func (st *formState[T, ID]) mapSaveError(ctx context.Context, err error) {
 	rt := st.rt
 	noun := strings.ToLower(rt.m.singular)
 	var fe *FieldErrors
 	switch {
+	case errors.Is(err, errUploadLost):
+		st.formErr = "An uploaded file expired before it was saved. Upload it again."
+		for _, name := range uploadFields(err) {
+			st.errs[name] = "Upload this file again."
+			delete(st.tokens, name)
+			st.draft[name] = nil
+		}
 	case errors.Is(err, ErrConflict):
 		st.formErr = "This " + noun + " was changed by someone else after you opened it. Your edits were not saved; reload to see the latest version."
 		st.reload = rt.rowPath(st.id) + "/edit"

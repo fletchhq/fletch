@@ -171,6 +171,26 @@ var crestTplDataTable14 = slot.Template{
 }
 
 var crestTplDataTable15 = slot.Template{
+	Fingerprint: "b0422493feac93dd",
+	Statics: []string{
+		"<button class=\"menu-item\" type=\"button\" role=\"menuitem\" x-on:click=\"editRow\" data-fa=\"0:data-id\"",
+		"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-pencil\"></use></svg>Edit</button>",
+	},
+	Kinds: []slot.SlotKind{slot.Attr},
+	Names: []string{"data-id"},
+}
+
+var crestTplDataTable16 = slot.Template{
+	Fingerprint: "3657b4a38c3d92b0",
+	Statics: []string{
+		"<button class=\"menu-item danger\" type=\"button\" role=\"menuitem\" x-on:click=\"deleteRow\" data-fa=\"0:data-id\"",
+		"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-trash-2\"></use></svg>Delete</button>",
+	},
+	Kinds: []slot.SlotKind{slot.Attr},
+	Names: []string{"data-id"},
+}
+
+var crestTplDataTable17 = slot.Template{
 	Fingerprint: "b66306c642598184",
 	Statics: []string{
 		"<button class=\"menu-item danger\" type=\"button\" role=\"menuitem\" x-on:click=\"detach\" data-fa=\"0:data-id\"",
@@ -180,19 +200,21 @@ var crestTplDataTable15 = slot.Template{
 	Names: []string{"data-id"},
 }
 
-var crestTplDataTable16 = slot.Template{
-	Fingerprint: "f2c058ca03660f77",
+var crestTplDataTable18 = slot.Template{
+	Fingerprint: "968a99743d289a6d",
 	Statics: []string{
 		"\n            <div class=\"menu\" x-data=\"adminMenu\" x-on:keydown.escape=\"close\">\n              <button class=\"icon-btn\" type=\"button\" aria-label=\"Row actions\" aria-haspopup=\"menu\" x-bind:aria-expanded=\"expanded\" x-on:click=\"toggle\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-ellipsis\"></use></svg></button>\n              <div class=\"menu-panel menu-end\" role=\"menu\" x-show=\"open\" x-cloak x-on:click.outside=\"close\">\n                <!--f0-->",
 		"<!--/f0-->\n                <!--f1-->",
-		"<!--/f1-->\n              </div>\n            </div>\n          ",
+		"<!--/f1-->\n                <!--f2-->",
+		"<!--/f2-->\n                <!--f3-->",
+		"<!--/f3-->\n              </div>\n            </div>\n          ",
 	},
-	Kinds: []slot.SlotKind{slot.List, slot.Block},
-	Names: []string{"", ""},
+	Kinds: []slot.SlotKind{slot.List, slot.Block, slot.Block, slot.Block},
+	Names: []string{"", "", "", ""},
 }
 
-var crestTplDataTable17 = slot.Template{
-	Fingerprint: "c1e23ac8f114a923",
+var crestTplDataTable19 = slot.Template{
+	Fingerprint: "8f45061fc00bc46f",
 	Statics: []string{
 		"\n          <td class=\"row-act\"><!--f0-->",
 		"<!--/f0--></td>\n          ",
@@ -201,8 +223,8 @@ var crestTplDataTable17 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplDataTable18 = slot.Template{
-	Fingerprint: "982a2b09e4d9e056",
+var crestTplDataTable20 = slot.Template{
+	Fingerprint: "185b30fb09b01c45",
 	Statics: []string{
 		"\n        <tr data-fa=\"0:class\"",
 		">\n          <!--f1-->",
@@ -214,7 +236,7 @@ var crestTplDataTable18 = slot.Template{
 	Names: []string{"class", "", "", ""},
 }
 
-var crestTplDataTable19 = slot.Template{
+var crestTplDataTable21 = slot.Template{
 	Fingerprint: "c3b5bee42efcdd96",
 	Statics: []string{
 		"<div class=\"empty\"><svg class=\"icon icon-lg\" aria-hidden=\"true\"><use href=\"#i-inbox\"></use></svg><p><!--f0-->",
@@ -224,7 +246,7 @@ var crestTplDataTable19 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplDataTable20 = slot.Template{
+var crestTplDataTable22 = slot.Template{
 	Fingerprint: "3ea8bae091d8dbda",
 	Statics: []string{
 		"<option data-fa=\"0:value 1:selected\"",
@@ -236,7 +258,7 @@ var crestTplDataTable20 = slot.Template{
 	Names: []string{"value", "selected", ""},
 }
 
-var crestTplDataTable21 = slot.Template{
+var crestTplDataTable23 = slot.Template{
 	Fingerprint: "2523a3de81d1386b",
 	Statics: []string{
 		"<label class=\"per\">Rows per page\n        <select name=\"per\" x-on:change=\"perPage\">\n          <!--f0-->",
@@ -246,8 +268,8 @@ var crestTplDataTable21 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplDataTable22 = slot.Template{
-	Fingerprint: "bd9e59933f6b5ca6",
+var crestTplDataTable24 = slot.Template{
+	Fingerprint: "90576f3e873997a0",
 	Statics: []string{
 		"<div class=\"table-wrap\" data-fa=\"0:data-ev\"",
 		">\n  <!--f1-->",
@@ -315,7 +337,7 @@ func (d DataTable) Render(ctx context.Context, crestW io.Writer) error {
 		crestCW.Raw("</th>\n          ")
 	}
 	crestCW.Raw("\n          ")
-	if d.D.RowActions || d.Detach {
+	if d.D.RowActions || d.Detach || d.D.RowEdit || d.D.RowDelete {
 		crestCW.Raw("<th class=\"row-act\" scope=\"col\"><span class=\"sr-only\">Actions</span></th>")
 	}
 	crestCW.Raw("\n        </tr>\n      </thead>\n      <tbody>\n        ")
@@ -348,9 +370,9 @@ func (d DataTable) Render(ctx context.Context, crestW io.Writer) error {
 			crestCW.Raw("</td>\n          ")
 		}
 		crestCW.Raw("\n          ")
-		if d.D.RowActions || d.Detach {
+		if d.D.RowActions || d.Detach || d.D.RowEdit || d.D.RowDelete {
 			crestCW.Raw("\n          <td class=\"row-act\">")
-			if len(r.Actions) > 0 || d.Detach {
+			if len(r.Actions) > 0 || d.Detach || d.D.RowEdit || d.D.RowDelete {
 				crestCW.Raw("\n            <div class=\"menu\" x-data=\"adminMenu\" x-on:keydown.escape=\"close\">\n              <button class=\"icon-btn\" type=\"button\" aria-label=\"Row actions\" aria-haspopup=\"menu\" x-bind:aria-expanded=\"expanded\" x-on:click=\"toggle\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-ellipsis\"></use></svg></button>\n              <div class=\"menu-panel menu-end\" role=\"menu\" x-show=\"open\" x-cloak x-on:click.outside=\"close\">\n                ")
 				for _, a := range r.Actions {
 					_ = a
@@ -362,6 +384,18 @@ func (d DataTable) Render(ctx context.Context, crestW io.Writer) error {
 					crestCW.Raw(">")
 					crestCW.Text(a.Label)
 					crestCW.Raw("</button>")
+				}
+				crestCW.Raw("\n                ")
+				if d.D.RowEdit {
+					crestCW.Raw("<button class=\"menu-item\" type=\"button\" role=\"menuitem\" x-on:click=\"editRow\"")
+					crestCW.Attr("data-id", r.ID)
+					crestCW.Raw("><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-pencil\"></use></svg>Edit</button>")
+				}
+				crestCW.Raw("\n                ")
+				if d.D.RowDelete {
+					crestCW.Raw("<button class=\"menu-item danger\" type=\"button\" role=\"menuitem\" x-on:click=\"deleteRow\"")
+					crestCW.Attr("data-id", r.ID)
+					crestCW.Raw("><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-trash-2\"></use></svg>Delete</button>")
 				}
 				crestCW.Raw("\n                ")
 				if d.Detach {
@@ -486,13 +520,13 @@ func (d DataTable) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 	}
 	if crestTrack.Dirty("D", "Detach") {
 		crestD0[4] = nil
-		if d.D.RowActions || d.Detach {
+		if d.D.RowActions || d.Detach || d.D.RowEdit || d.D.RowDelete {
 			crestD0[4] = &slot.Rendered{Template: crestTplDataTable9}
 		}
 	}
 	if crestTrack.Dirty("D", "Detach") {
 		{
-			crestL1 := &slot.Keyed{Template: crestTplDataTable18}
+			crestL1 := &slot.Keyed{Template: crestTplDataTable20}
 			for _, r := range d.D.Rows {
 				crestK1 := crest.Stringify(r.ID)
 				crestP1 := crestP0 + "5.k" + crestK1 + "."
@@ -554,12 +588,12 @@ func (d DataTable) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 					crestD1[2] = crestL2
 				}
 				crestD1[3] = nil
-				if d.D.RowActions || d.Detach {
+				if d.D.RowActions || d.Detach || d.D.RowEdit || d.D.RowDelete {
 					crestD2 := map[int]any{}
 					crestP2 := crestP1 + "3."
 					_ = crestP2
 					crestD2[0] = nil
-					if len(r.Actions) > 0 || d.Detach {
+					if len(r.Actions) > 0 || d.Detach || d.D.RowEdit || d.D.RowDelete {
 						crestD3 := map[int]any{}
 						crestP3 := crestP2 + "0."
 						_ = crestP3
@@ -580,16 +614,32 @@ func (d DataTable) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 							crestD3[0] = crestL4
 						}
 						crestD3[1] = nil
-						if d.Detach {
+						if d.D.RowEdit {
 							crestD4 := map[int]any{}
 							crestP4 := crestP3 + "1."
 							_ = crestP4
 							crestD4[0] = crest.AttrValue(r.ID)
 							crestD3[1] = &slot.Rendered{Template: crestTplDataTable15, Dynamic: crestD4}
 						}
-						crestD2[0] = &slot.Rendered{Template: crestTplDataTable16, Dynamic: crestD3}
+						crestD3[2] = nil
+						if d.D.RowDelete {
+							crestD4 := map[int]any{}
+							crestP4 := crestP3 + "2."
+							_ = crestP4
+							crestD4[0] = crest.AttrValue(r.ID)
+							crestD3[2] = &slot.Rendered{Template: crestTplDataTable16, Dynamic: crestD4}
+						}
+						crestD3[3] = nil
+						if d.Detach {
+							crestD4 := map[int]any{}
+							crestP4 := crestP3 + "3."
+							_ = crestP4
+							crestD4[0] = crest.AttrValue(r.ID)
+							crestD3[3] = &slot.Rendered{Template: crestTplDataTable17, Dynamic: crestD4}
+						}
+						crestD2[0] = &slot.Rendered{Template: crestTplDataTable18, Dynamic: crestD3}
 					}
-					crestD1[3] = &slot.Rendered{Template: crestTplDataTable17, Dynamic: crestD2}
+					crestD1[3] = &slot.Rendered{Template: crestTplDataTable19, Dynamic: crestD2}
 				}
 				crestL1.Items = append(crestL1.Items, slot.Item{Key: crestK1, Dynamic: crestD1})
 			}
@@ -603,7 +653,7 @@ func (d DataTable) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestP1 := crestP0 + "6."
 			_ = crestP1
 			crestD1[0] = crest.Stringify(d.D.EmptyText)
-			crestD0[6] = &slot.Rendered{Template: crestTplDataTable19, Dynamic: crestD1}
+			crestD0[6] = &slot.Rendered{Template: crestTplDataTable21, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("D") {
@@ -616,7 +666,7 @@ func (d DataTable) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestP1 := crestP0 + "8."
 			_ = crestP1
 			{
-				crestL2 := &slot.Keyed{Template: crestTplDataTable20}
+				crestL2 := &slot.Keyed{Template: crestTplDataTable22}
 				for _, pc := range d.D.PerPage {
 					crestK2 := crest.Stringify(pc.N)
 					crestP2 := crestP1 + "0.k" + crestK2 + "."
@@ -629,7 +679,7 @@ func (d DataTable) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 				}
 				crestD1[0] = crestL2
 			}
-			crestD0[8] = &slot.Rendered{Template: crestTplDataTable21, Dynamic: crestD1}
+			crestD0[8] = &slot.Rendered{Template: crestTplDataTable23, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("D") {
@@ -647,5 +697,5 @@ func (d DataTable) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 	if crestTrack.Dirty("D") {
 		crestD0[13] = crest.AttrValue(d.D.Page + 1)
 	}
-	return slot.Rendered{Template: crestTplDataTable22, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	return slot.Rendered{Template: crestTplDataTable24, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

@@ -29,34 +29,7 @@
       {/for}
     </dl>
   </div>
-  {if len(v.Tabs) > 0}
-  <div class="card rel-card">
-    <div class="rel-head">
-      <div class="rel-tabs" role="tablist" aria-label="Related records">
-        {for _, t := range v.Tabs key t.Key}<button type="button" role="tab" class="rel-tab" class:active={t.Active} aria-selected={t.Active} aria-controls="rel-panel" data-key={t.Key} x-on:click="tab">{t.Label}{if t.Count != ""}<span class="count mono">{t.Count}</span>{/if}</button>{/for}
-      </div>
-      <div class="rel-end">
-        {if v.Attach.Field != ""}<div class="rel-attach"><ComboBox c={v.Attach} id="rel-attach" /></div>{/if}
-        {if v.Rel.CreateURL != ""}<a class="btn btn-sm" href={v.Rel.CreateURL}><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Add</a>{/if}
-      </div>
-    </div>
-    <div class="rel-panel" id="rel-panel" role="tabpanel" aria-label="Related records">
-    {if v.RelNote != ""}<div class="alert alert-danger" role="alert"><svg class="icon" aria-hidden="true"><use href="#i-circle-alert"></use></svg><p>{v.RelNote}</p></div>{/if}
-    {if v.RelOn}
-    {if v.Rel.Searchable}
-    <div class="toolbar rel-toolbar">
-      <label class="search">
-        <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-        <span class="sr-only">Search {v.Rel.Title}</span>
-        <input type="search" value={v.Rel.Search} placeholder={v.Rel.SearchPlaceholder} autocomplete="off" spellcheck="false" x-on:input.debounce.300ms="search" x-on:keydown.enter.prevent="search">
-      </label>
-    </div>
-    {/if}
-    <DataTable d={v.Rel} ev="rel" detach={v.Attach.Field != ""} />
-    {/if}
-    </div>
-  </div>
-  {/if}
+  <RelationManager r={v.R} />
   <ActionDialog m={v.Modal} />
   <RunTray runs={v.Runs} />
 </section>

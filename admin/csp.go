@@ -27,7 +27,7 @@ func CSPSources(p *Panel) map[string][]string {
 		}
 	}
 	if signer, ok := p.store.(storage.UploadSigner); ok {
-		if pu, err := signer.PresignPut(ctx, "admin/csp-probe", storage.UploadSignOptions{MaxSize: 1}); err == nil {
+		if pu, err := signer.PresignPut(ctx, "admin/csp-probe", storage.UploadSignOptions{MinSize: 1, MaxSize: 1}); err == nil {
 			add("connect-src", pu.URL)
 		}
 	}

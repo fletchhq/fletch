@@ -311,6 +311,8 @@ type resourceRT interface {
 	relation(name string) relationRT
 	relationTabs(ctx context.Context) []relationRT
 	findAny(ctx context.Context, rawID string) (any, error)
+	authorizeRow(ctx context.Context, rawID string, perm rbac.Permission) error
+	inParent(ctx context.Context, sc parentScope, rawID string) error
 	fileOf(ctx context.Context, rawID, field string) (string, error)
 	fieldMeta(name string) *fieldMeta
 	fieldForColumn(col string) string

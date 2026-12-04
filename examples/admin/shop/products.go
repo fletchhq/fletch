@@ -153,7 +153,7 @@ func ProductResource(cats *admin.Resource[Category, string], lots *admin.Resourc
 			admin.Lens("drafts", "Drafts", admin.FilterPreset("status", "draft")),
 		).
 		Relations(
-			admin.HasMany("coa_lots", lots, LotProduct).Label("CoA lots"),
+			admin.HasMany("coa_lots", lots, LotProduct).Label("CoA lots").Inline(),
 			admin.BelongsToMany("categories", cats, admin.Pivot[int64, string]{Table: ProductCategories, Parent: PCProduct, Related: PCCategory}).Label("Categories"),
 		)
 }

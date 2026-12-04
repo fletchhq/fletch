@@ -212,7 +212,7 @@ func (p *Panel) IndexEvent(c *live.Ctx, v *views.IndexPage, name string, payload
 		t := actionTarget{row: row}
 		if row == "" {
 			if st.all {
-				q := st.q
+				q := st.q.clone()
 				t.all = &q
 			} else {
 				for id := range st.selected {
@@ -231,7 +231,7 @@ func (p *Panel) IndexEvent(c *live.Ctx, v *views.IndexPage, name string, payload
 		st.render(ctx, v)
 		return err
 	}
-	q := st.q
+	q := st.q.clone()
 	m := st.res.info()
 	switch name {
 	case "index.search":
@@ -392,13 +392,10 @@ func (rt *resRT[T, ID]) actionLabel(key string) string {
 
 // detailSession is the state of one Live detail view.
 type detailSession struct {
-	res    resourceRT
-	id     string
-	tab    string
-	relQ   indexQuery
-	attach views.Combo
-	counts map[string]string
-	csrf   string
+	res  resourceRT
+	id   string
+	csrf string
+	rel  *relManager
 	actionHost
 }
 
@@ -409,8 +406,8 @@ func (p *Panel) MountDetail(c *live.Ctx, v *views.DetailPage) error {
 		return &live.StatusError{Code: http.StatusNotFound}
 	}
 	ctx := r.Context()
-	st := &detailSession{res: rt.res, id: rt.id, tab: r.URL.Query().Get("tab"), counts: map[string]string{}, csrf: p.csrfToken(r)}
-	if err := st.load(ctx, v, true); err != nil {
+	st := &detailSession{res: rt.res, id: rt.id, csrf: p.csrfToken(r), rel: newRelManager(p, rt.res, rt.id, r.URL.Query().Get("tab"), false)}
+	if err := st.load(ctx, v); err != nil {
 		if !errors.Is(err, rbac.ErrForbidden) && !errors.Is(err, rbac.ErrUnauthenticated) && !isNotFound(err) {
 			slog.ErrorContext(ctx, "admin: detail failed", "resource", rt.res.info().slug, "err", err)
 		}
@@ -427,61 +424,17 @@ func (p *Panel) MountDetail(c *live.Ctx, v *views.DetailPage) error {
 	return nil
 }
 
-// load reads the record, its relation tabs, and the active tab.
-func (st *detailSession) load(ctx context.Context, v *views.DetailPage, counts bool) error {
+// load reads the record, its relation managers, and the action dialog.
+func (st *detailSession) load(ctx context.Context, v *views.DetailPage) error {
 	d, err := st.res.detail(ctx, st.id)
 	if err != nil {
 		return err
 	}
 	v.Data = d.data
 	v.Data.CSRF = st.csrf
-	tabs := st.res.relationTabs(ctx)
-	if st.tab == "" || !slices.ContainsFunc(tabs, func(r relationRT) bool { return r.key() == st.tab }) {
-		st.tab = ""
-		if len(tabs) > 0 {
-			st.tab = tabs[0].key()
-		}
-	}
-	v.Tabs, v.RelOn, v.Rel, v.RelNote = nil, false, views.IndexData{}, ""
-	for _, rel := range tabs {
-		active := rel.key() == st.tab
-		if counts || active {
-			data, q, err := rel.list(ctx, st.id, st.relQueryFor(rel.key()))
-			if err == nil {
-				st.counts[rel.key()] = relCount(data)
-				if active {
-					st.relQ, v.Rel, v.RelOn = q, data, true
-					v.Rel.CreateURL = rel.createURL(ctx, st.id)
-					if rel.canAttach() && st.res.canUpdate(ctx, st.id) {
-						v.Attach = st.attach
-						v.Attach.Field, v.Attach.Label = "attach", "Attach "+strings.ToLower(singularOf(rel))
-						v.Attach.Search, v.Attach.Pick = "rel.find", "rel.attach"
-					} else {
-						v.Attach = views.Combo{}
-					}
-				}
-			} else if active {
-				v.RelNote = "Could not load " + strings.ToLower(rel.label()) + "."
-			}
-		}
-		v.Tabs = append(v.Tabs, views.RelationTab{Key: rel.key(), Label: rel.label(), Count: st.counts[rel.key()], Active: active})
-	}
+	st.rel.render(ctx, &v.R)
 	v.Modal, v.Runs = st.modal(ctx), st.tray.items()
 	return nil
-}
-
-func singularOf(rel relationRT) string {
-	if trt, err := rel.target(); err == nil {
-		return trt.info().singular
-	}
-	return rel.label()
-}
-
-func (st *detailSession) relQueryFor(tab string) indexQuery {
-	if tab == st.tab {
-		return st.relQ
-	}
-	return indexQuery{}
 }
 
 func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, payload json.RawMessage) error {
@@ -493,12 +446,8 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 	if err != nil {
 		return err
 	}
-	in, err := decodeEvent(payload)
-	if err != nil {
-		return err
-	}
-	reload := func(counts bool) error {
-		if err := st.load(ctx, v, counts); err != nil {
+	reload := func() error {
+		if err := st.load(ctx, v); err != nil {
 			if isNotFound(err) || errors.Is(err, rbac.ErrForbidden) {
 				return c.Redirect(p.path + "/" + st.res.info().slug)
 			}
@@ -506,12 +455,22 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 		}
 		return nil
 	}
+	if isFormEvent(name) {
+		if err := st.rel.childEvent(c, ctx, name, payload); err != nil {
+			return err
+		}
+		return reload()
+	}
+	in, err := decodeEvent(payload)
+	if err != nil {
+		return err
+	}
 	open := func(key, res, row string) (*actionState, error) {
 		switch {
 		case res == "" || res == st.res.info().slug:
 			return st.res.openAction(ctx, key, actionTarget{row: st.id})
 		default:
-			rel := st.res.relation(st.tab)
+			rel := st.rel.active()
 			if rel == nil {
 				return nil, ErrNotFound
 			}
@@ -519,65 +478,29 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 			if err != nil || trt.info().slug != res || row == "" {
 				return nil, ErrNotFound
 			}
-			return trt.openAction(ctx, key, actionTarget{row: row})
+			parent := st.id
+			within := func(ctx context.Context) error { return rel.member(ctx, parent, row) }
+			if err := within(ctx); err != nil {
+				m := trt.info()
+				p.recordDenied(ctx, auditEvent("admin."+m.kind+"."+key, m.kind+"/"+row, p.id))
+				return nil, rbac.ErrForbidden
+			}
+			return trt.openAction(ctx, key, actionTarget{row: row, within: within})
 		}
 	}
-	done, changed, err := p.handleAction(c, ctx, &st.actionHost, name, in, open, func(*live.Ctx) error { return reload(false) })
+	done, changed, err := p.handleAction(c, ctx, &st.actionHost, name, in, open, func(*live.Ctx) error { return reload() })
 	if done {
-		if rerr := reload(changed); rerr != nil {
+		st.rel.recount = st.rel.recount || changed
+		if rerr := reload(); rerr != nil {
 			return rerr
 		}
 		return err
 	}
-	rel := st.res.relation(st.tab)
-	switch name {
-	case "rel.tab":
-		if st.res.relation(in.Key) == nil {
-			return ErrNotFound
-		}
-		st.tab, st.relQ, st.attach = in.Key, indexQuery{}, views.Combo{}
-	case "rel.search":
-		st.relQ.search, st.relQ.page = strings.TrimSpace(in.Q), 1
-	case "rel.sort":
-		st.relQ.toggleSort(in.Key, in.Add)
-		st.relQ.page = 1
-	case "rel.page":
-		st.relQ.page = in.Page
-	case "rel.find":
-		if rel == nil || !rel.canAttach() {
-			return ErrNotFound
-		}
-		trt, err := rel.target()
-		if err != nil {
-			return err
-		}
-		items, err := comboItems(ctx, trt, in.Q)
-		if err != nil {
-			return err
-		}
-		st.attach.Query, st.attach.Results = in.Q, items
-	case "rel.attach", "rel.detach":
-		if rel == nil {
-			return ErrNotFound
-		}
-		fn, verb := rel.attach, "Attached"
-		if name == "rel.detach" {
-			fn, verb = rel.detach, "Detached"
-		}
-		if err := fn(ctx, st.id, in.ID); err != nil {
-			if errors.Is(err, rbac.ErrForbidden) || isNotFound(err) {
-				toast(c, Danger, "You cannot change "+strings.ToLower(rel.label())+" here.")
-				break
-			}
-			slog.ErrorContext(ctx, "admin: relation change failed", "relation", rel.key(), "err", err)
-			toast(c, Danger, "Could not change "+strings.ToLower(rel.label())+". Try again.")
-			break
-		}
-		st.attach = views.Combo{}
-		toast(c, Success, verb+".")
-		return reload(true)
-	default:
+	if !strings.HasPrefix(name, "rel.") {
 		return errors.New("admin: unknown event " + name)
 	}
-	return reload(false)
+	if err := st.rel.event(c, ctx, name, in); err != nil {
+		return err
+	}
+	return reload()
 }
