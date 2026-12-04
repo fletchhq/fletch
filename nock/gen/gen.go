@@ -26,7 +26,8 @@ type File struct {
 }
 
 // OutputPath is where a module's generated code goes: next to its
-// schema.go, or database/schema/ for database/schema.go.
+// schema.go, or database/schema/ for database/schema.go. A module whose
+// schema.go is in a sub-package (Module.SchemaDir) generates there instead.
 func OutputPath(moduleDir string) (dir, pkg string) {
 	if moduleDir == "database" {
 		return "database/schema", "schema"
@@ -54,13 +55,17 @@ func Generate(s *diff.Schema) ([]File, error) {
 		}
 		slices.SortFunc(tables, func(a, b schema.TableSpec) int { return strings.Compare(a.Name, b.Name) })
 		dir, pkg := OutputPath(m.Dir)
+		from := m.Dir
+		if m.SchemaDir != "" {
+			dir, pkg, from = m.SchemaDir, "", m.SchemaDir
+		}
 		declared := m.Declared
 		if pkg == "" {
 			pkg = m.Package
 		} else {
 			declared = nil
 		}
-		g := &fileGen{pkg: pkg, module: m.Dir, tables: tables, all: s, owner: owner, declared: declared, declaredIn: m.DeclaredIn}
+		g := &fileGen{pkg: pkg, module: from, tables: tables, all: s, owner: owner, declared: declared, declaredIn: m.DeclaredIn}
 		src, err := g.render()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("gen %s: %w", m.Dir, err))

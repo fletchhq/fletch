@@ -402,3 +402,35 @@ func TestSnapshotRoundTripAndWriteMigration(t *testing.T) {
 		t.Fatalf("missing snapshot = %+v, %v", empty, err)
 	}
 }
+
+func TestParseProjectSchemaSubPackage(t *testing.T) {
+	sub := strings.Replace(agentsSrc, "package agents", "package schema", 1)
+	s := parse(t, map[string]string{
+		"modules/agents/schema/schema.go": sub,
+		"modules/agents/schema/extra.go":  "package schema\n\nfunc AgentsRow() {}\n",
+		"modules/listings/schema.go":      listingsSrc,
+	})
+	if len(s.Tables) != 2 || s.Tables[0].Module != "modules/agents" || s.Tables[1].Module != "modules/listings" {
+		t.Fatalf("tables = %+v", s.Tables)
+	}
+	if len(s.Modules) != 2 {
+		t.Fatalf("modules = %+v", s.Modules)
+	}
+	agents, listings := s.Modules[0], s.Modules[1]
+	if agents.Dir != "modules/agents" || agents.SchemaDir != "modules/agents/schema" || agents.Package != "schema" || agents.DeclaredIn["AgentsRow"] != "extra.go" {
+		t.Fatalf("agents module = %+v", agents)
+	}
+	if listings.Dir != "modules/listings" || listings.SchemaDir != "" {
+		t.Fatalf("listings module = %+v", listings)
+	}
+}
+
+func TestParseProjectRefusesBothSchemaLocations(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"modules/agents/schema.go":        agentsSrc,
+		"modules/agents/schema/schema.go": strings.Replace(agentsSrc, "package agents", "package schema", 1),
+	})
+	if _, err := diff.ParseProject(root); err == nil || !strings.Contains(err.Error(), "modules/agents declares tables in both schema.go and schema/schema.go") {
+		t.Fatalf("err = %v", err)
+	}
+}
