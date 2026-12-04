@@ -77,11 +77,11 @@ func requiredModules(t *testing.T, dir string) []string {
 }
 
 // TestStdlibOnlyLeaves: crest (all of crest, crest/ast, crest/plugin,
-// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, and live/wasm need
+// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, alpine, and live/wasm need
 // nothing outside the standard library and import no other Fletch module,
 // tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "billing/stripe", "pdf"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "billing/stripe", "pdf", "alpine"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {

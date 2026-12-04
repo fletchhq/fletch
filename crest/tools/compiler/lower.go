@@ -309,6 +309,7 @@ var builtinElements = map[string]string{
 	"f:icon":     "icon.Element() from github.com/fletchhq/fletch/elements/icon",
 	"f:markdown": "markdown.Element() from github.com/fletchhq/fletch/elements/markdown",
 	"f:csrf":     "csrf.Element() from github.com/fletchhq/fletch/elements/csrf",
+	"f:alpine":   "alpine.Element() from github.com/fletchhq/fletch/elements/alpine",
 }
 
 // unregisteredElement reports an f: tag that no plugin claims, which would

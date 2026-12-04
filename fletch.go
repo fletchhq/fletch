@@ -28,6 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fletchhq/fletch/alpine"
 	"github.com/fletchhq/fletch/assets"
 	"github.com/fletchhq/fletch/audit"
 	"github.com/fletchhq/fletch/auth"
@@ -39,6 +40,7 @@ import (
 	"github.com/fletchhq/fletch/crest/plugin"
 	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/data"
+	alpinert "github.com/fletchhq/fletch/elements/alpine/rt"
 	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
 	imgrt "github.com/fletchhq/fletch/elements/img/rt"
 	"github.com/fletchhq/fletch/images"
@@ -82,6 +84,7 @@ type App struct {
 	mailer   mail.Mailer
 	db       *sql.DB
 	elements []plugin.ElementPlugin
+	alpine   *alpine.Bundle
 	obs      Observability
 	now      func() time.Time
 	noWorker bool
@@ -322,7 +325,7 @@ func New(opts ...Option) *App {
 	}
 	ropts = append(ropts, a.ropts...)
 	a.router = router.New(ropts...)
-	a.router.Use(RequestID, recoverMiddleware(a.redactPanics), renderEnvMiddleware(a.assets, a.images), a.appContext)
+	a.router.Use(RequestID, recoverMiddleware(a.redactPanics), renderEnvMiddleware(&renderEnv{assets: a.assets, images: a.images, alpine: a.alpine}), a.appContext)
 	if a.obs != nil {
 		a.router.Use(liveObserverMiddleware(a.obs.LiveObserver()))
 		if path := a.obs.MetricsPath(); path != "" {
@@ -351,6 +354,12 @@ func New(opts ...Option) *App {
 		}
 	}
 	a.router.Handle(http.MethodGet, client.Path(), client.Handler())
+	if a.alpine != nil {
+		h := a.alpine.Handler()
+		for _, p := range a.alpine.Paths() {
+			a.router.Handle(http.MethodGet, p, h)
+		}
+	}
 	a.handler = a.outerHandler()
 	return a
 }
@@ -561,6 +570,7 @@ func Live(fn func() live.Component, opts ...live.Option) http.Handler {
 		live.WithRequestID(func(r *http.Request) string { return RequestIDFrom(r.Context()) }),
 		live.WithDevErrors(os.Getenv("FLETCH_DEV") == "1"),
 		live.WithCSRFToken(func(r *http.Request) string { return csrfrt.Token(r.Context()) }),
+		live.WithSignalNames(alpineEnabled),
 	}, opts...)
 	return &liveEntry{Handler: live.New(func() live.Component {
 		c := fn()
@@ -647,12 +657,12 @@ func (f *liveForward) SessionMemory(view string, sessionBytes, dBytes int64) {
 type renderEnv struct {
 	assets assets.Resolver
 	images images.Service
+	alpine *alpine.Bundle
 }
 
 type renderEnvKey struct{}
 
-func renderEnvMiddleware(a assets.Resolver, i images.Service) func(http.Handler) http.Handler {
-	env := &renderEnv{assets: a, images: i}
+func renderEnvMiddleware(env *renderEnv) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(withRenderEnv(r.Context(), env)))
@@ -664,6 +674,9 @@ func withRenderEnv(ctx context.Context, env *renderEnv) context.Context {
 	ctx = context.WithValue(ctx, renderEnvKey{}, env)
 	ctx = imgrt.WithService(ctx, env.images)
 	ctx = assets.NewContext(ctx, env.assets)
+	if env.alpine != nil {
+		ctx = alpinert.WithTags(ctx, alpineTags(env.alpine))
+	}
 	return crest.WithAssetResolver(ctx, crest.AssetResolverFunc(func(logical string) string {
 		if asset, err := env.assets.Resolve(ctx, logical); err == nil && asset.URL != "" {
 			return asset.URL
@@ -726,6 +739,13 @@ func (v *envView) HandleEvent(c *live.Ctx, name string, payload json.RawMessage)
 func (v *envView) CrestSignals() []any {
 	if src, ok := v.Component.(slot.SignalSource); ok {
 		return src.CrestSignals()
+	}
+	return nil
+}
+
+func (v *envView) CrestSignalNames() []string {
+	if n, ok := v.Component.(slot.SignalNamer); ok {
+		return n.CrestSignalNames()
 	}
 	return nil
 }
@@ -885,6 +905,9 @@ func (a *App) Registry() *ax.Registry {
 
 	if a.obs != nil {
 		reg.SetSubsystem("observability", info(a.obs.Describe()))
+	}
+	if a.alpine != nil {
+		reg.SetSubsystem("alpine", describeAlpine(a.alpine))
 	}
 
 	for _, p := range a.elements {

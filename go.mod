@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.15
+	github.com/fletchhq/fletch/alpine v0.0.0
 	github.com/fletchhq/fletch/assets v0.0.0
 	github.com/fletchhq/fletch/assets/pipeline v0.0.0
 	github.com/fletchhq/fletch/audit v0.0.0
@@ -57,6 +58,7 @@ require (
 )
 
 replace (
+	github.com/fletchhq/fletch/alpine => ./alpine
 	github.com/fletchhq/fletch/assets => ./assets
 	github.com/fletchhq/fletch/assets/pipeline => ./assets/pipeline
 	github.com/fletchhq/fletch/audit => ./audit
