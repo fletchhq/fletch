@@ -3,8 +3,8 @@ module github.com/fletchhq/fletch/examples/crestshot
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/crest v0.2.0
-	github.com/fletchhq/fletch/crest/tools v0.2.0
+	github.com/fletchhq/fletch/crest v0.3.0
+	github.com/fletchhq/fletch/crest/tools v0.3.0
 	github.com/watzon/goshot v0.8.1
 )
 

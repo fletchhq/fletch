@@ -4,44 +4,44 @@ go 1.27
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
-	github.com/fletchhq/fletch v0.2.0
-	github.com/fletchhq/fletch/assets v0.2.0
-	github.com/fletchhq/fletch/auth v0.2.0
-	github.com/fletchhq/fletch/auth/oidc v0.2.0
-	github.com/fletchhq/fletch/auth/redis v0.2.0
-	github.com/fletchhq/fletch/cache v0.2.0
-	github.com/fletchhq/fletch/cache/redis v0.2.0
-	github.com/fletchhq/fletch/crest v0.2.0
-	github.com/fletchhq/fletch/data v0.2.0
-	github.com/fletchhq/fletch/data/sqlite v0.2.0
-	github.com/fletchhq/fletch/images v0.2.0
-	github.com/fletchhq/fletch/images/prewarm v0.2.0
-	github.com/fletchhq/fletch/live v0.2.0
-	github.com/fletchhq/fletch/live/wasm v0.2.0
-	github.com/fletchhq/fletch/mail v0.2.0
-	github.com/fletchhq/fletch/mail/postmark v0.2.0
-	github.com/fletchhq/fletch/pubsub v0.2.0
-	github.com/fletchhq/fletch/quiver v0.2.0
-	github.com/fletchhq/fletch/quiver/sqlite v0.2.0
-	github.com/fletchhq/fletch/router v0.2.0
-	github.com/fletchhq/fletch/storage v0.2.0
-	github.com/fletchhq/fletch/storage/s3 v0.2.0
-	github.com/fletchhq/fletch/testkit v0.2.0
+	github.com/fletchhq/fletch v0.3.0
+	github.com/fletchhq/fletch/assets v0.3.0
+	github.com/fletchhq/fletch/auth v0.3.0
+	github.com/fletchhq/fletch/auth/oidc v0.3.0
+	github.com/fletchhq/fletch/auth/redis v0.3.0
+	github.com/fletchhq/fletch/cache v0.3.0
+	github.com/fletchhq/fletch/cache/redis v0.3.0
+	github.com/fletchhq/fletch/crest v0.3.0
+	github.com/fletchhq/fletch/data v0.3.0
+	github.com/fletchhq/fletch/data/sqlite v0.3.0
+	github.com/fletchhq/fletch/images v0.3.0
+	github.com/fletchhq/fletch/images/prewarm v0.3.0
+	github.com/fletchhq/fletch/live v0.3.0
+	github.com/fletchhq/fletch/live/wasm v0.3.0
+	github.com/fletchhq/fletch/mail v0.3.0
+	github.com/fletchhq/fletch/mail/postmark v0.3.0
+	github.com/fletchhq/fletch/pubsub v0.3.0
+	github.com/fletchhq/fletch/quiver v0.3.0
+	github.com/fletchhq/fletch/quiver/sqlite v0.3.0
+	github.com/fletchhq/fletch/router v0.3.0
+	github.com/fletchhq/fletch/storage v0.3.0
+	github.com/fletchhq/fletch/storage/s3 v0.3.0
+	github.com/fletchhq/fletch/testkit v0.3.0
 )
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/fletchhq/fletch/alpine v0.2.0 // indirect
-	github.com/fletchhq/fletch/audit v0.2.0 // indirect
-	github.com/fletchhq/fletch/ax v0.2.0 // indirect
-	github.com/fletchhq/fletch/cli v0.2.0 // indirect
-	github.com/fletchhq/fletch/config v0.2.0 // indirect
-	github.com/fletchhq/fletch/crest/tools v0.2.0 // indirect
-	github.com/fletchhq/fletch/data/postgres v0.2.0 // indirect
-	github.com/fletchhq/fletch/httpengine v0.2.0 // indirect
-	github.com/fletchhq/fletch/nock v0.2.0 // indirect
+	github.com/fletchhq/fletch/alpine v0.3.0 // indirect
+	github.com/fletchhq/fletch/audit v0.3.0 // indirect
+	github.com/fletchhq/fletch/ax v0.3.0 // indirect
+	github.com/fletchhq/fletch/cli v0.3.0 // indirect
+	github.com/fletchhq/fletch/config v0.3.0 // indirect
+	github.com/fletchhq/fletch/crest/tools v0.3.0 // indirect
+	github.com/fletchhq/fletch/data/postgres v0.3.0 // indirect
+	github.com/fletchhq/fletch/httpengine v0.3.0 // indirect
+	github.com/fletchhq/fletch/nock v0.3.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect

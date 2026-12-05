@@ -5,33 +5,33 @@ go 1.27
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.15
-	github.com/fletchhq/aikit/mcp v0.0.0-20261205122229-5b217d548945
-	github.com/fletchhq/fletch/alpine v0.2.0
-	github.com/fletchhq/fletch/assets v0.2.0
-	github.com/fletchhq/fletch/assets/pipeline v0.2.0
-	github.com/fletchhq/fletch/audit v0.2.0
-	github.com/fletchhq/fletch/auth v0.2.0
-	github.com/fletchhq/fletch/ax v0.2.0
-	github.com/fletchhq/fletch/cache v0.2.0
-	github.com/fletchhq/fletch/cli v0.2.0
-	github.com/fletchhq/fletch/config v0.2.0
-	github.com/fletchhq/fletch/crest v0.2.0
-	github.com/fletchhq/fletch/crest/tools v0.2.0
-	github.com/fletchhq/fletch/data v0.2.0
-	github.com/fletchhq/fletch/data/sqlite v0.2.0
-	github.com/fletchhq/fletch/httpengine v0.2.0
-	github.com/fletchhq/fletch/images v0.2.0
-	github.com/fletchhq/fletch/live v0.2.0
-	github.com/fletchhq/fletch/mail v0.2.0
-	github.com/fletchhq/fletch/nock v0.2.0
-	github.com/fletchhq/fletch/nock/postgres v0.2.0
-	github.com/fletchhq/fletch/nock/sqlite v0.2.0
-	github.com/fletchhq/fletch/pubsub v0.2.0
-	github.com/fletchhq/fletch/quiver v0.2.0
-	github.com/fletchhq/fletch/quiver/sqlite v0.2.0
-	github.com/fletchhq/fletch/router v0.2.0
-	github.com/fletchhq/fletch/storage v0.2.0
-	github.com/fletchhq/fletch/storage/s3 v0.2.0
+	github.com/fletchhq/aikit/mcp v0.1.0
+	github.com/fletchhq/fletch/alpine v0.3.0
+	github.com/fletchhq/fletch/assets v0.3.0
+	github.com/fletchhq/fletch/assets/pipeline v0.3.0
+	github.com/fletchhq/fletch/audit v0.3.0
+	github.com/fletchhq/fletch/auth v0.3.0
+	github.com/fletchhq/fletch/ax v0.3.0
+	github.com/fletchhq/fletch/cache v0.3.0
+	github.com/fletchhq/fletch/cli v0.3.0
+	github.com/fletchhq/fletch/config v0.3.0
+	github.com/fletchhq/fletch/crest v0.3.0
+	github.com/fletchhq/fletch/crest/tools v0.3.0
+	github.com/fletchhq/fletch/data v0.3.0
+	github.com/fletchhq/fletch/data/sqlite v0.3.0
+	github.com/fletchhq/fletch/httpengine v0.3.0
+	github.com/fletchhq/fletch/images v0.3.0
+	github.com/fletchhq/fletch/live v0.3.0
+	github.com/fletchhq/fletch/mail v0.3.0
+	github.com/fletchhq/fletch/nock v0.3.0
+	github.com/fletchhq/fletch/nock/postgres v0.3.0
+	github.com/fletchhq/fletch/nock/sqlite v0.3.0
+	github.com/fletchhq/fletch/pubsub v0.3.0
+	github.com/fletchhq/fletch/quiver v0.3.0
+	github.com/fletchhq/fletch/quiver/sqlite v0.3.0
+	github.com/fletchhq/fletch/router v0.3.0
+	github.com/fletchhq/fletch/storage v0.3.0
+	github.com/fletchhq/fletch/storage/s3 v0.3.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

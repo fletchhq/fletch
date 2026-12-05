@@ -3,8 +3,8 @@ module github.com/fletchhq/fletch/quiver/postgres
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/nock v0.2.0
-	github.com/fletchhq/fletch/quiver v0.2.0
+	github.com/fletchhq/fletch/nock v0.3.0
+	github.com/fletchhq/fletch/quiver v0.3.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

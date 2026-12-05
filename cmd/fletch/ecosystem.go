@@ -110,9 +110,9 @@ const (
 	sightModule   = "github.com/fletchhq/sight"
 	domainsModule = "github.com/fletchhq/domains"
 
-	aikitVersion   = "v0.0.0-20261205122229-5b217d548945"
-	sightVersion   = "v0.0.0-20261205121218-628d3b345a80"
-	domainsVersion = "v0.0.0-20261205120754-433e81070187"
+	aikitVersion   = "v0.1.0"
+	sightVersion   = "v0.1.0"
+	domainsVersion = "v0.1.0"
 )
 
 // requireVersion is the version a scaffold requires mod at: the pinned

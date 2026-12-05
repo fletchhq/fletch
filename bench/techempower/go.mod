@@ -34,13 +34,13 @@ replace (
 replace github.com/fletchhq/fletch => ../..
 
 require (
-	github.com/fletchhq/fletch v0.2.0
-	github.com/fletchhq/fletch/cache v0.2.0
-	github.com/fletchhq/fletch/crest v0.2.0
-	github.com/fletchhq/fletch/httpengine v0.2.0
-	github.com/fletchhq/fletch/nock v0.2.0
-	github.com/fletchhq/fletch/nock/postgres v0.2.0
-	github.com/fletchhq/fletch/router v0.2.0
+	github.com/fletchhq/fletch v0.3.0
+	github.com/fletchhq/fletch/cache v0.3.0
+	github.com/fletchhq/fletch/crest v0.3.0
+	github.com/fletchhq/fletch/httpengine v0.3.0
+	github.com/fletchhq/fletch/nock v0.3.0
+	github.com/fletchhq/fletch/nock/postgres v0.3.0
+	github.com/fletchhq/fletch/router v0.3.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-www/silverlining v1.3.3
 	github.com/jackc/pgx/v5 v5.13.0
@@ -50,21 +50,21 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.15 // indirect
-	github.com/fletchhq/fletch/alpine v0.2.0 // indirect
-	github.com/fletchhq/fletch/assets v0.2.0 // indirect
-	github.com/fletchhq/fletch/audit v0.2.0 // indirect
-	github.com/fletchhq/fletch/auth v0.2.0 // indirect
-	github.com/fletchhq/fletch/ax v0.2.0 // indirect
-	github.com/fletchhq/fletch/cli v0.2.0 // indirect
-	github.com/fletchhq/fletch/config v0.2.0 // indirect
-	github.com/fletchhq/fletch/data v0.2.0 // indirect
-	github.com/fletchhq/fletch/images v0.2.0 // indirect
-	github.com/fletchhq/fletch/live v0.2.0 // indirect
-	github.com/fletchhq/fletch/mail v0.2.0 // indirect
-	github.com/fletchhq/fletch/pubsub v0.2.0 // indirect
-	github.com/fletchhq/fletch/quiver v0.2.0 // indirect
-	github.com/fletchhq/fletch/quiver/sqlite v0.2.0 // indirect
-	github.com/fletchhq/fletch/storage v0.2.0 // indirect
+	github.com/fletchhq/fletch/alpine v0.3.0 // indirect
+	github.com/fletchhq/fletch/assets v0.3.0 // indirect
+	github.com/fletchhq/fletch/audit v0.3.0 // indirect
+	github.com/fletchhq/fletch/auth v0.3.0 // indirect
+	github.com/fletchhq/fletch/ax v0.3.0 // indirect
+	github.com/fletchhq/fletch/cli v0.3.0 // indirect
+	github.com/fletchhq/fletch/config v0.3.0 // indirect
+	github.com/fletchhq/fletch/data v0.3.0 // indirect
+	github.com/fletchhq/fletch/images v0.3.0 // indirect
+	github.com/fletchhq/fletch/live v0.3.0 // indirect
+	github.com/fletchhq/fletch/mail v0.3.0 // indirect
+	github.com/fletchhq/fletch/pubsub v0.3.0 // indirect
+	github.com/fletchhq/fletch/quiver v0.3.0 // indirect
+	github.com/fletchhq/fletch/quiver/sqlite v0.3.0 // indirect
+	github.com/fletchhq/fletch/storage v0.3.0 // indirect
 	github.com/gobwas/httphead v0.1.0 // indirect
 	github.com/gobwas/pool v0.2.1 // indirect
 	github.com/gobwas/ws v1.3.1 // indirect

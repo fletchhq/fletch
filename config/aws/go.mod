@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.3
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.3
-	github.com/fletchhq/fletch/config v0.2.0
+	github.com/fletchhq/fletch/config v0.3.0
 )
 
 require (

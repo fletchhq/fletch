@@ -10,8 +10,8 @@ github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
 github.com/evanw/esbuild v0.28.2/go.mod h1:D2vIQZqV/vIf/VRHtViaUtViZmG7o+kKmlBfVQuRi48=
-github.com/fletchhq/aikit/mcp v0.0.0-20261205122229-5b217d548945 h1:WclMyZIdGryPtYDbUPBa35Kc6gU3ut3XHRyzXNO/8Lw=
-github.com/fletchhq/aikit/mcp v0.0.0-20261205122229-5b217d548945/go.mod h1:v9QZWx6zrFpiYdVue6z3FHthE3HiGt1B7X4SoXQA6p4=
+github.com/fletchhq/aikit/mcp v0.1.0 h1:1YVka+w4MfO/AP4/8wYc2P+FADqFvrUMUpfWx5aF9nc=
+github.com/fletchhq/aikit/mcp v0.1.0/go.mod h1:v9QZWx6zrFpiYdVue6z3FHthE3HiGt1B7X4SoXQA6p4=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
