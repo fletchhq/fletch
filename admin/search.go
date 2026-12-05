@@ -236,13 +236,13 @@ func (p *Panel) navEntries(ctx context.Context) []navEntry {
 		if m.hidden || !p.can(ctx, rbac.Permission(m.kind+":list")) {
 			continue
 		}
-		out = append(out, navEntry{key: m.slug, label: m.plural, href: p.path + "/" + m.slug, icon: m.icon, group: m.group, order: m.navOrder, badge: m.badge})
+		out = append(out, navEntry{key: m.slug, label: m.plural, href: p.prefix + "/" + m.slug, icon: m.icon, group: m.group, order: m.navOrder, badge: m.badge})
 	}
 	for _, d := range p.pages {
 		if d.meta.hidden || d.meta.can != "" && !p.can(ctx, d.meta.can) {
 			continue
 		}
-		out = append(out, navEntry{key: "pages/" + d.slug, label: d.title, href: p.path + "/pages/" + d.slug, icon: d.meta.icon, group: d.meta.group, order: d.meta.navOrder, badge: d.meta.badge})
+		out = append(out, navEntry{key: "pages/" + d.slug, label: d.title, href: p.prefix + "/pages/" + d.slug, icon: d.meta.icon, group: d.meta.group, order: d.meta.navOrder, badge: d.meta.badge})
 	}
 	return out
 }

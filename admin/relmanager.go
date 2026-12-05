@@ -251,7 +251,7 @@ func (m *relManager) editRow(ctx context.Context, c *live.Ctx, rel relationRT, i
 		return nil
 	}
 	if m.edit {
-		return c.Redirect(m.p.path + "/" + trt.info().slug + "/" + url.PathEscape(id) + "/edit")
+		return c.Redirect(m.p.prefix + "/" + trt.info().slug + "/" + url.PathEscape(id) + "/edit")
 	}
 	h, err := trt.openForm(ctx, id, nil)
 	if err != nil {

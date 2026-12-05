@@ -600,7 +600,7 @@ func (st *formState[T, ID]) uploadBox(ctx context.Context, f FieldDef[T], key st
 	}
 	preview := ""
 	if tok, ok := st.tokens[fm.name]; ok {
-		preview = st.rt.p.path + "/_upload/" + tok
+		preview = st.rt.p.prefix + "/_upload/" + tok
 	} else if st.row != nil {
 		env := st.rt.env(true)
 		preview = env.fileURL(st.row, fm.name)

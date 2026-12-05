@@ -15,11 +15,17 @@ type detailResult struct {
 	title string
 }
 
-func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult, error) {
+// detail shows the row with rawID; with withTrashed, the row may also be
+// in the trash, and then shows only the trash actions.
+func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string, withTrashed bool) (detailResult, error) {
 	if err := rt.p.require(ctx, rt.perm("view"), nil); err != nil {
 		return detailResult{}, err
 	}
-	id, row, err := rt.find(ctx, rawID)
+	scope := nock.ActiveOnly
+	if withTrashed {
+		scope = nock.WithTrashed
+	}
+	id, row, trashed, err := rt.findIn(ctx, rawID, scope)
 	if err != nil {
 		return detailResult{}, err
 	}
@@ -36,6 +42,9 @@ func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult,
 	if rt.r.subtitle != nil {
 		d.Subtitle = rt.r.subtitle(row)
 	}
+	if trashed {
+		d.Subtitle = strings.TrimPrefix(d.Subtitle+" · In the trash", " · ")
+	}
 	env := rt.env(true)
 	for _, f := range rt.r.fields {
 		fm := f.meta()
@@ -48,7 +57,7 @@ func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult,
 			Wide:  fm.kind == kindMarkdown || fm.kind == kindTextarea || fm.kind == kindJSON || fm.kind == kindKeyValue,
 		})
 	}
-	if rt.writer != nil {
+	if rt.writer != nil && !trashed {
 		if rt.p.require(ctx, rt.perm("update"), row) == nil {
 			d.EditURL = rt.rowPath(id) + "/edit"
 		}
@@ -56,9 +65,9 @@ func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult,
 			d.DeleteURL = rt.rowPath(id) + "/delete"
 		}
 	}
-	for _, a := range rt.r.actions {
+	for _, a := range rt.actions {
 		am := a.actionMeta()
-		if rt.p.require(ctx, am.perm(m.kind), row) != nil || !a.available(ctx, row) {
+		if !offeredOn(am, trashed) || rt.p.require(ctx, am.perm(m.kind), row) != nil || !a.available(ctx, row) {
 			continue
 		}
 		if am.mode&modeRow == 0 {
@@ -69,7 +78,7 @@ func (rt *resRT[T, ID]) detail(ctx context.Context, rawID string) (detailResult,
 		})
 	}
 	for _, pg := range m.pages {
-		if pg.meta.can == "" || rt.p.can(ctx, pg.meta.can) {
+		if !trashed && (pg.meta.can == "" || rt.p.can(ctx, pg.meta.can)) {
 			d.Pages = append(d.Pages, views.Crumb{Label: pg.title, Href: rt.rowPath(id) + "/" + pg.slug})
 		}
 	}

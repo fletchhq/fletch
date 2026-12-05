@@ -13,6 +13,7 @@ import (
 	"github.com/fletchhq/fletch/admin/internal/views"
 	"github.com/fletchhq/fletch/audit"
 	"github.com/fletchhq/fletch/auth/rbac"
+	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/quiver"
 )
 
@@ -82,7 +83,13 @@ type actionMeta struct {
 	hasInputs     bool
 	inputs        []string
 	timeout       time.Duration
-	errs          []error
+	// trash is the scope the action's rows load from: live rows for every
+	// action but the trash actions of WithSoftDeletes.
+	trash nock.TrashScope
+	// useTx runs the action in the panel's transaction when it has one,
+	// without requiring one as Transactional does.
+	useTx bool
+	errs  []error
 }
 
 func (m *actionMeta) perm(kind string) rbac.Permission {
@@ -329,7 +336,7 @@ func newRunID() string {
 var errActionUnavailable = errors.New("admin: action is not available for this record")
 
 func (rt *resRT[T, ID]) actionDef(key string) ActionDef[T, ID] {
-	for _, a := range rt.r.actions {
+	for _, a := range rt.actions {
 		if a.actionMeta().key == key {
 			return a
 		}
@@ -354,7 +361,7 @@ func (rt *resRT[T, ID]) runAction(ctx context.Context, rawID, key string) (Resul
 		rt.p.recordDenied(ctx, ev)
 		return nil, err
 	}
-	id, row, err := rt.find(ctx, rawID)
+	id, row, _, err := rt.findIn(ctx, rawID, am.trash)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +385,7 @@ func (rt *resRT[T, ID]) runAction(ctx context.Context, rawID, key string) (Resul
 		res, err = def.run(ctx, []*T{row}, def.newInput(), info)
 		return err
 	}
-	if am.transactional {
+	if am.transactional || am.useTx {
 		err = rt.p.mutate(ctx, &ev, exec)
 	} else {
 		err = rt.p.mutateNoTx(ctx, &ev, exec)
@@ -442,7 +449,7 @@ func (rt *resRT[T, ID]) openAction(ctx context.Context, key string, t actionTarg
 	}
 	targets := ""
 	if t.row != "" {
-		_, row, err := rt.find(ctx, t.row)
+		_, row, _, err := rt.findIn(ctx, t.row, am.trash)
 		if err != nil {
 			return nil, err
 		}
@@ -545,7 +552,7 @@ func (rt *resRT[T, ID]) rowsFor(ctx context.Context, def ActionDef[T, ID], t act
 	}
 	switch {
 	case t.row != "":
-		id, row, err := rt.find(ctx, t.row)
+		id, row, _, err := rt.findIn(ctx, t.row, am.trash)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -553,6 +560,7 @@ func (rt *resRT[T, ID]) rowsFor(ctx context.Context, def ActionDef[T, ID], t act
 	case t.all != nil:
 		pr := rt.prepare(ctx, *t.all, indexOpts{})
 		lq := pr.lq
+		lq.Trash = am.trash
 		lq.PerPage = 100
 		for lq.Page = 1; ; lq.Page++ {
 			page, err := rt.r.repo.List(ctx, lq)
@@ -577,7 +585,7 @@ func (rt *resRT[T, ID]) rowsFor(ctx context.Context, def ActionDef[T, ID], t act
 			return nil, nil, errBulkTooBig
 		}
 		for _, raw := range t.ids {
-			id, row, err := rt.find(ctx, raw)
+			id, row, _, err := rt.findIn(ctx, raw, am.trash)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -670,7 +678,7 @@ func (rt *resRT[T, ID]) submitAction(ctx context.Context, def ActionDef[T, ID], 
 		res, err = def.run(ctx, rows, in, info)
 		return err
 	}
-	if am.transactional {
+	if am.transactional || am.useTx {
 		err = p.mutate(ctx, &ev, exec)
 	} else {
 		err = p.mutateNoTx(ctx, &ev, exec)
@@ -686,7 +694,7 @@ func (rt *resRT[T, ID]) submitAction(ctx context.Context, def ActionDef[T, ID], 
 		p.updateRun(ctx, st.run, RunUpdate{State: RunFailed, Error: "failed"})
 		st.done, st.run = false, newRunID()
 		st.formErr = "The action failed. Try again."
-		if am.transactional {
+		if am.transactional || am.useTx && p.hasTx() {
 			st.formErr = "The action failed and nothing was changed. Try again."
 		}
 		return actionOutcome{}, err

@@ -439,7 +439,7 @@ func (h relHandle[T, ID]) createURL(ctx context.Context, parent string) string {
 	if err != nil || !trt.writable() || !h.rt.p.can(ctx, rbac.Permission(trt.info().kind+":create")) {
 		return ""
 	}
-	return h.rt.p.path + "/" + trt.info().slug + "/new?parent=" + urlQueryEscape(h.rt.m.slug+"."+h.def.name+"."+parent)
+	return h.rt.p.prefix + "/" + trt.info().slug + "/new?parent=" + urlQueryEscape(h.rt.m.slug+"."+h.def.name+"."+parent)
 }
 
 func (h relHandle[T, ID]) mutatePivot(ctx context.Context, verb, parent, related string, fn func(ctx context.Context, parent ID, related string) error) error {
@@ -521,7 +521,7 @@ func (p *Panel) parseFormParent(ctx context.Context, child resourceRT, raw strin
 	if !ok || h.fkName() == "" {
 		return nil, ErrNotFound
 	}
-	return &formParent{field: h.fkName(), value: id, back: p.path + "/" + slug + "/" + url.PathEscape(id) + "?tab=" + name}, nil
+	return &formParent{field: h.fkName(), value: id, back: p.prefix + "/" + slug + "/" + url.PathEscape(id) + "?tab=" + name}, nil
 }
 
 func (h relHandle[T, ID]) fkName() string {

@@ -52,7 +52,11 @@ func Version(col nock.Col[time.Time]) NockOption {
 }
 
 // SoftDelete makes Delete set col to the current time, and List and Find
-// skip rows where it is set.
+// skip rows where it is set. List shows them when its ListQuery asks with
+// Trash, and the repository is SoftDeletable: FindTrashed, Restore, and
+// ForceDelete reach trashed rows. Pair it with the resource's
+// WithSoftDeletes for the Trashed filter and the Restore and Force delete
+// actions.
 func SoftDelete(col nock.Col[time.Time]) NockOption {
 	return nockOptionFunc(func(c *nockConfig) { c.softDelete = &col })
 }
@@ -105,7 +109,9 @@ func (r *NockRepository[T, ID]) exec(ctx context.Context) (nock.Executor, error)
 	return nil, errNoExecutor
 }
 
-func (r *NockRepository[T, ID]) conds(ctx context.Context, live bool) ([]nock.Expr, error) {
+// conds is the repository's Scope plus, with SoftDelete, the trash
+// condition of trash.
+func (r *NockRepository[T, ID]) conds(ctx context.Context, trash nock.TrashScope) ([]nock.Expr, error) {
 	var out []nock.Expr
 	if r.cfg.scope != nil {
 		e, err := r.cfg.scope(ctx)
@@ -116,8 +122,8 @@ func (r *NockRepository[T, ID]) conds(ctx context.Context, live bool) ([]nock.Ex
 			out = append(out, e)
 		}
 	}
-	if live && r.cfg.softDelete != nil {
-		out = append(out, r.cfg.softDelete.IsNull())
+	if r.cfg.softDelete != nil {
+		out = append(out, trash.Where(*r.cfg.softDelete))
 	}
 	return out, nil
 }
@@ -135,7 +141,7 @@ func (r *NockRepository[T, ID]) List(ctx context.Context, q ListQuery) (Page[T],
 	if err != nil {
 		return Page[T]{}, err
 	}
-	conds, err := r.conds(ctx, true)
+	conds, err := r.conds(ctx, q.Trash)
 	if err != nil {
 		return Page[T]{}, err
 	}
@@ -168,7 +174,7 @@ func (r *NockRepository[T, ID]) Find(ctx context.Context, id ID) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	conds, err := r.conds(ctx, true)
+	conds, err := r.conds(ctx, nock.ActiveOnly)
 	if err != nil {
 		return zero, err
 	}
@@ -203,7 +209,7 @@ func (r *NockRepository[T, ID]) findVersioned(ctx context.Context, id any) (any,
 	if err != nil {
 		return nil, nil, err
 	}
-	conds, err := r.conds(ctx, true)
+	conds, err := r.conds(ctx, nock.ActiveOnly)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -318,7 +324,7 @@ func (r *NockRepository[T, ID]) Update(ctx context.Context, id ID, ch Changes) e
 			return err
 		}
 	}
-	conds, err := r.conds(ctx, true)
+	conds, err := r.conds(ctx, nock.ActiveOnly)
 	if err != nil {
 		return err
 	}
@@ -357,15 +363,19 @@ func (r *NockRepository[T, ID]) Delete(ctx context.Context, id ID) error {
 	if err != nil {
 		return err
 	}
-	conds, err := r.conds(ctx, true)
+	conds, err := r.conds(ctx, nock.WithTrashed)
 	if err != nil {
 		return err
 	}
 	conds = append(conds, r.pk.Eq(id))
 	var q nock.Query = nock.Delete(r.table).Where(conds...)
 	if r.cfg.softDelete != nil {
-		q = nock.Update(r.table).Set(r.cfg.softDelete.Set(now())).Where(conds...)
+		q = nock.SoftDelete(r.table, *r.cfg.softDelete, now()).Where(conds...)
 	}
+	return r.execOne(ctx, ex, q)
+}
+
+func (r *NockRepository[T, ID]) execOne(ctx context.Context, ex nock.Executor, q nock.Query) error {
 	res, err := nock.Exec(ctx, ex, q)
 	if err != nil {
 		return err
@@ -374,4 +384,74 @@ func (r *NockRepository[T, ID]) Delete(ctx context.Context, id ID) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+var errNoSoftDelete = errors.New("admin: NockRepo has no SoftDelete column")
+
+func (r *NockRepository[T, ID]) softDeletes() bool { return r.cfg.softDelete != nil }
+
+// trashExec is the executor and the Scope conditions of a trash operation.
+func (r *NockRepository[T, ID]) trashExec(ctx context.Context, trash nock.TrashScope) (nock.Executor, []nock.Expr, error) {
+	if r.cfg.softDelete == nil {
+		return nil, nil, errNoSoftDelete
+	}
+	ex, err := r.exec(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	conds, err := r.conds(ctx, trash)
+	return ex, conds, err
+}
+
+// FindTrashed returns the trashed row with id, or ErrNotFound when it is
+// missing, live, or out of scope.
+func (r *NockRepository[T, ID]) FindTrashed(ctx context.Context, id ID) (T, error) {
+	var zero T
+	ex, conds, err := r.trashExec(ctx, nock.OnlyTrashed)
+	if err != nil {
+		return zero, err
+	}
+	row, err := nock.One[T](ctx, ex, r.base(ctx).Where(append(conds, r.pk.Eq(id))...).Limit(1))
+	if errors.Is(err, nock.ErrNotFound) {
+		return zero, ErrNotFound
+	}
+	return row, err
+}
+
+// Trashed reports which of ids are trashed rows in scope.
+func (r *NockRepository[T, ID]) Trashed(ctx context.Context, ids []ID) (map[ID]bool, error) {
+	out := map[ID]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	ex, conds, err := r.trashExec(ctx, nock.OnlyTrashed)
+	if err != nil {
+		return nil, err
+	}
+	got, err := nock.All[ID](ctx, ex, nock.Select(r.pk).From(r.table).Where(append(conds, r.pk.In(ids...))...))
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range got {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// Restore clears the SoftDelete column of the trashed row with id.
+func (r *NockRepository[T, ID]) Restore(ctx context.Context, id ID) error {
+	ex, conds, err := r.trashExec(ctx, nock.WithTrashed)
+	if err != nil {
+		return err
+	}
+	return r.execOne(ctx, ex, nock.Restore(r.table, *r.cfg.softDelete).Where(append(conds, r.pk.Eq(id))...))
+}
+
+// ForceDelete deletes the row with id for good, trashed or not.
+func (r *NockRepository[T, ID]) ForceDelete(ctx context.Context, id ID) error {
+	ex, conds, err := r.trashExec(ctx, nock.WithTrashed)
+	if err != nil {
+		return err
+	}
+	return r.execOne(ctx, ex, nock.ForceDelete(r.table).Where(append(conds, r.pk.Eq(id))...))
 }

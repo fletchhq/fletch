@@ -174,7 +174,7 @@ func (rt *resRT[T, ID]) lensFor(ctx context.Context, key string) *LensDef {
 }
 
 func (rt *resRT[T, ID]) filterFor(key string) *filterDef {
-	for _, f := range rt.r.filters {
+	for _, f := range rt.filters {
 		if d := f.filterDef(); d.key == key {
 			return d
 		}
@@ -366,6 +366,9 @@ func (rt *resRT[T, ID]) prepare(ctx context.Context, q indexQuery, o indexOpts) 
 	if len(kept) > 0 {
 		q.filters = kept
 	}
+	if rt.trash != nil {
+		lq.Trash = trashScopeOf(pr.active)
+	}
 	if o.parent != nil {
 		lq.Where = append(lq.Where, o.parent.where...)
 		lq.Parent = o.parent.ref
@@ -428,9 +431,9 @@ func (rt *resRT[T, ID]) index(ctx context.Context, q indexQuery, o indexOpts) in
 		for _, f := range pr.choices {
 			d.ColumnChoices = append(d.ColumnChoices, views.ColumnChoice{Key: f.meta().name, Label: f.meta().displayLabel(), On: slices.Contains(pr.cols, f)})
 		}
-		for _, a := range rt.r.actions {
+		for _, a := range rt.actions {
 			am := a.actionMeta()
-			if am.mode&modeBulk != 0 && rt.p.can(ctx, am.perm(m.kind)) {
+			if am.mode&modeBulk != 0 && offeredIn(am, lq.Trash) && rt.p.can(ctx, am.perm(m.kind)) {
 				d.BulkActions = append(d.BulkActions, views.ActionButton{Key: am.key, Label: am.label, Resource: m.slug, Destructive: am.destructive})
 			}
 		}
@@ -446,11 +449,16 @@ func (rt *resRT[T, ID]) index(ctx context.Context, q indexQuery, o indexOpts) in
 		return indexResult{data: d, q: q, url: rt.indexURL(q)}
 	}
 	env := rt.env(false)
+	trashed := rt.trashedOf(ctx, lq.Trash, page.Items)
 	d.AllOnPage = len(page.Items) > 0
 	for i := range page.Items {
 		row := &page.Items[i]
 		id := rt.formatID(rt.r.key(row))
+		inTrash := trashed[rt.r.key(row)]
 		r := views.Row{ID: id, Href: rt.rowPath(rt.r.key(row)), Selected: o.all || o.selected[id]}
+		if inTrash {
+			r.Href = trashedHref(r.Href)
+		}
 		if !r.Selected {
 			d.AllOnPage = false
 		}
@@ -459,7 +467,7 @@ func (rt *resRT[T, ID]) index(ctx context.Context, q indexQuery, o indexOpts) in
 		}
 		if len(rowActions) > 0 {
 			for _, a := range rowActions {
-				if rt.p.require(ctx, a.actionMeta().perm(m.kind), row) == nil && a.available(ctx, row) {
+				if offeredOn(a.actionMeta(), inTrash) && rt.p.require(ctx, a.actionMeta().perm(m.kind), row) == nil && a.available(ctx, row) {
 					am := a.actionMeta()
 					r.Actions = append(r.Actions, views.ActionButton{Key: am.key, Label: am.label, Resource: m.slug, Row: id, Destructive: am.destructive})
 				}
@@ -503,7 +511,7 @@ func (rt *resRT[T, ID]) index(ctx context.Context, q indexQuery, o indexOpts) in
 
 func (rt *resRT[T, ID]) rowActionsAllowed(ctx context.Context) []ActionDef[T, ID] {
 	var out []ActionDef[T, ID]
-	for _, a := range rt.r.actions {
+	for _, a := range rt.actions {
 		am := a.actionMeta()
 		if am.mode&modeRow != 0 && rt.p.can(ctx, am.perm(rt.m.kind)) {
 			out = append(out, a)
@@ -513,7 +521,7 @@ func (rt *resRT[T, ID]) rowActionsAllowed(ctx context.Context) []ActionDef[T, ID
 }
 
 func (rt *resRT[T, ID]) filterBar(ctx context.Context, d *views.IndexData, pr prepared[T]) {
-	for _, f := range rt.r.filters {
+	for _, f := range rt.filters {
 		fd := f.filterDef()
 		fc := views.FilterControl{Key: fd.key, Label: fd.label, Input: string(fd.input), Multiple: fd.multiple}
 		fv, active := pr.active[fd.key]

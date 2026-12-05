@@ -235,6 +235,16 @@ func Timestamps() Columns {
 	}
 }
 
+// SoftDeletes returns deleted_at: a nullable TIMESTAMPTZ that is NULL while
+// the row is live. Pair it with UniquePartialIndex(..., "deleted_at IS NULL",
+// ...) so a trashed row does not hold its unique values.
+func SoftDeletes() Columns { return SoftDeletesColumn("deleted_at") }
+
+// SoftDeletesColumn is SoftDeletes with another column name.
+func SoftDeletesColumn(name string) Columns {
+	return Columns{Col(name).Timestamptz().Null()}
+}
+
 // TableDef builds a table. Methods return the receiver for chaining.
 type TableDef struct{ t TableSpec }
 

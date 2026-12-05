@@ -396,10 +396,11 @@ func (rt *resRT[T, ID]) actionLabel(key string) string {
 
 // detailSession is the state of one Live detail view.
 type detailSession struct {
-	res  resourceRT
-	id   string
-	csrf string
-	rel  *relManager
+	res     resourceRT
+	id      string
+	trashed bool
+	csrf    string
+	rel     *relManager
 	actionHost
 }
 
@@ -412,7 +413,7 @@ func (p *Panel) MountDetail(c *live.Ctx, v *views.DetailPage) error {
 		return &live.StatusError{Code: http.StatusNotFound}
 	}
 	ctx := r.Context()
-	st := &detailSession{res: rt.res, id: rt.id, csrf: p.csrfToken(r), rel: newRelManager(p, rt.res, rt.id, r.URL.Query().Get("tab"), false)}
+	st := &detailSession{res: rt.res, id: rt.id, trashed: r.URL.Query().Get("trashed") == "1", csrf: p.csrfToken(r), rel: newRelManager(p, rt.res, rt.id, r.URL.Query().Get("tab"), false)}
 	if err := st.load(ctx, v); err != nil {
 		if !errors.Is(err, rbac.ErrForbidden) && !errors.Is(err, rbac.ErrUnauthenticated) && !isNotFound(err) {
 			slog.ErrorContext(ctx, "admin: detail failed", "resource", rt.res.info().slug, "err", err)
@@ -432,7 +433,7 @@ func (p *Panel) MountDetail(c *live.Ctx, v *views.DetailPage) error {
 
 // load reads the record, its relation managers, and the action dialog.
 func (st *detailSession) load(ctx context.Context, v *views.DetailPage) error {
-	d, err := st.res.detail(ctx, st.id)
+	d, err := st.res.detail(ctx, st.id, st.trashed)
 	if err != nil {
 		return err
 	}
@@ -456,7 +457,7 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 	reload := func() error {
 		if err := st.load(ctx, v); err != nil {
 			if isNotFound(err) || errors.Is(err, rbac.ErrForbidden) {
-				return c.Redirect(p.path + "/" + st.res.info().slug)
+				return c.Redirect(p.prefix + "/" + st.res.info().slug)
 			}
 			return err
 		}

@@ -146,3 +146,60 @@ var T = schema.Table("a", schema.Col("x").Int()).GoName("A-Rows")`, "not an expo
 		}
 	}
 }
+
+const softSrc = `package accounts
+
+import "github.com/fletchhq/fletch/nock/schema"
+
+var Tables = []*schema.TableDef{
+	schema.Table("accounts",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("email").Text().NotNull(),
+		schema.SoftDeletes(),
+	).UniquePartialIndex("accounts_live_email_key", "deleted_at IS NULL", "email"),
+	schema.Table("teams",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("slug").Text().NotNull(),
+		schema.SoftDeletesColumn("archived_at"),
+	).UniquePartialIndex("teams_live_slug_key", "archived_at IS NULL", "slug"),
+}
+`
+
+func TestSoftDeletesWithUniquePartialIndex(t *testing.T) {
+	s := parse(t, map[string]string{"modules/accounts/schema.go": softSrc})
+	want := schema.ColumnSpec{Name: "deleted_at", Type: schema.Type{Kind: schema.KindTimestamptz}}
+	if c, ok := s.Tables[0].Column("deleted_at"); !ok || !reflect.DeepEqual(*c, want) {
+		t.Fatalf("deleted_at = %+v, %v", c, ok)
+	}
+	if c, ok := s.Tables[1].Column("archived_at"); !ok || c.NotNull || c.Type.Kind != schema.KindTimestamptz {
+		t.Fatalf("archived_at = %+v, %v", c, ok)
+	}
+	if got := schema.Table("x", schema.SoftDeletes()).Spec().Columns; !reflect.DeepEqual(got, []schema.ColumnSpec{want}) {
+		t.Fatalf("SoftDeletes() = %+v", got)
+	}
+
+	for _, d := range []struct {
+		dialect diff.Dialect
+		col     string
+	}{
+		{diff.Postgres, `"deleted_at" TIMESTAMPTZ`},
+		{diff.SQLite, `"deleted_at" TIMESTAMP`},
+	} {
+		res, err := diff.Generate(nil, s, diff.Options{Dialect: d.dialect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stmt := range []string{
+			d.col,
+			`CREATE UNIQUE INDEX "accounts_live_email_key" ON "accounts" ("email") WHERE deleted_at IS NULL;`,
+			`CREATE UNIQUE INDEX "teams_live_slug_key" ON "teams" ("slug") WHERE archived_at IS NULL;`,
+		} {
+			if !strings.Contains(res.Up, stmt) {
+				t.Errorf("%s up lacks %s:\n%s", d.dialect, stmt, res.Up)
+			}
+		}
+		if strings.Contains(res.Up, `"deleted_at" TIMESTAMPTZ NOT NULL`) || strings.Contains(res.Up, `"deleted_at" TIMESTAMP NOT NULL`) {
+			t.Errorf("%s: deleted_at must be nullable:\n%s", d.dialect, res.Up)
+		}
+	}
+}

@@ -162,7 +162,7 @@ func (p *Panel) inspect() panelInspect {
 	out := panelInspect{
 		ID: p.id, Path: p.path, Access: string(p.access), Brand: p.brand.Name, TxAudit: p.txRec != nil,
 		Resources: []resourceInspect{}, Pages: []pageInspect{}, Widgets: []widgetInspect{},
-		Permissions: make([]string, 0, len(perms)), Routes: []string{p.path, p.path + "/_search"}, Diagnostics: []diagInspect{},
+		Permissions: make([]string, 0, len(perms)), Routes: []string{p.path, p.prefix + "/_search"}, Diagnostics: []diagInspect{},
 	}
 	for _, perm := range perms {
 		out.Permissions = append(out.Permissions, string(perm))
@@ -171,14 +171,14 @@ func (p *Panel) inspect() panelInspect {
 		out.Widgets = append(out.Widgets, m.inspect(""))
 	}
 	for _, d := range p.pages {
-		pg := d.inspect(p.path+"/pages/"+d.slug, "")
+		pg := d.inspect(p.prefix+"/pages/"+d.slug, "")
 		out.Pages = append(out.Pages, pg)
 		out.Routes = append(out.Routes, pg.Path)
 	}
 	for _, rt := range p.resources {
 		ri := rt.inspect()
 		out.Resources = append(out.Resources, ri)
-		base := p.path + "/" + ri.Slug
+		base := p.prefix + "/" + ri.Slug
 		out.Routes = append(out.Routes, base, base+"/export.csv", base+"/{id}")
 		if !ri.ReadOnly {
 			out.Routes = append(out.Routes, base+"/new", base+"/{id}/edit", base+"/{id}/delete")
@@ -258,7 +258,7 @@ func (rt *resRT[T, ID]) inspect() resourceInspect {
 	for _, f := range rt.r.fields {
 		ri.Fields = append(ri.Fields, rt.p.fieldInspect(f.meta()))
 	}
-	for _, f := range rt.r.filters {
+	for _, f := range rt.filters {
 		d := f.filterDef()
 		ri.Filters = append(ri.Filters, filterInspect{Key: d.key, Label: d.label, Input: string(d.input), Multiple: d.multiple})
 	}
@@ -268,7 +268,7 @@ func (rt *resRT[T, ID]) inspect() resourceInspect {
 	for _, rel := range rt.r.relations {
 		ri.Relations = append(ri.Relations, relationInspect{Name: rel.name, Label: rel.label, Kind: rel.kind, Target: rt.p.slugOf(rel.target), Can: string(rel.can)})
 	}
-	for _, a := range rt.r.actions {
+	for _, a := range rt.actions {
 		am := a.actionMeta()
 		ai := actionInspect{Key: am.key, Label: am.label, Scope: am.mode.scope(), Mode: "sync", JobKind: am.jobKind,
 			Permission: string(am.perm(m.kind)), Inputs: slices.Clone(am.inputs), Transactional: am.transactional, Destructive: am.destructive}
