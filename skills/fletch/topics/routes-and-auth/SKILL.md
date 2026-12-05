@@ -12,6 +12,8 @@ Read when a change adds a route or input, or touches who may sign in or call som
 - Every typed input implements `Authorize(context.Context) error` or embeds `fletch.Public` (`router.Public` without the meta-module) to say on purpose that anyone may call it. `fletch check` reports W0201 when one has neither, and W0207 when `Authorize` only returns nil.
 - Bind fields with tags: `path`, `query`, `form`, `json`, `validate`. Run `fletch gen` to write the `_bind.go` binder.
 - Route names are unique; patterns start with `/` and a `{param}` fills a whole segment (W01xx).
+- For hot, non-blocking routes on `fletch.WithFastServer`, register on `r.Inline()` to run directly on `httpengine`'s event loop without goroutine handoff; keep database and blocking routes off `r.Inline()`.
+- Mark hot JSON response structs or slices with `//fletch:json` and run `fletch gen` to emit `fletch_json.go` (`router.JSONAppender`). `c.JSON` and typed JSON routes use `AppendJSON` automatically and fall back to `encoding/json` otherwise.
 
 ## Sessions
 
@@ -40,6 +42,7 @@ Read when a change adds a route or input, or touches who may sign in or call som
 
 - `fletch docs show routing-and-auth`
 - `fletch docs show security`
+- `fletch docs show benchmarks`
 
 ## Done when
 

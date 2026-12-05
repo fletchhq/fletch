@@ -121,10 +121,13 @@ func serverHeader(next http.Handler) http.Handler {
 
 // routes adds serverHeader with UseFastBypass: on the fast path httpengine
 // writes the same header itself (WithServerName), so the routes stay on it.
+// /plaintext and /json never block, so they are Inline and run on
+// httpengine's event loops; the database routes stay off them.
 func (h *handlers) routes(r *router.Router) {
 	r.UseFastBypass(serverHeader)
-	router.GetText(r, "plaintext", "/plaintext", h.plaintext)
-	router.GetJSON(r, "json", "/json", h.json)
+	inline := r.Inline()
+	router.GetText(inline, "plaintext", "/plaintext", h.plaintext)
+	router.GetJSON(inline, "json", "/json", h.json)
 	router.GetJSON(r, "db", "/db", h.db)
 	router.GetJSON(r, "queries", "/queries", h.queries)
 	router.GetJSON(r, "updates", "/updates", h.updates)
@@ -142,7 +145,7 @@ func (h *handlers) db(c *router.Ctx, _ *NoInput) (tfb.World, error) {
 	return h.store.World(c.Context(), tfb.RandomID())
 }
 
-func (h *handlers) queries(c *router.Ctx, in *QueriesInput) ([]tfb.World, error) {
+func (h *handlers) queries(c *router.Ctx, in *QueriesInput) (tfb.Worlds, error) {
 	ids := make([]int32, tfb.Count(in.Queries))
 	for i := range ids {
 		ids[i] = tfb.RandomID()
@@ -150,7 +153,7 @@ func (h *handlers) queries(c *router.Ctx, in *QueriesInput) ([]tfb.World, error)
 	return h.store.WorldsByID(c.Context(), ids)
 }
 
-func (h *handlers) updates(c *router.Ctx, in *QueriesInput) ([]tfb.World, error) {
+func (h *handlers) updates(c *router.Ctx, in *QueriesInput) (tfb.Worlds, error) {
 	ws, err := h.store.WorldsByID(c.Context(), tfb.DistinctIDs(tfb.Count(in.Queries)))
 	if err != nil {
 		return nil, err
@@ -172,8 +175,8 @@ func (h *handlers) fortunes(c *router.Ctx, _ *NoInput) (router.Renderer, error) 
 	return views.Fortunes{Rows: fs}, nil
 }
 
-func (h *handlers) cachedWorlds(c *router.Ctx, in *CountInput) ([]tfb.World, error) {
-	ws := make([]tfb.World, tfb.Count(in.Count))
+func (h *handlers) cachedWorlds(c *router.Ctx, in *CountInput) (tfb.Worlds, error) {
+	ws := make(tfb.Worlds, tfb.Count(in.Count))
 	ctx, store := c.Context(), h.app.Cache()
 	var buf [8]byte
 	for i := range ws {

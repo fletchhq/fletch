@@ -42,6 +42,8 @@ type Route struct {
 	Output     string         `json:"output,omitempty"`
 	Authorize  *AuthorizeInfo `json:"authorize,omitempty"`
 	Middleware []string       `json:"middleware"`
+	// Inline reports a typed route registered through Inline.
+	Inline bool `json:"inline,omitempty"`
 }
 
 // AuthorizeInfo names the Authorize method a typed route runs.
@@ -90,6 +92,7 @@ type route struct {
 	params    []paramSpec
 	host      *hostGroup
 	fast      bool
+	inline    bool
 }
 
 type mount struct {
@@ -130,6 +133,7 @@ type Router struct {
 	sc     *scope
 	prefix string
 	host   *hostGroup
+	inline bool
 }
 
 // New returns an empty Router.
@@ -166,7 +170,22 @@ func (rt *Router) Group(prefix string, mw ...func(http.Handler) http.Handler) *R
 		sc:     &scope{parent: rt.sc, mws: mw, bypass: make([]bool, len(mw))},
 		prefix: rt.prefix + cleanPrefix(prefix),
 		host:   rt.host,
+		inline: rt.inline,
 	}
+}
+
+// Inline returns a router, sharing this one's table, prefix, host, and
+// middleware, whose typed routes are marked as never blocking: no I/O,
+// locks, or waits. A server with event loops, such as httpengine, may then
+// serve them on the loop itself, which is faster for small handlers and
+// stalls the loop's other connections while one runs. Use it for routes
+// that compute their answer from memory; routes that touch a database or
+// the network stay on the plain router. Groups and Host routers made from
+// it are inline too.
+func (rt *Router) Inline() *Router {
+	r := *rt
+	r.inline = true
+	return &r
 }
 
 // Handle registers a net/http handler. Path parameters are also set on the
@@ -224,6 +243,7 @@ func (rt *Router) RouteTable() []Route {
 			Output:     r.info.OutputType,
 			Authorize:  r.authorize,
 			Middleware: middlewareNames(r.sc),
+			Inline:     r.inline,
 		})
 	}
 	for _, m := range rt.st.mounts {
@@ -312,6 +332,7 @@ func (rt *Router) add(r *route, pattern string, opts []RouteOption) {
 		r.host, trees = g, g.trees
 	}
 	r.sc = rt.sc
+	r.inline = rt.inline && r.typed != nil
 	r.info.Pattern = full
 	r.info.Name = cfg.name
 	if cfg.kind != "" {

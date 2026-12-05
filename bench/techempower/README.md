@@ -21,7 +21,7 @@ Needs Go, Docker with `postgres:17-alpine`, and curl. `run.sh` builds every bina
 | `profiles/<workload>.cpu.pprof`, `.allocs.pprof` | Fletch under load: CPU, and allocations during the same window (delta profile). Git ignores them; the `.txt` tops below are committed |
 | `profiles/<workload>.*.txt` | `go tool pprof -top` of each: flat CPU, cumulative CPU, `alloc_space`, `alloc_objects` |
 
-Settings are environment variables: `PORT` (8080; TFB requires a 4-digit port), `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`, `FLETCH_FLAGS` (extra flags for the Fletch binary: `-inline` runs handlers on the event loops, `-reactor=false` uses a goroutine per connection).
+Settings are environment variables: `PORT` (8080; TFB requires a 4-digit port), `ROUNDS` (3), `DURATION` (10s), `WARMUP` (3s), `CONNS` (256), `SERVERS`, `WORKLOADS`, `SERVER_PROCS` (GOMAXPROCS of the server, 8), `LOADGEN_PROCS` (6), `TFB_POOL` (Postgres pool size of every server, 64), `PROFILE` (1), `PROFILE_SECONDS` (8), `OUT`, `FLETCH_FLAGS` (extra flags for the Fletch binary: `-inline` runs every handler on the event loops, not only `/plaintext` and `/json`, which are `Inline` routes; `-reactor=false` uses a goroutine per connection; `-prefork N` serves with N processes of `GOMAXPROCS=1` sharing the port, on Linux only, each with its share of `TFB_POOL` and its own cache).
 
 ## TechEmpower submission
 
@@ -44,7 +44,7 @@ GOWORK=off go test -run '^$' -bench . -benchmem .
 | Path | What |
 |---|---|
 | `tfb/` | schema, seed rows (10,000 rows each in `world` and `cached_world`, the 12 official fortunes), types, the `queries`/`count` parsing rule |
-| `fletchapp/` | the Fletch app: `fletch.New` with its default middleware and `WithFastServer`, typed routes (`router.GetText`, `GetJSON`, `GetHTML`) that all run on httpengine's fast path, Nock queries (`fletchapp/db`), a Crest template (`fletchapp/views`), and the app's cache |
+| `fletchapp/` | the Fletch app: `fletch.New` with its default middleware and `WithFastServer`, typed routes (`router.GetText`, `GetJSON`, `GetHTML`) that all run on httpengine's fast path, `/plaintext` and `/json` on its event loops (`Router.Inline`), JSON encoded by `AppendJSON` that `fletch gen` writes for the `//fletch:json` types of `tfb/`, Nock queries (`fletchapp/db`), a Crest template (`fletchapp/views`), and the app's cache |
 | `cmd/fletchapp` | the Fletch server binary (`nock/postgres`, httpengine) |
 | `config.toml`, `Dockerfile` | the TFB submission files |
 | `refapps/{nethttp,chi,fasthttp}` | references with pgx/v5 (pool) and html/template |
@@ -62,7 +62,7 @@ Generated code: `fletchapp/app_bind.go` and `fletchapp/views/fortunes_crest.go` 
 - Fletch sends the 1 to 500 world `SELECT`s of `/queries` and `/updates` as one pipelined `nock.SendBatch`: one round trip, one prepared statement per row, and a Sync after each, so every `SELECT` is its own implicit transaction, as TFB general requirement 7 demands ("each query must be separated by a Sync message"). A plain `pgx.Batch` does not qualify: it ends the whole batch with one Sync, so all its statements share one transaction (`txid_current()` is the same for each); `nock/postgres`'s `TestBatchStatementsRunAsIfSentAlone` checks the difference. The reference servers run the `SELECT`s one round trip at a time, so on those two workloads the comparison is Fletch's batch API against plain sequential pgx, not like for like.
 - `/updates` gives every row a new random number in 1..10000 that differs from its old one and from every other row's new one (`tfb.NewRandomNumbers`), per the spec's "each updated row must receive a unique new randomNumber value". `cmd/verify` checks it on 500 rows.
 - `queries` and `count` are clamped to 1..500; a missing or non-numeric value is 1.
-- `/cached-worlds` serves from memory loaded at startup from `cached_world`, a table of its own as the spec asks, so `/updates` never changes what it serves: for Fletch the app's `cache.Cache`, holding each World's two fields, which are decoded and serialized to JSON on every request; for the references a slice. No server caches JSON.
+- `/cached-worlds` serves from memory loaded at startup from `cached_world`, a table of its own as the spec asks, so `/updates` never changes what it serves: for Fletch the app's `cache.Cache` (`cache.Memory`: sharded, size-bounded, with expiry and eviction, so a cache library and not a bare map, as TFB's caching rule asks), holding each World's two fields, which are decoded and serialized to JSON on every request; for the references a slice. No server caches JSON.
 - Every response carries `Server` and `Date`, and the Content-Type of the spec.
 
 ## Reading the numbers

@@ -41,7 +41,7 @@ trap cleanup EXIT INT TERM
 mkdir -p "$BIN" "$OUT/profiles"
 echo "building into $BIN"
 go build -trimpath -o "$BIN/" ./cmd/fletchapp ./cmd/loadgen ./cmd/verify ./cmd/seed ./cmd/report \
-	./refapps/nethttp ./refapps/chi ./refapps/fasthttp ./refapps/gnet
+	./refapps/nethttp ./refapps/chi ./refapps/fasthttp ./refapps/gnet ./refapps/silverlining
 mv "$BIN/fletchapp" "$BIN/fletch"
 
 echo "starting $PG_NAME"
@@ -74,8 +74,11 @@ echo "postgres via $pg_route"
 
 start_server() { # name [extra args]
 	local name=$1; shift
+	local bin=$name
 	if [ "$name" = fletch ]; then set -- $FLETCH_FLAGS "$@"; fi
-	GOMAXPROCS=$SERVER_PROCS "$BIN/$name" -addr "$ADDR" "$@" >"$OUT/$name.log" 2>&1 &
+	if [ "$name" = fletch-prefork ]; then bin=fletch; set -- -prefork "$SERVER_PROCS" $FLETCH_FLAGS "$@"; fi
+	if [ "$name" = silverlining-prefork ]; then bin=silverlining; set -- -prefork "$@"; fi
+	GOMAXPROCS=$SERVER_PROCS "$BIN/$bin" -addr "$ADDR" "$@" >"$OUT/$name.log" 2>&1 &
 	server_pid=$!
 	for _ in $(seq 100); do
 		if curl -sf -o /dev/null "http://$ADDR/plaintext"; then return; fi
@@ -89,6 +92,8 @@ start_server() { # name [extra args]
 stop_server() {
 	kill "$server_pid"; wait "$server_pid" 2>/dev/null || true
 	server_pid=""
+	# Prefork children notice the parent's exit within 100ms; wait for the port.
+	for _ in $(seq 50); do curl -s -o /dev/null "http://$ADDR/plaintext" || break; sleep 0.1; done
 }
 
 pg_alive() {

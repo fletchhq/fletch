@@ -605,7 +605,7 @@ func (hc *h2Conn) onHeaders(fh frameHeader, p []byte) error {
 			if !validLowerFieldName(f.Name) || !validFieldValue([]byte(f.Value)) {
 				return streamError{id, errCodeProtocol}
 			}
-			trailers = append(trailers, kv{f.Name, f.Value})
+			trailers = append(trailers, kv{key: f.Name, value: f.Value})
 		}
 		st.body.endWithTrailers(trailers)
 		return nil

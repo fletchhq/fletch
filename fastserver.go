@@ -51,9 +51,27 @@ func (a *App) newServer(handler http.Handler, dev bool) httpServer {
 	opts := append([]httpengine.Option{httpengine.WithReadHeaderTimeout(10 * time.Second)}, a.fastOpts...)
 	opts = append(opts, httpengine.WithHandler(handler))
 	if !dev {
-		opts = append(opts, httpengine.WithFastHandler(a))
+		var fast httpengine.FastHandler = httpengine.FastHandlerFunc(a.ServeFast)
+		if a.hasInlineRoutes() {
+			fast = a
+		}
+		opts = append(opts, httpengine.WithFastHandler(fast))
 	}
 	return httpengine.New(opts...)
+}
+
+// hasInlineRoutes reports whether InlineFast can ever be true, so a server
+// for an app without inline routes never asks.
+func (a *App) hasInlineRoutes() bool {
+	if a.fast == nil {
+		return false
+	}
+	for _, r := range a.router.RouteTable() {
+		if r.Inline {
+			return true
+		}
+	}
+	return false
 }
 
 // ServeFast serves x without building an *http.Request when its route is a
@@ -73,6 +91,21 @@ func (a *App) ServeFast(x *httpengine.Context) bool {
 		}
 	}
 	return a.router.ServeFast(x, a.fast)
+}
+
+// InlineFast reports whether ServeFast serves x with a typed route
+// registered through router.Router.Inline, so an httpengine event loop can
+// serve it on the loop itself. It makes the app an httpengine.InlineHandler.
+func (a *App) InlineFast(x *httpengine.Context) bool {
+	if a.fast == nil {
+		return false
+	}
+	if live, ready := a.healthPaths(); live != "" || ready != "" {
+		if p := x.Path(); p == live || p == ready {
+			return false
+		}
+	}
+	return a.router.InlineFast(x)
 }
 
 // fastScope is the default middleware for router.ServeFast.
@@ -133,6 +166,46 @@ func (s *fastScope) Enter(x router.FastExchange) context.Context {
 	return &st.ctx
 }
 
+// EnterLazy sets the request ID header, the client's when it is valid, as
+// Enter does, without building the request context: Context builds it if
+// the route asks.
+func (s *fastScope) EnterLazy(x router.FastExchange) {
+	hx, ok := x.(*httpengine.Context)
+	if !ok {
+		x.SetHeader(requestIDHeaderKey, newRequestID())
+		return
+	}
+	if v := hx.Header(requestIDHeaderKey); len(v) > 0 && validRequestID(string(v)) {
+		hx.SetHeaderBytes(requestIDHeaderKey, v)
+		return
+	}
+	var id [requestIDLen]byte
+	putRequestID(&id)
+	hx.SetHeaderBytes(requestIDHeaderKey, id[:])
+}
+
+// Context builds the request context of a request EnterLazy saw, with the
+// request ID it set.
+func (s *fastScope) Context(x router.FastExchange) context.Context {
+	st := &fastRequest{}
+	st.ctx.parent = context.Background()
+	st.ctx.static = s.static
+	st.ctx.fast = st
+	st.ctx.method, st.ctx.path = x.Method(), x.Path()
+	if hx, ok := x.(*httpengine.Context); ok {
+		st.hx = hx
+		if id := hx.ResponseHeader(requestIDHeaderKey); len(id) == requestIDLen {
+			copy(st.idb[:], id)
+			st.ctx.id = unsafe.String(&st.idb[0], requestIDLen)
+		} else {
+			st.ctx.id = string(id)
+		}
+	} else {
+		st.ctx.id = x.ResponseWriter().Header().Get(requestIDHeaderKey)
+	}
+	return &st.ctx
+}
+
 // ResponseWriter wraps a route's net/http writer as the default middleware
 // does, so an event stream started on the fast path still ends at shutdown.
 func (s *fastScope) ResponseWriter(ctx context.Context, w http.ResponseWriter) http.ResponseWriter {
@@ -141,17 +214,25 @@ func (s *fastScope) ResponseWriter(ctx context.Context, w http.ResponseWriter) h
 	return rc.fast.w
 }
 
+// Exit ends the request context, if the route had one built, and answers a
+// panic with 500.
 func (s *fastScope) Exit(ctx context.Context, x router.FastExchange, v any) {
-	rc := ctx.(*requestCtx)
-	if w := rc.fast.w; w != nil && w.streamID >= 0 {
-		s.set.remove(w.streamID)
+	rc, _ := ctx.(*requestCtx)
+	if rc != nil {
+		if w := rc.fast.w; w != nil && w.streamID >= 0 {
+			s.set.remove(w.streamID)
+		}
+		rc.end()
 	}
-	rc.end()
 	if v == nil {
 		return
 	}
 	if v == http.ErrAbortHandler {
 		panic(v)
+	}
+	if rc == nil {
+		rc = s.Context(x).(*requestCtx)
+		rc.end()
 	}
 	stack := string(debug.Stack())
 	if pt, ok := rc.Value(panicTraceKey{}).(*panicTrace); ok {

@@ -512,3 +512,100 @@ func canceledCtx() context.Context {
 	cancel()
 	return ctx
 }
+
+// TestFastServerInlineRoutes: a route registered through Inline is served
+// on the event loop, a blocking route next to it is not, and an inline
+// route that panics or reads its request context still behaves.
+func TestFastServerInlineRoutes(t *testing.T) {
+	block := make(chan struct{})
+	blocked := make(chan struct{})
+	a := New(WithFastServer(httpengine.WithWorkers(1)), WithAllowMemoryQueue(), WithRoutes(func(r *router.Router) {
+		fast := r.Inline()
+		router.GetText(fast, "", "/inline", func(c *router.Ctx, in *fastQueryInput) (string, error) {
+			return "n=" + in.N + " id=" + RequestIDFrom(c.Context()), nil
+		})
+		router.GetText(fast, "", "/inline/boom", func(*router.Ctx, *fastNoInput) (string, error) { panic("kaboom") })
+		router.GetText(r, "", "/block", func(*router.Ctx, *fastNoInput) (string, error) {
+			close(blocked)
+			<-block
+			return "unblocked", nil
+		})
+	}))
+	if !a.hasInlineRoutes() {
+		t.Fatal("hasInlineRoutes false for an app with inline routes")
+	}
+	base, _, _ := serveFastApp(t, a, serveConfig{})
+	slow := make(chan string, 1)
+	go func() {
+		res, err := http.Get(base + "/block")
+		if err != nil {
+			slow <- err.Error()
+			return
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		slow <- string(b)
+	}()
+	<-blocked
+	c := &http.Client{Timeout: 2 * time.Second}
+	req, _ := http.NewRequest("GET", base+"/inline?n=4", nil)
+	req.Header.Set("X-Request-Id", "inline-1")
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("inline route while a blocking one runs: %v", err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if string(b) != "n=4 id=inline-1" || res.Header.Get("X-Request-Id") != "inline-1" {
+		t.Fatalf("inline: %q %v", b, res.Header)
+	}
+	if res, err = c.Get(base + "/inline/boom"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 500 || len(res.Header.Get("X-Request-Id")) != requestIDLen || !strings.Contains(string(b), "Internal Server Error") {
+		t.Fatalf("inline panic: %d %v %q", res.StatusCode, res.Header, b)
+	}
+	close(block)
+	if got := <-slow; got != "unblocked" {
+		t.Fatalf("blocking route: %q", got)
+	}
+}
+
+// TestFastScopeLazyRequestID: on the fast path the request context is
+// built only when a route reads it, and then carries the same request ID
+// the response header has, generated or sent by the client.
+func TestFastScopeLazyRequestID(t *testing.T) {
+	a := New(WithFastServer(), WithAllowMemoryQueue(), WithRoutes(func(r *router.Router) {
+		router.GetText(r, "", "/id", func(c *router.Ctx, _ *fastNoInput) (string, error) {
+			return RequestIDFrom(c.Context()), nil
+		})
+		router.GetText(r, "", "/plain", func(*router.Ctx, *fastNoInput) (string, error) { return "plain", nil })
+	}))
+	base, _, _ := serveFastApp(t, a, serveConfig{})
+	for _, sent := range []string{"", "client-id-1", "bad id!"} {
+		req, _ := http.NewRequest("GET", base+"/id", nil)
+		if sent != "" {
+			req.Header.Set("X-Request-Id", sent)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		got := res.Header.Get("X-Request-Id")
+		if string(b) != got || got == "" || sent == "client-id-1" && got != sent || sent != "client-id-1" && len(got) != requestIDLen {
+			t.Errorf("sent %q: header %q, context %q", sent, got, b)
+		}
+	}
+	res, err := http.Get(base + "/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(res.Header.Get("X-Request-Id")) != requestIDLen {
+		t.Errorf("plain route request ID %q", res.Header.Get("X-Request-Id"))
+	}
+}

@@ -74,3 +74,15 @@ func TestEveryWorkloadServesFast(t *testing.T) {
 		}
 	}
 }
+
+// TestOnlyNonBlockingRoutesAreInline: /plaintext and /json run on the event
+// loops; every route that reads the database or the cache stays off them.
+func TestOnlyNonBlockingRoutesAreInline(t *testing.T) {
+	app := fletchapp.New(fletchapp.NewMemStore())
+	want := map[string]bool{"/plaintext": true, "/json": true, "/db": false, "/queries": false, "/updates": false, "/fortunes": false, "/cached-worlds": false}
+	for _, r := range app.Router().RouteTable() {
+		if inline, ok := want[r.Path]; ok && r.Inline != inline {
+			t.Errorf("%s: inline %v, want %v", r.Path, r.Inline, inline)
+		}
+	}
+}

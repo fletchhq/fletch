@@ -14,6 +14,7 @@ import (
 	"github.com/fletchhq/fletch/data/migrate"
 	"github.com/fletchhq/fletch/data/sqlite"
 	"github.com/fletchhq/fletch/router/bindgen"
+	"github.com/fletchhq/fletch/router/jsongen"
 )
 
 // packageDirs expands dir arguments ("x" or "x/...") to the directories
@@ -74,6 +75,21 @@ func genBinders(dirs []string) error {
 	for _, d := range pkgs {
 		if _, err := bindgen.Generate(d); err != nil {
 			return fmt.Errorf("binders for %s: %w", d, err)
+		}
+	}
+	return nil
+}
+
+// genJSONEncoders writes the AppendJSON methods of the types marked
+// //fletch:json in every package in dirs.
+func genJSONEncoders(dirs []string) error {
+	pkgs, err := packageDirs(dirs)
+	if err != nil {
+		return err
+	}
+	for _, d := range pkgs {
+		if _, err := jsongen.Generate(d); err != nil {
+			return fmt.Errorf("JSON encoders for %s: %w", d, err)
 		}
 	}
 	return nil

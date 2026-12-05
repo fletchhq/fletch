@@ -32,7 +32,83 @@ type loop struct {
 	mu    sync.Mutex
 	conns map[int]*conn
 
+	workers handoffPool
+
 	stopped atomic.Bool
+}
+
+// handoffIdle is how long a parked handoff goroutine waits for another
+// batch before it exits.
+const handoffIdle = 10 * time.Second
+
+// handoffPool keeps the goroutines that serve batches off the loop. A busy
+// connection goes to a parked one when there is one, else to a new one, so
+// a handler that blocks never waits for a free goroutine; a goroutine parks
+// again after its batch.
+type handoffPool struct {
+	mu      sync.Mutex
+	idle    []*handoffWorker
+	stopped bool
+}
+
+type handoffWorker struct {
+	next   chan *conn
+	parked time.Time
+}
+
+// get returns the most recently parked goroutine, or nil.
+func (p *handoffPool) get() *handoffWorker {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := len(p.idle)
+	if n == 0 {
+		return nil
+	}
+	w := p.idle[n-1]
+	p.idle[n-1] = nil
+	p.idle = p.idle[:n-1]
+	return w
+}
+
+// park adds w to the idle goroutines and reports whether it should wait for
+// another batch; after stop it should exit.
+func (p *handoffPool) park(w *handoffWorker, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopped {
+		return false
+	}
+	w.parked = now
+	p.idle = append(p.idle, w)
+	return true
+}
+
+// expire tells the goroutines parked since before now-handoffIdle to exit.
+func (p *handoffPool) expire(now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for n < len(p.idle) && now.Sub(p.idle[n].parked) > handoffIdle {
+		p.idle[n].next <- nil
+		n++
+	}
+	if n > 0 {
+		m := copy(p.idle, p.idle[n:])
+		clear(p.idle[m:])
+		p.idle = p.idle[:m]
+	}
+}
+
+// stop tells every parked goroutine to exit, and those still serving to
+// exit when they finish.
+func (p *handoffPool) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopped = true
+	for _, w := range p.idle {
+		w.next <- nil
+	}
+	p.idle = nil
 }
 
 // reactorConn is the loop's part of a connection it serves.
@@ -44,6 +120,8 @@ type reactorConn struct {
 	lastActive  atomic.Int64
 	headSince   atomic.Int64
 	pendingSend bool
+	// onLoop is set while the loop goroutine itself serves the connection.
+	onLoop bool
 
 	// watch is the request context of a handler running off the loop that
 	// asked for Done: the loop cancels it if the client goes away.
@@ -56,7 +134,7 @@ type reactorConn struct {
 // loop itself cannot be watched there, so it reports false.
 func (c *conn) watchOnLoop(rctx *reqContext) bool {
 	rc := c.rc
-	if rc == nil || c.srv.cfg.inline || !rc.busy.Load() {
+	if rc == nil || rc.onLoop || !rc.busy.Load() {
 		return false
 	}
 	rc.watch.Store(rctx)
@@ -244,6 +322,7 @@ func (s *Server) loopsIdleLocked() bool {
 func (l *loop) run() {
 	defer l.stopped.Store(true)
 	defer l.closeResources()
+	defer l.workers.stop()
 	events := make([]pollEvent, 0, 256)
 	var drain [64]byte
 	listening := true
@@ -273,6 +352,7 @@ func (l *loop) run() {
 		if now.Sub(lastSweep) >= time.Second {
 			lastSweep = now
 			l.sweep(now)
+			l.workers.expire(now)
 		}
 		for _, ev := range events {
 			switch ev.fd {
@@ -365,20 +445,62 @@ func (l *loop) onReadable(c *conn, now time.Time) {
 	if idle {
 		rc.headSince.Store(now.UnixNano())
 	}
-	if l.srv.cfg.inline {
+	l.dispatch(c)
+}
+
+// dispatch serves the buffered requests of c: on the loop when every
+// request may run there or an InlineHandler decides per request, else on
+// another goroutine.
+func (l *loop) dispatch(c *conn) {
+	if l.srv.cfg.inline || l.srv.inl != nil {
 		l.serveBatch(c, true)
 		return
 	}
-	rc.busy.Store(true)
-	go l.serveBatch(c, false)
+	c.rc.busy.Store(true)
+	l.handoff(c)
+}
+
+// handoff serves c's batch on a parked handoff goroutine, or a new one.
+func (l *loop) handoff(c *conn) {
+	if w := l.workers.get(); w != nil {
+		w.next <- c
+		return
+	}
+	go l.serveHandoffs(c)
+}
+
+func (l *loop) serveHandoffs(c *conn) {
+	w := &handoffWorker{next: make(chan *conn, 1)}
+	for c != nil {
+		l.serveBatch(c, false)
+		if !l.workers.park(w, time.Now()) {
+			return
+		}
+		c = <-w.next
+	}
 }
 
 // serveBatch serves the buffered requests and writes their responses. On
 // the loop (inline) a connection that detaches moves to a new goroutine; on
-// a handoff goroutine it keeps that goroutine.
+// a handoff goroutine it keeps that goroutine. On the loop, with an
+// InlineHandler, the batch moves to a handoff goroutine at the first
+// request the handler does not take inline.
 func (l *loop) serveBatch(c *conn, onLoop bool) {
 	before := c.served
-	c.reactorServe()
+	c.rc.onLoop = onLoop
+	var inl InlineHandler
+	if onLoop && !l.srv.cfg.inline {
+		inl = l.srv.inl
+	}
+	moved := c.reactorServe(inl)
+	if c.rc != nil {
+		c.rc.onLoop = false
+	}
+	if moved {
+		c.rc.busy.Store(true)
+		l.handoff(c)
+		return
+	}
 	if c.nc != nil {
 		if onLoop {
 			go c.serve()
@@ -461,12 +583,7 @@ func (l *loop) onWritable(c *conn) {
 			c.state.Store(stateIdle)
 		}
 		if c.r < c.w {
-			rc.busy.Store(true)
-			if l.srv.cfg.inline {
-				l.serveBatch(c, true)
-			} else {
-				go l.serveBatch(c, false)
-			}
+			l.dispatch(c)
 			return
 		}
 		rc.busy.Store(false)
@@ -480,8 +597,9 @@ func (l *loop) onWritable(c *conn) {
 // blocking. It stops at, and leaves unconsumed, the first request that
 // needs more: a body not yet buffered, 100-continue, an Upgrade, HTTP/2, or
 // the net/http handler. Those detach the connection, so serve continues
-// with that request on a goroutine.
-func (c *conn) reactorServe() {
+// with that request on a goroutine. With inl set it also stops at the first
+// request inl does not take inline, leaving it unconsumed, and reports true.
+func (c *conn) reactorServe(inl InlineHandler) (handoff bool) {
 	for c.r < c.w && !c.closeAfter && c.nc == nil {
 		data := c.rbuf[c.r:c.w]
 		if c.served == 0 && data[0] == 'P' && c.srv.cfg.h2c {
@@ -524,6 +642,12 @@ func (c *conn) reactorServe() {
 		c.closeAfter = !keepAlive
 		x := &c.ctx
 		x.reset(c, req)
+		if inl != nil && !inl.InlineFast(x) {
+			c.r = start
+			c.headInBuf = false
+			c.closeAfter = false
+			return true
+		}
 		if !c.runFast(x) {
 			c.r = start
 			c.headInBuf = false
@@ -537,6 +661,7 @@ func (c *conn) reactorServe() {
 			return
 		}
 	}
+	return false
 }
 
 func (c *conn) detachOrClose() {

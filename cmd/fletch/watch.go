@@ -5,10 +5,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/fletchhq/fletch/router/jsongen"
 )
 
 type fileStamp struct {
@@ -34,8 +37,8 @@ func newWatcher(root string) *watcher {
 
 // watchedFile reports whether rel, a slash path under the app root, can
 // affect the dev app: Go sources, templates, go.mod and go.sum, and
-// assets. Generated _crest.go and _bind.go files, tests, and plugin
-// artifacts in assets/gen are written by the build itself.
+// assets. Generated _crest.go, _bind.go, and fletch_json.go files, tests,
+// and plugin artifacts in assets/gen are written by the build itself.
 func watchedFile(rel string) bool {
 	switch {
 	case rel == "go.mod", rel == "go.sum":
@@ -47,7 +50,7 @@ func watchedFile(rel string) bool {
 	case strings.HasSuffix(rel, ".crest"):
 		return true
 	case strings.HasSuffix(rel, ".go"):
-		return !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, "_crest.go") && !strings.HasSuffix(rel, "_bind.go")
+		return !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, "_crest.go") && !strings.HasSuffix(rel, "_bind.go") && path.Base(rel) != jsongen.FileName
 	}
 	return false
 }

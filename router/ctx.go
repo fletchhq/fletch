@@ -32,6 +32,7 @@ type Ctx struct {
 	fx      FastExchange
 	fctx    context.Context
 	fscope  FastScope
+	flazy   LazyFastScope
 	params  [maxParams]param
 	nparams int
 	query   url.Values
@@ -71,12 +72,22 @@ func (c *Ctx) ParamBytes(name string) []byte {
 func (c *Ctx) Context() context.Context {
 	c.check()
 	if c.r == nil && c.fx != nil {
-		if c.fctx == nil {
-			c.fctx = exchangeContext(c.fx)
-		}
-		return c.fctx
+		return c.fastContext()
 	}
 	return c.r.Context()
+}
+
+// fastContext is the request context on ServeFast: the scope's, built on
+// first use for a LazyFastScope, or the exchange's own with no scope.
+func (c *Ctx) fastContext() context.Context {
+	if c.fctx == nil {
+		if c.flazy != nil {
+			c.fctx = c.flazy.Context(c.fx)
+		} else {
+			c.fctx = exchangeContext(c.fx)
+		}
+	}
+	return c.fctx
 }
 
 // exchangeContext is the request context of a ServeFast exchange with no
@@ -106,8 +117,8 @@ func (c *Ctx) ResponseWriter() http.ResponseWriter {
 func (c *Ctx) req() *http.Request {
 	if c.r == nil && c.fx != nil {
 		r := c.fx.Request()
-		if c.fctx != nil {
-			r = r.WithContext(c.fctx)
+		if c.fscope != nil {
+			r = r.WithContext(c.fastContext())
 		}
 		c.r = r
 	}
@@ -118,16 +129,30 @@ func (c *Ctx) rw() http.ResponseWriter {
 	if c.w == nil && c.fx != nil {
 		w := c.fx.ResponseWriter()
 		if c.fscope != nil {
-			w = c.fscope.ResponseWriter(c.fctx, w)
+			w = c.fscope.ResponseWriter(c.fastContext(), w)
 		}
 		c.w = w
 	}
 	return c.w
 }
 
+// bodyAppender is a FastExchange that lets a response body be appended in
+// place, as httpengine.Context does: straight into the connection's output
+// when it can. StartBody returns the buffer to append to; EndBody takes it
+// back with the body, and AbortBody leaves the response as it was.
+type bodyAppender interface {
+	StartBody(status int, contentType string) []byte
+	EndBody(body []byte)
+	AbortBody()
+}
+
 // send writes a complete response body with its Content-Type and status.
 func (c *Ctx) send(status int, contentType string, b []byte) error {
 	if c.w == nil && c.fx != nil {
+		if ba, ok := c.fx.(bodyAppender); ok {
+			ba.EndBody(append(ba.StartBody(status, contentType), b...))
+			return nil
+		}
 		c.fx.SetContentType(contentType)
 		c.fx.SetStatus(status)
 		_, err := c.fx.Write(b)
@@ -143,6 +168,17 @@ func (c *Ctx) send(status int, contentType string, b []byte) error {
 // when encoding fails.
 func (c *Ctx) JSON(status int, v any) error {
 	c.check()
+	if c.w == nil && c.fx != nil {
+		if ba, ok := c.fx.(bodyAppender); ok {
+			b, err := appendJSONValue(ba.StartBody(status, "application/json"), v)
+			if err != nil {
+				ba.AbortBody()
+				return err
+			}
+			ba.EndBody(b)
+			return nil
+		}
+	}
 	e, b, err := encodeJSON(v)
 	if err != nil {
 		return err

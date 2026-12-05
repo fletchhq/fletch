@@ -114,6 +114,44 @@ fletch.Run(app)
 
 Differences from `net/http` to know about: a fast-path request context ends when the handler returns but is not canceled when the client disconnects mid-request (the adapter's context is, on the goroutine driver), and HTTP/2 has no fast path.
 
+### Wave 3: the fast path
+
+Wave 3 cut what each fast-path request costs, without changing how routes are written:
+
+- **Inline routes.** Typed routes registered on `r.Inline()` run on httpengine's event loop instead of being handed to a goroutine (`httpengine.InlineHandler`, `WithInlineDispatch(true)` to force every route inline). Database routes stay off the loop.
+- **Pooled handoff goroutines.** A batch handed off by a loop goes to a parked goroutine when one is free instead of a new one; idle goroutines expire and stop at `Shutdown`.
+- **Request context on demand.** The request ID header is still set on every response, but the request context is built only when the handler calls `c.Context()` (`router.LazyFastScope`).
+- **Generated JSON.** `fletch gen` writes `AppendJSON` for types marked `//fletch:json`, and JSON routes use it instead of `encoding/json` (`router.JSONAppender`). Output is byte-for-byte that of `json.Marshal`, checked by differential and fuzz tests.
+- **Bodies written in place.** Typed routes append the body straight into the connection's output buffer (`Context.StartBody` / `EndBody`) and the `Content-Length` is filled in after.
+- **Prefork (opt-in).** `httpengine.Prefork(ctx, n)` re-runs the program as `n` workers with `GOMAXPROCS=1`, sharing the port through `SO_REUSEPORT`, and stops them with SIGTERM when its context ends (a signal context, in `fletchapp`); a worker whose parent dies stops too. Only Linux spreads connections across processes that way; on macOS it logs a warning and serves in one process. `bench/techempower/cmd/fletchapp` takes `-prefork N`.
+
+Microbenchmarks on the same Apple M5 Pro (`benchstat`, 6 runs each; the `Wire*` benchmarks drive the real `fletchapp` over loopback through httpengine, 16 requests pipelined where named):
+
+| Benchmark | Before ns/op | After ns/op | Before B / allocs | After B / allocs |
+|---|--:|--:|--:|--:|
+| `WirePlaintextPipelined` | 2,041 | 1,595 (−22%) | 177 / 2 | 16 / 1 |
+| `WireJSONPipelined` | 2,117 | 1,642 (−22%) | 199 / 4 | 21 / 2 |
+| `WireCachedWorldsPipelined` | 13,220 | 9,341 (−29%) | 1,161 / 7 | 1,131 / 6 |
+| `WireLoadPlaintext` (parallel) | 504.8 | 446.6 (−12%) | 179 / 2 | 17 / 1 |
+| `WireLoadJSON` (parallel) | 516.6 | 445.1 (−14%) | 200 / 4 | 22 / 2 |
+| `EngineClosedLoop` (httpengine) | 7,648 | 8,259 (n.s.) | 29 / 1 | 4 / 0 |
+
+`router`'s `ServeFastJSON` microbenchmark, which calls the route without a connection, is 5.6% slower (132.8 to 140.2 ns): it now pays the inline and appender checks without the buffer copies they save on a real connection.
+
+Full TechEmpower suite run on the same Apple M5 Pro (`bench/techempower/results/wave3/results.md`; `postgres:17-alpine` on tmpfs via container IP, 3-round median, 256 connections, 2s warmup, 5s measured, `GOMAXPROCS` server=8 / loadgen=6; 0 errors, 0 non-200, 0 bad bodies across all 126 runs):
+
+| Workload | Fletch Wave 3 | Fletch Wave 2 | fletch-prefork | fasthttp | silverlining | silverlining-prefork (18 procs) | net/http |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Plaintext (p=16) | 2,193,866 (+13.8%) | 1,927,893 | 2,194,510 | 1,946,621 (113%) | 2,038,038 (108%) | 2,365,413 (93%) | 314,164 (698%) |
+| JSON | 152,819 (+13.0%) | 135,274 | 151,897 | 129,917 (118%) | 131,270 (116%) | 180,391 (85%) | 121,578 (126%) |
+| DB | 78,206 | 77,068 | 76,847 | 78,621 (99%) | 78,617 (99%) | 13,985 (559%) | 77,187 (101%) |
+| Queries (20) | 20,074 | 20,536 | 19,837 | 4,148 (484%) | 4,154 (483%) | 768 (2614%) | 4,183 (480%) |
+| Fortunes | 76,327 | 76,931 | 75,404 | 76,841 (99%) | 77,722 (98%) | 12,715 (600%) | 75,252 (101%) |
+| Updates (20) | 14,992 | 15,656 | 15,199 | 4,000 (375%) | 3,986 (376%) | 717 (2092%) | 3,998 (375%) |
+| Cached (100) | 117,063 (+2.2%) | 114,501 | 117,809 | 124,185 (94%) | 124,490 (94%) | 86,032 (136%) | 117,286 (100%) |
+
+Percentages in competitor columns show Fletch Wave 3 throughput relative to that server. On macOS, `fletch-prefork` matches single-process `fletch` because `httpengine.Prefork` falls back to one process on darwin (macOS kqueue does not spread `SO_REUSEPORT` accepts across processes the way Linux does; Linux distribution is tested in Docker). `silverlining-prefork` spawns one process per CPU (18 on M5 Pro), which speeds up stateless Plaintext and JSON but drops sharply on DB-backed workloads once the shared database pool is split across 18 processes.
+
 ## Tier 3 TinyGo islands (Phase 4 spike)
 
 Measured by compiling `examples/taskflow/islands/quickparse` for real with the pinned TinyGo. The island shares `examples/taskflow/app/quick` with the server and talks to the page through `live/wasm` and the host glue in `live/client/runtime.js`.
