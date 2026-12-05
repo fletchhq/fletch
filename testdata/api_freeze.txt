@@ -1361,3 +1361,556 @@ data: type Migration struct
 data: type NullTime struct
 data: type Observer interface
 data: type Time struct
+ai: const CacheHistory CachePolicy = 4
+ai: const CacheSystem CachePolicy = 1
+ai: const CacheTools CachePolicy = 2
+ai: const DefaultToolSearchThreshold untyped int = 20
+ai: const FinishApproval FinishReason = "approval"
+ai: const FinishContentFilter FinishReason = "content_filter"
+ai: const FinishLength FinishReason = "length"
+ai: const FinishOther FinishReason = "other"
+ai: const FinishStop FinishReason = "stop"
+ai: const FinishToolCalls FinishReason = "tool_calls"
+ai: const NoticeApproval NoticeKind = "approval_requested"
+ai: const NoticeApprovalResolved NoticeKind = "approval_resolved"
+ai: const NoticeFailover NoticeKind = "failover"
+ai: const NoticeGuardrail NoticeKind = "guardrail"
+ai: const NoticeRepair NoticeKind = "repair"
+ai: const NoticeStopped NoticeKind = "stopped"
+ai: const OpGenerateObject untyped string = "generate_object"
+ai: const OpGenerateText untyped string = "generate_text"
+ai: const OpStreamObject untyped string = "stream_object"
+ai: const OpStreamText untyped string = "stream_text"
+ai: const RedactObserver RedactScope = 1
+ai: const RedactPrompt RedactScope = 0
+ai: const RoleAssistant Role = "assistant"
+ai: const RoleSystem Role = "system"
+ai: const RoleTool Role = "tool"
+ai: const RoleUser Role = "user"
+ai: const SearchToolsName untyped string = "search_tools"
+ai: const ToolAuto ToolChoice = ""
+ai: const ToolNone ToolChoice = "none"
+ai: const ToolRequired ToolChoice = "required"
+ai: field ApprovalDecision.Approved bool
+ai: field ApprovalDecision.Args encoding/json.RawMessage
+ai: field ApprovalDecision.Reason string
+ai: field ApprovalRequest.Args encoding/json.RawMessage
+ai: field ApprovalRequest.ID string
+ai: field ApprovalRequest.Tool string
+ai: field ApprovalRequested.Request ApprovalRequest
+ai: field Audio.Data []byte
+ai: field Audio.MIMEType string
+ai: field EmbedConfig.Dimensions int
+ai: field EmbedConfig.Task string
+ai: field Embeddings.Usage Usage
+ai: field Embeddings.Vectors [][]float32
+ai: field FailoverEvent.Err error
+ai: field FailoverEvent.From string
+ai: field FailoverEvent.To string
+ai: field File.Data []byte
+ai: field File.FileID string
+ai: field File.MIMEType string
+ai: field File.Name string
+ai: field File.URL string
+ai: field Finish.Response *Response
+ai: field GeneratedImage.Data []byte
+ai: field GeneratedImage.MIMEType string
+ai: field GeneratedImage.RevisedPrompt string
+ai: field GuardrailError.Name string
+ai: field GuardrailError.Reason string
+ai: field GuardrailError.Stage string
+ai: field Image.Data []byte
+ai: field Image.MIMEType string
+ai: field Image.URL string
+ai: field ImagePrompt.Prompt string
+ai: field ImagePrompt.Quality string
+ai: field ImagePrompt.Size string
+ai: field Message.Parts []Part
+ai: field Message.Role Role
+ai: field Notice.Approval *ApprovalRequest
+ai: field Notice.Approved bool
+ai: field Notice.Err error
+ai: field Notice.From string
+ai: field Notice.Kind NoticeKind
+ai: field Notice.Reason string
+ai: field Notice.RunID string
+ai: field Notice.Step int
+ai: field Notice.To string
+ai: field Partial.Done bool
+ai: field Partial.Response *Response
+ai: field Partial.Text string
+ai: field Partial.Value T
+ai: field Price.CacheRead float64
+ai: field Price.CacheWrite float64
+ai: field Price.Input float64
+ai: field Price.Output float64
+ai: field ProviderError.Code string
+ai: field ProviderError.Err error
+ai: field ProviderError.Message string
+ai: field ProviderError.Model string
+ai: field ProviderError.Provider string
+ai: field ProviderError.RetryAfter time.Duration
+ai: field ProviderError.Status int
+ai: field Ranked.Index int
+ai: field Ranked.Score float64
+ai: field Reasoning.Redacted string
+ai: field Reasoning.Signature string
+ai: field Reasoning.Text string
+ai: field ReasoningDelta.Text string
+ai: field ReasoningOptions.BudgetTokens int
+ai: field ReasoningOptions.Effort string
+ai: field Request.Cache CachePolicy
+ai: field Request.DeferTools bool
+ai: field Request.MaxTokens int
+ai: field Request.Messages []Message
+ai: field Request.Output *ai/schema.Schema
+ai: field Request.Provider map[string]map[string]any
+ai: field Request.Reasoning *ReasoningOptions
+ai: field Request.System string
+ai: field Request.Temperature *float64
+ai: field Request.ToolChoice ToolChoice
+ai: field Request.Tools []Tool
+ai: field Response.Approvals []ApprovalRequest
+ai: field Response.FinishReason FinishReason
+ai: field Response.Message Message
+ai: field Response.Raw encoding/json.RawMessage
+ai: field Response.Steps []StepResult
+ai: field Response.Usage Usage
+ai: field RunEnd.Duration time.Duration
+ai: field RunEnd.Err error
+ai: field RunEnd.FinishReason FinishReason
+ai: field RunEnd.Output string
+ai: field RunEnd.Steps int
+ai: field RunEnd.Usage Usage
+ai: field RunInfo.Meta map[string]string
+ai: field RunInfo.Model string
+ai: field RunInfo.Operation string
+ai: field RunInfo.Provider string
+ai: field RunInfo.RunID string
+ai: field RunInfo.Start time.Time
+ai: field SchemaError.Err error
+ai: field SchemaError.Problems []ai/schema.Problem
+ai: field SchemaError.Schema string
+ai: field SchemaError.Text string
+ai: field SpeechConfig.Format string
+ai: field SpeechConfig.Instructions string
+ai: field SpeechConfig.Voice string
+ai: field Step.History []StepResult
+ai: field Step.Index int
+ai: field Step.Meta map[string]string
+ai: field Step.Model Model
+ai: field Step.Request *Request
+ai: field Step.Usage Usage
+ai: field StepEnd.Duration time.Duration
+ai: field StepEnd.Err error
+ai: field StepEnd.FinishReason FinishReason
+ai: field StepEnd.Model string
+ai: field StepEnd.Output *Message
+ai: field StepEnd.Provider string
+ai: field StepEnd.Usage Usage
+ai: field StepFinish.Step StepResult
+ai: field StepInfo.Index int
+ai: field StepInfo.MaxTokens int
+ai: field StepInfo.Messages []Message
+ai: field StepInfo.Meta map[string]string
+ai: field StepInfo.Model string
+ai: field StepInfo.Provider string
+ai: field StepInfo.RunID string
+ai: field StepInfo.System string
+ai: field StepInfo.Temperature *float64
+ai: field StepInfo.Tools []string
+ai: field StepResult.Duration time.Duration
+ai: field StepResult.FinishReason FinishReason
+ai: field StepResult.Index int
+ai: field StepResult.Message Message
+ai: field StepResult.Model string
+ai: field StepResult.Provider string
+ai: field StepResult.ToolResults []ToolResult
+ai: field StepResult.Usage Usage
+ai: field Text.Text string
+ai: field TextDelta.Text string
+ai: field ToolCall.Args encoding/json.RawMessage
+ai: field ToolCall.Hosted bool
+ai: field ToolCall.ID string
+ai: field ToolCall.Name string
+ai: field ToolCall.Signature string
+ai: field ToolCallDelta.Args string
+ai: field ToolCallDelta.ID string
+ai: field ToolCallEnd.Call ToolCall
+ai: field ToolCallError.Args encoding/json.RawMessage
+ai: field ToolCallError.Err error
+ai: field ToolCallError.Tool string
+ai: field ToolCallStart.ID string
+ai: field ToolCallStart.Name string
+ai: field ToolEnd.Duration time.Duration
+ai: field ToolEnd.Err error
+ai: field ToolEnd.IsError bool
+ai: field ToolEnd.Output encoding/json.RawMessage
+ai: field ToolInfo.Args encoding/json.RawMessage
+ai: field ToolInfo.CallID string
+ai: field ToolInfo.Name string
+ai: field ToolInfo.RunID string
+ai: field ToolInfo.Step int
+ai: field ToolResult.CallID string
+ai: field ToolResult.IsError bool
+ai: field ToolResult.Name string
+ai: field ToolResult.Output encoding/json.RawMessage
+ai: field TranscribeConfig.Filename string
+ai: field TranscribeConfig.Language string
+ai: field TranscribeConfig.Prompt string
+ai: field Transcript.Language string
+ai: field Transcript.Text string
+ai: field Usage.CacheRead int
+ai: field Usage.CacheWrite int
+ai: field Usage.Input int
+ai: field Usage.Output int
+ai: field Usage.Reasoning int
+ai: func Assistant(string, ...Part) Message
+ai: func Budget(...Limit) Middleware
+ai: func Collect(iter.Seq2[Event, error]) (*Response, error)
+ai: func Deferred() ToolOption
+ai: func Destructive() ToolOption
+ai: func Failover(Model, ...Model) Model
+ai: func Failoverable(error) bool
+ai: func GenerateObject[T any](context.Context, Model, Prompt, ...Option) (T, *Response, error)
+ai: func GenerateText(context.Context, Model, Prompt, ...Option) (*Response, error)
+ai: func Guard(...Guardrail) Middleware
+ai: func MaxCost(float64, Pricing) Limit
+ai: func MaxInputTokens(int) Limit
+ai: func MaxSteps(int) Limit
+ai: func MaxTotalTokens(int) Limit
+ai: func NewEmbedConfig(...EmbedOption) EmbedConfig
+ai: func NewSpeechConfig(...SpeechOption) SpeechConfig
+ai: func NewTool[In any, Out any](string, string, func(context.Context, In) (Out, error), ...ToolOption) *TypedTool[In, Out]
+ai: func NewTranscribeConfig(...TranscribeOption) TranscribeConfig
+ai: func ReadOnly() ToolOption
+ai: func Redact(Redactor, RedactScope) Middleware
+ai: func RequireApproval(...func(context.Context, any) bool) ToolOption
+ai: func RouteModel(func(*Step) Model) Middleware
+ai: func StatusError(string, string, int, net/http.Header, string, string) *ProviderError
+ai: func Stop(string) error
+ai: func StreamObject[T any](context.Context, Model, Prompt, ...Option) iter.Seq2[Partial[T], error]
+ai: func StreamText(context.Context, Model, Prompt, ...Option) iter.Seq2[Event, error]
+ai: func System(string) Message
+ai: func ToolMessage(...ToolResult) Message
+ai: func ToolTimeout(time.Duration) ToolOption
+ai: func Tools(...Tool) (*Toolset, error)
+ai: func User(string, ...Part) Message
+ai: func WithApprover(Approver) Option
+ai: func WithAudioFormat(string) SpeechOption
+ai: func WithCache(CachePolicy) Option
+ai: func WithContentCapture() Option
+ai: func WithDimensions(int) EmbedOption
+ai: func WithEmbedTask(string) EmbedOption
+ai: func WithFilename(string) TranscribeOption
+ai: func WithLanguage(string) TranscribeOption
+ai: func WithMaxSteps(int) Option
+ai: func WithMaxTokens(int) Option
+ai: func WithMeta(map[string]string) Option
+ai: func WithMiddleware(...Middleware) Option
+ai: func WithObserver(Observer) Option
+ai: func WithProviderOptions(string, map[string]any) Option
+ai: func WithReasoning(ReasoningOptions) Option
+ai: func WithRepair(int) Option
+ai: func WithSpeechInstructions(string) SpeechOption
+ai: func WithSystem(string) Option
+ai: func WithTemperature(float64) Option
+ai: func WithToolChoice(ToolChoice) Option
+ai: func WithToolSearchThreshold(int) Option
+ai: func WithTools(...Tool) Option
+ai: func WithVoice(string) SpeechOption
+ai: imethod Approver.Approve(context.Context, ApprovalRequest) (ApprovalDecision, error)
+ai: imethod Embedder.Embed(context.Context, []string, ...EmbedOption) (Embeddings, error)
+ai: imethod Event.isEvent()
+ai: imethod Guardrail.CheckInput(context.Context, []Message) error
+ai: imethod Guardrail.CheckOutput(context.Context, *StepResult) error
+ai: imethod HostedTool embeds Tool
+ai: imethod HostedTool.Call(context.Context, encoding/json.RawMessage) (encoding/json.RawMessage, error)
+ai: imethod HostedTool.Description() string
+ai: imethod HostedTool.HostedBy() string
+ai: imethod HostedTool.InputSchema() encoding/json.RawMessage
+ai: imethod HostedTool.Name() string
+ai: imethod ImageGenerator.GenerateImage(context.Context, ImagePrompt) (*GeneratedImage, error)
+ai: imethod Model.Generate(context.Context, *Request) (*Response, error)
+ai: imethod Model.ID() string
+ai: imethod Model.Provider() string
+ai: imethod Model.Stream(context.Context, *Request) iter.Seq2[Event, error]
+ai: imethod Named.Name() string
+ai: imethod NativeToolSearch.NativeToolSearch() bool
+ai: imethod Observer.Notice(context.Context, Notice)
+ai: imethod Observer.StartRun(context.Context, RunInfo) (context.Context, func(RunEnd))
+ai: imethod Observer.StartStep(context.Context, StepInfo) (context.Context, func(StepEnd))
+ai: imethod Observer.StartTool(context.Context, ToolInfo) (context.Context, func(ToolEnd))
+ai: imethod Part.isPart()
+ai: imethod Prompt.promptMessages() []Message
+ai: imethod Redactor.Redact(context.Context, string) string
+ai: imethod Reranker.Rerank(context.Context, string, []string, int) ([]Ranked, error)
+ai: imethod SpeechGenerator.Speak(context.Context, string, ...SpeechOption) (io.ReadCloser, error)
+ai: imethod Tool.Call(context.Context, encoding/json.RawMessage) (encoding/json.RawMessage, error)
+ai: imethod Tool.Description() string
+ai: imethod Tool.InputSchema() encoding/json.RawMessage
+ai: imethod Tool.Name() string
+ai: imethod ToolAnnotated.Destructive() bool
+ai: imethod ToolAnnotated.ReadOnly() bool
+ai: imethod ToolApproval.NeedsApproval(context.Context, encoding/json.RawMessage) bool
+ai: imethod ToolAuthorizer.Authorize(context.Context) error
+ai: imethod ToolCallGuardrail.CheckToolCall(context.Context, ToolCall) error
+ai: imethod ToolDeferred.Deferred() bool
+ai: imethod ToolOutputSchema.OutputSchema() encoding/json.RawMessage
+ai: imethod Transcriber.Transcribe(context.Context, io.Reader, ...TranscribeOption) (*Transcript, error)
+ai: method (*GuardrailError) Error() string
+ai: method (*ProviderError) Error() string
+ai: method (*ProviderError) Unwrap() error
+ai: method (*Request) Clone() *Request
+ai: method (*Response) Text() string
+ai: method (*Response) ToolCalls() []ToolCall
+ai: method (*SchemaError) Error() string
+ai: method (*SchemaError) Unwrap() error
+ai: method (*ToolCallError) Error() string
+ai: method (*ToolCallError) Unwrap() error
+ai: method (*Toolset) Deferred() []Tool
+ai: method (*Toolset) Lookup(string) (Tool, bool)
+ai: method (*Toolset) Tools() []Tool
+ai: method (*TypedTool) Call(context.Context, encoding/json.RawMessage) (encoding/json.RawMessage, error)
+ai: method (*TypedTool) Deferred() bool
+ai: method (*TypedTool) Description() string
+ai: method (*TypedTool) Destructive() bool
+ai: method (*TypedTool) InputSchema() encoding/json.RawMessage
+ai: method (*TypedTool) Name() string
+ai: method (*TypedTool) NeedsApproval(context.Context, encoding/json.RawMessage) bool
+ai: method (*TypedTool) OutputSchema() encoding/json.RawMessage
+ai: method (*TypedTool) ReadOnly() bool
+ai: method (ApproverFunc) Approve(context.Context, ApprovalRequest) (ApprovalDecision, error)
+ai: method (Message) Text() string
+ai: method (Message) ToolCalls() []ToolCall
+ai: method (Pricing) Cost(string, Usage) (float64, bool)
+ai: method (RedactorFunc) Redact(context.Context, string) string
+ai: method (Usage) Add(Usage) Usage
+ai: method (Usage) Total() int
+ai: type ApprovalDecision struct
+ai: type ApprovalRequest struct
+ai: type ApprovalRequested struct
+ai: type Approver interface
+ai: type ApproverFunc func(context.Context, ApprovalRequest) (ApprovalDecision, error)
+ai: type Audio struct
+ai: type CachePolicy uint8
+ai: type EmbedConfig struct
+ai: type EmbedOption func(*EmbedConfig)
+ai: type Embedder interface
+ai: type Embeddings struct
+ai: type Event interface
+ai: type FailoverEvent struct
+ai: type File struct
+ai: type Finish struct
+ai: type FinishReason string
+ai: type GeneratedImage struct
+ai: type Guardrail interface
+ai: type GuardrailError struct
+ai: type HostedTool interface
+ai: type Image struct
+ai: type ImageGenerator interface
+ai: type ImagePrompt struct
+ai: type Limit func(*Step) error
+ai: type Message struct
+ai: type Messages []Message
+ai: type Middleware func(StepFunc) StepFunc
+ai: type Model interface
+ai: type Named interface
+ai: type NativeToolSearch interface
+ai: type Notice struct
+ai: type NoticeKind string
+ai: type Observer interface
+ai: type Option func(*config)
+ai: type Part interface
+ai: type Partial[T any] struct
+ai: type Price struct
+ai: type Pricing map[string]Price
+ai: type Prompt interface
+ai: type ProviderError struct
+ai: type Ranked struct
+ai: type Reasoning struct
+ai: type ReasoningDelta struct
+ai: type ReasoningOptions struct
+ai: type RedactScope uint8
+ai: type Redactor interface
+ai: type RedactorFunc func(context.Context, string) string
+ai: type Request struct
+ai: type Reranker interface
+ai: type Response struct
+ai: type Role string
+ai: type RunEnd struct
+ai: type RunInfo struct
+ai: type SchemaError struct
+ai: type SpeechConfig struct
+ai: type SpeechGenerator interface
+ai: type SpeechOption func(*SpeechConfig)
+ai: type Step struct
+ai: type StepEnd struct
+ai: type StepFinish struct
+ai: type StepFunc func(context.Context, *Step) (*StepResult, error)
+ai: type StepInfo struct
+ai: type StepResult struct
+ai: type Text struct
+ai: type TextDelta struct
+ai: type Tool interface
+ai: type ToolAnnotated interface
+ai: type ToolApproval interface
+ai: type ToolAuthorizer interface
+ai: type ToolCall struct
+ai: type ToolCallDelta struct
+ai: type ToolCallEnd struct
+ai: type ToolCallError struct
+ai: type ToolCallGuardrail interface
+ai: type ToolCallStart struct
+ai: type ToolChoice string
+ai: type ToolDeferred interface
+ai: type ToolEnd struct
+ai: type ToolInfo struct
+ai: type ToolOption func(*toolConfig)
+ai: type ToolOutputSchema interface
+ai: type ToolResult struct
+ai: type Toolset struct
+ai: type TranscribeConfig struct
+ai: type TranscribeOption func(*TranscribeConfig)
+ai: type Transcriber interface
+ai: type Transcript struct
+ai: type TypedTool[In any, Out any] struct
+ai: type Usage struct
+ai: var ErrContentFiltered error
+ai: var ErrContextLength error
+ai: var ErrInsufficientCredits error
+ai: var ErrInvalidRequest error
+ai: var ErrOverloaded error
+ai: var ErrRateLimited error
+ai: var ErrStopped error
+ai/mcp: const CodeHeaderMismatch untyped int = -32020
+ai/mcp: const CodeInternalError untyped int = -32603
+ai/mcp: const CodeInvalidParams untyped int = -32602
+ai/mcp: const CodeInvalidRequest untyped int = -32600
+ai/mcp: const CodeMethodNotFound untyped int = -32601
+ai/mcp: const CodeParseError untyped int = -32700
+ai/mcp: const CodeUnsupportedProtocol untyped int = -32022
+ai/mcp: const LatestProtocol untyped string = "2026-07-28"
+ai/mcp: field CallResult.Content []Content `json:"content"`
+ai/mcp: field CallResult.IsError bool `json:"isError,omitempty"`
+ai/mcp: field CallResult.Structured encoding/json.RawMessage `json:"structuredContent,omitempty"`
+ai/mcp: field Content.Data string `json:"data,omitempty"`
+ai/mcp: field Content.MIMEType string `json:"mimeType,omitempty"`
+ai/mcp: field Content.Text string `json:"text,omitempty"`
+ai/mcp: field Content.Type string `json:"type"`
+ai/mcp: field Content.URI string `json:"uri,omitempty"`
+ai/mcp: field HTTPError.Body string
+ai/mcp: field HTTPError.StatusCode int
+ai/mcp: field HTTPError.WWWAuthenticate string
+ai/mcp: field InsufficientScopeError.Scope string
+ai/mcp: field Prompt.Args []PromptArg
+ai/mcp: field Prompt.Description string
+ai/mcp: field Prompt.Get func(context.Context, map[string]string) ([]PromptMessage, error)
+ai/mcp: field Prompt.Name string
+ai/mcp: field PromptArg.Description string `json:"description,omitempty"`
+ai/mcp: field PromptArg.Name string `json:"name"`
+ai/mcp: field PromptArg.Required bool `json:"required,omitempty"`
+ai/mcp: field PromptMessage.Role string
+ai/mcp: field PromptMessage.Text string
+ai/mcp: field RPCError.Code int `json:"code"`
+ai/mcp: field RPCError.Data encoding/json.RawMessage `json:"data,omitempty"`
+ai/mcp: field RPCError.Message string `json:"message"`
+ai/mcp: field Resource.Description string
+ai/mcp: field Resource.MIMEType string
+ai/mcp: field Resource.Name string
+ai/mcp: field Resource.Read func(context.Context) ([]byte, error)
+ai/mcp: field Resource.URI string
+ai/mcp: field ResourceContent.Data []byte
+ai/mcp: field ResourceContent.MIMEType string
+ai/mcp: field ResourceContent.URI string
+ai/mcp: field ResourceMetadata.AuthorizationServers []string `json:"authorization_servers,omitempty"`
+ai/mcp: field ResourceMetadata.BearerMethodsSupported []string `json:"bearer_methods_supported,omitempty"`
+ai/mcp: field ResourceMetadata.Resource string `json:"resource"`
+ai/mcp: field ResourceMetadata.ResourceDocumentation string `json:"resource_documentation,omitempty"`
+ai/mcp: field ResourceMetadata.ResourceName string `json:"resource_name,omitempty"`
+ai/mcp: field ResourceMetadata.ScopesSupported []string `json:"scopes_supported,omitempty"`
+ai/mcp: field ResourceTemplate.Description string
+ai/mcp: field ResourceTemplate.MIMEType string
+ai/mcp: field ResourceTemplate.Name string
+ai/mcp: field ResourceTemplate.Read func(context.Context, map[string]string) ([]byte, error)
+ai/mcp: field ResourceTemplate.URITemplate string
+ai/mcp: field ServerInfo.Capabilities encoding/json.RawMessage
+ai/mcp: field ServerInfo.Name string
+ai/mcp: field ServerInfo.Protocol string
+ai/mcp: field ServerInfo.Version string
+ai/mcp: field ToolError.Message string
+ai/mcp: field ToolError.Tool string
+ai/mcp: func Connect(context.Context, io.Reader, io.Writer, ...ClientOption) (*Client, error)
+ai/mcp: func Dial(context.Context, string, ...ClientOption) (*Client, error)
+ai/mcp: func Exec(context.Context, *os/exec.Cmd, ...ClientOption) (*Client, error)
+ai/mcp: func NewServer(string, string, ...ServerOption) *Server
+ai/mcp: func SupportedProtocols() []string
+ai/mcp: func WithAllowedOrigins(...string) ServerOption
+ai/mcp: func WithAuthenticator(func(context.Context, string) (context.Context, error)) ServerOption
+ai/mcp: func WithBearer(func(context.Context) (string, error)) ClientOption
+ai/mcp: func WithClientInfo(string, string) ClientOption
+ai/mcp: func WithHTTPClient(*net/http.Client) ClientOption
+ai/mcp: func WithPrompts(...Prompt) ServerOption
+ai/mcp: func WithProtectedResource(ResourceMetadata) ServerOption
+ai/mcp: func WithProtocolVersion(string) ClientOption
+ai/mcp: func WithResourceTemplates(...ResourceTemplate) ServerOption
+ai/mcp: func WithResources(...Resource) ServerOption
+ai/mcp: func WithTools(...ToolHandler) ServerOption
+ai/mcp: func WithVisible(func(context.Context, string) bool) ServerOption
+ai/mcp: imethod ToolAnnotated.Destructive() bool
+ai/mcp: imethod ToolAnnotated.ReadOnly() bool
+ai/mcp: imethod ToolAuthorizer.Authorize(context.Context) error
+ai/mcp: imethod ToolHandler.Call(context.Context, encoding/json.RawMessage) (encoding/json.RawMessage, error)
+ai/mcp: imethod ToolHandler.Description() string
+ai/mcp: imethod ToolHandler.InputSchema() encoding/json.RawMessage
+ai/mcp: imethod ToolHandler.Name() string
+ai/mcp: imethod ToolOutputSchema.OutputSchema() encoding/json.RawMessage
+ai/mcp: method (*CallResult) Text() string
+ai/mcp: method (*Client) CallTool(context.Context, string, encoding/json.RawMessage) (*CallResult, error)
+ai/mcp: method (*Client) Close() error
+ai/mcp: method (*Client) GetPrompt(context.Context, string, map[string]string) ([]PromptMessage, error)
+ai/mcp: method (*Client) Info() ServerInfo
+ai/mcp: method (*Client) Prompts(context.Context) ([]Prompt, error)
+ai/mcp: method (*Client) ReadResource(context.Context, string) ([]ResourceContent, error)
+ai/mcp: method (*Client) ResourceTemplates(context.Context) ([]ResourceTemplate, error)
+ai/mcp: method (*Client) Resources(context.Context) ([]Resource, error)
+ai/mcp: method (*Client) Tools(context.Context) ([]*RemoteTool, error)
+ai/mcp: method (*HTTPError) Error() string
+ai/mcp: method (*InsufficientScopeError) Error() string
+ai/mcp: method (*RPCError) Error() string
+ai/mcp: method (*RemoteTool) Call(context.Context, encoding/json.RawMessage) (encoding/json.RawMessage, error)
+ai/mcp: method (*RemoteTool) Description() string
+ai/mcp: method (*RemoteTool) Destructive() bool
+ai/mcp: method (*RemoteTool) InputSchema() encoding/json.RawMessage
+ai/mcp: method (*RemoteTool) Name() string
+ai/mcp: method (*RemoteTool) OutputSchema() encoding/json.RawMessage
+ai/mcp: method (*RemoteTool) ReadOnly() bool
+ai/mcp: method (*Server) Handle(context.Context, []byte) []byte
+ai/mcp: method (*Server) Handler() net/http.Handler
+ai/mcp: method (*Server) ProtectedResourceHandler() net/http.Handler
+ai/mcp: method (*Server) ServeStdio(context.Context, io.Reader, io.Writer) error
+ai/mcp: method (*ToolError) Error() string
+ai/mcp: type CallResult struct
+ai/mcp: type Client struct
+ai/mcp: type ClientOption func(*clientConfig)
+ai/mcp: type Content struct
+ai/mcp: type HTTPError struct
+ai/mcp: type InsufficientScopeError struct
+ai/mcp: type Prompt struct
+ai/mcp: type PromptArg struct
+ai/mcp: type PromptMessage struct
+ai/mcp: type RPCError struct
+ai/mcp: type RemoteTool struct
+ai/mcp: type Resource struct
+ai/mcp: type ResourceContent struct
+ai/mcp: type ResourceMetadata struct
+ai/mcp: type ResourceTemplate struct
+ai/mcp: type Server struct
+ai/mcp: type ServerInfo struct
+ai/mcp: type ServerOption func(*Server)
+ai/mcp: type ToolAnnotated interface
+ai/mcp: type ToolAuthorizer interface
+ai/mcp: type ToolError struct
+ai/mcp: type ToolHandler interface
+ai/mcp: type ToolOutputSchema interface
+ai/mcp: var ErrNotFound error

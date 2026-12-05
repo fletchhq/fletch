@@ -84,10 +84,13 @@ replace (
 	github.com/fletchhq/fletch v0.2.0 => ./
 	github.com/fletchhq/fletch/admin v0.2.0 => ./admin
 	github.com/fletchhq/fletch/ai v0.2.0 => ./ai
+	github.com/fletchhq/fletch/ai/agent v0.2.0 => ./ai/agent
 	github.com/fletchhq/fletch/ai/anthropic v0.2.0 => ./ai/anthropic
 	github.com/fletchhq/fletch/ai/gemini v0.2.0 => ./ai/gemini
+	github.com/fletchhq/fletch/ai/live v0.2.0 => ./ai/live
 	github.com/fletchhq/fletch/ai/mcp v0.2.0 => ./ai/mcp
 	github.com/fletchhq/fletch/ai/mcp/conformance v0.2.0 => ./ai/mcp/conformance
+	github.com/fletchhq/fletch/ai/nock v0.2.0 => ./ai/nock
 	github.com/fletchhq/fletch/ai/openai v0.2.0 => ./ai/openai
 	github.com/fletchhq/fletch/alpine v0.2.0 => ./alpine
 	github.com/fletchhq/fletch/assets v0.2.0 => ./assets
@@ -152,9 +155,3 @@ replace (
 	github.com/fletchhq/fletch/storage/variants v0.2.0 => ./storage/variants
 	github.com/fletchhq/fletch/testkit v0.2.0 => ./testkit
 )
-
-replace github.com/fletchhq/fletch/ai/agent v0.2.0 => ./ai/agent
-
-replace github.com/fletchhq/fletch/ai/nock v0.2.0 => ./ai/nock
-
-replace github.com/fletchhq/fletch/ai/live v0.2.0 => ./ai/live
