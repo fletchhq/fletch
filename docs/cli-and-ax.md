@@ -229,7 +229,23 @@ The disks are read from `config/storage.yaml` (or the `storage:` block of `confi
 - `fletch ax inspect hosts [--json]` lists the Host groups in precedence order (exact hosts, parameter patterns in matching order, then `*`) with their route counts, whether unmatched requests fall through to host-agnostic routes, the `WithForwarded` trust (proto, host, trusted peers), and whether the on-demand TLS ask path `/_fletch/tls/ask` is registered, and in which group. `routes` entries carry `host` when the route is in a Host group. See [hosting.md](hosting.md).
 - `fletch ax inspect admin [--json]` inspects mounted admin panels: panels, resources, fields, filters, lenses, relations, actions, pages, and dashboard widgets. It builds the app binary and runs it with `--fletch-inspect`, without starting the server; with no app it prints `[]`. `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`), receiving panel metadata from `panel.InspectJSON()`. See [admin.md](admin.md).
 - `fletch ax inspect [subsystems|assets|images|elements|commands|config] --json`: the active providers, asset pipeline, image presets, Crest elements, the app's commands, and its redacted configuration (see [config.md](config.md)). It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
-- `fletch ax sync`: writes the `AGENTS.md` block, `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`. `AGENTS.md` is the one instruction file; tools that want another name can point at it themselves.
+- `fletch ax sync [--agents=<list>]` (alias `fletch ax init`): writes the `AGENTS.md` block, `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`, plus the files of each chosen agent. `AGENTS.md` is the one instruction file; tools that want another name can point at it themselves. `--agents` takes a comma-separated list from `claude`, `cursor`, `codex`, `gemini`, `vscode`, `opencode`. `fletch ax init` is the same command, and asks which agents to set up when run in a terminal with none recorded (an empty answer picks `claude`).
+
+Agent files, by agent:
+
+| Agent | Files |
+| --- | --- |
+| `claude` | `.mcp.json` (always written), `.claude/skills/` |
+| `cursor` | `.cursor/mcp.json`, `.cursor/rules/fletch.mdc` |
+| `codex` | `.codex/config.toml` |
+| `gemini` | `.gemini/settings.json` |
+| `vscode` | `.vscode/mcp.json` |
+| `opencode` | `opencode.json` |
+
+- The choice is recorded in `.fletch/ax.json`, so a plain `fletch ax sync` repeats it.
+- Files in `.ai/guidelines/*.md` (sorted by name) join the `AGENTS.md` block up to its 150-line budget. The rest goes to `.agents/skills/app-guidelines/SKILL.md`.
+- `.ai/skills/*` are copied into the agents' skill directories; sync does not overwrite a skill you wrote.
+- `fletch upgrade` leaves a temporary `.agents/skills/upgrade-<from>-to-<to>/SKILL.md` guide for the version jump. The next `fletch ax sync` removes it.
 
 The skills come from the `skills/` directory of the Fletch module the app pins (`go list -m`), or the copy built into the CLI. `skills/fletch/` is also a standalone skill you can install anywhere: `skills/fletch/SKILL.md` routes to the topic skills under `skills/fletch/topics/`. Each skill `fletch ax sync` writes carries a `<!-- fletch:managed skill=<name> ... -->` line after its frontmatter. Sync rewrites those files in place and deletes managed skills this version no longer ships. A skill directory without the line is yours: sync never changes or deletes it, even under a Fletch skill's name, so deleting the line is how you keep your own edits. `fletch check` warns (W0516) when a managed skill is out of date, missing, or retired.
 
@@ -253,7 +269,25 @@ Tier 3 islands are small Go packages under `islands/<name>` that TinyGo compiles
 
 ## fletch inspect and fletch mcp
 
-`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP. Static tools (`app_info`, `routes`, `components`, `commands`, `schema`, `check`, `state_plan`, `docs_search`, `ax_inspect`) work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
+`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP, through [`ai/mcp`](mcp.md). It also offers the bundled docs as resources (`fletch-docs://<id>`, for example `fletch-docs://quiver`) and the topic skills as prompts. `fletch mcp` lives in `cmd/fletch`, so compiled app binaries do not link `ai/mcp`.
+
+Static tools work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
+
+| Tool | Needs | What it does |
+| --- | --- | --- |
+| `app_info`, `routes`, `components`, `commands`, `check`, `state_plan`, `docs_search`, `ax_inspect` | source | As listed by `fletch ax inspect` and `fletch docs search` |
+| `url_for` | source | The URL of a named route from `name` and `params`; absolute with `base`, a Host group, or a running `fletch dev` |
+| `db_connections` | source | Driver, DSN with the password redacted, read replica, and pool stats (live with `fletch dev`). Also a section of `ax_inspect` |
+| `schema` | source | Declared tables, columns, keys and indexes. `live: true` reads the dev database instead and needs `fletch dev` |
+| `record_rule` | source | Writes `.ai/rules/<slug>.md` with `globs:` front matter from `title`, `rule`, `globs` and `description`, and rewrites `.ai/rules/index.md`. Not read-only |
+| `live_state`, `query`, `jobs` | `fletch dev` | Live sessions, read-only SQL, and queued, running and failed jobs |
+| `logs` | `fletch dev` | Dev app and orchestrator log lines; filter with `n`, `contains`, `level` and `since` |
+| `browser_logs` | `fletch dev` | Browser console output, uncaught errors and unhandled rejections from pages served by `fletch dev` (`n`, `level`, `since`) |
+| `last_error` | `fletch dev` | The last build or runtime error |
+
+### fletch mcp inspect
+
+`fletch mcp inspect <url> [flags]` and `fletch mcp inspect [flags] -- <command> [args...]` connect to any Streamable HTTP or stdio MCP server and list its tools, resources, resource templates and prompts. `--call <tool> [--args '{...}']`, `--read <uri>`, `--prompt <name> [--prompt-args '{...}']`, `--bearer-env <VAR>`, `--protocol <version>` and `--json` are described in [mcp.md](mcp.md).
 
 ## fletch docs
 
