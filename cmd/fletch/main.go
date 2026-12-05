@@ -86,7 +86,7 @@ const usage = `usage:
                                            browse and manage the configured storage disks (config/storage.yaml);
                                            fletch storage prints each subcommand's usage
   fletch ax inspect [section] [--json]     subsystems, assets, images, elements, config, storage, modules, schema, or openapi
-  fletch ax sync                           write AGENTS.md, CLAUDE.md, skills, .mcp.json, and the docs index
+  fletch ax sync                           write AGENTS.md, skills, .mcp.json, and the docs index
   fletch jobs list|stats|retry|cancel|pause|resume ...
                                            manage the job queue (an app command: run it in the app's root)
   fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all] [--write-manifest[=<file>]]

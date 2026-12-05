@@ -235,18 +235,18 @@ func readTree(t *testing.T, dir string) map[string]string {
 func TestSyncWritesEveryFile(t *testing.T) {
 	for _, rep := range []*InspectReport{nil, sampleReport()} {
 		dir := t.TempDir()
-		wrote, err := Sync(dir, SyncInput{Version: "0.1.0-dev", Module: "example.com/app", Report: rep, Docs: testDocs})
+		res, err := Sync(dir, SyncInput{Version: "0.1.0-dev", Module: "example.com/app", Report: rep, Docs: testDocs, Skills: testSkills})
 		if err != nil {
 			t.Fatal(err)
 		}
 		files := readTree(t, dir)
-		for _, name := range append([]string{"AGENTS.md", "CLAUDE.md", ".mcp.json", DocsIndexFile}, skillPaths()...) {
+		for _, name := range append([]string{"AGENTS.md", ".mcp.json", DocsIndexFile}, skillPaths()...) {
 			if _, ok := files[name]; !ok {
-				t.Errorf("missing %s (wrote %v)", name, wrote)
+				t.Errorf("missing %s (wrote %v)", name, res.Wrote)
 			}
 		}
-		if files["CLAUDE.md"] != "@AGENTS.md\n" {
-			t.Errorf("CLAUDE.md = %q", files["CLAUDE.md"])
+		if _, ok := files["CLAUDE.md"]; ok {
+			t.Errorf("Sync wrote CLAUDE.md")
 		}
 		if !strings.HasPrefix(files["AGENTS.md"], "<!-- fletch:begin v0.1.0 -->\n") || !strings.HasSuffix(files["AGENTS.md"], "<!-- fletch:end -->\n") {
 			t.Errorf("AGENTS.md markers:\n%s", files["AGENTS.md"])
@@ -283,7 +283,7 @@ func TestSyncWritesEveryFile(t *testing.T) {
 
 func skillPaths() []string {
 	var out []string
-	for _, topic := range []string{"live-components", "modules", "data-and-migrations", "auth-and-inputs", "jobs-and-schedule", "testing", "config-and-credentials", "storage", "pubsub-and-events", "assets-and-styles", "images-and-uploads", "crest-plugins", "multi-node"} {
+	for _, topic := range []string{"live-components", "modules", "data-and-migrations", "routes-and-auth", "jobs-and-schedule", "testing", "config-and-credentials", "storage", "pubsub-and-events", "alpine-and-assets", "images-and-uploads", "crest-plugins", "multi-node", "admin-dashboards", "hosting-and-domains"} {
 		out = append(out, ".agents/skills/"+topic+"/SKILL.md")
 	}
 	return out
@@ -358,18 +358,18 @@ func TestMergeAgents(t *testing.T) {
 func TestDriftGeneratedFiles(t *testing.T) {
 	for _, rep := range []*InspectReport{nil, sampleReport()} {
 		dir := t.TempDir()
-		if _, err := Sync(dir, SyncInput{Version: "0.1.0-dev", Module: "example.com/app", Report: rep}); err != nil {
+		if _, err := Sync(dir, SyncInput{Version: "0.1.0-dev", Module: "example.com/app", Report: rep, Skills: testSkills}); err != nil {
 			t.Fatal(err)
 		}
 		files := map[string]string{}
 		refs := 0
 		for name, text := range readTree(t, dir) {
-			if strings.HasSuffix(name, ".md") && name != "CLAUDE.md" {
+			if strings.HasSuffix(name, ".md") {
 				files[name] = text
 				refs += len(ToolRefs(text))
 			}
 		}
-		if len(files) != len(Topics)+1 || refs < len(Tools()) {
+		if len(files) != len(skillPaths())+1 || refs < len(Tools()) {
 			t.Fatalf("checked %d files with %d tool references", len(files), refs)
 		}
 		for _, err := range CheckDrift(files, rep) {

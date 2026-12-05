@@ -74,6 +74,7 @@ type upgradeReport struct {
 	Merged        []upgradeFile     `json:"merged"`
 	Added         []upgradeFile     `json:"added"`
 	Regenerated   []string          `json:"regenerated"`
+	Removed       []string          `json:"removed"`
 	Kept          []upgradeFile     `json:"kept"`
 	NeedsReview   []upgradeFile     `json:"needs_review"`
 	Conflicts     []upgradeConflict `json:"conflicts"`
@@ -85,7 +86,7 @@ type upgradeReport struct {
 func newUpgradeReport() *upgradeReport {
 	return &upgradeReport{
 		Unchanged: []string{}, Updated: []upgradeFile{}, Merged: []upgradeFile{}, Added: []upgradeFile{},
-		Regenerated: []string{}, Kept: []upgradeFile{}, NeedsReview: []upgradeFile{}, Conflicts: []upgradeConflict{},
+		Regenerated: []string{}, Removed: []string{}, Kept: []upgradeFile{}, NeedsReview: []upgradeFile{}, Conflicts: []upgradeConflict{},
 		Steps: map[string]string{}, Warnings: []string{},
 	}
 }
@@ -185,6 +186,9 @@ func runUpgrade(ctx context.Context, o upgradeOptions, rep *upgradeReport) (int,
 		for _, s := range []string{"tidy", "gen", "ax_sync", "check"} {
 			rep.Steps[s] = "skipped (dry run)"
 		}
+		if !o.skipAX {
+			planSkillUpgrade(ctx, rep)
+		}
 		return upgradeExit(rep), nil
 	}
 
@@ -226,7 +230,13 @@ func runUpgrade(ctx context.Context, o upgradeOptions, rep *upgradeReport) (int,
 			rep.Regenerated = append(rep.Regenerated, p)
 		}
 	}
+	for p := range before {
+		if _, ok := after[p]; !ok {
+			rep.Removed = append(rep.Removed, p)
+		}
+	}
 	slices.Sort(rep.Regenerated)
+	slices.Sort(rep.Removed)
 
 	if o.skipCheck {
 		rep.Steps["check"] = "skipped"
@@ -603,6 +613,24 @@ func inferAppName(module string) string {
 	return filepath.Base(wd)
 }
 
+// planSkillUpgrade reports, for a dry run, the managed skills fletch ax
+// sync would rewrite or prune.
+func planSkillUpgrade(ctx context.Context, rep *upgradeReport) {
+	plan, err := ax.PlanSkills(".", skillsFS(ctx))
+	if err != nil {
+		rep.Warnings = append(rep.Warnings, "planning the skills failed: "+err.Error())
+		return
+	}
+	for _, st := range plan {
+		switch st.State {
+		case ax.SkillStale, ax.SkillMissing:
+			rep.Regenerated = append(rep.Regenerated, st.Path)
+		case ax.SkillRetired:
+			rep.Removed = append(rep.Removed, st.Path)
+		}
+	}
+}
+
 func hashGenerated() map[string]string {
 	out := map[string]string{}
 	_ = filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
@@ -617,12 +645,15 @@ func hashGenerated() map[string]string {
 			return nil
 		}
 		rel := filepath.ToSlash(p)
-		if !isGeneratedOnly(rel, "") {
+		_, isSkill := skillDir(rel)
+		if !isSkill && !isGeneratedOnly(rel, "") {
 			return nil
 		}
-		if b, err := os.ReadFile(p); err == nil {
-			out[rel] = newScaffoldBase(string(b)).SHA256
+		b, err := os.ReadFile(p)
+		if err != nil || (isSkill && !isGeneratedOnly(rel, string(b))) {
+			return nil
 		}
+		out[rel] = newScaffoldBase(string(b)).SHA256
 		return nil
 	})
 	return out
@@ -696,12 +727,17 @@ func printUpgrade(w io.Writer, r *upgradeReport) {
 	section("Updated", r.Updated)
 	section("Merged (patched)", r.Merged)
 	section("Added", r.Added)
-	if len(r.Regenerated) > 0 {
-		fmt.Fprintf(w, "\n%s\n", st.Bold(fmt.Sprintf("Regenerated (%d):", len(r.Regenerated))))
-		for _, p := range r.Regenerated {
+	paths := func(label string, ps []string) {
+		if len(ps) == 0 {
+			return
+		}
+		fmt.Fprintf(w, "\n%s\n", st.Bold(fmt.Sprintf("%s (%d):", label, len(ps))))
+		for _, p := range ps {
 			fmt.Fprintf(w, "  %s\n", st.Cyan(p))
 		}
 	}
+	paths("Regenerated", r.Regenerated)
+	paths("Removed", r.Removed)
 	section("Kept", r.Kept)
 	section("Needs review", r.NeedsReview)
 	if len(r.Conflicts) > 0 {

@@ -14,24 +14,28 @@ import (
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/cli"
 	fletchdocs "github.com/fletchhq/fletch/docs"
+	fletchskills "github.com/fletchhq/fletch/skills"
 )
 
 const fletchModule = "github.com/fletchhq/fletch"
 
-// docsDir is the docs directory of the Fletch version the app in the
-// working directory uses: the module's directory as the go command
-// resolves it (module cache, replace, or the fletch repo itself).
-func docsDir(ctx context.Context) (string, bool) {
+// fletchModuleSubdir returns the directory name inside the Fletch module
+// the app in the working directory uses, as the go command resolves it
+// (module cache, replace, or the fletch repo itself).
+func fletchModuleSubdir(ctx context.Context, name string) (string, bool) {
 	out, err := exec.CommandContext(ctx, "go", "list", "-m", "-f", "{{.Dir}}", fletchModule).Output()
 	if err != nil {
 		return "", false
 	}
-	dir := filepath.Join(strings.TrimSpace(string(out)), "docs")
+	dir := filepath.Join(strings.TrimSpace(string(out)), name)
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return "", false
 	}
 	return dir, true
 }
+
+// docsDir is the docs directory of the app's Fletch version.
+func docsDir(ctx context.Context) (string, bool) { return fletchModuleSubdir(ctx, "docs") }
 
 // docsFS returns the app's version-matched docs, or the docs built into
 // this CLI when the app does not resolve a fletch module.
@@ -40,6 +44,15 @@ func docsFS(ctx context.Context) fs.FS {
 		return os.DirFS(dir)
 	}
 	return fletchdocs.FS
+}
+
+// skillsFS returns the app's version-matched skills tree, or the one built
+// into this CLI when the app does not resolve a fletch module that has one.
+func skillsFS(ctx context.Context) fs.FS {
+	if dir, ok := fletchModuleSubdir(ctx, "skills"); ok {
+		return os.DirFS(dir)
+	}
+	return fletchskills.FS
 }
 
 // docsIndex loads the index `fletch ax sync` wrote, or builds one.

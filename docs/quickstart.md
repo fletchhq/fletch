@@ -368,7 +368,7 @@ go test ./...
 | `W0101–W0104` | Route definitions, duplicate paths, and handler signatures |
 | `W0201` | Authorization coverage (every route declares `fletch.Public` or `Authorize`) |
 | `W0401` | Missing or broken asset references |
-| `W0510–W0515` | Module imports, table ownership, mounted modules, schema drift, OpenAPI staleness, and invalid schema declarations |
+| `W0510–W0516` | Module imports, table ownership, mounted modules, schema drift, OpenAPI staleness, invalid schema declarations, and out-of-date Fletch-managed skills |
 
 Start the development server:
 

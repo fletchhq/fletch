@@ -15,6 +15,7 @@ import (
 	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
 	fletchdocs "github.com/fletchhq/fletch/docs"
+	fletchskills "github.com/fletchhq/fletch/skills"
 )
 
 const newUsage = `usage:
@@ -101,11 +102,11 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	count := len(files)
-	in := ax.SyncInput{Version: fletch.Version, Docs: fletchdocs.FS, Module: *module}
-	if wrote, err := ax.Sync(*dir, in); err != nil {
+	in := ax.SyncInput{Version: fletch.Version, Docs: fletchdocs.FS, Skills: fletchskills.FS, Module: *module}
+	if res, err := ax.Sync(*dir, in); err != nil {
 		fmt.Fprintln(stderr, "fletch new: writing the agent files failed (run fletch ax sync in the app):", err)
 	} else {
-		count += len(wrote)
+		count += len(res.Wrote)
 	}
 	fmt.Fprintf(stdout, "created %s (%d files)\n", filepath.ToSlash(*dir), count)
 	if v.js == "vite" {

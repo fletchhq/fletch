@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/ax"
 )
 
 const scaffoldManifestPath = ".fletch/scaffold.json"
@@ -47,10 +48,23 @@ func isGeneratedOnly(rel, content string) bool {
 	switch {
 	case strings.HasSuffix(base, "_crest.go"), strings.HasSuffix(base, "_gen.go"):
 		return true
-	case base == "AGENTS.md", base == "CLAUDE.md", base == ".mcp.json":
+	case base == "AGENTS.md", base == ".mcp.json":
 		return true
 	}
+	if name, ok := skillDir(rel); ok {
+		return ax.IsManagedSkill(name, content)
+	}
 	return strings.HasPrefix(content, "// Code generated")
+}
+
+// skillDir returns <name> for .agents/skills/<name>/SKILL.md.
+func skillDir(rel string) (string, bool) {
+	rest, ok := strings.CutPrefix(rel, ax.SkillsDir+"/")
+	if !ok {
+		return "", false
+	}
+	name, file, ok := strings.Cut(rest, "/")
+	return name, ok && file == "SKILL.md"
 }
 
 // scaffoldTargetsWith splits the current scaffold templates for an app made

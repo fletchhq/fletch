@@ -4,7 +4,7 @@
 
 ## fletch new
 
-`fletch new <name|path> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]` writes a runnable modular monolith (see [modules.md](modules.md)). A path such as `./shop` or `/tmp/shop` names the app after its last element and creates it there; use `--dir` when that element is not a valid name. The scaffold includes `AGENTS.md`, `CLAUDE.md`, skills, and `.mcp.json` (what `fletch ax sync` writes), so agents can work in it at once. It prints the next step (`cd <dir> && go mod tidy && fletch dev`); `go test ./...` runs the tests.
+`fletch new <name|path> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]` writes a runnable modular monolith (see [modules.md](modules.md)). A path such as `./shop` or `/tmp/shop` names the app after its last element and creates it there; use `--dir` when that element is not a valid name. The scaffold includes `AGENTS.md`, skills, and `.mcp.json` (what `fletch ax sync` writes), so agents can work in it at once. It prints the next step (`cd <dir> && go mod tidy && fletch dev`); `go test ./...` runs the tests.
 
 ## fletch build
 
@@ -49,7 +49,7 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - Edited, template unchanged: left alone (Kept).
 - Edited, template changed: a pure-Go 3-way merge. A clean merge is written (Merged); a conflict leaves the file untouched and writes the new version and a patch under `.fletch/upgrade-conflicts/` (Could not auto-apply). `--write-conflicts` writes conflict markers into the file instead.
 - New in the template: written (Added). Deleted locally, or present but never recorded: reported (Needs review), never restored or overwritten.
-- Generated files are rebuilt with `fletch gen` and `fletch ax sync` (Regenerated), then `fletch check` runs.
+- Generated files are rebuilt with `fletch gen` and `fletch ax sync` (Regenerated), then `fletch check` runs. Fletch-managed skills count as generated: they are rewritten in place, and the ones this Fletch no longer ships are pruned (Removed). `--dry-run` lists the skills it would rewrite or prune.
 - A file the template no longer has is left on disk and no longer tracked. An app made before shared UI moved under `ui/` keeps its top-level `layouts/` and `ui/badge.*`, gains `ui/layouts/`, `ui/components/`, and `ui/partials/`, and can move its own code over when it likes; `fletch make module` imports `layouts/` while `ui/layouts/` does not exist.
 
 `--to` sets the `github.com/fletchhq/fletch*` requirements in `go.mod`, `--fletch-path` points its local replaces at a checkout. `--dry-run` prints the plan and diffs and writes nothing. `--adopt` starts tracking an app made before `.fletch/scaffold.json` existed. The exit code is 1 when a file could not merge or the check failed. `--json` prints the whole report as JSON.
@@ -151,7 +151,7 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 | W02xx | Auth: inputs without `Authorize` or `fletch.Public`, `Authorize` that only returns nil |
 | W03xx | Templates and plugins, from the Crest compiler; `GO` for Go errors mapped to `.crest` positions; W0343 with `--cold-plugins`; W0314 (warning) payment card fields; W0315 (warning) the standard Alpine build without `'unsafe-eval'` chosen in code, see [alpine.md](alpine.md) |
 | W04xx | Assets: `asset("...")` naming a missing file |
-| W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema; islands (W0501 to W0503). See [modules.md](modules.md) |
+| W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema, W0516 Fletch-managed skills out of date (run `fletch ax sync`); islands (W0501 to W0503). See [modules.md](modules.md) |
 | W08xx | Hosts: W0800 invalid or ambiguous Host pattern, or a host and path parameter with one name; W0801 (warning) non-infrastructure root routes while Host groups fall through; W0802 the ask endpoint inside a Host group; W0803 `domains.AskHandler` without a guard option; W0804 (warning) a Live handler without `live.WithHostBinding()`. See [hosting.md](hosting.md) |
 | W07xx | Admin (runs when `go.mod` requires `fletch/admin`): W0700–W0709, every diagnostic links to `Doc: admin`. See table below and [admin.md](admin.md) |
 
@@ -228,7 +228,9 @@ The disks are read from `config/storage.yaml` (or the `storage:` block of `confi
 - `fletch ax inspect hosts [--json]` lists the Host groups in precedence order (exact hosts, parameter patterns in matching order, then `*`) with their route counts, whether unmatched requests fall through to host-agnostic routes, the `WithForwarded` trust (proto, host, trusted peers), and whether the on-demand TLS ask path `/_fletch/tls/ask` is registered, and in which group. `routes` entries carry `host` when the route is in a Host group. See [hosting.md](hosting.md).
 - `fletch ax inspect admin [--json]` inspects mounted admin panels: panels, resources, fields, filters, lenses, relations, actions, pages, and dashboard widgets. It builds the app binary and runs it with `--fletch-inspect`, without starting the server; with no app it prints `[]`. `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`), receiving panel metadata from `panel.InspectJSON()`. See [admin.md](admin.md).
 - `fletch ax inspect [subsystems|assets|images|elements|commands|config] --json`: the active providers, asset pipeline, image presets, Crest elements, the app's commands, and its redacted configuration (see [config.md](config.md)). It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
-- `fletch ax sync`: writes the `AGENTS.md` block, `CLAUDE.md` (once), `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`.
+- `fletch ax sync`: writes the `AGENTS.md` block, `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`. `AGENTS.md` is the one instruction file; tools that want another name can point at it themselves.
+
+The skills come from the `skills/` directory of the Fletch module the app pins (`go list -m`), or the copy built into the CLI. `skills/fletch/` is also a standalone skill you can install anywhere: `skills/fletch/SKILL.md` routes to the topic skills under `skills/fletch/topics/`. Each skill `fletch ax sync` writes carries a `<!-- fletch:managed skill=<name> ... -->` line after its frontmatter. Sync rewrites those files in place and deletes managed skills this version no longer ships. A skill directory without the line is yours: sync never changes or deletes it, even under a Fletch skill's name, so deleting the line is how you keep your own edits. `fletch check` warns (W0516) when a managed skill is out of date, missing, or retired.
 
 The app's `main` must end with `app.Main(ctx)` or `app.RunCLI(ctx, args)`, or call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
 
