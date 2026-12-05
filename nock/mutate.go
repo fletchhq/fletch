@@ -185,6 +185,7 @@ type UpdateQuery struct {
 	table     TableRef
 	set       []Assignment
 	where     []Expr
+	scope     []Expr
 	unscoped  bool
 	returning []Expr
 }
@@ -231,7 +232,7 @@ func (q *UpdateQuery) ToSQL(d Dialect) (string, []any, error) {
 		b.ident(q.table.TableName())
 		b.write(" SET ")
 		buildSet(b, q.set)
-		buildWhere(b, " WHERE ", q.where)
+		buildWhere(b, " WHERE ", append(append([]Expr(nil), q.where...), q.scope...))
 		buildReturning(b, q.returning)
 	})
 }

@@ -301,6 +301,9 @@ var schemaFuncs = map[string]reflect.Value{
 	"Table":      reflect.ValueOf(schema.Table),
 	"Col":        reflect.ValueOf(schema.Col),
 	"Timestamps": reflect.ValueOf(schema.Timestamps),
+
+	"SoftDeletes":       reflect.ValueOf(schema.SoftDeletes),
+	"SoftDeletesColumn": reflect.ValueOf(schema.SoftDeletesColumn),
 }
 
 var schemaConsts = map[string]reflect.Value{
