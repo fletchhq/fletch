@@ -16,6 +16,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -141,7 +142,9 @@ type Handler struct {
 	newView    func() Component
 	secret     []byte
 	binding    func(*http.Request) string
+	hostBound  bool
 	origins    []string
+	originFn   func(*http.Request, *url.URL) bool
 	pendingTTL time.Duration
 	grace      time.Duration
 	mailbox    int
@@ -201,6 +204,21 @@ func WithSessionBinding(fn func(*http.Request) string) Option {
 func WithOriginPatterns(patterns ...string) Option {
 	return func(h *Handler) { h.origins = append(h.origins, patterns...) }
 }
+
+// WithOriginCheck allows a cross-origin WebSocket, SSE, or POST request when
+// fn returns true for its parsed Origin. fn is consulted only after the
+// request's own host and WithOriginPatterns fail to match, and never for an
+// Origin that does not parse to a URL with a host. A request without an
+// Origin header is allowed, as without this option.
+func WithOriginCheck(fn func(r *http.Request, origin *url.URL) bool) Option {
+	return func(h *Handler) { h.originFn = fn }
+}
+
+// WithHostBinding ties each session id to the normalized request host
+// (lowercase, without port or trailing dot), composed with any
+// WithSessionBinding key, so a sid minted on one host cannot be joined,
+// resumed, or posted to on another. It applies to anonymous sessions too.
+func WithHostBinding() Option { return func(h *Handler) { h.hostBound = true } }
 
 // WithPendingTTL sets how long a dead render waits for its socket. Default 15s.
 func WithPendingTTL(d time.Duration) Option { return func(h *Handler) { h.pendingTTL = d } }
@@ -533,16 +551,42 @@ func (h *Handler) lookup(sid string, r *http.Request) (s *session, rejected bool
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !ok {
-		return nil, h.binding != nil && h.sessions[id] != nil
+		return nil, h.bound() && h.sessions[id] != nil
 	}
 	return h.sessions[id], false
 }
 
-func (h *Handler) bindingKey(r *http.Request) string {
+func (h *Handler) bound() bool { return h.binding != nil || h.hostBound }
+
+// authKey is r's WithSessionBinding key, the key EvictBinding matches.
+func (h *Handler) authKey(r *http.Request) string {
 	if h.binding == nil {
 		return ""
 	}
 	return h.binding(r)
+}
+
+// bindingKey is the key a sid is signed with: authKey, prefixed with r's
+// host under WithHostBinding.
+func (h *Handler) bindingKey(r *http.Request) string {
+	if !h.hostBound {
+		return h.authKey(r)
+	}
+	key := "host:" + normHost(r.Host)
+	if h.binding != nil {
+		key += "|" + h.binding(r)
+	}
+	return key
+}
+
+// normHost lowercases host and drops its port, IPv6 brackets, and a single
+// trailing dot.
+func normHost(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
 // end removes s and closes it. change is reported to the Observer: a
@@ -616,7 +660,7 @@ func formValues(f map[string]json.RawMessage) url.Values {
 }
 
 func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
-	c, err := acceptSocket(w, r, h.origins)
+	c, err := h.acceptSocket(w, r)
 	if err != nil {
 		return
 	}
