@@ -24,10 +24,17 @@ const HelloWorld = "Hello, World!"
 const AdditionalFortune = "Additional fortune added at request time."
 
 // World is a row of the World table.
+//
+//fletch:json
 type World struct {
 	ID           int32 `json:"id"`
 	RandomNumber int32 `json:"randomNumber"`
 }
+
+// Worlds is the body of /queries, /updates, and /cached-worlds.
+//
+//fletch:json
+type Worlds []World
 
 // Fortune is a row of the Fortune table.
 type Fortune struct {
@@ -36,6 +43,8 @@ type Fortune struct {
 }
 
 // Message is the /json body.
+//
+//fletch:json
 type Message struct {
 	Message string `json:"message"`
 }
