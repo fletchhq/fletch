@@ -1,6 +1,6 @@
 // Package oidc is an OpenID Connect relying party for Fletch: authorization
 // code flow with PKCE, ID-token verification against the issuer's JWKS
-// (RS256 and ES256), and server-side sessions through auth.SessionStore.
+// (RS256, ES256, and ML-DSA-44/65/87 from "AKP" keys), and server-side sessions through auth.SessionStore.
 package oidc
 
 import (

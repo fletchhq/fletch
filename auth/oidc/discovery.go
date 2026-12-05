@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,9 +35,10 @@ type metadata struct {
 }
 
 type jwk struct {
-	alg string
-	rsa *rsa.PublicKey
-	ec  *ecdsa.PublicKey
+	alg   string
+	rsa   *rsa.PublicKey
+	ec    *ecdsa.PublicKey
+	mldsa *mldsa.PublicKey
 }
 
 func deriveKey(secret []byte, purpose string) []byte {
@@ -161,6 +163,7 @@ type rawJWK struct {
 	Crv string `json:"crv"`
 	X   string `json:"x"`
 	Y   string `json:"y"`
+	Pub string `json:"pub"`
 }
 
 func (r rawJWK) parse() (jwk, bool) {
@@ -196,6 +199,32 @@ func (r rawJWK) parse() (jwk, bool) {
 			return jwk{}, false
 		}
 		return jwk{alg: "ES256", ec: pub}, true
+	case "AKP":
+		params, ok := mldsaParams(r.Alg)
+		if !ok || r.Pub == "" {
+			return jwk{}, false
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(r.Pub)
+		if err != nil {
+			return jwk{}, false
+		}
+		pub, err := mldsa.NewPublicKey(params, raw)
+		if err != nil {
+			return jwk{}, false
+		}
+		return jwk{alg: r.Alg, mldsa: pub}, true
 	}
 	return jwk{}, false
+}
+
+func mldsaParams(alg string) (mldsa.Parameters, bool) {
+	switch alg {
+	case "ML-DSA-44":
+		return mldsa.MLDSA44(), true
+	case "ML-DSA-65":
+		return mldsa.MLDSA65(), true
+	case "ML-DSA-87":
+		return mldsa.MLDSA87(), true
+	}
+	return mldsa.Parameters{}, false
 }

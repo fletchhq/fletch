@@ -1,5 +1,5 @@
-// Package jwt signs and verifies JSON Web Tokens with HS256, RS256, ES256
-// and EdDSA, fetches and rotates JWKS keys, issues access and refresh token
+// Package jwt signs and verifies JSON Web Tokens with HS256, RS256, ES256,
+// EdDSA and the post-quantum ML-DSA-44, ML-DSA-65 and ML-DSA-87, fetches and rotates JWKS keys, issues access and refresh token
 // pairs, and provides bearer-token HTTP middleware. It depends only on the
 // standard library.
 //
@@ -14,6 +14,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -35,6 +36,12 @@ const (
 	RS256 Algorithm = "RS256"
 	ES256 Algorithm = "ES256"
 	EdDSA Algorithm = "EdDSA"
+	// MLDSA44, MLDSA65 and MLDSA87 are the FIPS 204 ML-DSA parameter sets,
+	// named as in the IETF JOSE ML-DSA draft. The JWS signing input is
+	// signed directly, with an empty context.
+	MLDSA44 Algorithm = "ML-DSA-44"
+	MLDSA65 Algorithm = "ML-DSA-65"
+	MLDSA87 Algorithm = "ML-DSA-87"
 )
 
 // MinHMACKeyLen is the shortest accepted HS256 secret.
@@ -129,6 +136,57 @@ func Ed25519PublicKey(kid string, pub ed25519.PublicKey) (Key, error) {
 		return Key{}, errors.New("jwt: bad Ed25519 public key")
 	}
 	return Key{id: kid, alg: EdDSA, public: pub}, nil
+}
+
+// MLDSAKey returns an ML-DSA key that signs and verifies. Its algorithm is
+// MLDSA44, MLDSA65 or MLDSA87, from the key's parameter set.
+func MLDSAKey(kid string, priv *mldsa.PrivateKey) (Key, error) {
+	if priv == nil {
+		return Key{}, errors.New("jwt: nil ML-DSA private key")
+	}
+	pub := priv.PublicKey()
+	alg, ok := mldsaAlgorithm(pub.Parameters())
+	if !ok {
+		return Key{}, errors.New("jwt: unsupported ML-DSA parameter set")
+	}
+	return Key{id: kid, alg: alg, signer: priv, public: pub}, nil
+}
+
+// MLDSAPublicKey returns an ML-DSA verification key. Its algorithm is
+// MLDSA44, MLDSA65 or MLDSA87, from the key's parameter set.
+func MLDSAPublicKey(kid string, pub *mldsa.PublicKey) (Key, error) {
+	if pub == nil {
+		return Key{}, errors.New("jwt: nil ML-DSA public key")
+	}
+	alg, ok := mldsaAlgorithm(pub.Parameters())
+	if !ok {
+		return Key{}, errors.New("jwt: unsupported ML-DSA parameter set")
+	}
+	return Key{id: kid, alg: alg, public: pub}, nil
+}
+
+func mldsaAlgorithm(p mldsa.Parameters) (Algorithm, bool) {
+	switch p {
+	case mldsa.MLDSA44():
+		return MLDSA44, true
+	case mldsa.MLDSA65():
+		return MLDSA65, true
+	case mldsa.MLDSA87():
+		return MLDSA87, true
+	}
+	return "", false
+}
+
+func mldsaParameters(a Algorithm) (mldsa.Parameters, bool) {
+	switch a {
+	case MLDSA44:
+		return mldsa.MLDSA44(), true
+	case MLDSA65:
+		return mldsa.MLDSA65(), true
+	case MLDSA87:
+		return mldsa.MLDSA87(), true
+	}
+	return mldsa.Parameters{}, false
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -334,7 +392,7 @@ func (k Key) sign(msg []byte) ([]byte, error) {
 		r.FillBytes(out[:32])
 		s.FillBytes(out[32:])
 		return out, nil
-	case EdDSA:
+	case EdDSA, MLDSA44, MLDSA65, MLDSA87:
 		return k.signer.Sign(rand.Reader, msg, crypto.Hash(0))
 	}
 	return nil, fmt.Errorf("jwt: unsupported algorithm %q", k.alg)
@@ -363,6 +421,13 @@ func (k Key) verify(msg, sig []byte) bool {
 	case EdDSA:
 		pub, ok := k.public.(ed25519.PublicKey)
 		return ok && ed25519.Verify(pub, msg, sig)
+	case MLDSA44, MLDSA65, MLDSA87:
+		pub, ok := k.public.(*mldsa.PublicKey)
+		if !ok {
+			return false
+		}
+		want, _ := mldsaParameters(k.alg)
+		return pub.Parameters() == want && mldsa.Verify(pub, msg, sig, nil) == nil
 	}
 	return false
 }

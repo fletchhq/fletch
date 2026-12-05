@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
@@ -125,14 +126,15 @@ func (j *JWKS) Key(ctx context.Context, kid string, alg Algorithm) (Key, error) 
 
 type jwk struct {
 	Kty string `json:"kty"`
-	Use string `json:"use"`
-	Kid string `json:"kid"`
-	Alg string `json:"alg"`
-	N   string `json:"n"`
-	E   string `json:"e"`
-	Crv string `json:"crv"`
-	X   string `json:"x"`
-	Y   string `json:"y"`
+	Use string `json:"use,omitempty"`
+	Kid string `json:"kid,omitempty"`
+	Alg string `json:"alg,omitempty"`
+	N   string `json:"n,omitempty"`
+	E   string `json:"e,omitempty"`
+	Crv string `json:"crv,omitempty"`
+	X   string `json:"x,omitempty"`
+	Y   string `json:"y,omitempty"`
+	Pub string `json:"pub,omitempty"`
 }
 
 func (j *JWKS) fetch(ctx context.Context) ([]Key, error) {
@@ -165,7 +167,8 @@ func (j *JWKS) fetch(ctx context.Context) ([]Key, error) {
 }
 
 // ParseJWK converts one JSON Web Key into a verification Key. It supports
-// RSA, P-256 EC and Ed25519 keys and skips encryption keys.
+// RSA, P-256 EC, Ed25519 and ML-DSA ("AKP") keys and skips encryption keys.
+// An AKP key must name its algorithm.
 func ParseJWK(raw []byte) (Key, error) {
 	var k jwk
 	if err := json.Unmarshal(raw, &k); err != nil {
@@ -223,6 +226,69 @@ func (k jwk) key() (Key, bool) {
 		}
 		key, err := Ed25519PublicKey(k.Kid, ed25519.PublicKey(x))
 		return key, err == nil
+	case "AKP":
+		params, ok := mldsaParameters(Algorithm(k.Alg))
+		if !ok || k.Pub == "" {
+			return Key{}, false
+		}
+		raw, err := unb64(k.Pub)
+		if err != nil {
+			return Key{}, false
+		}
+		pub, err := mldsa.NewPublicKey(params, raw)
+		if err != nil {
+			return Key{}, false
+		}
+		key, err := MLDSAPublicKey(k.Kid, pub)
+		return key, err == nil
 	}
 	return Key{}, false
+}
+
+// PublicJWK returns the key's public half as a JSON Web Key with use "sig",
+// its kid and its alg. ML-DSA keys use kty "AKP" with the encoded public key
+// in "pub". HS256 keys have no public half and return an error.
+func (k Key) PublicJWK() ([]byte, error) {
+	j, err := k.publicJWK()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(j)
+}
+
+// MarshalJWKS returns a JSON Web Key Set of the public halves of keys, for
+// serving at a jwks_uri.
+func MarshalJWKS(keys ...Key) ([]byte, error) {
+	set := struct {
+		Keys []jwk `json:"keys"`
+	}{Keys: make([]jwk, 0, len(keys))}
+	for _, k := range keys {
+		j, err := k.publicJWK()
+		if err != nil {
+			return nil, err
+		}
+		set.Keys = append(set.Keys, j)
+	}
+	return json.Marshal(set)
+}
+
+func (k Key) publicJWK() (jwk, error) {
+	out := jwk{Use: "sig", Kid: k.id, Alg: string(k.alg)}
+	switch pub := k.public.(type) {
+	case *rsa.PublicKey:
+		out.Kty, out.N, out.E = "RSA", b64(pub.N.Bytes()), b64(big.NewInt(int64(pub.E)).Bytes())
+	case *ecdsa.PublicKey:
+		b, err := pub.Bytes()
+		if err != nil {
+			return jwk{}, err
+		}
+		out.Kty, out.Crv, out.X, out.Y = "EC", "P-256", b64(b[1:33]), b64(b[33:])
+	case ed25519.PublicKey:
+		out.Kty, out.Crv, out.X = "OKP", "Ed25519", b64(pub)
+	case *mldsa.PublicKey:
+		out.Kty, out.Pub = "AKP", b64(pub.Bytes())
+	default:
+		return jwk{}, fmt.Errorf("jwt: %s key %q has no public JWK", k.alg, k.id)
+	}
+	return out, nil
 }

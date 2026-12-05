@@ -47,7 +47,8 @@ type Verifier struct {
 	Issuer string
 	// Audience, when set, must be among the token's aud.
 	Audience string
-	// Algorithms limits the accepted algorithms. Empty accepts all four.
+	// Algorithms limits the accepted algorithms. Empty accepts every
+	// supported algorithm.
 	Algorithms []Algorithm
 	// Leeway is the clock skew allowed for exp, nbf and iat. Default 30s.
 	Leeway time.Duration
@@ -60,7 +61,11 @@ type Verifier struct {
 
 func (v *Verifier) allowed(a Algorithm) bool {
 	if len(v.Algorithms) == 0 {
-		return a == HS256 || a == RS256 || a == ES256 || a == EdDSA
+		switch a {
+		case HS256, RS256, ES256, EdDSA, MLDSA44, MLDSA65, MLDSA87:
+			return true
+		}
+		return false
 	}
 	for _, x := range v.Algorithms {
 		if x == a {
