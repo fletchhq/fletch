@@ -15,6 +15,7 @@ import (
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/pubsub"
 	"github.com/fletchhq/fletch/quiver"
+	"github.com/fletchhq/fletch/router"
 	"github.com/fletchhq/fletch/storage"
 )
 
@@ -83,16 +84,43 @@ func (a *App) adminAlpine() *alpine.Bundle {
 // shutdown reach them. Configuration errors of
 // every panel are returned together, before anything is mounted.
 func MountAdmin(a *App, panels ...AdminPanel) error {
+	return mountAdmin(a, "MountAdmin", a.router, panels)
+}
+
+// MountAdminHost mounts admin panels as MountAdmin does, but only for
+// requests whose host matches host, a pattern router.Host accepts such as
+// "admin.platform.com". Other hosts do not reach the panels. The Alpine
+// bundle and other infrastructure routes stay host-agnostic, so they reach
+// the panel's host through host fallthrough (router.WithHostFallthrough).
+// An invalid host pattern is returned as an error and nothing is mounted.
+func MountAdminHost(a *App, host string, panels ...AdminPanel) error {
+	rt, err := hostRouter(a.router, host)
+	if err != nil {
+		return fmt.Errorf("fletch: MountAdminHost: %w", err)
+	}
+	return mountAdmin(a, "MountAdminHost", rt, panels)
+}
+
+func hostRouter(rt *router.Router, host string) (hr *router.Router, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("%v", v)
+		}
+	}()
+	return rt.Host(host), nil
+}
+
+func mountAdmin(a *App, fn string, rt *router.Router, panels []AdminPanel) error {
 	var errs []error
 	host := adminHost{a: a, alpine: a.adminAlpine()}
 	seen := map[string]bool{}
 	for _, p := range panels {
 		if p == nil {
-			errs = append(errs, errors.New("fletch: MountAdmin: nil panel"))
+			errs = append(errs, fmt.Errorf("fletch: %s: nil panel", fn))
 			continue
 		}
 		if seen[p.Path()] {
-			errs = append(errs, fmt.Errorf("fletch: MountAdmin: two panels at %s", p.Path()))
+			errs = append(errs, fmt.Errorf("fletch: %s: two panels at %s", fn, p.Path()))
 		}
 		seen[p.Path()] = true
 		if err := p.Adopt(host); err != nil {
@@ -104,7 +132,7 @@ func MountAdmin(a *App, panels ...AdminPanel) error {
 	}
 	for _, p := range panels {
 		a.adminPanels = append(a.adminPanels, p)
-		a.router.Mount(p.Path(), p.Handler())
+		rt.Mount(p.Path(), p.Handler())
 		if lh, ok := p.(interface{ LiveHandlers() []*live.Handler }); ok {
 			for _, h := range lh.LiveHandlers() {
 				a.lives.add(h)
