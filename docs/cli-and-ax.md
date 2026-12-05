@@ -292,3 +292,48 @@ Static tools work from source; runtime tools need `fletch dev`, and say so in a 
 ## fletch docs
 
 `fletch docs` (or `fletch docs list [--json]`) lists the doc topics bundled with this Fletch version. `fletch docs show <topic>` prints one, such as `fletch docs show quiver`. `fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them offline.
+
+## Agent Kit Scaffolding
+
+Scaffold a new agent application with:
+
+```sh
+fletch new <name> --template agent
+```
+
+The agent template generates the canonical modular monolith layout with:
+
+- `modules/assistant/` containing `agent.go`, `tools.go`, `schema.go`, `bot.go`, `views/chat.crest`, and `evals/assistant_eval_test.go`.
+- `config/ai.yaml` with config-driven model names (no hard-coded model IDs or prices) and disabled MCP entries ready to opt into.
+- SQLite and `quiver/sqlite` configured by default.
+- `AGENTS.md` (no `CLAUDE.md`).
+
+### Agent Generators
+
+Add pieces to an existing module (defaulting to `--module assistant`) with `fletch make`:
+
+```sh
+fletch make agent <name> [--module assistant]
+fletch make tool <name> [--module assistant]
+fletch make eval <name> [--module assistant]
+fletch make mcp-server <name> [--module assistant]
+```
+
+`fletch make eval` writes `modules/<module>/evals/<name>_eval_test.go` with the `//go:build eval` tag already set.
+
+### Standalone Example
+
+If you want to use `ai`, `ai/agent`, and `ai/mcp` outside a full Fletch application, see `examples/standalone-ai` for a standalone agent and MCP server with no meta-module dependency.
+
+## Running Evals (`fletch test --evals`)
+
+```sh
+fletch test --evals [--baseline <file>] [--tolerance 0.05] [--json] [packages and go test flags...]
+```
+
+`fletch test --evals` wraps `go test -tags eval ./...` and manages baseline regression checks:
+
+- Writes a JSON report to `.fletch/evals/<ts>.json` (using `FLETCH_EVAL_REPORT_DIR` / `eval.ReportDirEnv`).
+- Diffs results against `--baseline <file>`, or the newest report in `.fletch/evals` when `--baseline` is omitted.
+- Exits non-zero if any case fails or regresses by more than `--tolerance` (default `0.05`).
+- Pass `--json` for machine-readable output, and forward any standard package patterns or `go test` flags after the Fletch flags.
