@@ -122,6 +122,33 @@ func benchWire(b *testing.B, target string, depth int, opts ...httpengine.Option
 	})
 }
 
+// benchWireLoad is the throughput of many connections that each send
+// pipelined batches of depth, as TFB's Plaintext load does.
+func benchWireLoad(b *testing.B, target string, depth int) {
+	b.Helper()
+	addr := serveFast(b)
+	b.ReportAllocs()
+	b.SetParallelism(4)
+	b.RunParallel(func(pb *testing.PB) {
+		c := newWireClient(b, addr, target, depth)
+		n := 0
+		for pb.Next() {
+			if n++; n < depth {
+				continue
+			}
+			n = 0
+			if err := c.roundTrip(); err != nil {
+				b.Error(err)
+				return
+			}
+		}
+	})
+}
+
+func BenchmarkWireLoadPlaintext(b *testing.B)    { benchWireLoad(b, "/plaintext", 16) }
+func BenchmarkWireLoadJSON(b *testing.B)         { benchWireLoad(b, "/json", 16) }
+func BenchmarkWireLoadCachedWorlds(b *testing.B) { benchWireLoad(b, "/cached-worlds?count=100", 16) }
+
 func BenchmarkWirePlaintextPipelined(b *testing.B)    { benchWire(b, "/plaintext", 16) }
 func BenchmarkWireJSONPipelined(b *testing.B)         { benchWire(b, "/json", 16) }
 func BenchmarkWireCachedWorldsPipelined(b *testing.B) { benchWire(b, "/cached-worlds?count=100", 16) }
