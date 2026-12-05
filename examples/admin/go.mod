@@ -4,38 +4,38 @@ go 1.27
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/fletchhq/fletch v0.1.0
-	github.com/fletchhq/fletch/admin v0.1.0
-	github.com/fletchhq/fletch/auth v0.1.0
-	github.com/fletchhq/fletch/auth/rbac v0.1.0
-	github.com/fletchhq/fletch/crest v0.1.0
-	github.com/fletchhq/fletch/images v0.1.0
-	github.com/fletchhq/fletch/nock v0.1.0
-	github.com/fletchhq/fletch/nock/sqlite v0.1.0
-	github.com/fletchhq/fletch/pubsub v0.1.0
-	github.com/fletchhq/fletch/quiver v0.1.0
-	github.com/fletchhq/fletch/router v0.1.0
-	github.com/fletchhq/fletch/storage v0.1.0
-	github.com/fletchhq/fletch/storage/s3 v0.1.0
+	github.com/fletchhq/fletch v0.2.0
+	github.com/fletchhq/fletch/admin v0.2.0
+	github.com/fletchhq/fletch/auth v0.2.0
+	github.com/fletchhq/fletch/auth/rbac v0.2.0
+	github.com/fletchhq/fletch/crest v0.2.0
+	github.com/fletchhq/fletch/images v0.2.0
+	github.com/fletchhq/fletch/nock v0.2.0
+	github.com/fletchhq/fletch/nock/sqlite v0.2.0
+	github.com/fletchhq/fletch/pubsub v0.2.0
+	github.com/fletchhq/fletch/quiver v0.2.0
+	github.com/fletchhq/fletch/router v0.2.0
+	github.com/fletchhq/fletch/storage v0.2.0
+	github.com/fletchhq/fletch/storage/s3 v0.2.0
 	github.com/fletchhq/fletch/testkit v0.0.0-00010101000000-000000000000
 )
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/fletchhq/fletch/alpine v0.1.0 // indirect
-	github.com/fletchhq/fletch/assets v0.1.0 // indirect
-	github.com/fletchhq/fletch/audit v0.1.0 // indirect
-	github.com/fletchhq/fletch/ax v0.1.0 // indirect
-	github.com/fletchhq/fletch/cache v0.1.0 // indirect
-	github.com/fletchhq/fletch/cli v0.1.0 // indirect
-	github.com/fletchhq/fletch/config v0.1.0 // indirect
-	github.com/fletchhq/fletch/data v0.1.0 // indirect
-	github.com/fletchhq/fletch/data/postgres v0.1.0 // indirect
-	github.com/fletchhq/fletch/data/sqlite v0.1.0 // indirect
-	github.com/fletchhq/fletch/httpengine v0.1.0 // indirect
-	github.com/fletchhq/fletch/live v0.1.0 // indirect
-	github.com/fletchhq/fletch/mail v0.1.0 // indirect
-	github.com/fletchhq/fletch/quiver/sqlite v0.1.0 // indirect
+	github.com/fletchhq/fletch/alpine v0.2.0 // indirect
+	github.com/fletchhq/fletch/assets v0.2.0 // indirect
+	github.com/fletchhq/fletch/audit v0.2.0 // indirect
+	github.com/fletchhq/fletch/ax v0.2.0 // indirect
+	github.com/fletchhq/fletch/cache v0.2.0 // indirect
+	github.com/fletchhq/fletch/cli v0.2.0 // indirect
+	github.com/fletchhq/fletch/config v0.2.0 // indirect
+	github.com/fletchhq/fletch/data v0.2.0 // indirect
+	github.com/fletchhq/fletch/data/postgres v0.2.0 // indirect
+	github.com/fletchhq/fletch/data/sqlite v0.2.0 // indirect
+	github.com/fletchhq/fletch/httpengine v0.2.0 // indirect
+	github.com/fletchhq/fletch/live v0.2.0 // indirect
+	github.com/fletchhq/fletch/mail v0.2.0 // indirect
+	github.com/fletchhq/fletch/quiver/sqlite v0.2.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
