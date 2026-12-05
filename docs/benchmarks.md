@@ -114,6 +114,30 @@ fletch.Run(app)
 
 Differences from `net/http` to know about: a fast-path request context ends when the handler returns but is not canceled when the client disconnects mid-request (the adapter's context is, on the goroutine driver), and HTTP/2 has no fast path.
 
+### Wave 3: the fast path
+
+Wave 3 cut what each fast-path request costs, without changing how routes are written:
+
+- **Inline routes.** Typed routes registered on `r.Inline()` run on httpengine's event loop instead of being handed to a goroutine (`httpengine.InlineHandler`, `WithInlineDispatch(true)` to force every route inline). Database routes stay off the loop.
+- **Pooled handoff goroutines.** A batch handed off by a loop goes to a parked goroutine when one is free instead of a new one; idle goroutines expire and stop at `Shutdown`.
+- **Request context on demand.** The request ID header is still set on every response, but the request context is built only when the handler calls `c.Context()` (`router.LazyFastScope`).
+- **Generated JSON.** `fletch gen` writes `AppendJSON` for types marked `//fletch:json`, and JSON routes use it instead of `encoding/json` (`router.JSONAppender`). Output is byte-for-byte that of `json.Marshal`, checked by differential and fuzz tests.
+- **Bodies written in place.** Typed routes append the body straight into the connection's output buffer (`Context.StartBody` / `EndBody`) and the `Content-Length` is filled in after.
+- **Prefork (opt-in).** `httpengine.Prefork(ctx, n)` re-runs the program as `n` workers with `GOMAXPROCS=1`, sharing the port through `SO_REUSEPORT`, and stops them with SIGTERM when its context ends (a signal context, in `fletchapp`); a worker whose parent dies stops too. Only Linux spreads connections across processes that way; on macOS it logs a warning and serves in one process. `bench/techempower/cmd/fletchapp` takes `-prefork N`.
+
+Microbenchmarks on the same Apple M5 Pro (`benchstat`, 6 runs each; the `Wire*` benchmarks drive the real `fletchapp` over loopback through httpengine, 16 requests pipelined where named):
+
+| Benchmark | Before ns/op | After ns/op | Before B / allocs | After B / allocs |
+|---|--:|--:|--:|--:|
+| `WirePlaintextPipelined` | 2,041 | 1,595 (−22%) | 177 / 2 | 16 / 1 |
+| `WireJSONPipelined` | 2,117 | 1,642 (−22%) | 199 / 4 | 21 / 2 |
+| `WireCachedWorldsPipelined` | 13,220 | 9,341 (−29%) | 1,161 / 7 | 1,131 / 6 |
+| `WireLoadPlaintext` (parallel) | 504.8 | 446.6 (−12%) | 179 / 2 | 17 / 1 |
+| `WireLoadJSON` (parallel) | 516.6 | 445.1 (−14%) | 200 / 4 | 22 / 2 |
+| `EngineClosedLoop` (httpengine) | 7,648 | 8,259 (n.s.) | 29 / 1 | 4 / 0 |
+
+`router`'s `ServeFastJSON` microbenchmark, which calls the route without a connection, is 5.6% slower (132.8 to 140.2 ns): it now pays the inline and appender checks without the buffer copies they save on a real connection. No TechEmpower suite run was made for Wave 3.
+
 ## Tier 3 TinyGo islands (Phase 4 spike)
 
 Measured by compiling `examples/taskflow/islands/quickparse` for real with the pinned TinyGo. The island shares `examples/taskflow/app/quick` with the server and talks to the page through `live/wasm` and the host glue in `live/client/runtime.js`.

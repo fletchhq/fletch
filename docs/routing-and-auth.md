@@ -38,6 +38,8 @@ func (in *ListTasks) Authorize(ctx context.Context) error {
 
 - Tags: `path`, `query`, `form`, `json`, `validate`.
 - `fletch gen` writes the `Bind` method into `<file>_bind.go` (no reflection at run time).
+- A struct or slice type with a `//fletch:json` comment gets an `AppendJSON(dst []byte) []byte` method in the package's `fletch_json.go`. Its output is byte-for-byte what `json.Marshal` returns; JSON routes returning the type use it instead of `encoding/json`. Any `router.JSONAppender` is used the same way unless the type has its own `MarshalJSON` or `MarshalText`.
+- Routes registered on `r.Inline()` are marked as never blocking. Under `fletch.WithFastServer()` they run on httpengine's event loops. Use it only for handlers that answer from memory; anything that touches a database, the network, or a lock stays on `r`.
 - A route anyone may call embeds `fletch.Public` (`router.Public` without the meta-module).
 - `Authorize` returning an error answers 403; a `*router.StatusError` picks the status.
 - `form` and `query` tags take a `trim` option for string fields: `form:"email,trim"` trims spaces before `validate` runs.

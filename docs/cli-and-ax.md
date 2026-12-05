@@ -140,7 +140,7 @@ A typical setup, once: `fletch tls trust`, `sudo fletch dns setup`. Per app: `fl
 
 ## fletch gen
 
-Writes `_crest.go` (Crest), `_bind.go` (router binders), each module's `schema_gen.go` (Nock rows, inputs, and columns; see [data-and-migrations.md](data-and-migrations.md)), and `commands/commands_gen.go` (see App commands). Directories default to `./...`. `fletch gen openapi [--out openapi.json]` writes an OpenAPI 3.1 document from the routes.
+Writes `_crest.go` (Crest), `_bind.go` (router binders), `fletch_json.go` (`AppendJSON` for types marked `//fletch:json`; see [routing-and-auth.md](routing-and-auth.md)), each module's `schema_gen.go` (Nock rows, inputs, and columns; see [data-and-migrations.md](data-and-migrations.md)), and `commands/commands_gen.go` (see App commands). Directories default to `./...`. `fletch gen openapi [--out openapi.json]` writes an OpenAPI 3.1 document from the routes.
 
 ## fletch check --json
 
