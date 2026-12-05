@@ -29,6 +29,7 @@ This skill routes to one topic skill per task. Read the topic that matches the c
 | Tests for routes, Live pages, jobs, mail | [testing](topics/testing/SKILL.md) |
 | Settings, secrets, environments | [config-and-credentials](topics/config-and-credentials/SKILL.md) |
 | Files, uploads, storage disks | [storage](topics/storage/SKILL.md) |
+| LLM generation, streaming, structured output, tools, AI providers, failover, middleware, observability | [ai](topics/ai/SKILL.md) |
 | Images and image presets | [images-and-uploads](topics/images-and-uploads/SKILL.md) |
 | CSS, JavaScript pipelines, Alpine.js, strict CSP | [alpine-and-assets](topics/alpine-and-assets/SKILL.md) |
 | Crest element plugins | [crest-plugins](topics/crest-plugins/SKILL.md) |
