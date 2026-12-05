@@ -63,6 +63,10 @@ jobs:
           - data/sqlite
           - data/postgres
           - obs
+          - ai
+          - ai/openai
+          - ai/anthropic
+          - ai/gemini
           - bench
           - bench/techempower
           - testkit

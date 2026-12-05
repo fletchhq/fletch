@@ -78,11 +78,11 @@ func requiredModules(t *testing.T, dir string) []string {
 }
 
 // TestStdlibOnlyLeaves: crest (all of crest, crest/ast, crest/plugin,
-// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, alpine, and live/wasm need
+// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, alpine, ai, and live/wasm need
 // nothing outside the standard library and import no other Fletch module,
 // tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "auth/totp", "auth/passkey", "billing/stripe", "pdf", "alpine"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "auth/totp", "auth/passkey", "billing/stripe", "pdf", "alpine", "ai"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {
@@ -269,6 +269,9 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"quiver/sqs", []string{"quiver"}, false},
 		{"quiver/sqlite", []string{"quiver"}, false},
 		{"quiver/goqite", []string{"quiver", "quiver/sqlite"}, false},
+		{"ai/openai", []string{"ai"}, true},
+		{"ai/anthropic", []string{"ai"}, true},
+		{"ai/gemini", []string{"ai"}, true},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			t.Setenv("CGO_ENABLED", "0")
@@ -329,6 +332,22 @@ func TestRootDoesNotRequireAdmin(t *testing.T) {
 	}
 }
 
+// TestRootDoesNotRequireAI: the dev dashboard's AI panel takes its data
+// through DevPanel funcs, so neither the meta-module nor any package an app
+// binary links pulls in ai or its drivers.
+func TestRootDoesNotRequireAI(t *testing.T) {
+	for _, m := range requiredModules(t, ".") {
+		if m == root+"/ai" || strings.HasPrefix(m, root+"/ai/") {
+			t.Errorf("%s requires %s", root, m)
+		}
+	}
+	for _, p := range deps(t, ".", true, ".") {
+		if p.path == root+"/ai" || strings.HasPrefix(p.path, root+"/ai/") {
+			t.Errorf("%s imports %s", root, p.path)
+		}
+	}
+}
+
 // TestCrestShotUsesOnlyThePublicPluginAPI: the third-party <CodeShot>
 // plugin imports only crest/ast and crest/plugin from Fletch.
 func TestCrestShotUsesOnlyThePublicPluginAPI(t *testing.T) {
@@ -372,9 +391,9 @@ func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
 }
 
 // TestNoOtelInLeavesOrRoot: OpenTelemetry stays isolated to obs and never
-// leaks into crest, router, live, quiver, data, or the root meta-module.
+// leaks into crest, router, live, quiver, data, ai, or the root meta-module.
 func TestNoOtelInLeavesOrRoot(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "."} {
+	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "ai", "."} {
 		t.Run(dir, func(t *testing.T) {
 			for _, m := range requiredModules(t, dir) {
 				if strings.HasPrefix(m, "go.opentelemetry.io/") {
