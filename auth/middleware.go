@@ -65,3 +65,28 @@ func OriginProtection(trusted ...string) (func(http.Handler) http.Handler, error
 	}
 	return cop.Handler, nil
 }
+
+// OriginProtectionFunc is OriginProtection that also asks trust about a
+// cross-origin request the static rules reject, such as one from a tenant's
+// custom domain. trust sees only requests that carry an Origin header; a
+// cross-site request without one is still rejected.
+func OriginProtectionFunc(trust func(r *http.Request, origin string) bool, trusted ...string) (func(http.Handler) http.Handler, error) {
+	cop := http.NewCrossOriginProtection()
+	for _, o := range trusted {
+		if err := cop.AddTrustedOrigin(o); err != nil {
+			return nil, fmt.Errorf("auth: trusted origin %q: %w", o, err)
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := cop.Check(r); err != nil {
+				origin := r.Header.Get("Origin")
+				if origin == "" || trust == nil || !trust(r, origin) {
+					http.Error(w, err.Error(), http.StatusForbidden)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}, nil
+}

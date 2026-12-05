@@ -128,7 +128,7 @@ func newSession(h *Handler, r *http.Request) *session {
 		cancel:  cancel,
 		mail:    make(chan any, h.mailbox),
 		subWake: make(chan struct{}, 1),
-		bind:    h.bindingKey(r),
+		bind:    h.authKey(r),
 	}
 	s.vctx = &Ctx{Context: ctx, req: r, s: s}
 	return s
@@ -333,7 +333,7 @@ func (s *session) attach(m attachMsg) {
 	s.conn = m.conn
 	s.vctx.req = m.req
 	s.timer.Stop()
-	s.h.attach(s, s.h.bindingKey(m.req))
+	s.h.attach(s, s.h.authKey(m.req))
 	s.enc = newEncoder()
 	j := m.join
 	first := !s.attached

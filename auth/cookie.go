@@ -62,6 +62,21 @@ func WithOnSessionRevoked(fn func(bindingKey string)) CookieOption {
 	return func(c *SessionCookie) { c.onRevoked = fn }
 }
 
+// WithCookieDomain sets the Domain attribute of the session cookie, such as
+// ".platform.com" to share a session across its subdomains. The default is
+// host-only.
+func WithCookieDomain(domain string) CookieOption {
+	return func(c *SessionCookie) { c.domain = func(*http.Request) string { return domain } }
+}
+
+// WithCookieDomainFunc sets the Domain attribute of the session cookie per
+// request: fn might return ".platform.com" on a platform subdomain and "",
+// host-only, on a tenant's custom domain. Logout clears the cookie with the
+// same Domain.
+func WithCookieDomainFunc(fn func(*http.Request) string) CookieOption {
+	return func(c *SessionCookie) { c.domain = fn }
+}
+
 // SessionCookie authenticates requests with an HMAC-SHA256 signed cookie that
 // carries a session id; the session itself lives in a SessionStore. It
 // implements Authenticator.
@@ -70,6 +85,7 @@ type SessionCookie struct {
 	secret []byte
 	name   string
 	path   string
+	domain func(*http.Request) string
 	secure bool
 	ttl    time.Duration
 	now    func() time.Time
@@ -116,9 +132,13 @@ func (c *SessionCookie) unsign(v string) (string, bool) {
 	return id, true
 }
 
-func (c *SessionCookie) cookie(value string, expires time.Time, maxAge int) *http.Cookie {
+func (c *SessionCookie) cookie(r *http.Request, value string, expires time.Time, maxAge int) *http.Cookie {
+	domain := ""
+	if c.domain != nil {
+		domain = c.domain(r)
+	}
 	return &http.Cookie{
-		Name: c.name, Value: value, Path: c.path, Expires: expires, MaxAge: maxAge,
+		Name: c.name, Value: value, Path: c.path, Domain: domain, Expires: expires, MaxAge: maxAge,
 		HttpOnly: true, Secure: c.secure, SameSite: http.SameSiteLaxMode,
 	}
 }
@@ -161,7 +181,7 @@ func (c *SessionCookie) LoginSession(w http.ResponseWriter, r *http.Request, ses
 	if sess.ExpiresAt.After(cookieExp) {
 		cookieExp = sess.ExpiresAt
 	}
-	http.SetCookie(w, c.cookie(c.sign(id), cookieExp, int(cookieExp.Sub(now)/time.Second)))
+	http.SetCookie(w, c.cookie(r, c.sign(id), cookieExp, int(cookieExp.Sub(now)/time.Second)))
 	return nil
 }
 
@@ -201,7 +221,7 @@ func (c *SessionCookie) Logout(w http.ResponseWriter, r *http.Request) error {
 			c.revoked(id)
 		}
 	}
-	http.SetCookie(w, c.cookie("", time.Unix(0, 0), -1))
+	http.SetCookie(w, c.cookie(r, "", time.Unix(0, 0), -1))
 	return nil
 }
 

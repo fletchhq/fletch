@@ -959,6 +959,7 @@ auth: func NewSessionCookie(SessionStore, []byte, ...CookieOption) (*SessionCook
 auth: func NewSessionID() (string, error)
 auth: func NoAuth() Authenticator
 auth: func OriginProtection(...string) (func(net/http.Handler) net/http.Handler, error)
+auth: func OriginProtectionFunc(func(*net/http.Request, string) bool, ...string) (func(net/http.Handler) net/http.Handler, error)
 auth: func RequireUser(net/http.Handler) net/http.Handler
 auth: func SessionFromContext(context.Context) (Session, bool)
 auth: func SessionMiddleware(Authenticator) func(net/http.Handler) net/http.Handler
@@ -977,6 +978,8 @@ auth: func WithCSRFSecure(bool) CSRFOption
 auth: func WithCSRFToken(context.Context, string) context.Context
 auth: func WithClock(func() time.Time) SessionOption
 auth: func WithCookieClock(func() time.Time) CookieOption
+auth: func WithCookieDomain(string) CookieOption
+auth: func WithCookieDomainFunc(func(*net/http.Request) string) CookieOption
 auth: func WithCookieName(string) CookieOption
 auth: func WithIdleTimeout(time.Duration) CookieOption
 auth: func WithOnSessionRevoked(func(string)) CookieOption

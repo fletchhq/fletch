@@ -57,7 +57,27 @@ const wsReadLimit = 32 << 10
 // acceptSocket upgrades r: the Origin must be r's own host or match one of
 // origins, and permessage-deflate is off.
 func acceptSocket(w http.ResponseWriter, r *http.Request, origins []string) (*websocket.Conn, error) {
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: origins, CompressionMode: websocket.CompressionDisabled})
+	return accept(w, r, &websocket.AcceptOptions{OriginPatterns: origins, CompressionMode: websocket.CompressionDisabled})
+}
+
+var errOrigin = errors.New("live: origin not allowed")
+
+// acceptSocket upgrades r for h. With WithOriginCheck, h checks the Origin
+// itself, so WebSocket, SSE, and POST share one rule, and the websocket
+// library's own check is skipped.
+func (h *Handler) acceptSocket(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+	if h.originFn == nil {
+		return acceptSocket(w, r, h.origins)
+	}
+	if !h.originOK(r) {
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return nil, errOrigin
+	}
+	return accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionDisabled})
+}
+
+func accept(w http.ResponseWriter, r *http.Request, opts *websocket.AcceptOptions) (*websocket.Conn, error) {
+	c, err := websocket.Accept(w, r, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +192,8 @@ func (h *Handler) joinSession(r *http.Request, j clientMsg) (s *session, remount
 }
 
 // originOK applies the WebSocket origin rule to SSE and POST requests: no
-// Origin header, the request's own host, or a WithOriginPatterns match.
+// Origin header, the request's own host, a WithOriginPatterns match, or,
+// last, WithOriginCheck.
 func (h *Handler) originOK(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	if o == "" {
@@ -180,6 +201,9 @@ func (h *Handler) originOK(r *http.Request) bool {
 	}
 	u, err := url.Parse(o)
 	if err != nil {
+		return false
+	}
+	if h.originFn != nil && u.Host == "" {
 		return false
 	}
 	if strings.EqualFold(u.Host, r.Host) {
@@ -190,7 +214,7 @@ func (h *Handler) originOK(r *http.Request) bool {
 			return true
 		}
 	}
-	return false
+	return h.originFn != nil && h.originFn(r, u)
 }
 
 func isEventStream(r *http.Request) bool {
@@ -338,7 +362,7 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(errFrame(m.Ref, map[string]string{"code": "W6011", "msg": "stream closed"}))
 		return
 	}
-	if h.binding != nil && h.bindingKey(r) != c.bind {
+	if h.bound() && h.bindingKey(r) != c.bind {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write(errFrame(m.Ref, map[string]string{"code": "W6007", "msg": "session belongs to another auth session"}))
 		return
