@@ -43,6 +43,7 @@ func (in *ListTasks) Authorize(ctx context.Context) error {
 - A route anyone may call embeds `fletch.Public` (`router.Public` without the meta-module).
 - `Authorize` returning an error answers 403; a `*router.StatusError` picks the status.
 - `form` and `query` tags take a `trim` option for string fields: `form:"email,trim"` trims spaces before `validate` runs.
+- Typed routes also handle Precognition validate-only requests (`Precognition: true`, optional `Precognition-Validate-Only`) automatically: auth, middleware, binding, and validation run as usual, and Fletch returns `204 No Content` or `422 Unprocessable Entity` before the handler executes. See [Precognition validate-only requests](forms-and-uploads.md#precognition-validate-only-requests) for response headers, plain `http.Handler` helpers, and `ServeFast` behavior.
 
 ### Embedded mixins and shared fields
 
