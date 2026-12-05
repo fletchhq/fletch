@@ -88,7 +88,7 @@ func (m *maker) auth(ctx context.Context, stderr io.Writer) error {
 	}
 	var rerr error
 	m.edit("go.mod", func() bool {
-		rerr = ensureRequires(requires...)
+		rerr = m.ensureRequires(requires...)
 		return rerr == nil
 	})
 	if rerr != nil {

@@ -169,7 +169,7 @@ func TestSyncWritesEveryFile(t *testing.T) {
 
 func skillPaths() []string {
 	var out []string
-	for _, topic := range []string{"live-components", "modules", "data-and-migrations", "routes-and-auth", "jobs-and-schedule", "testing", "config-and-credentials", "storage", "pubsub-and-events", "alpine-and-assets", "images-and-uploads", "crest-plugins", "multi-node", "admin-dashboards", "hosting-and-domains", "ai", "mcp", "agents", "converse"} {
+	for _, topic := range []string{"live-components", "modules", "data-and-migrations", "routes-and-auth", "jobs-and-schedule", "testing", "config-and-credentials", "storage", "pubsub-and-events", "alpine-and-assets", "images-and-uploads", "crest-plugins", "multi-node", "hosting-and-domains"} {
 		out = append(out, ".agents/skills/"+topic+"/SKILL.md")
 	}
 	return out

@@ -78,11 +78,11 @@ func requiredModules(t *testing.T, dir string) []string {
 }
 
 // TestStdlibOnlyLeaves: crest (all of crest, crest/ast, crest/plugin,
-// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, alpine, ai, ai/mcp, and live/wasm need
+// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, alpine, and live/wasm need
 // nothing outside the standard library and import no other Fletch module,
 // tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "auth/totp", "auth/passkey", "billing/stripe", "pdf", "alpine", "ai", "ai/mcp"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "auth/totp", "auth/passkey", "pdf", "alpine"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {
@@ -138,31 +138,6 @@ func TestNoCrossFletchLeaves(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestDomainsNeedsOnlyXNet: domains requires no other Fletch module, and
-// outside the standard library links only golang.org/x/net (idna and
-// publicsuffix; its tests also use dns/dnsmessage) and the golang.org/x/text
-// packages idna needs. The module graph of x/net itself is not checked.
-func TestDomainsNeedsOnlyXNet(t *testing.T) {
-	t.Setenv("CGO_ENABLED", "0")
-	self := modulePath(t, "domains")
-	allowed := []string{self, "golang.org/x/net", "golang.org/x/text"}
-	for _, m := range requiredModules(t, "domains") {
-		if isFletch(m) && m != self {
-			t.Errorf("%s requires %s", self, m)
-		}
-	}
-	for _, p := range deps(t, "domains", true, "./...") {
-		if !p.std && !slices.Contains(allowed, p.module) {
-			t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
-		}
-	}
-	for _, p := range deps(t, "domains", false, "./...") {
-		if p.module == "golang.org/x/net" && !slices.Contains([]string{"golang.org/x/net/idna", "golang.org/x/net/publicsuffix"}, p.path) {
-			t.Errorf("%s links %s; only idna and publicsuffix are allowed outside tests", self, p.path)
-		}
 	}
 }
 
@@ -269,14 +244,6 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"quiver/sqs", []string{"quiver"}, false},
 		{"quiver/sqlite", []string{"quiver"}, false},
 		{"quiver/goqite", []string{"quiver", "quiver/sqlite"}, false},
-		{"ai/openai", []string{"ai"}, true},
-		{"ai/anthropic", []string{"ai"}, true},
-		{"ai/gemini", []string{"ai"}, true},
-		{"ai/bedrock", []string{"ai"}, false},
-		{"ai/vertex", []string{"ai", "ai/gemini"}, false},
-		// ai/agent's leaves come with it; TestAIRuntimeDependsOnlyOnLeaves
-		// holds ai/nock's own imports to ai, ai/agent, and nock.
-		{"ai/nock", []string{"ai", "ai/agent", "nock", "quiver", "pubsub", "router", "audit", "cli"}, false},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			t.Setenv("CGO_ENABLED", "0")
@@ -302,128 +269,58 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 	}
 }
 
-// TestAdminDependsOnlyOnLeaves: admin requires, from Fletch, only the leaf
-// modules its views, auth, data, jobs, events, and file layers use, tests
-// included. It never requires the root meta-module or an adapter.
-func TestAdminDependsOnlyOnLeaves(t *testing.T) {
-	t.Setenv("CGO_ENABLED", "0")
-	self := modulePath(t, "admin")
-	allowed := []string{self}
-	for _, m := range []string{"alpine", "audit", "auth", "auth/rbac", "crest", "images", "live", "nock", "pubsub", "quiver", "router", "storage"} {
-		allowed = append(allowed, root+"/"+m)
-	}
-	for _, m := range requiredModules(t, "admin") {
-		if isFletch(m) && !slices.Contains(allowed, m) {
-			t.Errorf("%s requires %s", self, m)
-		}
-	}
-	for _, p := range deps(t, "admin", true, "./...") {
-		if isFletch(p.path) && !slices.Contains(allowed, p.module) {
-			t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
-		}
-	}
+// ecosystemModule is the module path prefix of the standalone ecosystem
+// repositories: sight, aikit, domains, tally, and the ones after them.
+const ecosystemModule = "github.com/fletchhq/"
+
+func isEcosystem(path string) bool {
+	return strings.HasPrefix(path, ecosystemModule) && !isFletch(path)
 }
 
-// TestAIRuntimeDependsOnlyOnLeaves: ai/agent requires, from Fletch, only
-// the stdlib-only leaves it builds on, tests included. The packages of
-// ai/live, ai/nock, and ai/converse import only their contract from Fletch; their module
-// graphs, tests included, add nothing beyond the contract and ai/agent's
-// leaves.
-func TestAIRuntimeDependsOnlyOnLeaves(t *testing.T) {
-	agentLeaves := []string{"ai", "quiver", "pubsub", "router", "audit", "cli"}
-	for _, c := range []struct {
-		dir      string
-		contract []string
-	}{
-		{"ai/agent", agentLeaves},
-		{"ai/live", []string{"ai", "ai/agent", "live", "crest"}},
-		{"ai/nock", []string{"ai", "ai/agent", "nock"}},
-		{"ai/converse", []string{"ai", "ai/agent", "quiver", "router"}},
-	} {
-		t.Run(c.dir, func(t *testing.T) {
-			t.Setenv("CGO_ENABLED", "0")
-			self := modulePath(t, c.dir)
-			direct := []string{self}
-			for _, m := range c.contract {
-				direct = append(direct, root+"/"+m)
-			}
-			graph := slices.Clone(direct)
-			for _, m := range agentLeaves {
-				graph = append(graph, root+"/"+m)
-			}
-			for _, m := range requiredModules(t, c.dir) {
-				if isFletch(m) && !slices.Contains(graph, m) {
-					t.Errorf("%s requires %s", self, m)
-				}
-			}
-			for _, p := range deps(t, c.dir, true, "./...") {
-				if isFletch(p.path) && !slices.Contains(graph, p.module) {
-					t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
-				}
-			}
-			pkgs := deps(t, c.dir, false, "./...")
-			moduleOf := map[string]string{}
-			for _, p := range pkgs {
-				moduleOf[p.path] = p.module
-			}
-			for _, p := range pkgs {
-				if p.module != self {
-					continue
-				}
-				for _, imp := range p.imports {
-					if isFletch(imp) && !slices.Contains(direct, moduleOf[imp]) {
-						t.Errorf("%s imports %s (module %q)", p.path, imp, moduleOf[imp])
-					}
-				}
-			}
-		})
-	}
-}
-
-// TestRootDoesNotRequireAdmin: fletch.MountAdmin takes panels through a
-// structural interface, so the meta-module never pulls admin in.
-func TestRootDoesNotRequireAdmin(t *testing.T) {
-	if slices.Contains(requiredModules(t, "."), root+"/admin") {
-		t.Errorf("%s requires %s/admin", root, root)
-	}
-	for _, p := range deps(t, ".", true, ".") {
-		if p.module == root+"/admin" {
-			t.Errorf("%s imports %s", root, p.path)
-		}
-	}
-}
-
-// TestRootDoesNotRequireAI: the dev dashboard's AI panel takes its data
-// through DevPanel funcs, so no package an app binary links pulls in ai or
-// its drivers. The meta-module may require ai/mcp, and only because the
-// fletch CLI (cmd/fletch) serves `fletch mcp` with it; ax stays pure data.
-func TestRootDoesNotRequireAI(t *testing.T) {
+// TestRootRequiresNoEcosystemModule: the meta-module takes admin panels,
+// hosts, and dev dashboard panels through structural interfaces, so it
+// requires no ecosystem module except aikit/mcp, which only the fletch CLI
+// links (TestRootNeverImportsAI).
+func TestRootRequiresNoEcosystemModule(t *testing.T) {
 	for _, m := range requiredModules(t, ".") {
-		if (m == root+"/ai" || strings.HasPrefix(m, root+"/ai/")) && m != root+"/ai/mcp" {
+		if isEcosystem(m) && m != aikitMCP {
 			t.Errorf("%s requires %s", root, m)
 		}
 	}
-	for _, p := range deps(t, ".", true, ".") {
-		if p.path == root+"/ai" || strings.HasPrefix(p.path, root+"/ai/") {
-			t.Errorf("%s imports %s", root, p.path)
-		}
-	}
 }
 
-// TestCLIImportsOnlyMCPFromAI: of the AI umbrella, the fletch CLI links
-// ai/mcp and nothing else.
-func TestCLIImportsOnlyMCPFromAI(t *testing.T) {
+const aikitMCP = "github.com/fletchhq/aikit/mcp"
+
+// TestRootNeverImportsAI: the dev dashboard's AI panel takes its data
+// through DevPanel funcs, so no library package of the meta-module imports
+// aikit. Only the fletch CLI (cmd/fletch) imports aikit/mcp, for `fletch
+// mcp`; ax and obs stay free of it.
+func TestRootNeverImportsAI(t *testing.T) {
 	linked := false
-	for _, p := range deps(t, ".", false, "./cmd/fletch") {
-		switch {
-		case p.module == root+"/ai/mcp":
-			linked = true
-		case p.path == root+"/ai" || strings.HasPrefix(p.path, root+"/ai/"):
-			t.Errorf("cmd/fletch imports %s", p.path)
+	for _, p := range deps(t, ".", true, "./...") {
+		if p.module != root {
+			continue
+		}
+		for _, imp := range p.imports {
+			if !strings.HasPrefix(imp, "github.com/fletchhq/aikit") {
+				continue
+			}
+			if p.path == root+"/cmd/fletch" && (imp == aikitMCP || strings.HasPrefix(imp, aikitMCP+"/")) {
+				linked = true
+				continue
+			}
+			t.Errorf("%s imports %s; only cmd/fletch may import %s", p.path, imp, aikitMCP)
 		}
 	}
 	if !linked {
-		t.Error("cmd/fletch does not import ai/mcp; drop the requirement from go.mod")
+		t.Error("cmd/fletch does not import aikit/mcp; drop the requirement from go.mod")
+	}
+	for _, dir := range []string{"ax", "obs"} {
+		for _, m := range requiredModules(t, dir) {
+			if strings.HasPrefix(m, "github.com/fletchhq/aikit") {
+				t.Errorf("%s requires %s", dir, m)
+			}
+		}
 	}
 }
 
@@ -451,7 +348,7 @@ func TestCrestShotUsesOnlyThePublicPluginAPI(t *testing.T) {
 // TestStandaloneExamplesSkipMetaModule: the standalone examples build with
 // no fletch meta-module in their graph.
 func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
-	for _, name := range []string{"standalone-crest", "standalone-live", "standalone-ai", "crestshot"} {
+	for _, name := range []string{"standalone-crest", "standalone-live", "crestshot"} {
 		dir := filepath.Join("examples", name)
 		if _, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil {
 			t.Fatalf("%s: standalone example go.mod: %v", dir, err)
@@ -470,9 +367,9 @@ func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
 }
 
 // TestNoOtelInLeavesOrRoot: OpenTelemetry stays isolated to obs and never
-// leaks into crest, router, live, quiver, data, ai, ai/mcp, ai/agent, ai/converse, or the root meta-module.
+// leaks into crest, router, live, quiver, data, or the root meta-module.
 func TestNoOtelInLeavesOrRoot(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "ai", "ai/mcp", "ai/agent", "ai/converse", "."} {
+	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "."} {
 		t.Run(dir, func(t *testing.T) {
 			for _, m := range requiredModules(t, dir) {
 				if strings.HasPrefix(m, "go.opentelemetry.io/") {

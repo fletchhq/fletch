@@ -10,7 +10,7 @@ const aiToolSrc = `package main
 import (
 	"context"
 
-	"github.com/fletchhq/fletch/ai"
+	"github.com/fletchhq/aikit"
 )
 
 type noteIn struct {
@@ -25,9 +25,9 @@ type requestIn struct {
 	Body string ` + "`form:\"body\" validate:\"min=1\"`" + `
 }
 
-var tools = []ai.Tool{
-	ai.NewTool("add", "", func(ctx context.Context, in noteIn) (bool, error) { return true, nil }),
-	ai.NewTool[typedIn, bool]("typed", "", typed),
+var tools = []aikit.Tool{
+	aikit.NewTool("add", "", func(ctx context.Context, in noteIn) (bool, error) { return true, nil }),
+	aikit.NewTool[typedIn, bool]("typed", "", typed),
 }
 
 func typed(ctx context.Context, in typedIn) (bool, error) { return true, nil }

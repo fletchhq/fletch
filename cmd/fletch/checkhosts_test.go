@@ -42,7 +42,7 @@ import (
 	"net/http"
 
 	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/domains"
+	"github.com/fletchhq/domains"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/router"
 )
@@ -220,7 +220,7 @@ func ask(res *domains.Resolver, o domains.AskOption) []http.Handler {
 func TestCheckAskHandlerGuardIgnoresTestFilesAndOtherPackages(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFiles(t, map[string]string{
-		"bootstrap/ask_test.go": "package bootstrap\n\nimport \"github.com/fletchhq/fletch/domains\"\n\nvar _ = domains.AskHandler(nil)\n",
+		"bootstrap/ask_test.go": "package bootstrap\n\nimport \"github.com/fletchhq/domains\"\n\nvar _ = domains.AskHandler(nil)\n",
 		"bootstrap/other.go":    "package bootstrap\n\nimport domains \"example.com/other/domains\"\n\nvar _ = domains.AskHandler(nil)\n",
 	})
 	tree, err := scanTree(".")

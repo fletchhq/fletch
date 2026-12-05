@@ -19,18 +19,18 @@ var scaffoldAgentFS embed.FS
 // writes in place of the scaffold's file at the same path.
 var scaffoldAgent = loadTemplates(scaffoldAgentFS, "scaffoldagent")
 
-// scaffoldAgentModules are the Fletch modules the agent template imports
-// beyond scaffoldModules.
+// scaffoldAgentModules are the modules the agent template imports beyond
+// scaffoldModules: aikit's, at aikitVersion, and Fletch's.
 var scaffoldAgentModules = []string{
-	"github.com/fletchhq/fletch/ai",
-	"github.com/fletchhq/fletch/ai/agent",
-	"github.com/fletchhq/fletch/ai/anthropic",
-	"github.com/fletchhq/fletch/ai/converse",
-	"github.com/fletchhq/fletch/ai/gemini",
-	"github.com/fletchhq/fletch/ai/live",
-	"github.com/fletchhq/fletch/ai/mcp",
-	"github.com/fletchhq/fletch/ai/nock",
-	"github.com/fletchhq/fletch/ai/openai",
+	"github.com/fletchhq/aikit",
+	"github.com/fletchhq/aikit/agent",
+	"github.com/fletchhq/aikit/anthropic",
+	"github.com/fletchhq/aikit/converse",
+	"github.com/fletchhq/aikit/gemini",
+	"github.com/fletchhq/aikit/live",
+	"github.com/fletchhq/aikit/mcp",
+	"github.com/fletchhq/aikit/nock",
+	"github.com/fletchhq/aikit/openai",
 	"github.com/fletchhq/fletch/live",
 	"github.com/fletchhq/fletch/quiver",
 }

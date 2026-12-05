@@ -18,6 +18,10 @@ import (
 	nockgen "github.com/fletchhq/fletch/nock/gen"
 )
 
+// makeAliases are other names of make kinds: the Sight generators by the
+// module's name.
+var makeAliases = map[string]string{"sight": "resource", "admin": "resource", "sight-page": "admin-page"}
+
 const makeUsage = `usage:
   fletch make module <name>                 modules/<name>/: module, routes, handlers, service, schema/, store, views, jobs, events, policy, test
   fletch make module domains                custom domains: table, store, verify jobs, TLS ask, admin resource
@@ -33,9 +37,11 @@ const makeUsage = `usage:
                                             magic link, TOTP two-factor, sessions page, and the ui/emails they send
   fletch make email <name>                  ui/emails/<name>.{go,crest}, and ui/emails/layout.{go,crest} when missing
   fletch make resource <name> [--module m] [--table t] [--panel admin]
-                                            an admin resource over a Nock table, its admintest test, and bootstrap/admin.go
+                                            a Sight admin resource over a Nock table, its sighttest test, and
+                                            bootstrap/admin.go (also: fletch make sight|admin <name>)
   fletch make admin-page <name> [--module m] [--record <resource>]
-                                            an admin page (a Live view on admin/ui), or a record page of a resource
+                                            a Sight page (a Live view on sight/ui), or a record page of a resource
+                                            (also: fletch make sight-page <name>)
   fletch make agent <name> [--module assistant]
                                             modules/<module>/agent_<name>.go: an agent constructor
   fletch make tool <name> [--module assistant]
@@ -162,6 +168,9 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	kind, rest := fl.Arg(0), fl.Args()[1:]
+	if k, ok := makeAliases[kind]; ok {
+		kind = k
+	}
 	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "email": 1, "resource": 1, "admin-page": 1, "agent": 1, "tool": 1, "eval": 1, "mcp-server": 1, "auth": 0, "handler": 2, "live": 2, "job": 2, "policy": 2}
 	n, ok := want[kind]
 	if !ok || len(rest) != n {
@@ -333,7 +342,7 @@ func (m *maker) module(ctx context.Context, name string, stderr io.Writer) error
 		templates = domainsModuleTemplates
 		var rerr error
 		m.edit("go.mod", func() bool {
-			rerr = ensureRequires(domainsModule, adminModule, fletchModule+"/auth/rbac")
+			rerr = m.ensureRequires(domainsModule, adminModule, fletchModule+"/auth/rbac")
 			return rerr == nil
 		})
 		if rerr != nil {

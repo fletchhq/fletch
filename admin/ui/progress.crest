@@ -1,5 +1,0 @@
-<div class={p.class()}>
-  <div class="progress-head"><span class="progress-label">{p.Label}</span>{if p.percent() != ""}<span class="progress-pct mono">{p.percent()}</span>{/if}</div>
-  {if p.Max > 0}<progress max={p.Max} value={min(max(p.Value, 0), p.Max)} aria-label={p.Label}></progress>{else}<progress aria-label={p.Label}></progress>{/if}
-  {if p.Note != ""}<p class="progress-note">{p.Note}</p>{/if}
-</div>

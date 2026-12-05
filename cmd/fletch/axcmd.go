@@ -34,6 +34,8 @@ func axSyncWith(ctx context.Context, args []string, ask bool, stdin io.Reader, s
 		return 2
 	}
 	in := ax.SyncInput{Version: fletch.Version, Docs: docsFS(ctx), Skills: skillsFS(ctx)}
+	sources, listed := ecosystemSources(ctx)
+	in.Sources, in.SourcesPartial = sources, !listed
 	agentsSet := false
 	fl.Visit(func(f *flag.Flag) { agentsSet = agentsSet || f.Name == "agents" })
 	if agentsSet {

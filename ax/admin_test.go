@@ -47,6 +47,31 @@ func TestSetAdminCopiesItsInput(t *testing.T) {
 	}
 }
 
+// TestAdminPanelInspectKeepsSightPlugins: the "plugins" list of a Sight
+// panel's InspectJSON survives decoding into the inspect report.
+func TestAdminPanelInspectKeepsSightPlugins(t *testing.T) {
+	var p AdminPanelInspect
+	if err := json.Unmarshal([]byte(`{"id":"admin","path":"/admin","plugins":["audit-log","impersonate"]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRegistry("0.1.0")
+	r.SetAdmin([]AdminPanelInspect{p})
+	b, err := r.InspectJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep InspectReport
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.Admin[0].Plugins; len(got) != 2 || got[0] != "audit-log" || got[1] != "impersonate" {
+		t.Fatalf("plugins = %v\n%s", got, b)
+	}
+	if strings.Contains(string(mustJSON(t, AdminPanelInspect{ID: "x"})), "plugins") {
+		t.Error("a panel without plugins reports a plugins key")
+	}
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)

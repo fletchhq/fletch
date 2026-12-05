@@ -12,6 +12,8 @@ func TestMakeAIPartsCompile(t *testing.T) {
 	if out, errOut, code := runCLI(t, "new", "helper", "--dir", dir, "--module", "example.com/helper", "--fletch-path", root, "--template", "agent"); code != 0 {
 		t.Fatalf("new: exit %d %s %s", code, out, errOut)
 	}
+	tidyScaffold(t, dir)
+	syncAIKitSkills(t, dir)
 	t.Chdir(dir)
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "-mod=readonly")
@@ -37,7 +39,7 @@ func TestMakeAIPartsCompile(t *testing.T) {
 	}
 
 	// Use what was made, so vet sees every generated function called.
-	use := "package assistant\n\nimport (\n\t\"github.com/fletchhq/fletch\"\n\t\"github.com/fletchhq/fletch/ai/agent\"\n)\n\nfunc useTriage(a *fletch.App) error {\n\tmountTriageMCP(a, TriageTool())\n\t_, err := NewTriageAgent(offline{}, agent.MemoryStore(), TriageTool())\n\treturn err\n}\n"
+	use := "package assistant\n\nimport (\n\t\"github.com/fletchhq/fletch\"\n\t\"github.com/fletchhq/aikit/agent\"\n)\n\nfunc useTriage(a *fletch.App) error {\n\tmountTriageMCP(a, TriageTool())\n\t_, err := NewTriageAgent(offline{}, agent.MemoryStore(), TriageTool())\n\treturn err\n}\n"
 	if err := os.WriteFile("modules/assistant/use_triage.go", []byte(use), 0o644); err != nil {
 		t.Fatal(err)
 	}

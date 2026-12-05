@@ -41,6 +41,14 @@ type SyncInput struct {
 	// module) whose topic skills Sync writes; nil writes, lists, and
 	// prunes no skills.
 	Skills fs.FS
+	// Sources are the modules other than Fletch the app resolves that ship
+	// docs/ or skills/. Their skills are written, listed, and pruned with
+	// Fletch's own (when Skills is set), and their docs are indexed as
+	// <prefix>/<topic>.
+	Sources []Source
+	// SourcesPartial means the sources could not be listed: Sync then keeps
+	// the managed skills of modules other than Fletch as they are.
+	SourcesPartial bool
 	// Modular selects the guidance for the modular layout (`modules/`,
 	// `bootstrap/`). Sync sets it when the app root has either.
 	Modular bool
@@ -233,13 +241,17 @@ func renderAgentsBlock(in SyncInput) (string, []Guideline) {
 		line("")
 		line("Read `%s` (%d rules) and every rule whose globs match the files you change. Record a new rule with the record_rule tool.", RulesIndexFile, len(in.Rules))
 	}
-	skills, _ := loadSkillsFrom(in.Skills)
-	if skills = append(skills, in.userSkills...); len(skills) > 0 {
+	set, _ := in.skillSet()
+	if skills := append(set.Skills, in.userSkills...); len(skills) > 0 {
 		line("")
 		line("### Skills")
 		line("")
 		for _, s := range skills {
-			line("- `%s`: %s", skillPath(s.Name), s.Description)
+			from := ""
+			if s.Module != "" && s.Module != CoreModule {
+				from = " (" + Source{Module: s.Module}.DocPrefix() + ")"
+			}
+			line("- `%s`%s: %s", skillPath(s.Name), from, s.Description)
 		}
 	}
 	var overflow []Guideline
@@ -393,10 +405,12 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 	var res SyncResult
 	s := &syncer{dir: dir, res: &res}
 
-	skills, err := loadSkillsFrom(in.Skills)
+	set, err := in.skillSet()
 	if err != nil {
 		return res, err
 	}
+	res.Warnings = append(res.Warnings, set.Warnings...)
+	skills := set.Skills
 	agents := in.Agents
 	if agents == nil {
 		cfg, err := LoadAXConfig(dir)
@@ -456,7 +470,7 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 
 	mirror := map[string]string{}
 	if in.Skills != nil {
-		plan, err := PlanSkills(dir, in.Skills)
+		plan, err := PlanSkillSet(dir, set)
 		if err != nil {
 			return res, err
 		}
@@ -501,8 +515,8 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 		return res, err
 	}
 
-	if in.Docs != nil {
-		ix, err := BuildDocIndex(in.Docs, in.Version)
+	if in.Docs != nil || len(SourceIDs(in.Sources)) > 0 {
+		ix, err := BuildSourcesDocIndex(in.Docs, in.Sources, in.Version)
 		if err != nil {
 			return res, err
 		}
@@ -517,11 +531,15 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 	return res, nil
 }
 
-func loadSkillsFrom(fsys fs.FS) ([]Skill, error) {
-	if fsys == nil {
-		return nil, nil
+// skillSet is the skills Sync writes: none without a skills tree, else
+// Fletch's merged with those of the sources.
+func (in SyncInput) skillSet() (SkillSet, error) {
+	if in.Skills == nil {
+		return SkillSet{}, nil
 	}
-	return LoadSkills(fsys)
+	set, err := LoadSkillSet(in.Skills, in.Sources)
+	set.Partial = in.SourcesPartial
+	return set, err
 }
 
 // appModules lists the directories under dir/modules that hold a

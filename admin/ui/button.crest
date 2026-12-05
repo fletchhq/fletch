@@ -1,1 +1,0 @@
-{if b.Href != ""}<a class={b.class()} href={b.Href}>{if b.Icon != ""}<svg class="icon" aria-hidden="true"><use href={icon(b.Icon, "")}></use></svg>{/if}{b.Label}</a>{else}<button type={b.kind()} class={b.class()} disabled={b.Disabled}>{if b.Icon != ""}<svg class="icon" aria-hidden="true"><use href={icon(b.Icon, "")}></use></svg>{/if}{b.Label}</button>{/if}

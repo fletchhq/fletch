@@ -16,6 +16,11 @@ func TestNewAgentTemplateBuildsAndTests(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
+	if !strings.Contains(out, "go mod tidy && fletch ax sync") {
+		t.Errorf("fletch new --template agent does not say to run go mod tidy:\n%s", out)
+	}
+	tidyScaffold(t, dir)
+	syncAIKitSkills(t, dir)
 	for _, f := range []string{
 		"modules/assistant/agent.go", "modules/assistant/tools.go", "modules/assistant/schema.go", "modules/assistant/bot.go",
 		"modules/assistant/module.go", "modules/assistant/views/chat.crest", "modules/assistant/evals/assistant_eval_test.go",

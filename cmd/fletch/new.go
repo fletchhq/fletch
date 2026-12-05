@@ -117,7 +117,9 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	if v.js == "vite" {
 		fmt.Fprintf(stdout, "front end: cd %s && %s install\n", filepath.ToSlash(filepath.Join(*dir, "web")), v.pm)
 	}
-	if *fletchPath == "" {
+	if v.template == "agent" {
+		fmt.Fprintf(stdout, "next: cd %s && go mod tidy && fletch ax sync && fletch dev   (ax sync adds aikit's agent skills)\n", filepath.ToSlash(*dir))
+	} else if *fletchPath == "" {
 		fmt.Fprintf(stdout, "next: cd %s && go mod tidy && fletch dev\n", filepath.ToSlash(*dir))
 	} else {
 		fmt.Fprintf(stdout, "next: cd %s && fletch dev   (go test ./... runs the tests)\n", filepath.ToSlash(*dir))
@@ -174,7 +176,7 @@ func scaffoldGoModWith(module, fletchPath string, v scaffoldVariant) (gomod, gos
 	if fletchPath == "" {
 		fmt.Fprint(&b, "\nrequire (\n")
 		for _, m := range mods {
-			fmt.Fprintf(&b, "\t%s v%s\n", m, fletch.Version)
+			fmt.Fprintf(&b, "\t%s %s\n", m, requireVersion(m))
 		}
 		fmt.Fprint(&b, ")\n")
 		return b.String(), "", nil
@@ -208,7 +210,9 @@ func scaffoldGoModWith(module, fletchPath string, v scaffoldVariant) (gomod, gos
 	if v.template == "agent" {
 		var dirs []string
 		for _, m := range scaffoldAgentModules {
-			dirs = append(dirs, strings.TrimPrefix(strings.TrimPrefix(m, fletchModule), "/"))
+			if rest, ok := strings.CutPrefix(m, fletchModule+"/"); ok {
+				dirs = append(dirs, rest)
+			}
 		}
 		requires, agentSum = mergeModFiles(root, dirs, requires, nil)
 	}
@@ -221,7 +225,7 @@ func scaffoldGoModWith(module, fletchPath string, v scaffoldVariant) (gomod, gos
 	})
 	for _, m := range mods {
 		if !have[m] {
-			requires = append(requires, m+" v"+fletch.Version)
+			requires = append(requires, m+" "+requireVersion(m))
 		}
 	}
 	fmt.Fprint(&b, "\nrequire (\n")

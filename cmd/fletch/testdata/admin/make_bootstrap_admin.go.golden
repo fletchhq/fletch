@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/admin"
 	"github.com/fletchhq/fletch/auth/rbac"
+	"github.com/fletchhq/sight"
 
 	"example.com/demo/modules/catalog"
 )
@@ -25,8 +25,8 @@ func adminSubject(ctx context.Context, userID string) (rbac.Subject, error) {
 
 // adminResources lists every module's admin resources. fletch make
 // resource adds to it.
-func adminResources() []admin.Registrable {
-	var out []admin.Registrable
+func adminResources() []sight.Registrable {
+	var out []sight.Registrable
 	out = append(out, catalog.AdminResources()...)
 	return out
 }
@@ -37,7 +37,7 @@ func mountAdmin(app *fletch.App) error {
 	if err != nil {
 		return err
 	}
-	p := admin.New("admin", admin.WithPolicy(pol), admin.WithSubject(adminSubject), admin.WithState(admin.MemoryState()))
+	p := sight.New("admin", sight.WithPolicy(pol), sight.WithSubject(adminSubject), sight.WithState(sight.MemoryState()))
 	if err := p.Register(adminResources()...); err != nil {
 		return err
 	}

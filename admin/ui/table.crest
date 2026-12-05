@@ -1,9 +1,0 @@
-<div class="card table-card">
-  <div class="table-scroll">
-    <table class="table">
-      <thead><tr>{for i, col := range t.Columns key i}<th scope="col" class:num={col.Numeric}>{col.Label}</th>{/for}</tr></thead>
-      <tbody><slot /></tbody>
-    </table>
-  </div>
-  {if t.Rows == 0 && t.Empty != ""}<div class="empty"><svg class="icon icon-lg" aria-hidden="true"><use href={icon(t.EmptyIcon, "inbox")}></use></svg><p>{t.Empty}</p></div>{/if}
-</div>

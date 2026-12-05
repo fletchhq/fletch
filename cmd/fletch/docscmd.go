@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/fletchhq/fletch"
@@ -55,20 +56,65 @@ func skillsFS(ctx context.Context) fs.FS {
 	return fletchskills.FS
 }
 
-// docsIndex loads the index `fletch ax sync` wrote, or builds one.
+// docsIndex loads the index `fletch ax sync` wrote, or builds one when
+// there is none or it was written for other ecosystem modules than the app
+// resolves now.
 func docsIndex(ctx context.Context) (*ax.DocIndex, error) {
+	sources, listed := ecosystemSources(ctx)
 	if b, err := os.ReadFile(filepath.FromSlash(ax.DocsIndexFile)); err == nil {
-		if ix, err := ax.LoadDocIndex(b); err == nil {
+		if ix, err := ax.LoadDocIndex(b); err == nil && (!listed || slices.Equal(ix.Modules, ax.SourceIDs(sources))) {
 			return ix, nil
 		}
 	}
-	return ax.BuildDocIndex(docsFS(ctx), fletch.Version)
+	return ax.BuildSourcesDocIndex(docsFS(ctx), sources, fletch.Version)
+}
+
+// docSet is one tree of docs: Fletch's own, with no prefix, or an
+// ecosystem module's, whose topics are <prefix>/<topic>.
+type docSet struct {
+	prefix, module string
+	fsys           fs.FS
+}
+
+// appDocSets are Fletch's docs and those of every ecosystem module the app
+// resolves.
+func appDocSets(ctx context.Context) []docSet {
+	sets := []docSet{{module: fletchModule, fsys: docsFS(ctx)}}
+	sources, _ := ecosystemSources(ctx)
+	for _, src := range sources {
+		if src.Docs != nil {
+			sets = append(sets, docSet{prefix: src.DocPrefix(), module: src.Module, fsys: src.Docs})
+		}
+	}
+	return sets
 }
 
 type docTopic struct {
-	Topic string `json:"topic"`
-	Title string `json:"title"`
-	Path  string `json:"path"`
+	Topic  string `json:"topic"`
+	Title  string `json:"title"`
+	Path   string `json:"path"`
+	Module string `json:"module,omitempty"`
+}
+
+// allDocTopics lists the topics of every set, Fletch's first.
+func allDocTopics(sets []docSet) ([]docTopic, error) {
+	var out []docTopic
+	for _, set := range sets {
+		topics, err := docTopics(set.fsys)
+		if err != nil {
+			if set.prefix == "" {
+				return nil, err
+			}
+			continue
+		}
+		for _, t := range topics {
+			if set.prefix != "" {
+				t.Topic, t.Path, t.Module = set.prefix+"/"+t.Topic, set.prefix+"/"+t.Path, set.module
+			}
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // docTopics lists the .md files at the root of fsys, by topic name.
@@ -104,7 +150,7 @@ func docsList(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, commandUsage("docs"))
 		return 2
 	}
-	topics, err := docTopics(docsFS(ctx))
+	topics, err := allDocTopics(appDocSets(ctx))
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch:", err)
 		return 1
@@ -132,10 +178,9 @@ func docsShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, commandUsage("docs"))
 		return 2
 	}
-	fsys := docsFS(ctx)
 	topic := strings.TrimSuffix(filepath.ToSlash(fl.Arg(0)), ".md")
-	b, err := fs.ReadFile(fsys, topic+".md")
-	if err != nil || strings.Contains(topic, "/") {
+	b, err := readDocTopic(appDocSets(ctx), topic)
+	if err != nil {
 		fmt.Fprintf(stderr, "fletch docs: unknown topic %q\nrun 'fletch docs list' to see the topics\n", fl.Arg(0))
 		return 1
 	}
@@ -147,6 +192,24 @@ func docsShow(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stdout)
 	}
 	return 0
+}
+
+// readDocTopic reads a Fletch topic, or <prefix>/<topic> of an ecosystem
+// module.
+func readDocTopic(sets []docSet, topic string) ([]byte, error) {
+	prefix, name, scoped := strings.Cut(topic, "/")
+	if !scoped {
+		prefix, name = "", topic
+	}
+	if name == "" || strings.Contains(name, "/") {
+		return nil, fs.ErrNotExist
+	}
+	for _, set := range sets {
+		if set.prefix == prefix {
+			return fs.ReadFile(set.fsys, name+".md")
+		}
+	}
+	return nil, fs.ErrNotExist
 }
 
 func docsCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {

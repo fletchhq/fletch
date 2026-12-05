@@ -825,7 +825,7 @@ func checkAuth(t *sourceTree) []ax.Diagnostic {
 
 const publicKey = "\x00Public"
 
-// aiToolInputs names the types of f that are the input of an ai.NewTool:
+// aiToolInputs names the types of f that are the input of an aikit.NewTool:
 // the model fills them, not a request, so their validate tags bind nothing.
 func aiToolInputs(f *goast.File, imports map[string]string) []string {
 	var names []string
@@ -846,7 +846,7 @@ func aiToolInputs(f *goast.File, imports map[string]string) []string {
 		if !ok || sel.Sel.Name != "NewTool" {
 			return true
 		}
-		if pkg, ok := sel.X.(*goast.Ident); !ok || imports[pkg.Name] != "github.com/fletchhq/fletch/ai" {
+		if pkg, ok := sel.X.(*goast.Ident); !ok || imports[pkg.Name] != aikitModule {
 			return true
 		}
 		var in goast.Expr

@@ -7,12 +7,12 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/fletchhq/fletch/ai"
-	"github.com/fletchhq/fletch/ai/agent"
-	"github.com/fletchhq/fletch/ai/anthropic"
-	"github.com/fletchhq/fletch/ai/gemini"
-	"github.com/fletchhq/fletch/ai/mcp"
-	"github.com/fletchhq/fletch/ai/openai"
+	"github.com/fletchhq/aikit"
+	"github.com/fletchhq/aikit/agent"
+	"github.com/fletchhq/aikit/anthropic"
+	"github.com/fletchhq/aikit/gemini"
+	"github.com/fletchhq/aikit/mcp"
+	"github.com/fletchhq/aikit/openai"
 
 	"{{module}}/config"
 )
@@ -22,7 +22,7 @@ Use the tools to read and add notes; a person approves each new note.`
 
 // NewAgent builds the assistant from cfg: its model and fallbacks, its
 // tools plus those of the enabled MCP servers, and its budget.
-func NewAgent(ctx context.Context, cfg config.AIConfig, store agent.ThreadStore, tools ...ai.Tool) (*agent.Agent, error) {
+func NewAgent(ctx context.Context, cfg config.AIConfig, store agent.ThreadStore, tools ...aikit.Tool) (*agent.Agent, error) {
 	m, err := NewModel(cfg)
 	if err != nil {
 		return nil, err
@@ -38,18 +38,18 @@ func NewAgent(ctx context.Context, cfg config.AIConfig, store agent.ThreadStore,
 		opts = append(opts, agent.WithMaxSteps(cfg.MaxSteps))
 	}
 	if cfg.Budget.MaxTotalTokens > 0 {
-		opts = append(opts, agent.WithBudget(ai.MaxTotalTokens(cfg.Budget.MaxTotalTokens)))
+		opts = append(opts, agent.WithBudget(aikit.MaxTotalTokens(cfg.Budget.MaxTotalTokens)))
 	}
 	return agent.New("assistant", m, opts...)
 }
 
 // NewModel is the configured model, failing over to the fallbacks.
-func NewModel(cfg config.AIConfig) (ai.Model, error) {
+func NewModel(cfg config.AIConfig) (aikit.Model, error) {
 	primary, err := model(cfg.Provider, cfg.Model, cfg.BaseURL, cfg.APIKey.Expose())
 	if err != nil {
 		return nil, err
 	}
-	var fallbacks []ai.Model
+	var fallbacks []aikit.Model
 	for _, f := range cfg.Fallbacks {
 		m, err := model(f.Provider, f.Model, f.BaseURL, f.APIKey.Expose())
 		if err != nil {
@@ -60,10 +60,10 @@ func NewModel(cfg config.AIConfig) (ai.Model, error) {
 	if len(fallbacks) == 0 {
 		return primary, nil
 	}
-	return ai.Failover(primary, fallbacks...), nil
+	return aikit.Failover(primary, fallbacks...), nil
 }
 
-func model(provider, id, baseURL, key string) (ai.Model, error) {
+func model(provider, id, baseURL, key string) (aikit.Model, error) {
 	if provider != "" && id == "" {
 		return nil, fmt.Errorf("ai.model is empty for provider %s; set it in config/ai.yaml", provider)
 	}
@@ -85,8 +85,8 @@ func model(provider, id, baseURL, key string) (ai.Model, error) {
 // mcpTools connects to the enabled MCP servers and returns their tools and
 // names; every call of one waits for approval. A server that cannot be
 // reached is skipped with a warning.
-func mcpTools(ctx context.Context, cfg config.MCPConfig) ([]ai.Tool, []string) {
-	var tools []ai.Tool
+func mcpTools(ctx context.Context, cfg config.MCPConfig) ([]aikit.Tool, []string) {
+	var tools []aikit.Tool
 	var names []string
 	for _, s := range cfg.Servers {
 		if !s.Enabled {
@@ -119,15 +119,15 @@ const offlineText = "No model is configured yet. Set ai.provider and ai.model in
 func (offline) Provider() string { return "offline" }
 func (offline) ID() string       { return "setup" }
 
-func (offline) Generate(context.Context, *ai.Request) (*ai.Response, error) {
-	return &ai.Response{Message: ai.Assistant(offlineText), FinishReason: ai.FinishStop}, nil
+func (offline) Generate(context.Context, *aikit.Request) (*aikit.Response, error) {
+	return &aikit.Response{Message: aikit.Assistant(offlineText), FinishReason: aikit.FinishStop}, nil
 }
 
-func (o offline) Stream(ctx context.Context, req *ai.Request) iter.Seq2[ai.Event, error] {
-	return func(yield func(ai.Event, error) bool) {
+func (o offline) Stream(ctx context.Context, req *aikit.Request) iter.Seq2[aikit.Event, error] {
+	return func(yield func(aikit.Event, error) bool) {
 		res, _ := o.Generate(ctx, req)
-		if yield(ai.TextDelta{Text: offlineText}, nil) {
-			yield(ai.Finish{Response: res}, nil)
+		if yield(aikit.TextDelta{Text: offlineText}, nil) {
+			yield(aikit.Finish{Response: res}, nil)
 		}
 	}
 }

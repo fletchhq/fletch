@@ -33,6 +33,10 @@ type Skill struct {
 	Description string
 	// Source is the SKILL.md as it ships.
 	Source string
+	// Module and Version name the module the skill ships in, recorded in
+	// the managed marker; empty for a skill of no known module.
+	Module  string
+	Version string
 }
 
 // LoadSkills reads the topic skills under SkillTopicsDir of fsys, sorted
@@ -48,20 +52,11 @@ func LoadSkills(fsys fs.FS) ([]Skill, error) {
 		if !e.IsDir() {
 			continue
 		}
-		p := path.Join(SkillTopicsDir, e.Name(), "SKILL.md")
-		b, err := fs.ReadFile(fsys, p)
+		sk, err := loadSkillFile(fsys, path.Join(SkillTopicsDir, e.Name(), "SKILL.md"), e.Name())
 		if err != nil {
-			return nil, fmt.Errorf("ax: skills: %w", err)
+			return nil, err
 		}
-		src := strings.ReplaceAll(string(b), "\r\n", "\n")
-		name, desc, err := SkillFrontmatter(src)
-		if err != nil {
-			return nil, fmt.Errorf("ax: %s: %w", p, err)
-		}
-		if name != e.Name() {
-			return nil, fmt.Errorf("ax: %s: name %q does not match its directory", p, name)
-		}
-		out = append(out, Skill{Name: name, Description: desc, Source: src})
+		out = append(out, sk)
 	}
 	return out, nil
 }
@@ -118,11 +113,19 @@ func RenderSkill(s Skill, rep *InspectReport) string {
 		})
 	}
 	end := strings.Index(src, "\n---\n") + len("\n---\n")
-	return src[:end] + skillMarkerLine(s.Name) + src[end:]
+	return src[:end] + skillMarkerLineFor(s) + src[end:]
 }
 
-func skillMarkerLine(name string) string {
-	return skillMarker + name + " (fletch ax sync rewrites this file; delete this line to keep your own edits) -->\n"
+func skillMarkerLine(name string) string { return skillMarkerLineFor(Skill{Name: name}) }
+
+// skillMarkerLineFor is the managed marker of s: its name and, when known,
+// the module and version it came from.
+func skillMarkerLineFor(s Skill) string {
+	src := ""
+	if s.Module != "" {
+		src = " source=" + Source{Module: s.Module, Version: s.Version}.ID()
+	}
+	return skillMarker + s.Name + src + " (fletch ax sync rewrites this file; delete this line to keep your own edits) -->\n"
 }
 
 func reportList(kind string, rep *InspectReport) (string, bool) {
@@ -152,8 +155,9 @@ func reportList(kind string, rep *InspectReport) (string, bool) {
 }
 
 // IsManagedSkill reports whether content, the SKILL.md in directory dir of
-// SkillsDir, is one Sync owns: it has the managed marker for dir, or it is a
-// skill Sync wrote before the marker existed.
+// SkillsDir, is one Sync owns: it has the managed marker for dir, with or
+// without the source module, or it is a skill Sync wrote before the marker
+// existed.
 func IsManagedSkill(dir, content string) bool {
 	for line := range strings.Lines(content) {
 		rest, ok := strings.CutPrefix(line, skillMarker)
@@ -189,6 +193,9 @@ type SkillStatus struct {
 	Name  string     `json:"name"`
 	Path  string     `json:"path"`
 	State SkillState `json:"state"`
+	// Module is the module the skill comes from, or for a retired skill
+	// the one its marker names; empty when unknown.
+	Module string `json:"module,omitempty"`
 }
 
 // PlanSkills compares the skills under dir/SkillsDir with the topic skills
@@ -201,13 +208,22 @@ func PlanSkills(dir string, fsys fs.FS) ([]SkillStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	return PlanSkillSet(dir, SkillSet{Skills: skills})
+}
+
+// PlanSkillSet is PlanSkills for a merged SkillSet: Fletch's skills and
+// those of every source. The source and version in a managed marker do not
+// make a skill stale; only its text does. With set.Partial, a managed skill
+// not in the set is listed as retired only when its marker names Fletch.
+func PlanSkillSet(dir string, set SkillSet) ([]SkillStatus, error) {
+	skills := set.Skills
 	installed, err := readSkillFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []SkillStatus
 	for _, s := range skills {
-		st := SkillStatus{Name: s.Name, Path: skillPath(s.Name)}
+		st := SkillStatus{Name: s.Name, Path: skillPath(s.Name), Module: s.Module}
 		content, ok := installed[s.Name]
 		switch {
 		case !ok:
@@ -222,10 +238,16 @@ func PlanSkills(dir string, fsys fs.FS) ([]SkillStatus, error) {
 		out = append(out, st)
 	}
 	for _, name := range slices.Sorted(mapKeys(installed)) {
+		content := installed[name]
 		active := slices.ContainsFunc(skills, func(s Skill) bool { return s.Name == name })
-		if !active && IsManagedSkill(name, installed[name]) {
-			out = append(out, SkillStatus{Name: name, Path: skillPath(name), State: SkillRetired})
+		if active || !IsManagedSkill(name, content) {
+			continue
 		}
+		mod := ManagedSkillSource(content)
+		if set.Partial && mod != CoreModule {
+			continue
+		}
+		out = append(out, SkillStatus{Name: name, Path: skillPath(name), State: SkillRetired, Module: mod})
 	}
 	return out, nil
 }
@@ -233,7 +255,9 @@ func PlanSkills(dir string, fsys fs.FS) ([]SkillStatus, error) {
 func skillPath(name string) string { return SkillsDir + "/" + name + "/SKILL.md" }
 
 // readSkillFiles reads the SKILL.md of each directory under dir/SkillsDir.
-// Symlinked directories and files are skipped: they belong to the user.
+// A symlinked directory or SKILL.md belongs to the user: it is listed with
+// no content, so it never counts as managed or missing and Sync never
+// writes through it.
 func readSkillFiles(dir string) (map[string]string, error) {
 	root := filepath.Join(dir, filepath.FromSlash(SkillsDir))
 	entries, err := os.ReadDir(root)
@@ -245,7 +269,11 @@ func readSkillFiles(dir string) (map[string]string, error) {
 	}
 	out := map[string]string{}
 	for _, e := range entries {
-		if !e.IsDir() || e.Type()&fs.ModeSymlink != 0 {
+		if e.Type()&fs.ModeSymlink != 0 {
+			out[e.Name()] = ""
+			continue
+		}
+		if !e.IsDir() {
 			continue
 		}
 		p := filepath.Join(root, e.Name(), "SKILL.md")
@@ -257,6 +285,7 @@ func readSkillFiles(dir string) (map[string]string, error) {
 			return nil, err
 		}
 		if !st.Mode().IsRegular() {
+			out[e.Name()] = ""
 			continue
 		}
 		b, err := os.ReadFile(p)
@@ -268,10 +297,13 @@ func readSkillFiles(dir string) (map[string]string, error) {
 	return out, nil
 }
 
-// comparableSkill is a skill with line endings normalized and report
-// regions emptied.
+var markerLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(skillMarker) + `(\S+).*$`)
+
+// comparableSkill is a skill with line endings normalized, report regions
+// emptied, and the managed marker cut to the skill name.
 func comparableSkill(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = markerLine.ReplaceAllString(s, skillMarker+"$1")
 	return reportRegion.ReplaceAllString(s, "$1$4")
 }
 

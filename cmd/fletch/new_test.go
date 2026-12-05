@@ -31,6 +31,32 @@ func goIn(t *testing.T, dir string, args ...string) string {
 // scaffoldRoot is the Fletch checkout the scaffolded app builds against.
 // The scaffold mounts modules with fletch.Module and App.Mount; until the
 // checkout declares them, scaffoldRoot returns a copy that does.
+// tidyScaffold runs go mod tidy in dir, the step fletch new and fletch make
+// print when a scaffold requires a module from outside the Fletch
+// checkout, such as aikit or sight: go.sum then gets its lines from the
+// module proxy.
+func tidyScaffold(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("go", "mod", "tidy")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOFLAGS=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go mod tidy: %v\n%s", err, out)
+	}
+}
+
+// syncAIKitSkills runs fletch ax sync in an agent app after go mod tidy, as
+// fletch new tells the user to, and checks it wrote aikit's skills.
+func syncAIKitSkills(t *testing.T, dir string) {
+	t.Helper()
+	t.Chdir(dir)
+	t.Setenv("GOWORK", "off")
+	out, errOut, code := runCLI(t, "ax", "sync")
+	if code != 0 || !strings.Contains(out, "wrote .agents/skills/agents/SKILL.md") {
+		t.Fatalf("ax sync in the agent app: exit %d %s %s", code, out, errOut)
+	}
+}
+
 func scaffoldRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs("../..")
@@ -448,7 +474,10 @@ func TestScaffoldModulesMatchImports(t *testing.T) {
 	for _, s := range subs {
 		mods = append(mods, s.Module)
 	}
-	importRE := regexp.MustCompile(`"(github\.com/fletchhq/fletch(?:/[^"]*)?)"`)
+	for _, m := range []string{"", "agent", "anthropic", "bedrock", "converse", "gemini", "live", "mcp", "nock", "obs", "openai", "vertex"} {
+		mods = append(mods, strings.TrimSuffix(aikitModule+"/"+m, "/"))
+	}
+	importRE := regexp.MustCompile(`"(github\.com/fletchhq/(?:fletch|aikit)(?:/[^"]*)?)"`)
 	want := map[string]bool{}
 	agentWant := map[string]bool{}
 	for _, single := range []bool{false, true} {

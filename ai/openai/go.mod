@@ -1,5 +1,0 @@
-module github.com/fletchhq/fletch/ai/openai
-
-go 1.27
-
-require github.com/fletchhq/fletch/ai v0.2.0

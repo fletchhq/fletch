@@ -11,6 +11,13 @@ func TestMakeDomainsModule(t *testing.T) {
 	newScaffoldApp(t)
 
 	r := mustMake(t, "module", "domains")
+	if hints := strings.Join(r.Hints, "\n"); !strings.Contains(hints, "go.mod now requires github.com/fletchhq/domains and github.com/fletchhq/sight; run go mod tidy to fetch it, then fletch ax sync") {
+		t.Errorf("no go mod tidy hint: %v", r.Hints)
+	}
+	tidyScaffold(t, ".")
+	if out, errOut, code := runCLI(t, "ax", "sync"); code != 0 || !strings.Contains(out, "wrote .agents/skills/domains/SKILL.md") || !strings.Contains(out, "wrote .agents/skills/sight/SKILL.md") {
+		t.Fatalf("ax sync after make module domains: exit %d %s %s", code, out, errOut)
+	}
 	for _, want := range []string{"module.go", "routes.go", "service.go", "store.go", "schema/schema.go", "jobs.go", "events.go", "policy.go", "module_test.go", "admin_domains.go", "admin_domains_test.go", "admin.go"} {
 		if !contains(r.Files, "modules/domains/"+want) {
 			t.Errorf("make module domains did not write %s: %v", want, r.Files)
@@ -23,7 +30,7 @@ func TestMakeDomainsModule(t *testing.T) {
 		t.Error("make module domains did not run fletch gen")
 	}
 	gomod, _ := os.ReadFile("go.mod")
-	for _, want := range []string{"github.com/fletchhq/fletch/domains v", "github.com/fletchhq/fletch/admin v", "github.com/fletchhq/fletch/auth/rbac v"} {
+	for _, want := range []string{"github.com/fletchhq/domains v", "github.com/fletchhq/sight v", "github.com/fletchhq/fletch/auth/rbac v"} {
 		if !strings.Contains(string(gomod), want) {
 			t.Errorf("go.mod lacks %s:\n%s", want, gomod)
 		}

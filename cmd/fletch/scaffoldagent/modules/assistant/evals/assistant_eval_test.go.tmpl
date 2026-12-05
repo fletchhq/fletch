@@ -8,9 +8,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/fletchhq/fletch/ai"
-	"github.com/fletchhq/fletch/ai/agent"
-	"github.com/fletchhq/fletch/ai/eval"
+	"github.com/fletchhq/aikit"
+	"github.com/fletchhq/aikit/agent"
+	"github.com/fletchhq/aikit/eval"
 
 	"{{module}}/config"
 	"{{module}}/modules/assistant"
@@ -33,7 +33,7 @@ func TestAssistantEvals(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := eval.Func(func(ctx context.Context, input string) (string, error) {
-		res, err := a.Run(ctx, "", ai.User(input))
+		res, err := a.Run(ctx, "", aikit.User(input))
 		if err != nil {
 			return "", err
 		}

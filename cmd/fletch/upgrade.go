@@ -666,9 +666,14 @@ func inferAppName(module string) string {
 }
 
 // planSkillUpgrade reports, for a dry run, the managed skills fletch ax
-// sync would rewrite or prune.
+// sync would rewrite or prune, Fletch's and the ecosystem modules'.
 func planSkillUpgrade(ctx context.Context, rep *upgradeReport) {
-	plan, err := ax.PlanSkills(".", skillsFS(ctx))
+	set, err := appSkillSet(ctx)
+	if err != nil {
+		rep.Warnings = append(rep.Warnings, "planning the skills failed: "+err.Error())
+		return
+	}
+	plan, err := ax.PlanSkillSet(".", set)
 	if err != nil {
 		rep.Warnings = append(rep.Warnings, "planning the skills failed: "+err.Error())
 		return

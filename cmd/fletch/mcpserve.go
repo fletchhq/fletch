@@ -15,13 +15,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/fletchhq/aikit/mcp"
 	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/ai/mcp"
 	"github.com/fletchhq/fletch/ax"
 )
 
-// docsURIScheme names the bundled docs as MCP resources:
-// fletch-docs://<doc path without .md>.
+// docsURIScheme names the docs as MCP resources: fletch-docs://<doc path
+// without .md> for Fletch's, fletch-docs://<prefix>/<path> for an ecosystem
+// module's.
 const docsURIScheme = "fletch-docs://"
 
 // axTool serves one canonical ax tool through ai/mcp.
@@ -65,22 +66,37 @@ func (e toolErrorText) Error() string {
 }
 
 // newMCPServer is the server `fletch mcp` runs: the canonical tools, the
-// bundled docs as resources, and the topic skills as prompts.
-func newMCPServer(version string, tools []ax.Tool, call func(context.Context, string, json.RawMessage) (json.RawMessage, error), docs, skills fs.FS) (*mcp.Server, error) {
+// docs as resources, and the topic skills as prompts, Fletch's and those of
+// the ecosystem modules in sources.
+func newMCPServer(version string, tools []ax.Tool, call func(context.Context, string, json.RawMessage) (json.RawMessage, error), docs, skills fs.FS, sources []ax.Source) (*mcp.Server, error) {
 	handlers := make([]mcp.ToolHandler, len(tools))
 	for i, t := range tools {
 		handlers[i] = axTool{tool: t, call: call}
 	}
 	opts := []mcp.ServerOption{mcp.WithTools(handlers...)}
+	var rs []mcp.Resource
 	if docs != nil {
-		rs, err := docResources(docs)
+		core, err := docResources(docs, "")
 		if err != nil {
 			return nil, err
 		}
+		rs = append(rs, core...)
+	}
+	for _, src := range sources {
+		if src.Docs == nil {
+			continue
+		}
+		more, err := docResources(src.Docs, src.DocPrefix())
+		if err != nil {
+			return nil, err
+		}
+		rs = append(rs, more...)
+	}
+	if len(rs) > 0 {
 		opts = append(opts, mcp.WithResources(rs...))
 	}
 	if skills != nil {
-		ps, err := skillPrompts(skills)
+		ps, err := skillPrompts(skills, sources)
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +105,9 @@ func newMCPServer(version string, tools []ax.Tool, call func(context.Context, st
 	return mcp.NewServer(ax.MCPServerName, version, opts...), nil
 }
 
-func docResources(docs fs.FS) ([]mcp.Resource, error) {
+// docResources lists the .md files of docs, named under prefix when one is
+// given.
+func docResources(docs fs.FS, prefix string) ([]mcp.Resource, error) {
 	var out []mcp.Resource
 	err := fs.WalkDir(docs, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || path.Ext(p) != ".md" {
@@ -100,6 +118,9 @@ func docResources(docs fs.FS) ([]mcp.Resource, error) {
 			return err
 		}
 		id := strings.TrimSuffix(p, ".md")
+		if prefix != "" {
+			id = prefix + "/" + id
+		}
 		out = append(out, mcp.Resource{
 			URI: docsURIScheme + id, Name: id, Description: docTitle(b), MIMEType: "text/markdown",
 			Read: func(context.Context) ([]byte, error) { return fs.ReadFile(docs, p) },
@@ -118,11 +139,12 @@ func docTitle(md []byte) string {
 	return ""
 }
 
-func skillPrompts(skills fs.FS) ([]mcp.Prompt, error) {
-	loaded, err := ax.LoadSkills(skills)
+func skillPrompts(skills fs.FS, sources []ax.Source) ([]mcp.Prompt, error) {
+	set, err := ax.LoadSkillSet(skills, sources)
 	if err != nil {
 		return nil, err
 	}
+	loaded := set.Skills
 	out := make([]mcp.Prompt, len(loaded))
 	for i, s := range loaded {
 		body := s.Source
@@ -150,7 +172,8 @@ func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return 2
 	}
 	env := toolEnv{stderr: stderr}
-	srv, err := newMCPServer(fletch.Version, ax.Tools(), env.callTool, docsFS(ctx), skillsFS(ctx))
+	sources, _ := ecosystemSources(ctx)
+	srv, err := newMCPServer(fletch.Version, ax.Tools(), env.callTool, docsFS(ctx), skillsFS(ctx), sources)
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch mcp:", err)
 		return 1

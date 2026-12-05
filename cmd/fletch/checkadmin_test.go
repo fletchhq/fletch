@@ -27,7 +27,7 @@ import (
 	"os"
 
 	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/admin"
+	"github.com/fletchhq/sight"
 	"github.com/fletchhq/fletch/auth/rbac"
 	"github.com/fletchhq/fletch/crest/slot"
 	"github.com/fletchhq/fletch/live"
@@ -87,26 +87,26 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	p := admin.New("admin", admin.WithPolicy(pol), admin.WithSubject(func(context.Context, string) (rbac.Subject, error) {
+	p := sight.New("admin", sight.WithPolicy(pol), sight.WithSubject(func(context.Context, string) (rbac.Subject, error) {
 		return rbac.Subject{Roles: []string{"owner"}}, nil
-	}) /*TXAUDIT*/, admin.WithTxAudit(admin.SQLAudit))
-	categories := admin.NewResource("categories", admin.NockRepo[category](cats, catID, admin.Unscoped()), admin.Kind("category")).
+	}) /*TXAUDIT*/, sight.WithTxAudit(sight.SQLAudit))
+	categories := sight.NewResource("categories", sight.NockRepo[category](cats, catID, sight.Unscoped()), sight.Kind("category")).
 		Key(func(c *category) int64 { return c.ID }).
 		Title(func(c *category) string { return c.Name }).
-		Fields(admin.Text("name", admin.Get(func(c *category) string { return c.Name })).Col(catName))
-	res := admin.NewResource("items", admin.NockRepo[item](items, itemID /*SCOPE*/, admin.Unscoped()), admin.Kind("item") /*REQUIRETX*/).
+		Fields(sight.Text("name", sight.Get(func(c *category) string { return c.Name })).Col(catName))
+	res := sight.NewResource("items", sight.NockRepo[item](items, itemID /*SCOPE*/, sight.Unscoped()), sight.Kind("item") /*REQUIRETX*/).
 		Key(func(i *item) int64 { return i.ID }) /*TITLE*/.Title(func(i *item) string { return i.Name }).
 		Fields(
-			admin.Text("name", admin.Get(func(i *item) string { return i.Name })).Col(itemName /*NAMECOL*/).Required().Sortable().Searchable(),
-			admin.Money("price_cents", admin.Get(func(i *item) int64 { return i.PriceCents }), "USD").Col(itemPrice),
-			admin.Text("price_text", admin.Get(func(i *item) string { return i.PriceText })).Col(itemPriceT) /*MONEY*/,
-			admin.Text("notes", admin.Get(func(i *item) string { return i.Notes })).Col(itemNotes).Sensitive() /*SENSITIVE*/.Can("item:see-notes"),
-			admin.Number("category_id", admin.Get(func(i *item) int64 { return i.CategoryID })).Col(itemCat) /*SORT*/,
-			admin.BelongsTo("category", admin.Get(func(i *item) int64 { return i.CategoryID }), categories),
+			sight.Text("name", sight.Get(func(i *item) string { return i.Name })).Col(itemName /*NAMECOL*/).Required().Sortable().Searchable(),
+			sight.Money("price_cents", sight.Get(func(i *item) int64 { return i.PriceCents }), "USD").Col(itemPrice),
+			sight.Text("price_text", sight.Get(func(i *item) string { return i.PriceText })).Col(itemPriceT) /*MONEY*/,
+			sight.Text("notes", sight.Get(func(i *item) string { return i.Notes })).Col(itemNotes).Sensitive() /*SENSITIVE*/.Can("item:see-notes"),
+			sight.Number("category_id", sight.Get(func(i *item) int64 { return i.CategoryID })).Col(itemCat) /*SORT*/,
+			sight.BelongsTo("category", sight.Get(func(i *item) int64 { return i.CategoryID }), categories),
 		).
-		Actions(admin.Action[item, int64, struct{}]("reindex", "Reindex").Bulk().JobKind("items.reindex" /*JOB*/).
-			Queue(func(context.Context, []int64, struct{}, admin.RunInfo) (quiver.JobArgs, error) { return reindex{}, nil }))
-	res.Pages(admin.RecordPage[item, int64]("stock", "Stock", func() live.Component { return &stockPage{} } /*PAGECAN*/, admin.Can("item:stock")))
+		Actions(sight.Action[item, int64, struct{}]("reindex", "Reindex").Bulk().JobKind("items.reindex" /*JOB*/).
+			Queue(func(context.Context, []int64, struct{}, sight.RunInfo) (quiver.JobArgs, error) { return reindex{}, nil }))
+	res.Pages(sight.RecordPage[item, int64]("stock", "Stock", func() live.Component { return &stockPage{} } /*PAGECAN*/, sight.Can("item:stock")))
 	if err := p.Register(res /*REGISTER*/, categories); err != nil {
 		log.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func adminFixture(t *testing.T, swaps ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gomod = append(gomod, "\nrequire github.com/fletchhq/fletch/admin v0.0.0\n"...)
+	gomod = append(gomod, "\nrequire github.com/fletchhq/sight "+sightVersion+"\n"...)
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), gomod, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -185,17 +185,17 @@ func TestCheckAdminDiagnostics(t *testing.T) {
 		line      string
 		msg       string
 	}{
-		{"W0700", "error", []string{"itemName /*NAMECOL*/", "itemNick"}, `admin.Text("name"`, "items.nickname"},
-		{"W0701", "warning", []string{`admin.Text("price_text", admin.Get(func(i *item) string { return i.PriceText })).Col(itemPriceT) /*MONEY*/`,
-			`admin.Money("price_text", admin.Get(func(i *item) int64 { return i.PriceCents }), "USD").ColJSON(nock.NewCol[[]byte]("items", "price_text"))`}, `admin.Money("price_text"`, "not an integer"},
-		{"W0702", "error", []string{`"items.reindex" /*JOB*/`, `"items.rebuild"`}, `admin.Action[item, int64, struct{}]("reindex"`, `no quiver.Handle handles "items.rebuild"`},
-		{"W0703", "error", []string{"res /*REGISTER*/, categories", "res"}, `admin.BelongsTo("category"`, `points at "categories", which is not registered`},
-		{"W0704", "warning", []string{`.Sensitive() /*SENSITIVE*/.Can("item:see-notes")`, `.Sensitive()`}, `admin.Text("notes"`, `Sensitive field "notes"`},
-		{"W0705", "info", []string{`.Col(itemCat) /*SORT*/`, `.Col(itemCat).Sortable()`}, `admin.Number("category_id"`, "has no index"},
-		{"W0706", "error", []string{`/*TITLE*/.Title(func(i *item) string { return i.Name })`, ``}, `admin.NewResource("items"`, `has no Title`},
-		{"W0707", "error", []string{`/*TXAUDIT*/, admin.WithTxAudit(admin.SQLAudit)`, ``, `/*REQUIRETX*/`, `, admin.RequireTxAudit()`}, `admin.NewResource("items"`, "has no WithTxAudit"},
-		{"W0708", "warning", []string{`/*SCOPE*/, admin.Unscoped()`, ``}, `admin.NewResource("items"`, "its NockRepo has no Scope"},
-		{"W0709", "warning", []string{`/*PAGECAN*/, admin.Can("item:stock")`, ``}, `admin.RecordPage[item, int64]("stock"`, `record page "stock"`},
+		{"W0700", "error", []string{"itemName /*NAMECOL*/", "itemNick"}, `sight.Text("name"`, "items.nickname"},
+		{"W0701", "warning", []string{`sight.Text("price_text", sight.Get(func(i *item) string { return i.PriceText })).Col(itemPriceT) /*MONEY*/`,
+			`sight.Money("price_text", sight.Get(func(i *item) int64 { return i.PriceCents }), "USD").ColJSON(nock.NewCol[[]byte]("items", "price_text"))`}, `sight.Money("price_text"`, "not an integer"},
+		{"W0702", "error", []string{`"items.reindex" /*JOB*/`, `"items.rebuild"`}, `sight.Action[item, int64, struct{}]("reindex"`, `no quiver.Handle handles "items.rebuild"`},
+		{"W0703", "error", []string{"res /*REGISTER*/, categories", "res"}, `sight.BelongsTo("category"`, `points at "categories", which is not registered`},
+		{"W0704", "warning", []string{`.Sensitive() /*SENSITIVE*/.Can("item:see-notes")`, `.Sensitive()`}, `sight.Text("notes"`, `Sensitive field "notes"`},
+		{"W0705", "info", []string{`.Col(itemCat) /*SORT*/`, `.Col(itemCat).Sortable()`}, `sight.Number("category_id"`, "has no index"},
+		{"W0706", "error", []string{`/*TITLE*/.Title(func(i *item) string { return i.Name })`, ``}, `sight.NewResource("items"`, `has no Title`},
+		{"W0707", "error", []string{`/*TXAUDIT*/, sight.WithTxAudit(sight.SQLAudit)`, ``, `/*REQUIRETX*/`, `, sight.RequireTxAudit()`}, `sight.NewResource("items"`, "has no WithTxAudit"},
+		{"W0708", "warning", []string{`/*SCOPE*/, sight.Unscoped()`, ``}, `sight.NewResource("items"`, "its NockRepo has no Scope"},
+		{"W0709", "warning", []string{`/*PAGECAN*/, sight.Can("item:stock")`, ``}, `sight.RecordPage[item, int64]("stock"`, `record page "stock"`},
 	} {
 		t.Run(c.code, func(t *testing.T) {
 			adminFixture(t, c.swaps...)
@@ -228,12 +228,12 @@ func TestRequiresAdmin(t *testing.T) {
 		gomod string
 		want  bool
 	}{
-		{"module x\n\nrequire github.com/fletchhq/fletch/admin v0.1.0\n", true},
-		{"module x\n\nrequire (\n\tgithub.com/fletchhq/fletch v0.1.0\n\tgithub.com/fletchhq/fletch/admin v0.1.0 // indirect\n)\n", true},
+		{"module x\n\nrequire github.com/fletchhq/sight v0.1.0\n", true},
+		{"module x\n\nrequire (\n\tgithub.com/fletchhq/fletch v0.1.0\n\tgithub.com/fletchhq/sight v0.1.0 // indirect\n)\n", true},
 		{"module x\n\nrequire github.com/fletchhq/fletch v0.1.0\n", false},
-		{"module x\n\nreplace github.com/fletchhq/fletch/admin => ../admin\n", false},
-		{"module x\n\nrequire github.com/fletchhq/fletch/adminx v0.1.0\n", false},
-		{"module x\n\nrequire github.com/fletchhq/fletch v0.1.0\n\nreplace (\n\tgithub.com/fletchhq/fletch/admin => /src/admin\n)\n", false},
+		{"module x\n\nreplace github.com/fletchhq/sight => ../sight\n", false},
+		{"module x\n\nrequire github.com/fletchhq/sightx v0.1.0\n", false},
+		{"module x\n\nrequire github.com/fletchhq/fletch v0.1.0\n\nreplace (\n\tgithub.com/fletchhq/sight => /src/sight\n)\n", false},
 	} {
 		if got := requiresAdmin([]byte(c.gomod)); got != c.want {
 			t.Errorf("requiresAdmin(%q) = %v", c.gomod, got)

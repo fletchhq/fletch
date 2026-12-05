@@ -43,7 +43,7 @@ func TestEmbeddedSkillsStandAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(topics) < 15 {
+	if len(topics) < 14 {
 		t.Fatalf("%d topic skills", len(topics))
 	}
 	res, err := ax.Sync(".", ax.SyncInput{Version: "0.1.0", Skills: skills.FS})
@@ -115,7 +115,11 @@ func TestSkillsAreWellFormed(t *testing.T) {
 			t.Errorf("fletch/SKILL.md does not route to %s", s.Name)
 		}
 	}
-	if !slices.ContainsFunc(topics, func(s ax.Skill) bool { return s.Name == "admin-dashboards" }) {
-		t.Error("no admin-dashboards topic")
+	// These topics ship with sight and aikit, whose skills fletch ax sync
+	// installs from go.mod; a copy here would shadow them.
+	for _, moved := range []string{"admin-dashboards", "ai", "mcp", "agents", "converse"} {
+		if slices.ContainsFunc(topics, func(s ax.Skill) bool { return s.Name == moved }) {
+			t.Errorf("topic %s belongs to an ecosystem module", moved)
+		}
 	}
 }

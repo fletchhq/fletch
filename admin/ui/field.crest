@@ -1,1 +1,0 @@
-<div class="field" class:has-error={f.Error != ""}><label class="label" for={f.For}><span class="label-text">{f.Label}</span>{if f.Required}<span class="req" aria-hidden="true">*</span>{/if}</label><slot />{if f.Error != ""}<p class="error" role="alert">{f.Error}</p>{else if f.Help != ""}<p class="help">{f.Help}</p>{/if}</div>
