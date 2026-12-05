@@ -48,7 +48,8 @@ const followPoll = 100 * time.Millisecond
 // Follow yields the turn's events with Seq above after: first those in the
 // event log, then new ones as they are published (or, without a broker, as
 // they are logged). It ends with a status event (nil Event) once the turn
-// finishes or waits for approval, or when ctx is done.
+// finishes or waits for a decision, or when ctx is done. A turn whose
+// approvals are all decided is followed until it runs again and stops.
 func (a *Agent) Follow(ctx context.Context, turn TurnID, after int64) iter.Seq2[TurnEvent, error] {
 	return func(yield func(TurnEvent, error) bool) {
 		if a.store == nil {
@@ -106,7 +107,7 @@ func (a *Agent) Follow(ctx context.Context, turn TurnID, after int64) iter.Seq2[
 			yield(TurnEvent{}, err)
 			return
 		}
-		if paused(t.Status) {
+		if waiting(t) {
 			finish(t)
 			return
 		}
@@ -128,7 +129,7 @@ func (a *Agent) Follow(ctx context.Context, turn TurnID, after int64) iter.Seq2[
 					yield(TurnEvent{}, err)
 					return
 				}
-				if paused(t.Status) {
+				if waiting(t) {
 					finish(t)
 					return
 				}
@@ -157,9 +158,25 @@ func (a *Agent) Follow(ctx context.Context, turn TurnID, after int64) iter.Seq2[
 	}
 }
 
-// paused reports whether a turn in state s runs no more without a decision
-// or a new message.
+// paused reports whether a run that published status s has ended.
 func paused(s Status) bool { return s.Final() || s == StatusAwaitingApproval }
+
+// waiting reports whether t runs no more without a decision or a new
+// message. A turn whose approvals are all decided is about to resume.
+func waiting(t *Turn) bool {
+	if t.Status.Final() {
+		return true
+	}
+	if t.Status != StatusAwaitingApproval {
+		return false
+	}
+	for _, ap := range t.Approvals {
+		if ap.Status == ApprovalPending {
+			return true
+		}
+	}
+	return false
+}
 
 // Resolve records decision d on the approval and audits it as
 // approval.resolved with the context's recorder. Of concurrent decisions
