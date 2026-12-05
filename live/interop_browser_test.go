@@ -30,7 +30,7 @@ func (v *payView) HandleEvent(c *Ctx, name string, payload json.RawMessage) erro
 	switch name {
 	case "accept.token":
 		var p struct{ Token string }
-		json.Unmarshal(payload, &p)
+		_ = json.Unmarshal(payload, &p)
 		if p.Token != "tok_9" {
 			return nil
 		}
@@ -75,11 +75,11 @@ func TestBrowserHooksIgnoreAndEmbed(t *testing.T) {
 	mux.HandleFunc("/shop", func(w http.ResponseWriter, r *http.Request) {
 		page := strings.NewReplacer("RUNTIME", client.Path(), "EMBED", string(EmbedHTML("/live/cart", ""))).Replace(shopPage)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(page))
+		_, _ = w.Write([]byte(page))
 	})
 	mux.HandleFunc("/thanks", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(`<!doctype html><p id="done">thanks</p>`))
+		_, _ = w.Write([]byte(`<!doctype html><p id="done">thanks</p>`))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -98,7 +98,7 @@ func TestBrowserHooksIgnoreAndEmbed(t *testing.T) {
 	lh.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	lh.closeSessions(ctx, all, closeMsg{code: websocket.StatusGoingAway, reason: "test", change: SessionExpire})
+	_ = lh.closeSessions(ctx, all, closeMsg{code: websocket.StatusGoingAway, reason: "test", change: SessionExpire})
 	waitUntil(t, "the client to remount", func() bool {
 		lh.mu.Lock()
 		defer lh.mu.Unlock()

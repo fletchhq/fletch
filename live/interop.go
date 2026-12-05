@@ -154,7 +154,7 @@ func (s *session) closeWith(m closeMsg) {
 	defer close(m.done)
 	if conn := s.conn; conn != nil {
 		if m.frame != nil {
-			conn.write(s.ctx, 0, m.frame)
+			_ = conn.write(s.ctx, 0, m.frame)
 		}
 		go conn.close(m.code, m.reason)
 	}
@@ -228,7 +228,7 @@ func (h *Handler) EvictBinding(key string) int {
 	h.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	h.closeSessions(ctx, list, closeMsg{
+	_ = h.closeSessions(ctx, list, closeMsg{
 		frame: errFrame(0, map[string]string{"code": CodeSessionRevoked, "msg": "session revoked"}),
 		code:  websocket.StatusPolicyViolation, reason: "session revoked", change: SessionEvict,
 	})

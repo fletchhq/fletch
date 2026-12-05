@@ -79,6 +79,6 @@ func writeErrorPage(c *Ctx, status int, err error) bool {
 	}
 	c.rw().Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.rw().WriteHeader(status)
-	io.WriteString(c.rw(), b.String())
+	_, _ = io.WriteString(c.rw(), b.String())
 	return true
 }

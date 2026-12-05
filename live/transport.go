@@ -83,7 +83,7 @@ type wsConn struct{ c *websocket.Conn }
 
 func (w *wsConn) write(ctx context.Context, _ int, b []byte) error { return writeRaw(ctx, w.c, b) }
 func (w *wsConn) close(code websocket.StatusCode, reason string)   { w.c.Close(code, reason) }
-func (w *wsConn) drop()                                            { w.c.CloseNow() }
+func (w *wsConn) drop()                                            { _ = w.c.CloseNow() }
 
 // sseFrame is one frame queued for an SSE stream.
 type sseFrame struct {
@@ -255,7 +255,7 @@ func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 		} else {
 			w.WriteHeader(http.StatusOK)
 		}
-		writeSSE(w, 0, errFrame(0, map[string]string{"code": jerr.code, "msg": jerr.msg}))
+		_ = writeSSE(w, 0, errFrame(0, map[string]string{"code": jerr.code, "msg": jerr.msg}))
 		rc.Flush()
 		return
 	}
@@ -294,7 +294,7 @@ func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 			for {
 				select {
 				case f := <-c.out:
-					writeSSE(w, f.seq, f.b)
+					_ = writeSSE(w, f.seq, f.b)
 				default:
 					rc.Flush()
 					return
@@ -335,20 +335,20 @@ func (h *Handler) servePost(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if c == nil {
 		w.WriteHeader(http.StatusGone)
-		w.Write(errFrame(m.Ref, map[string]string{"code": "W6011", "msg": "stream closed"}))
+		_, _ = w.Write(errFrame(m.Ref, map[string]string{"code": "W6011", "msg": "stream closed"}))
 		return
 	}
 	if h.binding != nil && h.bindingKey(r) != c.bind {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write(errFrame(m.Ref, map[string]string{"code": "W6007", "msg": "session belongs to another auth session"}))
+		_, _ = w.Write(errFrame(m.Ref, map[string]string{"code": "W6007", "msg": "session belongs to another auth session"}))
 		return
 	}
 	if !c.s.offer(m.event(c)) {
 		b := errFrame(m.Ref, map[string]string{"code": "W6002", "msg": "session mailbox is full"})
-		c.write(r.Context(), 0, b)
+		_ = c.write(r.Context(), 0, b)
 		c.drop()
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write(b)
+		_, _ = w.Write(b)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

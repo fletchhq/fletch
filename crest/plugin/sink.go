@@ -36,6 +36,8 @@ func DirSink(dir, urlPrefix string) *DirAssetSink {
 	return &DirAssetSink{dir: dir, prefix: strings.TrimSuffix(urlPrefix, "/")}
 }
 
+// Emit writes data to the sink's directory as <kind>.<hash>.<ext> and
+// returns its reference. Emitting identical bytes again is a no-op.
 func (s *DirAssetSink) Emit(ctx context.Context, kind, ext string, data []byte) (AssetRef, error) {
 	if err := ctx.Err(); err != nil {
 		return AssetRef{}, err

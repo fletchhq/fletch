@@ -14,8 +14,8 @@ type denyInput struct {
 	Name string `query:"name"`
 }
 
-func (d denyInput) Authorize(ctx context.Context) error {
-	if d.Name == "root" {
+func (in denyInput) Authorize(ctx context.Context) error {
+	if in.Name == "root" {
 		return nil
 	}
 	return errors.New("not allowed")

@@ -48,7 +48,7 @@ func TestWriteHTMLNeutralizesUnsafeAttrs(t *testing.T) {
 		Dynamic: map[int]any{0: "javascript:alert(1)", 1: "alert(1)"},
 	}
 	var b bytes.Buffer
-	WriteHTML(&b, r)
+	_ = WriteHTML(&b, r)
 	if got, want := b.String(), `<a href="`+UnsafeURL+`">x</a>`; got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}

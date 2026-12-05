@@ -77,12 +77,12 @@ func TestHandlerTableIsCapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.CloseNow()
-	c.Write(ctx, websocket.MessageText, []byte(`{"t":"join","sid":"`+sid+`","fp":"`+manyTpl.Fingerprint+`"}`))
+	_ = c.Write(ctx, websocket.MessageText, []byte(`{"t":"join","sid":"`+sid+`","fp":"`+manyTpl.Fingerprint+`"}`))
 	if _, f, err := c.Read(ctx); err != nil || !strings.Contains(string(f), `"t":"mount"`) {
 		t.Fatalf("join: %s %v", f, err)
 	}
-	c.Write(ctx, websocket.MessageText, []byte(`{"t":"evt","ref":1,"h":"h0"}`))
-	c.Write(ctx, websocket.MessageText, []byte(`{"t":"evt","ref":2,"h":"h0"}`))
+	_ = c.Write(ctx, websocket.MessageText, []byte(`{"t":"evt","ref":1,"h":"h0"}`))
+	_ = c.Write(ctx, websocket.MessageText, []byte(`{"t":"evt","ref":2,"h":"h0"}`))
 	var frames []string
 	for {
 		_, f, err := c.Read(ctx)
@@ -107,7 +107,7 @@ func TestInvalidUTF8TextFailsTheConnection(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	conn.Write(ctx, websocket.MessageText, []byte("{\"t\":\"ping\",\"x\":\"\xff\xfe\"}"))
+	_ = conn.Write(ctx, websocket.MessageText, []byte("{\"t\":\"ping\",\"x\":\"\xff\xfe\"}"))
 	_, f, err := conn.Read(ctx)
 	if websocket.CloseStatus(err) != websocket.StatusInvalidFramePayloadData {
 		t.Fatalf("after invalid UTF-8 text: frame %q err %v, want close 1007", f, err)

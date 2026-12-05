@@ -123,7 +123,9 @@ func multipartFiles(t *testing.T, fields map[string]string, files map[string][]i
 	var b bytes.Buffer
 	mw := multipart.NewWriter(&b)
 	for k, v := range fields {
-		mw.WriteField(k, v)
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatalf("mw.WriteField: %v", err)
+		}
 	}
 	for name, sizes := range files {
 		for i, n := range sizes {
@@ -131,7 +133,7 @@ func multipartFiles(t *testing.T, fields map[string]string, files map[string][]i
 			if err != nil {
 				t.Fatal(err)
 			}
-			fw.Write(bytes.Repeat([]byte{'x'}, n))
+			_, _ = fw.Write(bytes.Repeat([]byte{'x'}, n))
 		}
 	}
 	mw.Close()

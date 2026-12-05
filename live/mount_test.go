@@ -67,7 +67,9 @@ func TestRemountHandsOutNewSid(t *testing.T) {
 		Rec, Sid string
 		Seq      int
 	}
-	json.Unmarshal([]byte(h.recv(c)), &mount)
+	if err := json.Unmarshal([]byte(h.recv(c)), &mount); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if mount.Rec != "remount" || mount.Sid == "" || mount.Sid == sid {
 		t.Fatalf("remount = %+v, old sid %s", mount, sid)
 	}

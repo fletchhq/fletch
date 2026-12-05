@@ -33,7 +33,9 @@ func TestCheckMapsGoErrorsToTemplate(t *testing.T) {
 		t.Fatalf("Check wrote generated code: %v", err)
 	}
 
-	os.WriteFile(filepath.Join(dir, "board.crest"), []byte("<ul>{for _, t := range b.Tasks key t.Title}<li>{t.Title}</li>{/for}</ul>\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "board.crest"), []byte("<ul>{for _, t := range b.Tasks key t.Title}<li>{t.Title}</li>{/for}</ul>\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if diags, err := New().Check(context.Background(), dir); err != nil || len(diags) != 0 {
 		t.Fatalf("clean package: %v %+v", err, diags)
 	}

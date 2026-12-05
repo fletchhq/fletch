@@ -352,7 +352,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body.WriteString(` data-f-transport="sse"`)
 	}
 	body.WriteString(`>`)
-	slot.WriteHTML(&body, &out)
+	_ = slot.WriteHTML(&body, &out)
 	nonce := ""
 	if h.nonce != nil {
 		nonce = h.nonce(r)
@@ -360,7 +360,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body.WriteString(`</div>` + scriptTag(h.runtimeURL, nonce))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	h.layout(w, r, body.Bytes())
+	_ = h.layout(w, r, body.Bytes())
 }
 
 var errFull = errors.New("live: session limit reached")
@@ -639,7 +639,7 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	s, remount, jerr := h.joinSession(r, j)
 	if jerr != nil {
-		writeErr(ctx, wc, 0, jerr.code, jerr.msg)
+		_ = writeErr(ctx, wc, 0, jerr.code, jerr.msg)
 		c.Close(jerr.status, jerr.reason)
 		return
 	}
@@ -660,10 +660,10 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		switch m.T {
 		case "ping":
-			writeFrame(ctx, c, map[string]any{"t": "pong"})
+			_ = writeFrame(ctx, c, map[string]any{"t": "pong"})
 		case "evt", "push":
 			if !s.offer(m.event(wc)) {
-				writeErr(ctx, wc, m.Ref, "W6002", "session mailbox is full")
+				_ = writeErr(ctx, wc, m.Ref, "W6002", "session mailbox is full")
 				c.Close(websocket.StatusTryAgainLater, "mailbox full")
 				s.post(context.Background(), detachMsg{conn: wc})
 				return

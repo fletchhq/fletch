@@ -128,11 +128,11 @@ func (c *conn) handshake(tc *tls.Conn) bool {
 	if d <= 0 {
 		d = 10 * time.Second
 	}
-	tc.SetDeadline(time.Now().Add(d))
+	_ = tc.SetDeadline(time.Now().Add(d))
 	if err := tc.Handshake(); err != nil {
 		return false
 	}
-	tc.SetDeadline(time.Time{})
+	_ = tc.SetDeadline(time.Time{})
 	st := tc.ConnectionState()
 	c.tlsState = &st
 	return true
@@ -210,9 +210,9 @@ func (c *conn) setReadDeadline(idle bool) {
 			d = cfg.readTimeout
 		}
 		if d > 0 {
-			c.nc.SetReadDeadline(time.Now().Add(d))
+			_ = c.nc.SetReadDeadline(time.Now().Add(d))
 		} else if c.served > 0 {
-			c.nc.SetReadDeadline(time.Time{})
+			_ = c.nc.SetReadDeadline(time.Time{})
 		}
 		return
 	}
@@ -220,7 +220,7 @@ func (c *conn) setReadDeadline(idle bool) {
 		if c.headStart.IsZero() {
 			c.headStart = time.Now()
 		}
-		c.nc.SetReadDeadline(c.headStart.Add(cfg.headerTimeout))
+		_ = c.nc.SetReadDeadline(c.headStart.Add(cfg.headerTimeout))
 	}
 }
 
@@ -232,9 +232,9 @@ func (c *conn) setBodyDeadline() {
 		return
 	}
 	if cfg.readTimeout > 0 && !c.headStart.IsZero() {
-		c.nc.SetReadDeadline(c.headStart.Add(cfg.readTimeout))
+		_ = c.nc.SetReadDeadline(c.headStart.Add(cfg.readTimeout))
 	} else {
-		c.nc.SetReadDeadline(time.Time{})
+		_ = c.nc.SetReadDeadline(time.Time{})
 	}
 }
 
@@ -468,7 +468,7 @@ func (c *conn) appendBody(body []byte) {
 
 func (c *conn) writeDeadline() {
 	if d := c.srv.cfg.writeTimeout; d > 0 {
-		c.nc.SetWriteDeadline(time.Now().Add(d))
+		_ = c.nc.SetWriteDeadline(time.Now().Add(d))
 	}
 }
 
@@ -811,9 +811,9 @@ func (c *conn) finish() {
 	c.srv.untrack(c)
 	if c.nc != nil {
 		if tcp, ok := c.nc.(*net.TCPConn); ok && c.readErr == nil {
-			tcp.CloseWrite()
-			c.nc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-			io.CopyN(io.Discard, c.nc, 256<<10)
+			_ = tcp.CloseWrite()
+			_ = c.nc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+			_, _ = io.CopyN(io.Discard, c.nc, 256<<10)
 		}
 		c.nc.Close()
 	}

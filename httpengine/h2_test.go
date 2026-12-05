@@ -29,7 +29,7 @@ func h2Mux() *http.ServeMux {
 	mux := testMux()
 	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(100 * time.Millisecond)
-		io.WriteString(w, "slow")
+		_, _ = io.WriteString(w, "slow")
 	})
 	return mux
 }
@@ -118,6 +118,8 @@ func TestTLSALPN(t *testing.T) {
 
 func TestH2CPriorKnowledge(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, append([]Option{WithHandler(h2Mux()), WithFastHandler(FastHandlerFunc(testFast))}, d.opts...)...)
 		c := h2cClient()
 		resp, body := get(t, c, "http://"+ts.addr+"/hello?n=h2c")
@@ -132,17 +134,19 @@ func TestH2CPriorKnowledge(t *testing.T) {
 
 func TestH2CUpgrade(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, append([]Option{WithHandler(h2Mux()), WithFastHandler(FastHandlerFunc(testFast))}, d.opts...)...)
 		c, br := ts.dial(t)
 		settings := base64.RawURLEncoding.EncodeToString([]byte{0, 3, 0, 0, 0, 100})
-		io.WriteString(c, "GET /hello?n=upgraded HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: "+settings+"\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /hello?n=upgraded HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: "+settings+"\r\n\r\n")
 		resp, err := http.ReadResponse(br, nil)
 		if err != nil || resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Upgrade") != "h2c" {
 			t.Fatalf("upgrade response: %v %v", resp, err)
 		}
-		io.WriteString(c, http2.ClientPreface)
+		_, _ = io.WriteString(c, http2.ClientPreface)
 		fr := http2.NewFramer(c, br)
-		fr.WriteSettings()
+		_ = fr.WriteSettings()
 		status, body := readStream(t, fr, 1)
 		if status != "200" || body != "hello upgraded" {
 			t.Fatalf("stream 1 after Upgrade: %s %q", status, body)
@@ -165,7 +169,7 @@ func readStream(t *testing.T, fr *http2.Framer, id uint32) (string, string) {
 		switch f := f.(type) {
 		case *http2.SettingsFrame:
 			if !f.IsAck() {
-				fr.WriteSettingsAck()
+				_ = fr.WriteSettingsAck()
 			}
 		case *http2.HeadersFrame:
 			if f.StreamID != id {
@@ -350,11 +354,11 @@ func rawH2(t *testing.T, addr string) (*http2.Framer, net.Conn) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { nc.Close() })
-	nc.SetDeadline(time.Now().Add(5 * time.Second))
-	io.WriteString(nc, http2.ClientPreface)
+	_ = nc.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(nc, http2.ClientPreface)
 	fr := http2.NewFramer(nc, bufio.NewReader(nc))
 	fr.AllowIllegalWrites = true
-	fr.WriteSettings()
+	_ = fr.WriteSettings()
 	return fr, nc
 }
 
@@ -394,7 +398,7 @@ func headerBlock(fields ...string) []byte {
 	var buf bytes.Buffer
 	enc := hpack.NewEncoder(&buf)
 	for i := 0; i < len(fields); i += 2 {
-		enc.WriteField(hpack.HeaderField{Name: fields[i], Value: fields[i+1]})
+		_ = enc.WriteField(hpack.HeaderField{Name: fields[i], Value: fields[i+1]})
 	}
 	return buf.Bytes()
 }
@@ -405,46 +409,46 @@ func TestH2ProtocolErrors(t *testing.T) {
 
 	t.Run("DATA on stream 0", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WriteData(0, true, []byte("x"))
+		_ = fr.WriteData(0, true, []byte("x"))
 		expectGoAway(t, fr, http2.ErrCodeProtocol)
 	})
 	t.Run("connection window overflow", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WriteWindowUpdate(0, 1<<31-1)
+		_ = fr.WriteWindowUpdate(0, 1<<31-1)
 		expectGoAway(t, fr, http2.ErrCodeFlowControl)
 	})
 	t.Run("bad PING", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WriteRawFrame(http2.FramePing, 0, 0, []byte{1, 2, 3})
+		_ = fr.WriteRawFrame(http2.FramePing, 0, 0, []byte{1, 2, 3})
 		expectGoAway(t, fr, http2.ErrCodeFrameSize)
 	})
 	t.Run("uppercase header", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(append(get, "X-Upper", "v")...), EndStream: true, EndHeaders: true})
+		_ = fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(append(get, "X-Upper", "v")...), EndStream: true, EndHeaders: true})
 		expectRST(t, fr, 1, http2.ErrCodeProtocol)
 	})
 	t.Run("connection header", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(append(get, "connection", "close")...), EndStream: true, EndHeaders: true})
+		_ = fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(append(get, "connection", "close")...), EndStream: true, EndHeaders: true})
 		expectRST(t, fr, 1, http2.ErrCodeProtocol)
 	})
 	t.Run("missing :path", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(":method", "GET", ":scheme", "http"), EndStream: true, EndHeaders: true})
+		_ = fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(":method", "GET", ":scheme", "http"), EndStream: true, EndHeaders: true})
 		expectRST(t, fr, 1, http2.ErrCodeProtocol)
 	})
 	t.Run("interleaved CONTINUATION", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(get...), EndStream: true, EndHeaders: false})
-		fr.WritePing(false, [8]byte{})
+		_ = fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(get...), EndStream: true, EndHeaders: false})
+		_ = fr.WritePing(false, [8]byte{})
 		expectGoAway(t, fr, http2.ErrCodeProtocol)
 	})
 	t.Run("CONTINUATION", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
 		block := headerBlock(append(get, "x-long", strings.Repeat("v", 300))...)
-		fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block[:10], EndStream: true, EndHeaders: false})
-		fr.WriteContinuation(1, false, block[10:100])
-		fr.WriteContinuation(1, true, block[100:])
+		_ = fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block[:10], EndStream: true, EndHeaders: false})
+		_ = fr.WriteContinuation(1, false, block[10:100])
+		_ = fr.WriteContinuation(1, true, block[100:])
 		if status, body := readStream(t, fr, 1); status != "200" || body != "hello " {
 			t.Fatalf("headers split over CONTINUATION: %s %q", status, body)
 		}
@@ -452,21 +456,21 @@ func TestH2ProtocolErrors(t *testing.T) {
 	t.Run("stream window exceeded", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
 		post := []string{":method", "POST", ":scheme", "http", ":path", "/slow", ":authority", "x"}
-		fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(post...), EndHeaders: true})
+		_ = fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headerBlock(post...), EndHeaders: true})
 		chunk := make([]byte, 16384)
 		for range h2StreamWindow/len(chunk) + 1 {
-			fr.WriteData(1, false, chunk)
+			_ = fr.WriteData(1, false, chunk)
 		}
 		expectRST(t, fr, 1, http2.ErrCodeFlowControl)
 	})
 	t.Run("PRIORITY self-dependency", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WritePriority(3, http2.PriorityParam{StreamDep: 3})
+		_ = fr.WritePriority(3, http2.PriorityParam{StreamDep: 3})
 		expectRST(t, fr, 3, http2.ErrCodeProtocol)
 	})
 	t.Run("SETTINGS ack and PING ack", func(t *testing.T) {
 		fr, _ := rawH2(t, ts.addr)
-		fr.WritePing(false, [8]byte{1, 2, 3, 4, 5, 6, 7, 8})
+		_ = fr.WritePing(false, [8]byte{1, 2, 3, 4, 5, 6, 7, 8})
 		var gotAck, gotPong bool
 		for !gotAck || !gotPong {
 			f, err := fr.ReadFrame()
@@ -478,7 +482,7 @@ func TestH2ProtocolErrors(t *testing.T) {
 				if f.IsAck() {
 					gotAck = true
 				} else {
-					fr.WriteSettingsAck()
+					_ = fr.WriteSettingsAck()
 				}
 			case *http2.PingFrame:
 				if !f.IsAck() || binary.BigEndian.Uint64(f.Data[:]) != 0x0102030405060708 {

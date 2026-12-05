@@ -72,7 +72,7 @@ func TestProblemFromTypedHandlerViaCtx(t *testing.T) {
 	r.Handle("GET", "/p", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		c := detachedCtx(req)
 		c.w = w
-		c.Problem(NewProblem(409, "conflict"))
+		_ = c.Problem(NewProblem(409, "conflict"))
 	}))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest("GET", "/p", nil))
@@ -120,7 +120,7 @@ func TestAccepts(t *testing.T) {
 
 func TestNegotiate(t *testing.T) {
 	say := func(s string) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, s) })
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, s) })
 	}
 	offers := []Offer{{"application/json", say("json")}, {"text/csv", say("csv")}}
 	rec := httptest.NewRecorder()
@@ -270,7 +270,7 @@ func runAccessLog(t *testing.T, wrapOutside bool, req *http.Request, handler htt
 
 func TestAccessLogLogsPatternNeverPathOrQuery(t *testing.T) {
 	req := httptest.NewRequest("GET", "/users/4242?token=s3cret&email=a@b.com", nil)
-	line, rec := runAccessLog(t, false, req, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "hello") })
+	line, rec := runAccessLog(t, false, req, func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "hello") })
 	if line["route"] != "/users/{id}" || line["method"] != "GET" || line["status"] != float64(200) || line["bytes"] != float64(5) {
 		t.Fatalf("%v", line)
 	}
@@ -342,8 +342,8 @@ func TestSSEStreamsEventsAndHeartbeats(t *testing.T) {
 			if s.LastEventID() != "7" {
 				t.Errorf("Last-Event-ID %q", s.LastEventID())
 			}
-			s.Send(Event{ID: "8", Event: "tick", Data: "line1\nline2", Retry: 3 * time.Second})
-			s.Send(Event{Data: "plain"})
+			_ = s.Send(Event{ID: "8", Event: "tick", Data: "line1\nline2", Retry: 3 * time.Second})
+			_ = s.Send(Event{Data: "plain"})
 			time.Sleep(60 * time.Millisecond)
 			return nil
 		}, SSEHeartbeat(20*time.Millisecond))
@@ -380,7 +380,7 @@ func TestSSEClientDisconnectCancelsContext(t *testing.T) {
 		c := detachedCtx(req)
 		c.w = w
 		done <- SSE(c, func(ctx context.Context, s *SSEStream) error {
-			s.Send(Event{Data: "hi"})
+			_ = s.Send(Event{Data: "hi"})
 			<-ctx.Done()
 			return ctx.Err()
 		}, SSEHeartbeat(0))
@@ -394,7 +394,7 @@ func TestSSEClientDisconnectCancelsContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 16)
-	resp.Body.Read(buf)
+	_, _ = resp.Body.Read(buf)
 	cancel()
 	select {
 	case err := <-done:
@@ -414,7 +414,7 @@ func TestSSEShutdownContextEndsStream(t *testing.T) {
 		c := detachedCtx(req)
 		c.w = w
 		done <- SSE(c, func(ctx context.Context, s *SSEStream) error {
-			s.Send(Event{Data: "hi"})
+			_ = s.Send(Event{Data: "hi"})
 			<-ctx.Done()
 			return ctx.Err()
 		}, SSEShutdown(shutdown))
@@ -503,7 +503,7 @@ func TestCachePolicyString(t *testing.T) {
 func TestCacheETagAnd304(t *testing.T) {
 	body := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
-		io.WriteString(w, "hello world")
+		_, _ = io.WriteString(w, "hello world")
 	})
 	p := CachePolicy{Public: true, MaxAge: time.Minute}
 	first := cacheServe(t, p, body, "GET")
@@ -529,13 +529,13 @@ func TestCacheETagAnd304(t *testing.T) {
 }
 
 func TestCacheWeakAndHandlerETagAndOff(t *testing.T) {
-	body := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "x") })
+	body := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "x") })
 	if tag := cacheServe(t, CachePolicy{ETag: ETagWeak}, body, "GET").Header().Get("ETag"); !strings.HasPrefix(tag, `W/"`) {
 		t.Fatalf("weak tag %q", tag)
 	}
 	own := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"v42"`)
-		io.WriteString(w, "x")
+		_, _ = io.WriteString(w, "x")
 	})
 	rec := cacheServe(t, CachePolicy{}, own, "GET", "If-None-Match", `"v42"`)
 	if rec.Code != 304 || rec.Header().Get("ETag") != `"v42"` {
@@ -549,7 +549,7 @@ func TestCacheWeakAndHandlerETagAndOff(t *testing.T) {
 
 func TestCacheLeavesOtherMethodsStatusesAndBigBodiesAlone(t *testing.T) {
 	p := CachePolicy{Public: true, MaxAge: time.Minute, BodyLimit: 8}
-	rec := cacheServe(t, p, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "posted") }, "POST")
+	rec := cacheServe(t, p, func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "posted") }, "POST")
 	if rec.Header().Get("Cache-Control") != "" || rec.Header().Get("ETag") != "" {
 		t.Fatalf("POST was touched: %v", rec.Header())
 	}
@@ -559,8 +559,8 @@ func TestCacheLeavesOtherMethodsStatusesAndBigBodiesAlone(t *testing.T) {
 	}
 	big := strings.Repeat("a", 20)
 	rec = cacheServe(t, p, func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, big[:5])
-		io.WriteString(w, big[5:])
+		_, _ = io.WriteString(w, big[:5])
+		_, _ = io.WriteString(w, big[5:])
 	}, "GET", "If-None-Match", "*")
 	if rec.Code != 200 || rec.Body.String() != big || rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "public, max-age=60" {
 		t.Fatalf("big body: %d %q %v", rec.Code, rec.Body, rec.Header())

@@ -90,7 +90,7 @@ func (rw *responseWriter) WriteHeader(code int) {
 		b := appendStatusLine(c.out, 1, code)
 		b = appendHeaderMap(b, x.hmap, nil)
 		c.out = append(b, '\r', '\n')
-		c.flushNow()
+		_ = c.flushNow()
 		return
 	}
 	rw.wroteHeader, rw.status, rw.declared = true, code, -1
@@ -273,7 +273,7 @@ func (c *conn) finishAdapter(x *Context) {
 }
 
 // Flush sends the head and the body written so far.
-func (rw *responseWriter) Flush() { rw.FlushError() }
+func (rw *responseWriter) Flush() { _ = rw.FlushError() }
 
 // FlushError is Flush that reports the write error, for
 // http.ResponseController.
@@ -313,7 +313,7 @@ func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	c.state.Store(stateHijacked)
 	c.srv.untrack(c)
 	nc := c.nc
-	nc.SetDeadline(time.Time{})
+	_ = nc.SetDeadline(time.Time{})
 	var r io.Reader = nc
 	if c.r < c.w {
 		rest := bytes.Clone(c.rbuf[c.r:c.w])
@@ -619,7 +619,7 @@ func (rc *reqContext) startWatchLocked() {
 		return
 	}
 	nc := c.nc
-	nc.SetReadDeadline(time.Time{})
+	_ = nc.SetReadDeadline(time.Time{})
 	go func() {
 		defer close(bg.done)
 		bg.n, bg.err = nc.Read(bg.b[:])
@@ -648,7 +648,7 @@ func (c *conn) stopBackgroundRead() {
 	select {
 	case <-bg.done:
 	default:
-		c.nc.SetReadDeadline(aLongTimeAgo)
+		_ = c.nc.SetReadDeadline(aLongTimeAgo)
 		<-bg.done
 	}
 	rc.mu.Lock()

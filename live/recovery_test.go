@@ -121,6 +121,8 @@ type boardHarness struct {
 }
 
 func newBoardHarness(t *testing.T, opts ...live.Option) *boardHarness {
+	t.Helper()
+
 	bh := &boardHarness{harness: &harness{t: t}, topic: &topic{}, entered: make(chan struct{}), release: make(chan struct{})}
 	mux := http.NewServeMux()
 	mux.Handle("/page", live.New(func() live.Component {
@@ -152,7 +154,9 @@ func TestRemountRecoversClientState(t *testing.T) {
 		Rec string
 		D   map[string]json.RawMessage
 	}
-	json.Unmarshal([]byte(h.recv(c)), &f)
+	if err := json.Unmarshal([]byte(h.recv(c)), &f); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if f.Rec != "remount" || string(f.D["1"]) != `"Fix login@/page?x=1"` || string(f.D["sig"]) != `{"0":"Fix login","1":true}` {
 		t.Fatalf("remount = %+v", f)
 	}

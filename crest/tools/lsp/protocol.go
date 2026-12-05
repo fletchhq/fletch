@@ -8,17 +8,20 @@ import (
 	"unicode/utf8"
 )
 
-// Position and Range are LSP positions: 0-based lines and UTF-16 columns.
+// Position is an LSP position: a 0-based line and a UTF-16 column.
 type Position struct {
 	Line      int `json:"line"`
 	Character int `json:"character"`
 }
 
+// Range is an LSP span from Start to End.
 type Range struct {
 	Start Position `json:"start"`
 	End   Position `json:"end"`
 }
 
+// Diagnostic is an LSP diagnostic, as sent in
+// textDocument/publishDiagnostics.
 type Diagnostic struct {
 	Range    Range  `json:"range"`
 	Severity int    `json:"severity,omitempty"`

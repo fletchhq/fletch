@@ -125,7 +125,6 @@ type cacheWriter struct {
 	status      int
 	buf         bytes.Buffer
 	passthrough bool
-	wrote       bool
 }
 
 func (w *cacheWriter) WriteHeader(code int) {
@@ -155,7 +154,7 @@ func (w *cacheWriter) startPassthrough() {
 	}
 	w.ResponseWriter.WriteHeader(w.status)
 	if w.buf.Len() > 0 {
-		w.ResponseWriter.Write(w.buf.Bytes())
+		_, _ = w.ResponseWriter.Write(w.buf.Bytes())
 		w.buf.Reset()
 	}
 }
@@ -210,6 +209,6 @@ func (w *cacheWriter) finish() {
 	h.Set("Content-Length", strconv.Itoa(w.buf.Len()))
 	w.ResponseWriter.WriteHeader(w.status)
 	if w.req.Method != http.MethodHead {
-		w.ResponseWriter.Write(w.buf.Bytes())
+		_, _ = w.ResponseWriter.Write(w.buf.Bytes())
 	}
 }

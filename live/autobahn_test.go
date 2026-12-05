@@ -35,7 +35,7 @@ func TestAutobahn(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(autobahnEcho)}
-	go srv.Serve(ln)
+	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { srv.Close() })
 
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
@@ -60,7 +60,7 @@ func TestAutobahn(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "fletch-autobahn-" + strconv.Itoa(os.Getpid())
-	t.Cleanup(func() { exec.Command("docker", "rm", "-f", name).Run() })
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 	args := append([]string{"run", "--rm", "--name", name}, network...)
 	args = append(args, "-v", cfgDir+":/config:ro", "-v", reports+":/reports",
 		"crossbario/autobahn-testsuite", "wstest", "-m", "fuzzingclient", "-s", "/config/fuzzingclient.json")

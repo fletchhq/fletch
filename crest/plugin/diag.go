@@ -5,6 +5,7 @@ import "github.com/fletchhq/fletch/crest/ast"
 // Severity of a diagnostic.
 type Severity string
 
+// The severities, most severe first.
 const (
 	SeverityError   Severity = "error"
 	SeverityWarning Severity = "warning"

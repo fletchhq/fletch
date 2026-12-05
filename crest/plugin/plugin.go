@@ -32,6 +32,7 @@ const (
 	StaticOrRuntime
 )
 
+// MarshalText encodes m as static_only or static_or_runtime.
 func (m Mode) MarshalText() ([]byte, error) {
 	if m == StaticOrRuntime {
 		return []byte("static_or_runtime"), nil
@@ -62,6 +63,7 @@ func (s ElementSpec) Matches(tag string) bool {
 // or a Go type name such as "images.Ref" that go build checks.
 type AttrType string
 
+// The built-in attribute types.
 const (
 	String AttrType = "string"
 	Int    AttrType = "int"

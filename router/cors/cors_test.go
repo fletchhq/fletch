@@ -68,7 +68,7 @@ func TestPreflight(t *testing.T) {
 			t.Errorf("%s: %d %v", name, got.Code, got.Header())
 		}
 	}
-	rec, called = run(cfg, "OPTIONS", "https://app.example.com", nil)
+	_, called = run(cfg, "OPTIONS", "https://app.example.com", nil)
 	if !called {
 		t.Fatal("OPTIONS without Access-Control-Request-Method is not a preflight")
 	}

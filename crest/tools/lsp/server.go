@@ -291,7 +291,7 @@ func paramsURI(params json.RawMessage) string {
 			URI string `json:"uri"`
 		} `json:"textDocument"`
 	}
-	json.Unmarshal(params, &p)
+	_ = json.Unmarshal(params, &p)
 	return p.TextDocument.URI
 }
 
@@ -322,7 +322,7 @@ func (s *server) initialize(ctx context.Context, m *message) {
 			return
 		}
 		var res map[string]any
-		json.Unmarshal(r.Result, &res)
+		_ = json.Unmarshal(r.Result, &res)
 		if res == nil {
 			res = map[string]any{}
 		}
@@ -449,7 +449,7 @@ func (s *server) execGopls(ctx context.Context) (*goplsConn, error) {
 		case err := <-done:
 			return err
 		case <-time.After(3 * time.Second):
-			cmd.Process.Kill()
+			_ = cmd.Process.Kill()
 			return <-done
 		}
 	}}, nil
@@ -458,7 +458,7 @@ func (s *server) execGopls(ctx context.Context) (*goplsConn, error) {
 func (s *server) stopGopls() {
 	if s.gopls != nil {
 		s.dead.Store(true)
-		s.gopls.close()
+		_ = s.gopls.close()
 	}
 }
 
@@ -503,7 +503,7 @@ func (s *server) didOpen(ctx context.Context, m *message) {
 			Version int    `json:"version"`
 		} `json:"textDocument"`
 	}
-	json.Unmarshal(m.Params, &p)
+	_ = json.Unmarshal(m.Params, &p)
 	if !isCrestURI(p.TextDocument.URI) {
 		s.sendGopls(m)
 		return
@@ -523,7 +523,7 @@ func (s *server) didChange(ctx context.Context, m *message) {
 			Text  string `json:"text"`
 		} `json:"contentChanges"`
 	}
-	json.Unmarshal(m.Params, &p)
+	_ = json.Unmarshal(m.Params, &p)
 	d := s.cache.get(p.TextDocument.URI)
 	if d == nil {
 		if !isCrestURI(p.TextDocument.URI) {
@@ -550,7 +550,7 @@ func (s *server) didSave(ctx context.Context, m *message) {
 		} `json:"textDocument"`
 		Text *string `json:"text"`
 	}
-	json.Unmarshal(m.Params, &p)
+	_ = json.Unmarshal(m.Params, &p)
 	d := s.cache.get(p.TextDocument.URI)
 	if d == nil {
 		if !isCrestURI(p.TextDocument.URI) {
@@ -652,7 +652,7 @@ func crestDiagnostic(text, code string, sev plugin.Severity, line, col int, msg 
 
 func (s *server) goplsDiagnostics(m *message) {
 	var p publishDiagnostics
-	json.Unmarshal(m.Params, &p)
+	_ = json.Unmarshal(m.Params, &p)
 	d := s.cache.forGo(p.URI)
 	if d == nil {
 		s.writeClient(m)
@@ -715,7 +715,7 @@ func (s *server) goRequest(d *document, pos Position) (map[string]any, bool) {
 
 func (s *server) hover(m *message) {
 	var p textDocumentPosition
-	json.Unmarshal(m.Params, &p)
+	_ = json.Unmarshal(m.Params, &p)
 	d := s.cache.get(p.TextDocument.URI)
 	if d == nil {
 		s.forward(m)
@@ -750,7 +750,7 @@ func (s *server) hover(m *message) {
 
 func (s *server) completion(m *message) {
 	var p textDocumentPosition
-	json.Unmarshal(m.Params, &p)
+	_ = json.Unmarshal(m.Params, &p)
 	d := s.cache.get(p.TextDocument.URI)
 	if d == nil {
 		s.forward(m)
@@ -827,7 +827,7 @@ func mapCompletionItem(d *document, item map[string]any) {
 
 func (s *server) definition(m *message) {
 	var p textDocumentPosition
-	json.Unmarshal(m.Params, &p)
+	_ = json.Unmarshal(m.Params, &p)
 	d := s.cache.get(p.TextDocument.URI)
 	if d == nil {
 		s.forward(m)

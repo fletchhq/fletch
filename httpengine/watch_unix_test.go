@@ -42,12 +42,12 @@ func TestLoopWatchKeepsConnOnLoop(t *testing.T) {
 	ts := startServer(t, WithFastHandler(FastHandlerFunc(fast)), WithHandler(http.NotFoundHandler()))
 	c, br := ts.dial(t)
 	for i, q := range []string{"1", "2", "3"} {
-		io.WriteString(c, "GET /?"+q+" HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /?"+q+" HTTP/1.1\r\nHost: x\r\n\r\n")
 		if _, body := readResp(t, br, "GET"); body != "ok "+q {
 			t.Fatalf("request %d: %q", i, body)
 		}
 	}
-	io.WriteString(c, "GET /?4 HTTP/1.1\r\nHost: x\r\n\r\nGET /?5 HTTP/1.1\r\nHost: x\r\n\r\n")
+	_, _ = io.WriteString(c, "GET /?4 HTTP/1.1\r\nHost: x\r\n\r\nGET /?5 HTTP/1.1\r\nHost: x\r\n\r\n")
 	for _, q := range []string{"4", "5"} {
 		if _, body := readResp(t, br, "GET"); body != "ok "+q {
 			t.Fatalf("pipelined %s: %q", q, body)
@@ -68,7 +68,7 @@ func TestLoopWatchSurvivesDetach(t *testing.T) {
 		ctx := x.Context()
 		done := ctx.Done()
 		w := x.ResponseWriter()
-		io.WriteString(w, "part")
+		_, _ = io.WriteString(w, "part")
 		w.(http.Flusher).Flush()
 		close(flushed)
 		select {
@@ -81,7 +81,7 @@ func TestLoopWatchSurvivesDetach(t *testing.T) {
 	}
 	ts := startServer(t, WithFastHandler(FastHandlerFunc(fast)), WithHandler(http.NotFoundHandler()))
 	c, _ := ts.dial(t)
-	io.WriteString(c, "GET /stream HTTP/1.1\r\nHost: x\r\n\r\n")
+	_, _ = io.WriteString(c, "GET /stream HTTP/1.1\r\nHost: x\r\n\r\n")
 	<-flushed
 	c.Close()
 	select {

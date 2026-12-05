@@ -21,6 +21,7 @@ type Component interface {
 // ComponentFunc adapts a function to Component.
 type ComponentFunc func(ctx context.Context, w io.Writer) error
 
+// Render calls f(ctx, w).
 func (f ComponentFunc) Render(ctx context.Context, w io.Writer) error { return f(ctx, w) }
 
 // Raw returns a Component that writes b unescaped, such as markup a
@@ -48,6 +49,7 @@ type AssetResolver interface {
 // AssetResolverFunc adapts a function to AssetResolver.
 type AssetResolverFunc func(logical string) string
 
+// AssetURL returns f(logical).
 func (f AssetResolverFunc) AssetURL(logical string) string { return f(logical) }
 
 type resolverKey struct{}
@@ -176,6 +178,7 @@ type Writer struct {
 	scratch [24]byte
 }
 
+// NewWriter returns a Writer that writes to w.
 func NewWriter(w io.Writer) *Writer { return &Writer{w: w} }
 
 // Raw writes trusted markup.
@@ -270,4 +273,6 @@ func (w *Writer) Component(ctx context.Context, c Component) {
 	}
 }
 
+// Err returns the first write or render error; once set, later writes are
+// skipped.
 func (w *Writer) Err() error { return w.err }

@@ -49,6 +49,7 @@ func WithSkipCodeGeneratedComment(skip bool) Option {
 	return func(c *Compiler) { c.skipHeader = skip }
 }
 
+// New returns a Compiler configured by opts.
 func New(opts ...Option) *Compiler {
 	c := &Compiler{}
 	for _, o := range opts {

@@ -62,8 +62,8 @@ func (p *poller) watchWrite(fd int) error {
 }
 
 func (p *poller) remove(fd int) {
-	p.apply(kev(fd, unix.EVFILT_READ, unix.EV_DELETE))
-	p.apply(kev(fd, unix.EVFILT_WRITE, unix.EV_DELETE))
+	_ = p.apply(kev(fd, unix.EVFILT_READ, unix.EV_DELETE))
+	_ = p.apply(kev(fd, unix.EVFILT_WRITE, unix.EV_DELETE))
 }
 
 type pollEvent struct {
@@ -106,6 +106,6 @@ func acceptConn(lfd int) (int, unix.Sockaddr, error) {
 		unix.Close(fd)
 		return -1, nil, err
 	}
-	unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_NOSIGPIPE, 1)
+	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_NOSIGPIPE, 1)
 	return fd, sa, nil
 }

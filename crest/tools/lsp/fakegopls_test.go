@@ -23,6 +23,8 @@ type fakeGopls struct {
 }
 
 func withFakeGopls(t *testing.T, realGo string) (*fakeGopls, Option) {
+	t.Helper()
+
 	f := &fakeGopls{texts: map[string]string{}, opens: map[string]int{}, changes: map[string]int{}, realGo: realGo}
 	opt := func(c *config) {
 		c.transport = func(context.Context) (*goplsConn, error) {
@@ -65,11 +67,11 @@ func (f *fakeGopls) serve() {
 		switch m.Method {
 		case "initialize":
 			var p map[string]any
-			json.Unmarshal(m.Params, &p)
+			_ = json.Unmarshal(m.Params, &p)
 			f.mu.Lock()
 			f.initCaps, _ = p["capabilities"].(map[string]any)
 			f.mu.Unlock()
-			f.s.write(&message{ID: m.ID, Result: mustJSON(map[string]any{"capabilities": map[string]any{
+			_ = f.s.write(&message{ID: m.ID, Result: mustJSON(map[string]any{"capabilities": map[string]any{
 				"hoverProvider": true, "definitionProvider": true,
 				"completionProvider":     map[string]any{"triggerCharacters": []string{"."}},
 				"semanticTokensProvider": map[string]any{"full": true},
@@ -86,7 +88,7 @@ func (f *fakeGopls) serve() {
 					Text string `json:"text"`
 				} `json:"contentChanges"`
 			}
-			json.Unmarshal(m.Params, &p)
+			_ = json.Unmarshal(m.Params, &p)
 			text := p.TextDocument.Text
 			f.mu.Lock()
 			if m.Method == "textDocument/didChange" {
@@ -107,10 +109,10 @@ func (f *fakeGopls) serve() {
 				diags = append(diags, Diagnostic{Range: Range{Start: positionAt(text, i), End: positionAt(text, i+4)}, Severity: 1, Source: "compiler", Message: "s.Nmae undefined"})
 				i += 4
 			}
-			f.s.write(&message{Method: "textDocument/publishDiagnostics", Params: mustJSON(publishDiagnostics{URI: p.TextDocument.URI, Diagnostics: diags})})
+			_ = f.s.write(&message{Method: "textDocument/publishDiagnostics", Params: mustJSON(publishDiagnostics{URI: p.TextDocument.URI, Diagnostics: diags})})
 		case "textDocument/hover", "textDocument/completion", "textDocument/definition":
 			var p textDocumentPosition
-			json.Unmarshal(m.Params, &p)
+			_ = json.Unmarshal(m.Params, &p)
 			text := f.text(p.TextDocument.URI)
 			off := offsetAt(text, p.Position)
 			s, e := identAt(text, off)
@@ -132,14 +134,14 @@ func (f *fakeGopls) serve() {
 					map[string]any{"uri": p.TextDocument.URI, "range": word},
 				}
 			}
-			f.s.write(&message{ID: m.ID, Result: mustJSON(res)})
+			_ = f.s.write(&message{ID: m.ID, Result: mustJSON(res)})
 		case "shutdown":
-			f.s.write(&message{ID: m.ID})
+			_ = f.s.write(&message{ID: m.ID})
 		case "exit":
 			return
 		default:
 			if m.ID != nil {
-				f.s.write(&message{ID: m.ID})
+				_ = f.s.write(&message{ID: m.ID})
 			}
 		}
 	}
