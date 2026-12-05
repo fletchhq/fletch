@@ -197,19 +197,19 @@ type wireResponse struct {
 }
 
 type wireEvent struct {
-	Type     string          `json:"type"`
-	Text     string          `json:"text,omitempty"`
-	ID       string          `json:"id,omitempty"`
-	Name     string          `json:"name,omitempty"`
-	Args     string          `json:"args,omitempty"`
-	Call     *wirePart       `json:"call,omitempty"`
-	Result   *wirePart       `json:"result,omitempty"`
-	Step     *wireStep       `json:"step,omitempty"`
-	Approval *wireApproval   `json:"approval,omitempty"`
-	From     string          `json:"from,omitempty"`
-	To       string          `json:"to,omitempty"`
-	Error    string          `json:"error,omitempty"`
-	Response *wireResponse   `json:"response,omitempty"`
+	Type     string        `json:"type"`
+	Text     string        `json:"text,omitempty"`
+	ID       string        `json:"id,omitempty"`
+	Name     string        `json:"name,omitempty"`
+	Args     string        `json:"args,omitempty"`
+	Call     *wirePart     `json:"call,omitempty"`
+	Result   *wirePart     `json:"result,omitempty"`
+	Step     *wireStep     `json:"step,omitempty"`
+	Approval *wireApproval `json:"approval,omitempty"`
+	From     string        `json:"from,omitempty"`
+	To       string        `json:"to,omitempty"`
+	Error    string        `json:"error,omitempty"`
+	Response *wireResponse `json:"response,omitempty"`
 }
 
 // MarshalEvent encodes e as JSON. A Finish keeps its response's message,

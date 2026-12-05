@@ -48,6 +48,7 @@ func backends(t *testing.T) []backend {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "ai.db")
 	out := []backend{{"sqlite", func(t *testing.T) *nock.Database {
+		t.Helper()
 		db := openSQLite(t, path)
 		t.Cleanup(func() { _ = db.Close() })
 		return db
@@ -55,6 +56,7 @@ func backends(t *testing.T) []backend {
 	if base := os.Getenv("FLETCH_TEST_POSTGRES_URL"); base != "" {
 		dsn := postgresDB(t, base)
 		out = append(out, backend{"postgres", func(t *testing.T) *nock.Database {
+			t.Helper()
 			sdb, err := sql.Open("pgx", dsn)
 			if err != nil {
 				t.Fatal(err)
@@ -130,6 +132,7 @@ func TestApprovalSurvivesRestart(t *testing.T) {
 }
 
 func testApprovalSurvivesRestart(t *testing.T, b backend) {
+	t.Helper()
 	ctx := context.Background()
 	var f payFixture
 
@@ -213,6 +216,7 @@ func TestSaveTurnVersionCheck(t *testing.T) {
 }
 
 func testSaveTurnVersionCheck(t *testing.T, b backend) {
+	t.Helper()
 	ctx := context.Background()
 	s := ainock.Store(b.open(t))
 	if err := s.CreateThread(ctx, &agent.Thread{ID: "th", Agent: "a", Meta: map[string]string{"user": "u1"}}); err != nil {
@@ -272,6 +276,7 @@ func TestConcurrentResolversOneWins(t *testing.T) {
 }
 
 func testConcurrentResolversOneWins(t *testing.T, b backend) {
+	t.Helper()
 	ctx := context.Background()
 	s := ainock.Store(b.open(t))
 	_ = s.CreateThread(ctx, &agent.Thread{ID: "th", Agent: "a"})

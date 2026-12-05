@@ -15,5 +15,4 @@ require (
 require (
 	github.com/fletchhq/fletch/audit v0.2.0 // indirect
 	github.com/fletchhq/fletch/cli v0.2.0 // indirect
-	github.com/fletchhq/fletch/router v0.2.0 // indirect
 )
