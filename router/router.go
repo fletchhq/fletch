@@ -29,10 +29,12 @@ type RouteInfo struct {
 // Route is the full description of a route that RouteTable returns.
 // Kind is "json", "text", or "html" for typed routes, "mount" for mounts,
 // "http" for Handle unless WithKind set another (such as "live").
-// Middleware lists the functions wrapping the route, outermost first.
+// Middleware lists the functions wrapping the route, outermost first. Host
+// is the pattern of the route's Host group, "" for a host-agnostic route.
 type Route struct {
 	Name       string         `json:"name,omitempty"`
 	Method     string         `json:"method"`
+	Host       string         `json:"host,omitempty"`
 	Path       string         `json:"path"`
 	Kind       string         `json:"kind"`
 	Handler    string         `json:"handler,omitempty"`
@@ -86,6 +88,7 @@ type route struct {
 	handler   string
 	authorize *AuthorizeInfo
 	params    []paramSpec
+	host      *hostGroup
 	fast      bool
 }
 
@@ -94,6 +97,7 @@ type mount struct {
 	sc     *scope
 	h      http.Handler
 	final  http.Handler
+	host   *hostGroup
 }
 
 type state struct {
@@ -109,6 +113,12 @@ type state struct {
 	errReporter func(context.Context, error)
 	errMappers  []func(error) int
 	errorPage   func(*http.Request, int, error) Renderer
+
+	hosts        *hostTable
+	hostMounts   []*mount
+	hostStrict   bool
+	urlScheme    string
+	notFoundHost http.Handler
 }
 
 // Router implements http.Handler. A Router returned by Group shares the route
@@ -117,6 +127,7 @@ type Router struct {
 	st     *state
 	sc     *scope
 	prefix string
+	host   *hostGroup
 }
 
 // New returns an empty Router.
@@ -152,6 +163,7 @@ func (rt *Router) Group(prefix string, mw ...func(http.Handler) http.Handler) *R
 		st:     rt.st,
 		sc:     &scope{parent: rt.sc, mws: mw, bypass: make([]bool, len(mw))},
 		prefix: rt.prefix + cleanPrefix(prefix),
+		host:   rt.host,
 	}
 }
 
@@ -168,30 +180,41 @@ func (rt *Router) Handle(method, pattern string, h http.Handler, opts ...RouteOp
 func (rt *Router) Mount(prefix string, h http.Handler) {
 	rt.st.mustNotBeFrozen()
 	full := rt.prefix + cleanPrefix(prefix)
-	rt.st.mounts = append(rt.st.mounts, &mount{prefix: full, sc: rt.sc, h: h})
+	m := &mount{prefix: full, sc: rt.sc, h: h, host: rt.host}
+	if rt.host != nil {
+		rt.host.mounts = append(rt.host.mounts, m)
+		rt.st.hostMounts = append(rt.st.hostMounts, m)
+		return
+	}
+	rt.st.mounts = append(rt.st.mounts, m)
 }
 
 // Routes lists registered routes in registration order. Mounts appear with
-// method "ANY".
+// method "ANY", host-agnostic mounts before Host group mounts. RouteTable
+// also reports each route's host.
 func (rt *Router) Routes() []RouteInfo {
-	out := make([]RouteInfo, 0, len(rt.st.routes)+len(rt.st.mounts))
+	out := make([]RouteInfo, 0, len(rt.st.routes)+len(rt.st.mounts)+len(rt.st.hostMounts))
 	for _, r := range rt.st.routes {
 		out = append(out, r.info)
 	}
 	for _, m := range rt.st.mounts {
 		out = append(out, RouteInfo{Method: "ANY", Pattern: m.prefix + "/"})
 	}
+	for _, m := range rt.st.hostMounts {
+		out = append(out, RouteInfo{Method: "ANY", Pattern: m.prefix + "/"})
+	}
 	return out
 }
 
 // RouteTable lists every route and mount with its full metadata, in
-// registration order, mounts last.
+// registration order, mounts last (host-agnostic, then Host group mounts).
 func (rt *Router) RouteTable() []Route {
-	out := make([]Route, 0, len(rt.st.routes)+len(rt.st.mounts))
+	out := make([]Route, 0, len(rt.st.routes)+len(rt.st.mounts)+len(rt.st.hostMounts))
 	for _, r := range rt.st.routes {
 		out = append(out, Route{
 			Name:       r.info.Name,
 			Method:     r.info.Method,
+			Host:       hostPattern(r.host),
 			Path:       r.info.Pattern,
 			Kind:       r.kind,
 			Handler:    r.handler,
@@ -203,6 +226,9 @@ func (rt *Router) RouteTable() []Route {
 	}
 	for _, m := range rt.st.mounts {
 		out = append(out, Route{Method: "ANY", Path: m.prefix + "/", Kind: "mount", Handler: handlerName(m.h), Middleware: middlewareNames(m.sc)})
+	}
+	for _, m := range rt.st.hostMounts {
+		out = append(out, Route{Method: "ANY", Host: m.host.pattern, Path: m.prefix + "/", Kind: "mount", Handler: handlerName(m.h), Middleware: middlewareNames(m.sc)})
 	}
 	return out
 }
@@ -271,6 +297,18 @@ func (rt *Router) add(r *route, pattern string, opts []RouteOption) {
 	if r.info.Method == "" {
 		panic("router: empty method for " + full)
 	}
+	trees := s.trees
+	if g := rt.host; g != nil {
+		for _, spec := range specs {
+			if g.hasParam(spec.name) {
+				panic(fmt.Sprintf("router: route %s %s: path parameter {%s} is also a parameter of host %q", r.info.Method, full, spec.name, g.pattern))
+			}
+		}
+		if g.nparams+len(specs) > maxParams {
+			panic(fmt.Sprintf("router: route %s %s on host %q: more than %d parameters", r.info.Method, full, g.pattern, maxParams))
+		}
+		r.host, trees = g, g.trees
+	}
 	r.sc = rt.sc
 	r.info.Pattern = full
 	r.info.Name = cfg.name
@@ -282,10 +320,10 @@ func (rt *Router) add(r *route, pattern string, opts []RouteOption) {
 			panic(fmt.Sprintf("router: duplicate route name %q", cfg.name))
 		}
 	}
-	root := s.trees[r.info.Method]
+	root := trees[r.info.Method]
 	if root == nil {
 		root = &node{}
-		s.trees[r.info.Method] = root
+		trees[r.info.Method] = root
 	}
 	if err := root.insert(full, r); err != nil {
 		panic("router: " + err.Error())
@@ -342,14 +380,21 @@ func (s *state) freeze() {
 		for _, m := range s.mounts {
 			m.final = wrap(m.h, m.sc)
 		}
-		sort.SliceStable(s.mounts, func(i, j int) bool {
-			return len(s.mounts[i].prefix) > len(s.mounts[j].prefix)
-		})
+		sortMounts(s.mounts)
+		if s.hosts != nil {
+			s.hosts.freeze()
+		}
 	})
 }
 
-func (s *state) findMount(path string) *mount {
-	for _, m := range s.mounts {
+func sortMounts(mounts []*mount) {
+	sort.SliceStable(mounts, func(i, j int) bool {
+		return len(mounts[i].prefix) > len(mounts[j].prefix)
+	})
+}
+
+func findMount(mounts []*mount, path string) *mount {
+	for _, m := range mounts {
 		if m.matches(path) {
 			return m
 		}
@@ -389,12 +434,20 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	path := req.URL.Path
 	var r *route
-	if root := s.trees[req.Method]; root != nil {
-		r = root.find(path, c)
-	}
 	var m *mount
-	if r == nil {
-		m = s.findMount(path)
+	var g *hostGroup
+	if s.hosts != nil {
+		var ok bool
+		if r, m, g, ok = s.routeHTTPHost(w, req, c); !ok {
+			return
+		}
+	} else {
+		if root := s.trees[req.Method]; root != nil {
+			r = root.find(path, c)
+		}
+		if r == nil {
+			m = findMount(s.mounts, path)
+		}
 	}
 	pattern := ""
 	switch {
@@ -420,22 +473,30 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var allow []string
-	for method, root := range s.trees {
-		if method == req.Method {
-			continue
+	if s.hosts != nil {
+		allow = s.hostAllow(g, req.Method, path, c)
+	} else {
+		for method, root := range s.trees {
+			if method == req.Method {
+				continue
+			}
+			if root.find(path, c) != nil {
+				allow = append(allow, method)
+			}
+			for i := 0; i < c.nparams; i++ {
+				c.params[i] = param{}
+			}
+			c.nparams = 0
 		}
-		if root.find(path, c) != nil {
-			allow = append(allow, method)
-		}
-		for i := 0; i < c.nparams; i++ {
-			c.params[i] = param{}
-		}
-		c.nparams = 0
 	}
 	if len(allow) > 0 {
 		sort.Strings(allow)
 		w.Header().Set("Allow", strings.Join(allow, ", "))
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	if s.hosts != nil && g == nil && s.notFoundHost != nil {
+		s.notFoundHost.ServeHTTP(w, req)
 		return
 	}
 	http.NotFound(w, req)

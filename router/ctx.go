@@ -40,6 +40,8 @@ type Ctx struct {
 	bindErrs    []*BindError
 	st          *state
 	pattern     string
+	host        string
+	hostPattern string
 	debugState
 }
 
