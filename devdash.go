@@ -168,8 +168,10 @@ type devRequest struct {
 	RequestHeaders  map[string][]string `json:"request_headers,omitempty"`
 	ResponseHeaders map[string][]string `json:"response_headers,omitempty"`
 	RemoteAddr      string              `json:"remote_addr,omitempty"`
-	Panic           string              `json:"panic,omitempty"`
-	Stack           string              `json:"stack,omitempty"`
+	// Queries counts the statements tied to the request.
+	QueryCount int    `json:"query_count"`
+	Panic      string `json:"panic,omitempty"`
+	Stack      string `json:"stack,omitempty"`
 }
 
 // requestRingSize is how many requests the dashboard keeps.
@@ -275,6 +277,7 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 			if len(e.Query) == 0 {
 				e.Query = nil
 			}
+			e.QueryCount = countRequestQueries(e.RequestID)
 			if status >= 500 {
 				e.Error = http.StatusText(status)
 			}
@@ -579,7 +582,7 @@ func (d *dashboard) panelAction(w http.ResponseWriter, r *http.Request) {
 
 // dashIcon is served at /favicon.ico; index.html links the same mark as a
 // data: URL.
-const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M6.5 0 H25.5 C29.08995 0 32 2.91005 32 6.5 V25.5 C32 29.08995 29.08995 32 25.5 32 H6.5 C2.91005 32 0 29.08995 0 25.5 V23.2 L8.2 16 L0 8.8 V6.5 C0 2.91005 2.91005 0 6.5 0 Z M8.64 23.8 L12.96 23.8 L13.92 19 L18.48 19 L20.76 15.4 L14.646 15.4 L15.36 11.8 L23.16 11.8 L25.56 8.2 L12.48 8.2 Z" fill="#E6972A"/></svg>`
+const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M6.5 0 H25.5 C29.08995 0 32 2.91005 32 6.5 V25.5 C32 29.08995 29.08995 32 25.5 32 H6.5 C2.91005 32 0 29.08995 0 25.5 V23.2 L8.2 16 L0 8.8 V6.5 C0 2.91005 2.91005 0 6.5 0 Z M8.64 23.8 L12.96 23.8 L13.92 19 L18.48 19 L20.76 15.4 L14.646 15.4 L15.36 11.8 L23.16 11.8 L25.56 8.2 L12.48 8.2 Z" fill="#18181B"/></svg>`
 
 // dashCSP keeps scripts to the dashboard's own files. Mail previews are
 // frames of /api/mail/{id}/html, which sets its own sandboxed policy.

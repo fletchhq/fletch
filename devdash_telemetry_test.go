@@ -223,6 +223,9 @@ func TestRequestTimelineCorrelatesWatchers(t *testing.T) {
 	if len(rd.QueryGroups) != 1 || rd.QueryGroups[0].Count != 3 || !rd.QueryGroups[0].Duplicate || rd.QueryGroups[0].Shape != "SELECT user_id FROM seats WHERE id = ?" {
 		t.Errorf("query groups = %+v", rd.QueryGroups)
 	}
+	if rd.QueryCount != 3 || len(rd.Queries) != 3 {
+		t.Errorf("query count %d, statements %d, want 3 and 3", rd.QueryCount, len(rd.Queries))
+	}
 	if rd.Breakdown.Queries != 3 || rd.Breakdown.QueryMS <= 0 || rd.SlowMS != 100 {
 		t.Errorf("breakdown = %+v, slow %v", rd.Breakdown, rd.SlowMS)
 	}

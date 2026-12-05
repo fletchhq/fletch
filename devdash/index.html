@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FAFAFA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#09090B" media="(prefers-color-scheme: dark)">
 <title>Fletch dev dashboard</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill-rule='evenodd' d='M6.5 0 H25.5 C29.08995 0 32 2.91005 32 6.5 V25.5 C32 29.08995 29.08995 32 25.5 32 H6.5 C2.91005 32 0 29.08995 0 25.5 V23.2 L8.2 16 L0 8.8 V6.5 C0 2.91005 2.91005 0 6.5 0 Z M8.64 23.8 L12.96 23.8 L13.92 19 L18.48 19 L20.76 15.4 L14.646 15.4 L15.36 11.8 L23.16 11.8 L25.56 8.2 L12.48 8.2 Z' fill='%23E6972A'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill-rule='evenodd' d='M6.5 0 H25.5 C29.08995 0 32 2.91005 32 6.5 V25.5 C32 29.08995 29.08995 32 25.5 32 H6.5 C2.91005 32 0 29.08995 0 25.5 V23.2 L8.2 16 L0 8.8 V6.5 C0 2.91005 2.91005 0 6.5 0 Z M8.64 23.8 L12.96 23.8 L13.92 19 L18.48 19 L20.76 15.4 L14.646 15.4 L15.36 11.8 L23.16 11.8 L25.56 8.2 L12.48 8.2 Z' fill='%2318181B'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 </head>
@@ -56,12 +58,12 @@
 <div class="app" id="app" data-rail="expanded">
   <aside class="rail" id="rail">
     <div class="rail__head">
-      <svg class="brandmark" aria-hidden="true"><use href="#i-fletch"/></svg>
-      <div style="min-width:0;display:grid;gap:2px;flex:1">
-        <div class="brandname">fletch</div>
-        <div class="brandapp truncate" id="appname"></div>
+      <span class="brandtile" title="fletch"><svg class="brandmark" aria-hidden="true"><use href="#i-fletch"/></svg></span>
+      <div style="min-width:0;display:grid;gap:3px;flex:1">
+        <div class="brandname truncate" id="appname">fletch</div>
+        <div class="brandapp truncate" id="apphost"></div>
       </div>
-      <span class="pill pill--acc" title="dev mode">DEV</span>
+      <span class="pill pill--dev mono" title="dev mode">DEV</span>
       <span class="conn" id="conn" role="status" aria-live="polite" title="connecting"><span class="dot"></span><span class="sr" id="connlabel">connecting</span></span>
     </div>
     <nav class="rail__nav" aria-label="Panels" id="nav"></nav>

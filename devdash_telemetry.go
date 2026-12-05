@@ -737,6 +737,20 @@ func (d *dashboard) queryInsights(w http.ResponseWriter, _ *http.Request) {
 
 // --- request detail ------------------------------------------------------
 
+// countRequestQueries counts the recorded statements of a request.
+func countRequestQueries(requestID string) int {
+	if requestID == "" || !devHub.isActive() {
+		return 0
+	}
+	n := 0
+	for _, q := range devQueries.list() {
+		if q.RequestID == requestID {
+			n++
+		}
+	}
+	return n
+}
+
 // timelineItem is one entry of a request's timeline, at an offset from the
 // request's start.
 type timelineItem struct {
