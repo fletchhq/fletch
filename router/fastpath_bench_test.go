@@ -17,7 +17,7 @@ type benchRow struct {
 
 type benchScope struct{}
 
-func (benchScope) Enter(FastExchange) context.Context { return context.Background() }
+func (benchScope) Enter(FastExchange) context.Context      { return context.Background() }
 func (benchScope) Exit(context.Context, FastExchange, any) {}
 func (benchScope) ResponseWriter(_ context.Context, w http.ResponseWriter) http.ResponseWriter {
 	return w
