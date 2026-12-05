@@ -470,6 +470,11 @@ func TestRegistryBasePathAndValidation(t *testing.T) {
 	if _, err := NewRegistry(auth.MemorySessions(), secret, BasePath("auth")); err == nil {
 		t.Error("relative base accepted")
 	}
+	for _, u := range []string{"https://evil.example", "//evil.example"} {
+		if _, err := NewRegistry(auth.MemorySessions(), secret, WithLoginOptions(PostLogoutURL(u))); err == nil {
+			t.Errorf("post-logout %q accepted", u)
+		}
+	}
 	p := newIDP(t)
 	reg, _ := NewRegistry(auth.MemorySessions(), secret)
 	if err := reg.Add(p.client(t, func(c *Config) { c.Name = "Bad/Name" })); err == nil {

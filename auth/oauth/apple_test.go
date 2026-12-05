@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -255,7 +256,7 @@ type appleHarness struct {
 	nonce   string
 }
 
-func newAppleHarness(t *testing.T, viaRegistry bool) (*appleHarness, *browser) {
+func newAppleHarness(t *testing.T, viaRegistry bool, ropts ...RegistryOption) (*appleHarness, *browser) {
 	t.Helper()
 
 	h := &appleHarness{t: t}
@@ -288,7 +289,7 @@ func newAppleHarness(t *testing.T, viaRegistry bool) (*appleHarness, *browser) {
 	store := auth.MemorySessions()
 	secret := []byte(strings.Repeat("k", 32))
 	if viaRegistry {
-		reg, err := NewRegistry(store, secret, WithLoginOptions(Secure(false)))
+		reg, err := NewRegistry(store, secret, append([]RegistryOption{WithLoginOptions(Secure(false))}, ropts...)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -453,4 +454,124 @@ func TestAppleFlowCookieIsSameSiteNone(t *testing.T) {
 	if ck := rec.Result().Cookies(); len(ck) != 1 || ck[0].SameSite != http.SameSiteLaxMode {
 		t.Fatalf("non-form_post flow cookie: %+v", ck)
 	}
+}
+
+func TestAppleCrossSiteLinkCompletesOnSameSiteGET(t *testing.T) {
+	var mu sync.Mutex
+	var links []string
+	var linked Profile
+	uidOf := func(r *http.Request) (string, error) {
+		ck, err := r.Cookie("uid")
+		if err != nil {
+			return "", auth.ErrUnauthenticated
+		}
+		return ck.Value, nil
+	}
+	h, b := newAppleHarness(t, true, CurrentUser(uidOf), OnLink(func(_ context.Context, user string, p Profile) error {
+		mu.Lock()
+		defer mu.Unlock()
+		links = append(links, user)
+		linked = p
+		return nil
+	}))
+	appleServerToken(h)
+	uid := func(v string) *http.Cookie { return &http.Cookie{Name: "uid", Value: v} }
+
+	// A cross-site POST never carries the SameSite=Lax session cookie ("uid"
+	// here), so it is deliberately not attached to the callback POST.
+	run := func(t *testing.T) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, h.app.URL+"/auth/apple/link", nil)
+		req.Header.Set("Origin", h.app.URL)
+		req.AddCookie(uid("alice"))
+		resp, err := b.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("link start: %d", resp.StatusCode)
+		}
+		loc, _ := url.Parse(resp.Header.Get("Location"))
+		h.nonce = loc.Query().Get("nonce")
+		user := `{"name":{"firstName":"Ada","lastName":"Lovelace"},"email":"ada@example.com"}`
+		post := h.post(b, url.Values{"code": {"c"}, "state": {loc.Query().Get("state")}, "user": {user}})
+		if post.StatusCode != http.StatusSeeOther || post.Header.Get("Location") != "/auth/apple/link/complete" {
+			t.Fatalf("callback: %d %q", post.StatusCode, post.Header.Get("Location"))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(links) != 0 {
+			t.Fatalf("OnLink ran before same-site completion: %v", links)
+		}
+		return post
+	}
+	complete := func(path string, c *http.Cookie) int {
+		req, _ := http.NewRequest(http.MethodGet, h.app.URL+path, nil)
+		if c != nil {
+			req.AddCookie(c)
+		}
+		resp, err := b.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	t.Run("happy", func(t *testing.T) {
+		run(t)
+		if got := complete("/auth/apple/link/complete", uid("alice")); got != http.StatusSeeOther {
+			t.Fatalf("complete: %d", got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(links) != 1 || links[0] != "alice" || linked.Name != "Ada Lovelace" || linked.Email == "" {
+			t.Fatalf("link: %v %+v", links, linked)
+		}
+	})
+	reset := func() { mu.Lock(); links = nil; mu.Unlock() }
+	t.Run("unauthenticated", func(t *testing.T) {
+		reset()
+		run(t)
+		if got := complete("/auth/apple/link/complete", nil); got != http.StatusUnauthorized {
+			t.Fatalf("complete: %d", got)
+		}
+		if len(links) != 0 {
+			t.Fatal("linked")
+		}
+	})
+	t.Run("other user", func(t *testing.T) {
+		reset()
+		run(t)
+		if got := complete("/auth/apple/link/complete", uid("mallory")); got == http.StatusSeeOther || got < 400 {
+			t.Fatalf("complete: %d", got)
+		}
+		if len(links) != 0 {
+			t.Fatal("linked for another user")
+		}
+	})
+	t.Run("cross provider", func(t *testing.T) {
+		reset()
+		g := newIDP(t).client(t, func(c *Config) { c.Name = "google"; c.RedirectURL = h.app.URL + "/auth/google/callback" })
+		if err := h.reg.Add(g); err != nil {
+			t.Fatal(err)
+		}
+		run(t)
+		if got := complete("/auth/google/link/complete", uid("alice")); got != http.StatusBadRequest {
+			t.Fatalf("complete: %d", got)
+		}
+		if len(links) != 0 {
+			t.Fatal("linked")
+		}
+	})
+	t.Run("replay", func(t *testing.T) {
+		reset()
+		run(t)
+		complete("/auth/apple/link/complete", uid("alice"))
+		reset()
+		if got := complete("/auth/apple/link/complete", uid("alice")); got != http.StatusBadRequest || len(links) != 0 {
+			t.Fatalf("replay: %d %v", got, links)
+		}
+	})
 }

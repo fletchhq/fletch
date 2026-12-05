@@ -112,9 +112,10 @@ func OnError(h func(http.ResponseWriter, *http.Request, error)) RegistryOption {
 // who started it. A callback is honored only for the provider and intent it
 // was minted for.
 type Registry struct {
-	cfg     registryConfig
-	cookie  *auth.SessionCookie
-	flowKey []byte
+	cfg        registryConfig
+	cookie     *auth.SessionCookie
+	flowKey    []byte
+	pendingKey []byte
 
 	mu      sync.RWMutex
 	clients map[string]*Client
@@ -140,13 +141,16 @@ func NewRegistry(store auth.SessionStore, secret []byte, opts ...RegistryOption)
 	if !safeLocalPath(cfg.basePath) || strings.ContainsAny(cfg.basePath, "?#") {
 		return nil, errors.New("oauth: base path must be a local path")
 	}
+	if !safeLocalPath(cfg.postLogout) {
+		return nil, errors.New("oauth: post-logout URL must be a local path")
+	}
 	if cfg.mapper == nil {
 		cfg.mapper = defaultMapper
 	}
 	if cfg.csrf == nil {
 		cfg.csrf = sameOrigin
 	}
-	g := &Registry{cfg: cfg, flowKey: derive(secret, "flow"), clients: map[string]*Client{}}
+	g := &Registry{cfg: cfg, flowKey: derive(secret, "flow"), pendingKey: derive(secret, "oauth-link-complete"), clients: map[string]*Client{}}
 	cookieOpts := append([]auth.CookieOption{auth.WithSecure(cfg.secure)}, cfg.cookieOpts...)
 	sc, err := auth.NewSessionCookie(store, derive(secret, "session"), cookieOpts...)
 	if err != nil {
@@ -254,6 +258,8 @@ func (g *Registry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.start(w, r, c, intentLogin, "")
 	case "callback":
 		g.callback(w, r, c)
+	case "link/complete":
+		g.linkComplete(w, r, c)
 	case "link":
 		if g.cfg.onLink == nil {
 			http.NotFound(w, r)
@@ -443,6 +449,8 @@ func (g *Registry) callback(w http.ResponseWriter, r *http.Request, c *Client) {
 			g.fail(w, r, fmt.Errorf("%w: linking is disabled", ErrFlow))
 			return
 		}
+	}
+	if f.Intent == intentLink && r.Method != http.MethodPost {
 		cur, err := g.cfg.currentUser(r)
 		if err != nil || cur == "" {
 			g.fail(w, r, auth.ErrUnauthenticated)
@@ -473,6 +481,10 @@ func (g *Registry) callback(w http.ResponseWriter, r *http.Request, c *Client) {
 		return
 	}
 	p = c.Augment(p, q)
+	if f.Intent == intentLink && r.Method == http.MethodPost {
+		g.deferLink(w, r, c, f, p)
+		return
+	}
 	if f.Intent == intentLink {
 		if err := g.cfg.onLink(r.Context(), f.UserID, p); err != nil {
 			g.fail(w, r, err)
@@ -495,6 +507,89 @@ func (g *Registry) callback(w http.ResponseWriter, r *http.Request, c *Client) {
 		return
 	}
 	http.Redirect(w, r, f.ReturnTo, http.StatusSeeOther)
+}
+
+const pendingLinkCookie = "fletch_oauth_link"
+
+type pendingLink struct {
+	Provider string  `json:"p"`
+	UserID   string  `json:"u"`
+	Profile  Profile `json:"f"`
+	ReturnTo string  `json:"r"`
+	Expires  int64   `json:"e"`
+}
+
+func (g *Registry) pendingMAC(payload string) string {
+	m := hmac.New(sha256.New, g.pendingKey)
+	m.Write([]byte(payload))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (g *Registry) setPending(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
+	ck := &http.Cookie{Name: pendingLinkCookie, Value: value, Path: g.cfg.basePath + "/", MaxAge: maxAge, HttpOnly: true, Secure: g.cfg.secure, SameSite: http.SameSiteLaxMode}
+	if maxAge < 0 {
+		ck.Expires = time.Unix(0, 0)
+	}
+	http.SetCookie(w, ck)
+}
+
+// deferLink finishes a cross-site form_post link on a same-site GET, because
+// browsers withhold SameSite=Lax session cookies from cross-site POSTs.
+func (g *Registry) deferLink(w http.ResponseWriter, r *http.Request, c *Client, f flowState, p Profile) {
+	b, err := json.Marshal(pendingLink{Provider: c.Name(), UserID: f.UserID, Profile: p, ReturnTo: f.ReturnTo, Expires: c.cfg.Now().Add(2 * time.Minute).Unix()})
+	if err != nil {
+		g.fail(w, r, err)
+		return
+	}
+	payload := base64.RawURLEncoding.EncodeToString(b)
+	g.setPending(w, r, payload+"."+g.pendingMAC(payload), 120)
+	http.Redirect(w, r, g.cfg.basePath+"/"+c.Name()+"/link/complete", http.StatusSeeOther)
+}
+
+func (g *Registry) linkComplete(w http.ResponseWriter, r *http.Request, c *Client) {
+	if !allow(w, r, http.MethodGet) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	ck, err := r.Cookie(pendingLinkCookie)
+	g.setPending(w, r, "", -1)
+	if err != nil || g.cfg.onLink == nil {
+		g.fail(w, r, fmt.Errorf("%w: no pending link", ErrFlow))
+		return
+	}
+	payload, mac, ok := strings.Cut(ck.Value, ".")
+	if !ok || !hmac.Equal([]byte(mac), []byte(g.pendingMAC(payload))) {
+		g.fail(w, r, fmt.Errorf("%w: bad pending link signature", ErrFlow))
+		return
+	}
+	b, err := base64.RawURLEncoding.DecodeString(payload)
+	var pl pendingLink
+	if err != nil || json.Unmarshal(b, &pl) != nil {
+		g.fail(w, r, fmt.Errorf("%w: pending link payload", ErrFlow))
+		return
+	}
+	if !c.cfg.Now().Before(time.Unix(pl.Expires, 0)) {
+		g.fail(w, r, fmt.Errorf("%w: pending link expired", ErrFlow))
+		return
+	}
+	if pl.Provider != c.Name() {
+		g.fail(w, r, fmt.Errorf("%w: pending link belongs to another provider", ErrFlow))
+		return
+	}
+	cur, err := g.cfg.currentUser(r)
+	if err != nil || cur == "" {
+		g.fail(w, r, auth.ErrUnauthenticated)
+		return
+	}
+	if cur != pl.UserID {
+		g.fail(w, r, fmt.Errorf("%w: link was started by another user", auth.ErrForbidden))
+		return
+	}
+	if err := g.cfg.onLink(r.Context(), cur, pl.Profile); err != nil {
+		g.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, pl.ReturnTo, http.StatusSeeOther)
 }
 
 func (g *Registry) fail(w http.ResponseWriter, r *http.Request, err error) {
