@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/data/migrate"
 	"github.com/fletchhq/fletch/data/sqlite"
@@ -167,7 +168,7 @@ func TestAxSyncDrift(t *testing.T) {
 		t.Fatalf("CLAUDE.md overwritten")
 	}
 	agents := files["AGENTS.md"]
-	if !strings.HasPrefix(agents, "# Team notes\n\nKeep PRs small.\n\n<!-- fletch:begin v0.1.0 -->\n") || !strings.Contains(agents, "- Elements: `<f:icon>`") {
+	if !strings.HasPrefix(agents, "# Team notes\n\nKeep PRs small.\n\n<!-- fletch:begin v"+fletch.Version+" -->\n") || !strings.Contains(agents, "- Elements: `<f:icon>`") {
 		t.Fatalf("AGENTS.md:\n%s", agents)
 	}
 	delete(files, "CLAUDE.md")

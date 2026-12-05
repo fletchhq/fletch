@@ -3,8 +3,8 @@ module github.com/fletchhq/fletch/examples/taskflow/tools/buildassets
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/assets v0.1.0
-	github.com/fletchhq/fletch/assets/pipeline v0.1.0
+	github.com/fletchhq/fletch/assets v0.2.0
+	github.com/fletchhq/fletch/assets/pipeline v0.2.0
 )
 
 require (

@@ -59,7 +59,7 @@ func fixture(t *testing.T) string {
 	crest, _ := filepath.Abs("../..")
 	dir := t.TempDir()
 	files := map[string]string{
-		"go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch/crest v0.1.0\n\tgithub.com/fletchhq/fletch/crest/tools v0.1.0\n)\n\n" +
+		"go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch/crest v0.2.0\n\tgithub.com/fletchhq/fletch/crest/tools v0.2.0\n)\n\n" +
 			"replace github.com/fletchhq/fletch/crest => " + crest + "\n\nreplace github.com/fletchhq/fletch/crest/tools => " + tools + "\n",
 		"crest.plugins.go": pluginsGo,
 		"shots/shots.go":   shotsGo,

@@ -3,7 +3,7 @@ module github.com/fletchhq/fletch/auth/dbcheck
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/auth v0.1.0
+	github.com/fletchhq/fletch/auth v0.2.0
 	modernc.org/sqlite v1.64.0
 )
 
