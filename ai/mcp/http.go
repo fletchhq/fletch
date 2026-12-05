@@ -202,12 +202,8 @@ func (s *Server) servePost(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 	}
 
-	sessionID := r.Header.Get(headerSession)
 	startsSession := single && bad == nil && m.Method == "initialize" && requestMeta(m.Params) == ""
-	switch {
-	case startsSession:
-		sessionID = ""
-	case sessionID != "" && !s.sessions.touch(sessionID):
+	if id := r.Header.Get(headerSession); !startsSession && id != "" && !s.sessions.touch(id) {
 		http.Error(w, "unknown or expired session", http.StatusNotFound)
 		return
 	}

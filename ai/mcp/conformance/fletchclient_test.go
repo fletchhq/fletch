@@ -28,6 +28,7 @@ func TestFletchClientAgainstSDKServer(t *testing.T) {
 	}
 	httpDial := func(stateless bool) func(ctx context.Context, t *testing.T, opts ...mcp.ClientOption) (*mcp.Client, error) {
 		return func(ctx context.Context, t *testing.T, opts ...mcp.ClientOption) (*mcp.Client, error) {
+			t.Helper()
 			s := sdkServer()
 			h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s }, &sdk.StreamableHTTPOptions{Stateless: stateless})
 			srv := httptest.NewServer(h)

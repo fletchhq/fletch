@@ -125,7 +125,9 @@ func TestHTTPProtectedResource(t *testing.T) {
 			}
 			return nil, errors.New("unknown token")
 		}),
-		mcp.WithVisible(func(ctx context.Context, name string) bool { return ctx.Value(principal{}) == "ada" || name != "refund" }),
+		mcp.WithVisible(func(ctx context.Context, name string) bool {
+			return ctx.Value(principal{}) == "ada" || name != "refund"
+		}),
 	)
 	h := srv.Handler()
 	const meta = `resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/mcp"`

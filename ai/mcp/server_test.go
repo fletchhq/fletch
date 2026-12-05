@@ -59,13 +59,17 @@ func fixture(opts ...mcp.ServerOption) *mcp.Server {
 			return json.RawMessage(`{"city":"` + in.City + `","temp":21.5}`), nil
 		}}
 	refund := &tool{name: "refund", desc: "Refund an order", schema: `{"type":"object"}`, readOnly: ptr(false),
-		fn: func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`"refunded"`), nil }}
+		fn: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`"refunded"`), nil
+		}}
 	lookup := &tool{name: "lookup", desc: "Read-only lookup", readOnly: ptr(true),
 		fn: func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`[1,2]`), nil }}
 	boom := &tool{name: "boom", desc: "Panics", schema: `{"type":"object"}`,
 		fn: func(context.Context, json.RawMessage) (json.RawMessage, error) { panic("kaboom") }}
 	locked := &tool{name: "locked", desc: "Needs admin", schema: `{"type":"object"}`, authErr: errors.New("admins only"),
-		fn: func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`"secret"`), nil }}
+		fn: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`"secret"`), nil
+		}}
 	base := []mcp.ServerOption{
 		mcp.WithTools(echo(), outputTool{weather}, annotatedTool{refund}, annotatedTool{lookup}, boom, authTool{locked}),
 		mcp.WithResources(

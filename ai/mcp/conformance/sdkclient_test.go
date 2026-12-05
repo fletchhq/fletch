@@ -34,6 +34,7 @@ func TestSDKClientAgainstFletchServer(t *testing.T) {
 			return &sdk.CommandTransport{Command: cmd}
 		},
 		"http": func(t *testing.T) sdk.Transport {
+			t.Helper()
 			srv := httptest.NewServer(fletchServer().Handler())
 			t.Cleanup(srv.Close)
 			return &sdk.StreamableClientTransport{Endpoint: srv.URL, MaxRetries: -1}

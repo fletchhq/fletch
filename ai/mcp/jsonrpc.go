@@ -49,8 +49,7 @@ type message struct {
 	Error   *RPCError       `json:"error,omitempty"`
 }
 
-func (m *message) isRequest() bool      { return m.Method != "" && len(m.ID) > 0 }
-func (m *message) isNotification() bool { return m.Method != "" && len(m.ID) == 0 }
+func (m *message) isRequest() bool { return m.Method != "" && len(m.ID) > 0 }
 
 // response is what the server writes; id is always present, null when the
 // request's id could not be read.
