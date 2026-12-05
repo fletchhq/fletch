@@ -1,5 +1,7 @@
 // Package oauth is an OAuth 2.0 authorization code client with PKCE (S256)
-// and ready-made providers for Google, GitHub and any OpenID Connect issuer.
+// and ready-made providers for Google, GitHub, Apple, Discord, Microsoft,
+// Slack, X, LinkedIn, GitLab, Facebook and any OpenID Connect issuer. A
+// Registry serves several providers with account linking and unlinking.
 // It uses only net/http and encoding/json, and depends on the auth module for
 // sessions.
 //
@@ -32,6 +34,8 @@ var (
 	ErrProfile = errors.New("oauth: profile fetch failed")
 	// ErrProvider means provider discovery failed.
 	ErrProvider = errors.New("oauth: provider error")
+	// ErrRefresh means the token endpoint refused a refresh or answered badly.
+	ErrRefresh = errors.New("oauth: token refresh failed")
 )
 
 // Endpoint holds a provider's URLs.
@@ -79,13 +83,38 @@ type Preset struct {
 	// Scopes are requested unless Config.Scopes is set.
 	Scopes  []string
 	Profile ProfileFunc
+	// IDTokenProfile builds the profile from the token response's ID token
+	// for providers without a userinfo endpoint (Apple). Used when Profile
+	// is nil.
+	IDTokenProfile IDTokenProfileFunc
+	// Augment merges extra callback parameters into the profile, such as
+	// Apple's first-login-only "user" form field. Parameters are untrusted.
+	Augment func(p Profile, params url.Values) Profile
 }
+
+// IDTokenCheck is what an IDTokenProfileFunc validates the ID token against.
+type IDTokenCheck struct {
+	ClientID string
+	// Nonce is the nonce sent in the authorization request. Empty means none
+	// was sent.
+	Nonce string
+	Now   time.Time
+}
+
+// IDTokenProfileFunc builds a profile from an ID token received directly
+// from the token endpoint over TLS. The signature is not verified, which
+// OpenID Connect Core 3.1.3.7 permits for that channel; claims are.
+type IDTokenProfileFunc func(idToken string, chk IDTokenCheck) (Profile, error)
 
 // Config configures a Client.
 type Config struct {
 	Preset
 	ClientID     string
 	ClientSecret string
+	// ClientSecretFunc supplies the client secret per token request and takes
+	// precedence over ClientSecret. Apple needs this: its secret is a
+	// short-lived signed JWT.
+	ClientSecretFunc func(ctx context.Context) (string, error)
 	// RedirectURL is the absolute callback URL registered with the provider.
 	RedirectURL string
 	// Scopes replace the preset's scopes when non-empty.
@@ -140,7 +169,7 @@ func New(cfg Config) (*Client, error) {
 			return nil, err
 		}
 	}
-	if cfg.Profile == nil {
+	if cfg.Profile == nil && cfg.IDTokenProfile == nil {
 		return nil, errors.New("oauth: preset needs a profile function")
 	}
 	if cfg.Now == nil {
@@ -157,6 +186,15 @@ func New(cfg Config) (*Client, error) {
 
 // Name returns the provider name.
 func (c *Client) Name() string { return c.cfg.Name }
+
+// Augment merges extra callback parameters into the profile using the
+// preset's Augment hook. Without a hook it returns p unchanged.
+func (c *Client) Augment(p Profile, params url.Values) Profile {
+	if c.cfg.Augment == nil {
+		return p
+	}
+	return c.cfg.Augment(p, params)
+}
 
 // NewVerifier returns a random PKCE code verifier (43 characters).
 func NewVerifier() (string, error) { return randomToken() }
@@ -186,9 +224,19 @@ func (c *Client) scopes() []string {
 // response to the request; the verifier's S256 challenge is sent and the
 // verifier itself is kept for Exchange.
 func (c *Client) AuthCodeURL(state, verifier string) string {
+	return c.AuthCodeURLWith(state, verifier, nil)
+}
+
+// AuthCodeURLWith is AuthCodeURL with extra authorization parameters, such
+// as an OpenID Connect nonce. Extra parameters cannot override the core
+// ones (response_type, client_id, redirect_uri, state, PKCE, scope).
+func (c *Client) AuthCodeURLWith(state, verifier string, extra url.Values) string {
 	u, _ := url.Parse(c.cfg.Endpoint.AuthURL)
 	q := u.Query()
 	for k, vs := range c.cfg.Endpoint.AuthParams {
+		q[k] = slices.Clone(vs)
+	}
+	for k, vs := range extra {
 		q[k] = slices.Clone(vs)
 	}
 	q.Set("response_type", "code")
@@ -206,22 +254,56 @@ func (c *Client) AuthCodeURL(state, verifier string) string {
 
 // Exchange trades an authorization code and its PKCE verifier for tokens.
 func (c *Client) Exchange(ctx context.Context, code, verifier string) (Token, error) {
-	form := url.Values{
+	return c.tokenRequest(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
 		"redirect_uri":  {c.cfg.RedirectURL},
 		"code_verifier": {verifier},
+	}, ErrExchange)
+}
+
+// Refresh trades a refresh token for new tokens. When the provider does not
+// rotate the refresh token, the returned Token keeps the one passed in.
+func (c *Client) Refresh(ctx context.Context, refreshToken string) (*Token, error) {
+	if refreshToken == "" {
+		return nil, fmt.Errorf("%w: refresh token is required", ErrRefresh)
+	}
+	tok, err := c.tokenRequest(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}, ErrRefresh)
+	if err != nil {
+		return nil, err
+	}
+	if tok.RefreshToken == "" {
+		tok.RefreshToken = refreshToken
+	}
+	return &tok, nil
+}
+
+func (c *Client) secret(ctx context.Context) (string, error) {
+	if c.cfg.ClientSecretFunc != nil {
+		return c.cfg.ClientSecretFunc(ctx)
+	}
+	return c.cfg.ClientSecret, nil
+}
+
+func (c *Client) formPost() bool {
+	return c.cfg.Endpoint.AuthParams.Get("response_mode") == "form_post"
+}
+
+func (c *Client) tokenRequest(ctx context.Context, form url.Values, sentinel error) (Token, error) {
+	secret, err := c.secret(ctx)
+	if err != nil {
+		return Token{}, fmt.Errorf("%w: client secret: %v", sentinel, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.Endpoint.TokenURL, nil)
 	if err != nil {
 		return Token{}, err
 	}
 	if c.cfg.Endpoint.BasicAuth {
-		req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(c.cfg.ClientSecret))
+		req.SetBasicAuth(url.QueryEscape(c.cfg.ClientID), url.QueryEscape(secret))
 	} else {
 		form.Set("client_id", c.cfg.ClientID)
-		if c.cfg.ClientSecret != "" {
-			form.Set("client_secret", c.cfg.ClientSecret)
+		if secret != "" {
+			form.Set("client_secret", secret)
 		}
 	}
 	body := form.Encode()
@@ -232,7 +314,7 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Token, er
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return Token{}, fmt.Errorf("%w: %v", ErrExchange, redactErr(err))
+		return Token{}, fmt.Errorf("%w: %v", sentinel, redactErr(err))
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -243,13 +325,13 @@ func (c *Client) Exchange(ctx context.Context, code, verifier string) (Token, er
 		ErrorDesc string      `json:"error_description"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
-		return Token{}, fmt.Errorf("%w: status %d, unreadable body", ErrExchange, resp.StatusCode)
+		return Token{}, fmt.Errorf("%w: status %d, unreadable body", sentinel, resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 || raw.Error != "" {
-		return Token{}, fmt.Errorf("%w: status %d %s", ErrExchange, resp.StatusCode, raw.Error)
+		return Token{}, fmt.Errorf("%w: status %d %s", sentinel, resp.StatusCode, raw.Error)
 	}
 	if raw.AccessToken == "" {
-		return Token{}, fmt.Errorf("%w: no access token", ErrExchange)
+		return Token{}, fmt.Errorf("%w: no access token", sentinel)
 	}
 	tok := raw.Token
 	if n, err := raw.ExpiresIn.Int64(); err == nil && n > 0 {
@@ -268,7 +350,19 @@ func redactErr(err error) error {
 
 // FetchProfile loads the user's profile with the access token.
 func (c *Client) FetchProfile(ctx context.Context, tok Token) (Profile, error) {
-	p, err := c.cfg.Profile(ctx, c.client, c.cfg.Endpoint, tok)
+	return c.FetchProfileWithNonce(ctx, tok, "")
+}
+
+// FetchProfileWithNonce is FetchProfile for flows that sent an OpenID Connect
+// nonce: providers that read the ID token require it to match.
+func (c *Client) FetchProfileWithNonce(ctx context.Context, tok Token, nonce string) (Profile, error) {
+	var p Profile
+	var err error
+	if c.cfg.Profile != nil {
+		p, err = c.cfg.Profile(ctx, c.client, c.cfg.Endpoint, tok)
+	} else {
+		p, err = c.cfg.IDTokenProfile(tok.IDToken, IDTokenCheck{ClientID: c.cfg.ClientID, Nonce: nonce, Now: c.cfg.Now()})
+	}
 	if err != nil {
 		return Profile{}, err
 	}
