@@ -1,0 +1,434 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/mail"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	fauth "github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/auth/totp"
+	"github.com/fletchhq/fletch/nock"
+)
+
+var (
+	// ErrEmailTaken is returned by Register for an address that has an account.
+	ErrEmailTaken = errors.New("that email already has an account")
+	// ErrInvalidEmail is returned for an address that is not valid.
+	ErrInvalidEmail = errors.New("enter a valid email address")
+	// ErrWeakPassword is returned for a password outside 10 to 128 characters.
+	ErrWeakPassword = errors.New("the password must be 10 to 128 characters long")
+	// ErrBadCredentials is returned when the email or password is wrong. It
+	// is the same error for an unknown email, so a caller cannot tell.
+	ErrBadCredentials = errors.New("invalid email or password")
+	// ErrBadLink is returned for a link that is invalid, expired, or used.
+	ErrBadLink = errors.New("this link is invalid or has expired")
+)
+
+const (
+	minPassword = 10
+	maxPassword = 128
+
+	purposeReset = "reset"
+	purposeMagic = "magic"
+
+	rememberTTL = 30 * 24 * time.Hour
+)
+
+// User is an account, as other modules see it.
+type User struct {
+	ID            int64
+	Email         string
+	EmailVerified bool
+	HasPassword   bool
+	TOTPEnabled   bool
+}
+
+// Subject is the user's id as the session subject.
+func (u User) Subject() string { return strconv.FormatInt(u.ID, 10) }
+
+func toUser(r UsersRow) User {
+	return User{
+		ID: r.ID, Email: r.Email, EmailVerified: r.EmailVerifiedAt != nil,
+		HasPassword: r.PasswordHash != nil, TOTPEnabled: r.TotpEnabled,
+	}
+}
+
+// Service is the module's public API: other modules import it, never the
+// module's tables.
+type Service struct {
+	db     nock.DB
+	hasher *fauth.PasswordHasher
+	totp   *totp.TOTP
+	now    func() time.Time
+
+	dummyOnce sync.Once
+	dummy     string
+}
+
+// NewService returns a Service that works through db. A nil hasher uses the
+// OWASP Argon2id defaults.
+func NewService(db nock.DB, hasher *fauth.PasswordHasher) *Service {
+	if hasher == nil {
+		hasher = fauth.NewPasswordHasher()
+	}
+	return &Service{db: db, hasher: hasher, now: func() time.Time { return time.Now().UTC() }}
+}
+
+// UserByID returns the user with id, or nock.ErrNotFound.
+func (s *Service) UserByID(ctx context.Context, id int64) (User, error) {
+	row, err := s.userRow(ctx, Users.ID.Eq(id))
+	return toUser(row), err
+}
+
+func (s *Service) userRow(ctx context.Context, where nock.Expr) (UsersRow, error) {
+	return nock.One[UsersRow](ctx, s.db,
+		nock.Select(Users.AllColumns()...).From(Users).Where(where, Users.DeletedAt.IsNull()).Limit(1))
+}
+
+func (s *Service) userByEmail(ctx context.Context, email string) (UsersRow, error) {
+	return s.userRow(ctx, Users.Email.Eq(strings.ToLower(strings.TrimSpace(email))))
+}
+
+// NormalizeEmail lower-cases and validates an address.
+func NormalizeEmail(email string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	a, err := mail.ParseAddress(email)
+	if err != nil || a.Address != email || len(email) > 254 || !strings.Contains(email[strings.LastIndex(email, "@"):], ".") {
+		return "", ErrInvalidEmail
+	}
+	return email, nil
+}
+
+func checkPassword(password string) error {
+	if n := len([]rune(password)); n < minPassword || n > maxPassword {
+		return ErrWeakPassword
+	}
+	return nil
+}
+
+// Register creates an account with an Argon2id password hash. Its email is
+// unverified until the user follows the link of the verification email.
+func (s *Service) Register(ctx context.Context, email, password string) (User, error) {
+	email, err := NormalizeEmail(email)
+	if err != nil {
+		return User{}, err
+	}
+	if err := checkPassword(password); err != nil {
+		return User{}, err
+	}
+	hash, err := s.hasher.Hash(password)
+	if err != nil {
+		return User{}, err
+	}
+	id, err := nock.Scalar[int64](ctx, s.db,
+		nock.Insert(Users).Row(UsersNew{Email: email, PasswordHash: nock.Some(hash)}).Returning(Users.ID))
+	if errors.Is(err, nock.ErrUniqueViolation) {
+		return User{}, ErrEmailTaken
+	}
+	if err != nil {
+		return User{}, err
+	}
+	return s.UserByID(ctx, id)
+}
+
+// Authenticate checks an email and password. It hashes a throwaway password
+// for an unknown email, so a miss takes as long as a wrong password.
+func (s *Service) Authenticate(ctx context.Context, email, password string) (UsersRow, error) {
+	row, err := s.userByEmail(ctx, email)
+	if err != nil && !errors.Is(err, nock.ErrNotFound) {
+		return UsersRow{}, err
+	}
+	hash := s.dummyHash()
+	if err == nil && row.PasswordHash != nil {
+		hash = *row.PasswordHash
+	}
+	ok, verr := s.hasher.Verify(password, hash)
+	if err != nil || row.PasswordHash == nil || verr != nil || !ok {
+		return UsersRow{}, ErrBadCredentials
+	}
+	return row, nil
+}
+
+func (s *Service) dummyHash() string {
+	s.dummyOnce.Do(func() { s.dummy, _ = s.hasher.Hash("not-a-real-password") })
+	return s.dummy
+}
+
+// VerifyPassword reports whether password is the user's current password.
+func (s *Service) VerifyPassword(row UsersRow, password string) bool {
+	if row.PasswordHash == nil {
+		return false
+	}
+	ok, err := s.hasher.Verify(password, *row.PasswordHash)
+	return err == nil && ok
+}
+
+// SetPassword replaces the user's password hash.
+func (s *Service) SetPassword(ctx context.Context, userID int64, password string) error {
+	if err := checkPassword(password); err != nil {
+		return err
+	}
+	hash, err := s.hasher.Hash(password)
+	if err != nil {
+		return err
+	}
+	_, err = nock.Exec(ctx, s.db, nock.Update(Users).Set(Users.PasswordHash.Set(hash), Users.UpdatedAt.Set(s.now())).Where(Users.ID.Eq(userID)))
+	return err
+}
+
+// MarkEmailVerified records that the user proved they own their address.
+func (s *Service) MarkEmailVerified(ctx context.Context, userID int64) error {
+	_, err := nock.Exec(ctx, s.db, nock.Update(Users).
+		Set(Users.EmailVerifiedAt.Set(s.now()), Users.UpdatedAt.Set(s.now())).
+		Where(Users.ID.Eq(userID), Users.EmailVerifiedAt.IsNull()))
+	return err
+}
+
+func hashToken(t string) string {
+	sum := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(sum[:])
+}
+
+func randomToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// issueLink makes a single-use nonce for a link of purpose, and voids the
+// user's earlier unused ones of that purpose. Only the nonce's hash is stored.
+func (s *Service) issueLink(ctx context.Context, userID int64, purpose string, ttl time.Duration) (string, error) {
+	nonce, err := randomToken(24)
+	if err != nil {
+		return "", err
+	}
+	_, err = nock.Exec(ctx, s.db, nock.Delete(AuthPasswordResets).
+		Where(AuthPasswordResets.UserID.Eq(userID), AuthPasswordResets.Purpose.Eq(purpose), AuthPasswordResets.UsedAt.IsNull()))
+	if err != nil {
+		return "", err
+	}
+	_, err = nock.Exec(ctx, s.db, nock.Insert(AuthPasswordResets).Row(AuthPasswordResetsNew{
+		UserID: userID, Purpose: nock.Some(purpose), NonceHash: hashToken(nonce), ExpiresAt: s.now().Add(ttl),
+	}))
+	return nonce, err
+}
+
+// consumeLink marks the nonce used. It reports false for one that is
+// unknown, expired, for another user or purpose, or already used; of two
+// concurrent calls with the same nonce, one wins.
+func (s *Service) consumeLink(ctx context.Context, userID int64, purpose, nonce string) (bool, error) {
+	row, err := nock.One[AuthPasswordResetsRow](ctx, s.db, nock.Select(AuthPasswordResets.AllColumns()...).
+		From(AuthPasswordResets).Where(AuthPasswordResets.NonceHash.Eq(hashToken(nonce))).Limit(1))
+	if errors.Is(err, nock.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if row.UserID != userID || row.Purpose != purpose || row.UsedAt != nil || !s.now().Before(row.ExpiresAt) {
+		return false, nil
+	}
+	res, err := nock.Exec(ctx, s.db, nock.Update(AuthPasswordResets).Set(AuthPasswordResets.UsedAt.Set(s.now())).
+		Where(AuthPasswordResets.ID.Eq(row.ID), AuthPasswordResets.UsedAt.IsNull()))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// IssueRemember makes a remember-me token for the user: a selector and a
+// validator, joined by a dot. Only the validator's SHA-256 is stored.
+func (s *Service) IssueRemember(ctx context.Context, userID int64) (string, time.Time, error) {
+	selector, err := randomToken(12)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	validator, err := randomToken(32)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	exp := s.now().Add(rememberTTL)
+	_, err = nock.Exec(ctx, s.db, nock.Insert(AuthRememberTokens).Row(AuthRememberTokensNew{
+		UserID: userID, Selector: selector, ValidatorHash: hashToken(validator), ExpiresAt: exp,
+	}))
+	return selector + "." + validator, exp, err
+}
+
+// UseRemember checks a remember-me token and rotates its validator. A known
+// selector with a wrong validator means the cookie was copied, so every
+// remember-me token of that user is revoked. ok is false for any token that
+// does not sign anyone in.
+func (s *Service) UseRemember(ctx context.Context, value string) (userID int64, next string, exp time.Time, ok bool, err error) {
+	selector, validator, found := strings.Cut(value, ".")
+	if !found || selector == "" || validator == "" {
+		return 0, "", time.Time{}, false, nil
+	}
+	row, err := nock.One[AuthRememberTokensRow](ctx, s.db, nock.Select(AuthRememberTokens.AllColumns()...).
+		From(AuthRememberTokens).Where(AuthRememberTokens.Selector.Eq(selector)).Limit(1))
+	if errors.Is(err, nock.ErrNotFound) {
+		return 0, "", time.Time{}, false, nil
+	}
+	if err != nil {
+		return 0, "", time.Time{}, false, err
+	}
+	if subtle.ConstantTimeCompare([]byte(hashToken(validator)), []byte(row.ValidatorHash)) != 1 {
+		return 0, "", time.Time{}, false, s.RevokeAllRemember(ctx, row.UserID)
+	}
+	if !s.now().Before(row.ExpiresAt) {
+		return 0, "", time.Time{}, false, s.RevokeRemember(ctx, value)
+	}
+	fresh, err := randomToken(32)
+	if err != nil {
+		return 0, "", time.Time{}, false, err
+	}
+	exp = s.now().Add(rememberTTL)
+	res, err := nock.Exec(ctx, s.db, nock.Update(AuthRememberTokens).
+		Set(AuthRememberTokens.ValidatorHash.Set(hashToken(fresh)), AuthRememberTokens.ExpiresAt.Set(exp)).
+		Where(AuthRememberTokens.ID.Eq(row.ID), AuthRememberTokens.ValidatorHash.Eq(row.ValidatorHash)))
+	if err != nil {
+		return 0, "", time.Time{}, false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return 0, "", time.Time{}, false, err
+	}
+	return row.UserID, selector + "." + fresh, exp, true, nil
+}
+
+// RevokeRemember deletes the remember-me token a cookie value names.
+func (s *Service) RevokeRemember(ctx context.Context, value string) error {
+	selector, _, _ := strings.Cut(value, ".")
+	if selector == "" {
+		return nil
+	}
+	_, err := nock.Exec(ctx, s.db, nock.Delete(AuthRememberTokens).Where(AuthRememberTokens.Selector.Eq(selector)))
+	return err
+}
+
+// RevokeAllRemember deletes every remember-me token of the user.
+func (s *Service) RevokeAllRemember(ctx context.Context, userID int64) error {
+	_, err := nock.Exec(ctx, s.db, nock.Delete(AuthRememberTokens).Where(AuthRememberTokens.UserID.Eq(userID)))
+	return err
+}
+
+// BeginTOTP stores a new, unconfirmed TOTP secret for the user and returns
+// it. Two-factor stays off until ConfirmTOTP gets a code that matches.
+func (s *Service) BeginTOTP(ctx context.Context, userID int64) (string, error) {
+	secret, err := totp.GenerateSecret()
+	if err != nil {
+		return "", err
+	}
+	_, err = nock.Exec(ctx, s.db, nock.Update(Users).
+		Set(Users.TotpSecret.Set(secret), Users.TotpEnabled.Set(false), Users.TotpLastStep.SetNull(), Users.UpdatedAt.Set(s.now())).
+		Where(Users.ID.Eq(userID), Users.TotpEnabled.Eq(false)))
+	return secret, err
+}
+
+// ConfirmTOTP turns two-factor on when code matches the stored secret, and
+// returns ten new single-use recovery codes. They are shown once; only their
+// hashes are kept.
+func (s *Service) ConfirmTOTP(ctx context.Context, row UsersRow, code string) ([]string, error) {
+	if row.TotpEnabled || row.TotpSecret == nil {
+		return nil, totp.ErrInvalidCode
+	}
+	if err := s.CheckTOTP(ctx, row, code); err != nil {
+		return nil, err
+	}
+	codes, err := totp.GenerateRecoveryCodes(totp.DefaultRecoveryCodes)
+	if err != nil {
+		return nil, err
+	}
+	err = nock.Tx(ctx, s.db, func(tx nock.Executor) error {
+		if _, err := nock.Exec(ctx, tx, nock.Delete(AuthRecoveryCodes).Where(AuthRecoveryCodes.UserID.Eq(row.ID))); err != nil {
+			return err
+		}
+		for _, c := range codes {
+			h, err := totp.HashRecoveryCode(c)
+			if err != nil {
+				return err
+			}
+			if _, err := nock.Exec(ctx, tx, nock.Insert(AuthRecoveryCodes).Row(AuthRecoveryCodesNew{UserID: row.ID, CodeHash: h})); err != nil {
+				return err
+			}
+		}
+		_, err := nock.Exec(ctx, tx, nock.Update(Users).Set(Users.TotpEnabled.Set(true), Users.UpdatedAt.Set(s.now())).Where(Users.ID.Eq(row.ID)))
+		return err
+	})
+	return codes, err
+}
+
+// CheckTOTP verifies a code against the user's secret. A code works once:
+// the matched time step is recorded, and an equal or older step is refused.
+func (s *Service) CheckTOTP(ctx context.Context, row UsersRow, code string) error {
+	if row.TotpSecret == nil {
+		return totp.ErrInvalidCode
+	}
+	_, err := s.totp.VerifyOnce(ctx, replayStore{s}, strconv.FormatInt(row.ID, 10), *row.TotpSecret, code)
+	return err
+}
+
+// replayStore records the last used TOTP step in users.totp_last_step with a
+// conditional update, so two requests cannot both spend one code.
+type replayStore struct{ s *Service }
+
+func (r replayStore) Use(ctx context.Context, key string, step int64) (bool, error) {
+	id, err := strconv.ParseInt(key, 10, 64)
+	if err != nil {
+		return false, err
+	}
+	res, err := nock.Exec(ctx, r.s.db, nock.Update(Users).Set(Users.TotpLastStep.Set(step)).
+		Where(Users.ID.Eq(id), nock.Or(Users.TotpLastStep.IsNull(), Users.TotpLastStep.Lt(step))))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// UseRecoveryCode spends a recovery code. It reports false for one that is
+// malformed, wrong, or already spent.
+func (s *Service) UseRecoveryCode(ctx context.Context, userID int64, code string) (bool, error) {
+	h, err := totp.HashRecoveryCode(code)
+	if err != nil {
+		return false, nil
+	}
+	res, err := nock.Exec(ctx, s.db, nock.Delete(AuthRecoveryCodes).
+		Where(AuthRecoveryCodes.UserID.Eq(userID), AuthRecoveryCodes.CodeHash.Eq(h)))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// RecoveryCodesLeft counts the user's unspent recovery codes.
+func (s *Service) RecoveryCodesLeft(ctx context.Context, userID int64) (int, error) {
+	n, err := nock.Scalar[int64](ctx, s.db, nock.Select(nock.Raw("COUNT(*)")).From(AuthRecoveryCodes).Where(AuthRecoveryCodes.UserID.Eq(userID)))
+	return int(n), err
+}
+
+// DisableTOTP turns two-factor off and forgets the secret and recovery codes.
+func (s *Service) DisableTOTP(ctx context.Context, userID int64) error {
+	return nock.Tx(ctx, s.db, func(tx nock.Executor) error {
+		if _, err := nock.Exec(ctx, tx, nock.Delete(AuthRecoveryCodes).Where(AuthRecoveryCodes.UserID.Eq(userID))); err != nil {
+			return err
+		}
+		_, err := nock.Exec(ctx, tx, nock.Update(Users).
+			Set(Users.TotpSecret.SetNull(), Users.TotpEnabled.Set(false), Users.TotpLastStep.SetNull(), Users.UpdatedAt.Set(s.now())).
+			Where(Users.ID.Eq(userID)))
+		return err
+	})
+}
+
+func parseSubject(sub string) (int64, error) { return strconv.ParseInt(sub, 10, 64) }

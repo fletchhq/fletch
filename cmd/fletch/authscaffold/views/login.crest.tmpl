@@ -1,0 +1,32 @@
+<layouts.App title="Sign in">
+  <section class="auth">
+    <h1>Sign in</h1>
+    {if l.Notice != ""}<p class="auth-notice" role="status">{l.Notice}</p>{/if}
+    {if l.Error != ""}<p class="auth-error" role="alert">{l.Error}</p>{/if}
+    <form method="post" action="/auth/login">
+      <input type="hidden" name="_csrf" value={l.CSRF}>
+      <input type="hidden" name="next" value={l.Next}>
+      <label>Email <input type="email" name="email" value={l.Email} autocomplete="username" required></label>
+      <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+      <label><input type="checkbox" name="remember"> Keep me signed in on this device</label>
+      <button type="submit">Sign in</button>
+    </form>
+    <p><a href="/auth/forgot-password">Forgot your password?</a> · <a href="/auth/magic-link">Email me a sign-in link</a> · <a href="/auth/register">Create an account</a></p>
+[[- if .Social]]
+    {if len(l.Providers) > 0}
+    <ul class="auth-providers">
+      {for _, p := range l.Providers key p}
+      <li><a href={"/auth/oauth/" + p}>Continue with {p}</a></li>
+      {/for}
+    </ul>
+    {/if}
+[[- end]]
+[[- if .Passkeys]]
+    {if l.Passkeys}
+    <p><button type="button" data-passkey-login data-passkey-csrf={l.CSRF} data-passkey-next={l.Next}>Sign in with a passkey</button></p>
+    <p class="auth-error" role="alert" data-passkey-error hidden></p>
+    {/if}
+    <slot:scripts><script type="module" src={asset("js/passkeys.js")}></script></slot:scripts>
+[[- end]]
+  </section>
+</layouts.App>

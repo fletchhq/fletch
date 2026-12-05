@@ -1,0 +1,70 @@
+<layouts.App title="Your account">
+  <section class="auth">
+    <h1>Your account</h1>
+    {if a.Notice != ""}<p class="auth-notice" role="status">{a.Notice}</p>{/if}
+    <p>{a.Email}{if a.Verified} (verified){/if}</p>
+    {if !a.Verified}
+    <form method="post" action="/auth/verify-email/resend">
+      <input type="hidden" name="_csrf" value={a.CSRF}>
+      <button type="submit">Send the verification email again</button>
+    </form>
+    {/if}
+    <h2>Two-factor authentication</h2>
+    {if a.TOTP}
+    <p>On. {a.RecoveryLeft} recovery codes left.</p>
+    <form method="post" action="/auth/mfa/disable">
+      <input type="hidden" name="_csrf" value={a.CSRF}>
+      {if a.HasPassword}<label>Current password <input type="password" name="password" autocomplete="current-password" required></label>{else}<label>Code <input type="text" name="code" autocomplete="one-time-code" required></label>{/if}
+      <button type="submit">Turn off two-factor</button>
+    </form>
+    {else}
+    <p><a href="/auth/mfa/setup">Set up two-factor authentication</a></p>
+    {/if}
+    <h2>Devices</h2>
+    <p><a href="/auth/sessions">See where you are signed in</a></p>
+[[- if .Social]]
+    <h2>Linked accounts</h2>
+    <ul class="auth-providers">
+      {for _, p := range a.Providers key p.Name}
+      <li>
+        {p.Name}
+        {if p.Linked}
+        <form method="post" action={"/auth/oauth/" + p.Name + "/unlink"}>
+          <input type="hidden" name="_csrf" value={a.CSRF}>
+          <input type="hidden" name="return_to" value="/auth/account">
+          <button type="submit">Unlink</button>
+        </form>
+        {else}
+        <form method="post" action={"/auth/oauth/" + p.Name + "/link"}>
+          <input type="hidden" name="_csrf" value={a.CSRF}>
+          <input type="hidden" name="return_to" value="/auth/account">
+          <button type="submit">Link</button>
+        </form>
+        {/if}
+      </li>
+      {/for}
+    </ul>
+[[- end]]
+[[- if .Passkeys]]
+    <h2>Passkeys</h2>
+    <ul class="auth-passkeys">
+      {for _, k := range a.Passkeys key k.ID}
+      <li>
+        {k.Name} (added {k.Added})
+        <form method="post" action={"/auth/passkeys/" + k.IDString() + "/delete"}>
+          <input type="hidden" name="_csrf" value={a.CSRF}>
+          <button type="submit">Remove</button>
+        </form>
+      </li>
+      {/for}
+    </ul>
+    <p><button type="button" data-passkey-register data-passkey-csrf={a.CSRF}>Add a passkey</button></p>
+    <p class="auth-error" role="alert" data-passkey-error hidden></p>
+    <slot:scripts><script type="module" src={asset("js/passkeys.js")}></script></slot:scripts>
+[[- end]]
+    <form method="post" action="/auth/logout">
+      <input type="hidden" name="_csrf" value={a.CSRF}>
+      <button type="submit">Sign out</button>
+    </form>
+  </section>
+</layouts.App>

@@ -1,0 +1,29 @@
+<layouts.App title="Your devices">
+  <section class="auth">
+    <h1>Your devices</h1>
+    {if s.Notice != ""}<p class="auth-notice" role="status">{s.Notice}</p>{/if}
+    <table>
+      <thead><tr><th>Device</th><th>Address</th><th>Signed in</th><th>Last seen</th><th></th></tr></thead>
+      <tbody>
+        {for _, d := range s.Devices key d.Signed + d.IP + d.UserAgent}
+        <tr>
+          <td>{d.UserAgent}{if d.Current} (this device){/if}</td>
+          <td>{d.IP}</td>
+          <td>{d.Signed}</td>
+          <td>{d.LastSeen}</td>
+          <td>{if !d.Current}<form method="post" action="/auth/sessions/revoke">
+            <input type="hidden" name="_csrf" value={s.CSRF}>
+            <input type="hidden" name="handle" value={d.Handle}>
+            <button type="submit">Sign out</button>
+          </form>{/if}</td>
+        </tr>
+        {/for}
+      </tbody>
+    </table>
+    <form method="post" action="/auth/sessions/revoke-others">
+      <input type="hidden" name="_csrf" value={s.CSRF}>
+      <button type="submit">Sign out every other device</button>
+    </form>
+    <p><a href="/auth/account">Back to your account</a></p>
+  </section>
+</layouts.App>

@@ -1,0 +1,11 @@
+<layouts.App title="Two-factor code">
+  <section class="auth">
+    <h1>Two-factor code</h1>
+    {if m.Error != ""}<p class="auth-error" role="alert">{m.Error}</p>{/if}
+    <form method="post" action="/auth/mfa/challenge">
+      <input type="hidden" name="_csrf" value={m.CSRF}>
+      <label>Code from your authenticator, or a recovery code <input type="text" name="code" autocomplete="one-time-code" required></label>
+      <button type="submit">Verify</button>
+    </form>
+  </section>
+</layouts.App>

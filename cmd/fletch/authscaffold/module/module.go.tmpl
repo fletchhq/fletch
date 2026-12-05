@@ -1,0 +1,214 @@
+// Package auth is the sign-in slice of the app: registration, email and
+// password login with throttling, remember-me, email verification, password
+// reset, magic links, TOTP two-factor codes, and the "your devices" page[[if .Social]],
+// plus social sign-in[[end]][[if .Passkeys]], plus passkeys[[end]]. You own this code; edit it freely.
+//
+// Configure it with environment variables:
+//
+//	AUTH_SECRET  at least 32 bytes; signs sessions, CSRF tokens, and links.
+//	             Required in production. Elsewhere a random one is made at
+//	             startup, which signs everyone out on every restart.
+//	APP_URL      the public base URL, used in emailed links
+//	MAIL_FROM    the From address of the emails it sends
+//
+// Other modules read the signed-in user with UserID, or guard a route with
+// the module's RequireUser.
+package auth
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/fletchhq/fletch"
+	fauth "github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/auth/seal"
+	"github.com/fletchhq/fletch/auth/signedurl"
+	"github.com/fletchhq/fletch/auth/totp"
+	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/router"
+)
+
+var _ fletch.Module = (*Module)(nil)
+
+// Module is the auth slice of the app.
+type Module struct {
+	svc      *Service
+	cfg      config
+	cookie   *fauth.SessionCookie
+	throttle *fauth.LoginThrottle
+	signer   *signedurl.Signer
+	sealer   *seal.Sealer
+	mailer   mail.Mailer
+	secure   bool
+[[- if .Social]]
+	social *socialAuth
+[[- end]]
+[[- if .Passkeys]]
+	passkeys *passkeyAuth
+[[- end]]
+}
+
+// New returns the module. It reads and writes through db.
+func New(db nock.DB, opts ...Option) *Module {
+	cfg := config{
+		appName:  "the app",
+		baseURL:  envOr("APP_URL", "http://localhost:3000"),
+		from:     envOr("MAIL_FROM", "hello@localhost"),
+		home:     "/",
+		secret:   []byte(os.Getenv("AUTH_SECRET")),
+		production: isProduction(),
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	cfg.baseURL = strings.TrimRight(cfg.baseURL, "/")
+	m := &Module{cfg: cfg, secure: !strings.HasPrefix(cfg.baseURL, "http://")}
+	m.svc = NewService(db, cfg.hasher)
+	return m
+}
+
+// Name implements fletch.Module.
+func (m *Module) Name() string { return "auth" }
+
+// Service is the part of the module other modules may use.
+func (m *Module) Service() *Service { return m.svc }
+
+// Register implements fletch.Module.
+func (m *Module) Register(a *fletch.App) error {
+	secret, err := m.secret()
+	if err != nil {
+		return err
+	}
+	m.mailer = a.Mailer()
+	if m.cookie, err = a.SessionCookie(m.sessionKey(secret), fauth.WithSecure(m.secure)); err != nil {
+		return err
+	}
+	if m.signer, err = signedurl.New(derive(secret, "links")); err != nil {
+		return err
+	}
+	if m.sealer, err = seal.New(derive(secret, "seal")); err != nil {
+		return err
+	}
+	if m.throttle, err = fauth.NewLoginThrottle(fauth.WithIPLimit(50)); err != nil {
+		return err
+	}
+	if m.svc.totp, err = totp.New(); err != nil {
+		return err
+	}
+	csrf, err := fauth.CSRF(derive(secret, "csrf"), fauth.WithCSRFSecure(m.secure))
+	if err != nil {
+		return err
+	}
+	origin, err := fauth.OriginProtection()
+	if err != nil {
+		return err
+	}
+[[- if .Social]]
+	if err := m.registerSocial(a, secret); err != nil {
+		return err
+	}
+	m.mountSocial(a)
+[[- end]]
+[[- if .Passkeys]]
+	if err := m.registerPasskeys(secret); err != nil {
+		return err
+	}
+[[- end]]
+	a.Use(m.loadSession)
+	m.routes(a.Router().Group("/auth", origin, csrf))
+	return nil
+}
+
+func (m *Module) secret() ([]byte, error) {
+	if len(m.cfg.secret) >= fauth.MinSecretLen {
+		return m.cfg.secret, nil
+	}
+	if len(m.cfg.secret) > 0 || m.cfg.production {
+		return nil, fmt.Errorf("auth: AUTH_SECRET must be at least %d bytes", fauth.MinSecretLen)
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	slog.Warn("auth: AUTH_SECRET is not set; using a random secret, so sessions end when the app restarts")
+	return b, nil
+}
+
+// sessionKey is the key that signs the session cookie.
+func (m *Module) sessionKey(secret []byte) []byte {
+[[- if .Social]]
+	// The social registry signs the same cookie with a key it derives
+	// itself, so the module must sign with that key too.
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("fletch/auth/oauth/session"))
+	return mac.Sum(nil)
+[[- else]]
+	return derive(secret, "session")
+[[- end]]
+}
+
+// derive makes a purpose-bound key from secret.
+func derive(secret []byte, purpose string) []byte {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("fletch/auth/" + purpose))
+	return mac.Sum(nil)
+}
+
+// Routes lists what the module serves, under /auth.
+func (m *Module) routes(r *router.Router) {
+	h := func(f http.HandlerFunc) http.Handler { return f }
+	r.Handle(http.MethodGet, "/register", h(m.registerForm), router.WithName("auth.register"))
+	r.Handle(http.MethodPost, "/register", h(m.register))
+	r.Handle(http.MethodGet, "/login", h(m.loginForm), router.WithName("auth.login"))
+	r.Handle(http.MethodPost, "/login", h(m.login))
+	r.Handle(http.MethodPost, "/logout", h(m.logout), router.WithName("auth.logout"))
+	r.Handle(http.MethodGet, "/account", m.RequireUser(h(m.account)), router.WithName("auth.account"))
+
+	r.Handle(http.MethodGet, "/verify-email", h(m.verifyEmail), router.WithName("auth.verify_email"))
+	r.Handle(http.MethodPost, "/verify-email/resend", m.RequireUser(h(m.resendVerification)))
+
+	r.Handle(http.MethodGet, "/forgot-password", h(m.forgotForm), router.WithName("auth.forgot_password"))
+	r.Handle(http.MethodPost, "/forgot-password", h(m.forgot))
+	r.Handle(http.MethodGet, "/reset-password", h(m.resetForm), router.WithName("auth.reset_password"))
+	r.Handle(http.MethodPost, "/reset-password", h(m.reset))
+
+	r.Handle(http.MethodGet, "/magic-link", h(m.magicForm), router.WithName("auth.magic_link"))
+	r.Handle(http.MethodPost, "/magic-link", h(m.magic))
+	r.Handle(http.MethodGet, "/magic-link/callback", h(m.magicCallback))
+
+	r.Handle(http.MethodGet, "/mfa/setup", m.RequireUser(h(m.mfaSetupForm)), router.WithName("auth.mfa_setup"))
+	r.Handle(http.MethodPost, "/mfa/setup", m.RequireUser(h(m.mfaSetup)))
+	r.Handle(http.MethodGet, "/mfa/challenge", h(m.mfaChallengeForm), router.WithName("auth.mfa_challenge"))
+	r.Handle(http.MethodPost, "/mfa/challenge", h(m.mfaChallenge))
+	r.Handle(http.MethodPost, "/mfa/disable", m.RequireUser(h(m.mfaDisable)))
+
+	r.Handle(http.MethodGet, "/sessions", m.RequireUser(h(m.sessions)), router.WithName("auth.sessions"))
+	r.Handle(http.MethodPost, "/sessions/revoke", m.RequireUser(h(m.revokeOne)))
+	r.Handle(http.MethodPost, "/sessions/revoke-others", m.RequireUser(h(m.revokeOthers)))
+[[- if .Passkeys]]
+	m.passkeyRoutes(r)
+[[- end]]
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func isProduction() bool {
+	for _, k := range []string{"FLETCH_ENV", "APP_ENV"} {
+		if v := os.Getenv(k); v != "" {
+			return strings.EqualFold(v, "production")
+		}
+	}
+	return false
+}

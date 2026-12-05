@@ -1,0 +1,15 @@
+<layouts.App title="Sign in by email">
+  <section class="auth">
+    <h1>Sign in by email</h1>
+    {if m.Sent}
+    <p class="auth-notice" role="status">If that address has an account, a sign-in link is on its way. It works once, for 15 minutes.</p>
+    {else}
+    <form method="post" action="/auth/magic-link">
+      <input type="hidden" name="_csrf" value={m.CSRF}>
+      <label>Email <input type="email" name="email" autocomplete="email" required></label>
+      <button type="submit">Email me a link</button>
+    </form>
+    {/if}
+    <p><a href="/auth/login">Back to sign in</a></p>
+  </section>
+</layouts.App>
