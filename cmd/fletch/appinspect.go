@@ -30,7 +30,7 @@ import (
 
 // inspectSections are the sections of `fletch ax inspect` that come from
 // the app's report.
-var inspectSections = []string{"subsystems", "routes", "live", "components", "jobs", "pubsub", "storage", "config", "assets", "images", "elements", "commands", "admin", "hosts"}
+var inspectSections = []string{"subsystems", "routes", "live", "components", "jobs", "pubsub", "storage", "config", "assets", "images", "elements", "commands", "admin", "hosts", "db_connections"}
 
 // axInspectSections are every section of `fletch ax inspect`.
 var axInspectSections = slices.Concat([]string{"all"}, inspectSections, staticSections)
@@ -489,6 +489,8 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 		return orEmpty(rep.Admin), nil
 	case "hosts":
 		return hostsFromReport(rep), nil
+	case "db_connections":
+		return orEmpty(rep.DBConnections), nil
 	}
 	return nil, unknownSectionError(section)
 }

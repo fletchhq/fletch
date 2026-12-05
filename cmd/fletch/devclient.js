@@ -1,6 +1,71 @@
 (() => {
   if (window.__fletchDev) return;
   window.__fletchDev = true;
+
+  // Console output, uncaught errors, and unhandled rejections go to
+  // fletch dev in batches, where the browser_logs tool reads them.
+  const logQueue = [];
+  let logTimer = 0;
+  const flushLogs = () => {
+    clearTimeout(logTimer);
+    logTimer = 0;
+    if (!logQueue.length) return;
+    const body = JSON.stringify(logQueue.splice(0, 50));
+    fetch("/_fletch/dev/browser-logs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: body.length < 60000,
+    }).catch(() => {});
+    if (logQueue.length) logTimer = setTimeout(flushLogs, 250);
+  };
+  const pushLog = (entry) => {
+    entry.url = location.href;
+    logQueue.push(entry);
+    if (logQueue.length > 200) logQueue.splice(0, logQueue.length - 200);
+    if (!logTimer) logTimer = setTimeout(flushLogs, 250);
+  };
+  const show = (v) => {
+    if (typeof v === "string") return v;
+    if (v instanceof Error) return String(v);
+    try {
+      const s = JSON.stringify(v);
+      return s === undefined ? String(v) : s;
+    } catch {
+      return String(v);
+    }
+  };
+  for (const level of ["log", "info", "warn", "error", "debug"]) {
+    const original = console[level];
+    if (typeof original !== "function") continue;
+    console[level] = function (...args) {
+      try {
+        const err = args.find((a) => a instanceof Error);
+        pushLog({ kind: "console", level, message: args.map(show).join(" ").slice(0, 4096), stack: err ? String(err.stack || "") : "" });
+      } catch {}
+      return original.apply(this, args);
+    };
+  }
+  addEventListener("error", (e) => {
+    if (!(e instanceof ErrorEvent)) return;
+    pushLog({
+      kind: "error",
+      level: "error",
+      message: e.message,
+      source: e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : "",
+      stack: e.error && e.error.stack ? String(e.error.stack) : "",
+    });
+  });
+  addEventListener("unhandledrejection", (e) => {
+    const r = e.reason;
+    pushLog({
+      kind: "unhandledrejection",
+      level: "error",
+      message: r instanceof Error ? r.message : show(r),
+      stack: r instanceof Error ? String(r.stack || "") : "",
+    });
+  });
+  addEventListener("pagehide", flushLogs);
   const swapCSS = (paths) => {
     const stamp = Date.now();
     for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {

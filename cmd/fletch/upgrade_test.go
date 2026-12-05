@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/ax"
 )
 
 const fastUpgrade = "--no-tidy --skip-gen --skip-ax --skip-check"
@@ -497,5 +500,36 @@ func TestUpgradeRealScaffoldRegeneratesAndChecks(t *testing.T) {
 	}
 	if rep.Steps["gen"] != "ok" || rep.Steps["ax_sync"] != "ok" {
 		t.Errorf("steps = %v", rep.Steps)
+	}
+}
+
+func TestUpgradeWritesSkillThatNextSyncPrunes(t *testing.T) {
+	dir := upgradeApp(t)
+	m, err := readScaffoldManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.FletchVersion = "v0.1.0"
+	if err := writeScaffoldManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	rep := runUpgradeJSON(t, fastUpgrade, 0)
+	want := ".agents/skills/" + ax.UpgradeSkillName("v0.1.0", fletch.Version) + "/SKILL.md"
+	if rep.UpgradeSkill != want {
+		t.Fatalf("upgrade_skill = %q, want %q", rep.UpgradeSkill, want)
+	}
+	body := upGet(t, want)
+	if !strings.Contains(body, "from v0.1.0 to "+fletch.Version) || !strings.Contains(body, "fletch ax sync") {
+		t.Errorf("skill body:\n%s", body)
+	}
+	if _, errOut, code := runCLI(t, "ax", "sync"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if _, err := os.Stat(want); !os.IsNotExist(err) {
+		t.Errorf("upgrade skill not pruned: %v", err)
+	}
+	again := runUpgradeJSON(t, fastUpgrade, 0)
+	if again.UpgradeSkill != "" {
+		t.Errorf("same-version upgrade wrote %q", again.UpgradeSkill)
 	}
 }

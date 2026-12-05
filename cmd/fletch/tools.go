@@ -87,11 +87,22 @@ func (e toolEnv) static(ctx context.Context, name string, args json.RawMessage) 
 	case "schema":
 		var a struct {
 			Table string `json:"table"`
+			Live  bool   `json:"live"`
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return nil, badArgs(err)
 		}
+		if a.Live {
+			b, _ := json.Marshal(map[string]string{"table": a.Table})
+			return callDev(ctx, ".", "schema", b)
+		}
 		return loadSchema(ctx, a.Table)
+	case "url_for":
+		return urlFor(ctx, e.stderr, args)
+	case "db_connections":
+		return dbConnections(ctx, e.stderr)
+	case "record_rule":
+		return recordRule(args)
 	case "check":
 		var a struct {
 			ColdPlugins bool `json:"cold_plugins"`

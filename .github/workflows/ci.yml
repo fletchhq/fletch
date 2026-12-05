@@ -67,6 +67,8 @@ jobs:
           - ai/openai
           - ai/anthropic
           - ai/gemini
+          - ai/mcp
+          - ai/mcp/conformance
           - bench
           - bench/techempower
           - testkit

@@ -58,6 +58,14 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"columns":["n"],"rows":[[1]],"read_only":true}`)
 	})
+	mux.HandleFunc("POST /_fletch/ax/schema", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"live":true,"dialect":"sqlite","tables":[{"name":"stub","columns":[],"indexes":[]}]}`)
+	})
+	mux.HandleFunc("POST /_fletch/ax/db_connections", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `[{"role":"primary","driver":"sqlite","dsn":"stub.db","pool":{"max_open":0,"open":1,"in_use":1,"idle":0,"wait_count":0,"wait_duration_ms":0}}]`)
+	})
 	mux.HandleFunc("POST /_fletch/ax/jobs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, "<html><body>catch-all page</body></html>")

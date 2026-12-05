@@ -36,6 +36,7 @@ These docs ship with the `github.com/fletchhq/fletch` module, so the copy in you
 | `storage.md` | Storage v2: multi-disk `Manager`, optional interfaces and helpers, `Disk`/`Memory`, signed local disks, S3/R2/MinIO/Spaces, `storage/blob`, `storage/variants`, `storagetest`, `fletch storage`, Storage panel |
 | `pubsub.md` | PubSub v2: topics, broadcast and consumer groups, patterns, `PublishTx` and outbox, backends (memory, Postgres, NATS, SNS, Redis), Events panel |
 | `ai.md` | Fletch AI SDK: text and structured generation, streaming, tools, pure-Go providers (`openai`, `anthropic`, `gemini`), failover, middleware, OTel/PHI observability, Dev Dashboard AI panel, and `aitest` |
+| `mcp.md` | `ai/mcp`: stdlib-only MCP servers and clients, Streamable HTTP and stdio, protocol negotiation, RFC 9728 OAuth metadata, sharing tools with `ai`, `mcptest`, `fletch mcp inspect` |
 | `multi-node.md` | Sticky routing, pub/sub and session backends, deploy gating |
 | `benchmarks.md` | Measured numbers, Tier 3 island size budget |
 | `security.md` | v1.0 security review, Autobahn conformance, fuzzing |

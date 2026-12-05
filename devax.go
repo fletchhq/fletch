@@ -29,13 +29,17 @@ var devLive *liveSessions
 const queryRowLimit = 200
 
 // mountDevAX registers the runtime AX tools fletch dev forwards to the app:
-// POST /_fletch/ax/{live_state,query,jobs}. They answer only a local,
-// direct, non-browser caller (see devAXCaller).
+// POST /_fletch/ax/{live_state,query,jobs,schema,db_connections}. They
+// answer only a local, direct, non-browser caller (see devAXCaller).
 func mountDevAX(a *App) {
 	tools := map[string]func(*http.Request, json.RawMessage) (any, *ax.ToolError){
 		"live_state": func(_ *http.Request, args json.RawMessage) (any, *ax.ToolError) { return devLive.state(args) },
 		"query":      a.devQuery,
 		"jobs":       a.devJobs,
+		"schema":     a.devSchema,
+		"db_connections": func(r *http.Request, _ json.RawMessage) (any, *ax.ToolError) {
+			return orEmpty(a.dbConnections(r.Context())), nil
+		},
 	}
 	for name, fn := range tools {
 		a.router.Handle(http.MethodPost, "/_fletch/ax/"+name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +175,60 @@ func (a *App) devQuery(r *http.Request, args json.RawMessage) (any, *ax.ToolErro
 		return nil, &ax.ToolError{Code: "query_failed", Message: err.Error(), Hint: "the query runs in a read-only transaction; writes are refused"}
 	}
 	return res, nil
+}
+
+// liveSchema is the answer of the schema tool with live:true: the tables
+// of the dev database as it is, not as the code declares it.
+type liveSchema struct {
+	Live    bool        `json:"live"`
+	Dialect string      `json:"dialect"`
+	Tables  []liveTable `json:"tables"`
+}
+
+type liveTable struct {
+	Name    string       `json:"name"`
+	Columns []dashColumn `json:"columns"`
+	Indexes []dashIndex  `json:"indexes"`
+}
+
+func (a *App) devSchema(r *http.Request, args json.RawMessage) (any, *ax.ToolError) {
+	var in struct {
+		Table string `json:"table"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, &ax.ToolError{Code: "bad_arguments", Message: err.Error()}
+	}
+	if a.db == nil {
+		return nil, &ax.ToolError{Code: "no_database", Message: "the app has no database", Hint: "give fletch.New a database with fletch.WithDB or fletch.WithNock"}
+	}
+	dialect := data.SQLite
+	if isPostgres(a.db) {
+		dialect = data.Postgres
+	}
+	ctx := r.Context()
+	names, err := tableNames(ctx, a.db, dialect)
+	if err != nil {
+		return nil, &ax.ToolError{Code: "schema_failed", Message: err.Error()}
+	}
+	out := liveSchema{Live: true, Dialect: string(dialect), Tables: []liveTable{}}
+	for _, name := range names {
+		if in.Table != "" && name != in.Table {
+			continue
+		}
+		t := liveTable{Name: name}
+		if t.Columns, err = tableColumns(ctx, a.db, dialect, name); err != nil {
+			return nil, &ax.ToolError{Code: "schema_failed", Message: err.Error()}
+		}
+		if t.Indexes, err = tableIndexes(ctx, a.db, dialect, name); err != nil {
+			return nil, &ax.ToolError{Code: "schema_failed", Message: err.Error()}
+		}
+		t.Columns, t.Indexes = orEmpty(t.Columns), orEmpty(t.Indexes)
+		out.Tables = append(out.Tables, t)
+	}
+	if in.Table != "" && len(out.Tables) == 0 {
+		return nil, &ax.ToolError{Code: "unknown_table", Message: "the dev database has no table " + in.Table}
+	}
+	return out, nil
 }
 
 // JobsResult is the answer of the jobs tool. Summary is nil when the queue

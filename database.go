@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/fletchhq/fletch/ax"
+	"github.com/fletchhq/fletch/data"
 	"github.com/fletchhq/fletch/live"
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/nock/migrate"
@@ -186,4 +188,76 @@ func (devQueryObserver) ObserveQuery(e nock.QueryEvent) {
 		return d
 	})
 	devHub.events.publish("query", q)
+}
+
+// dbConnections describes the app's primary database and read replica for
+// the db_connections tool and inspect section, with passwords redacted.
+func (a *App) dbConnections(ctx context.Context) []ax.DBConnection {
+	if a.db == nil {
+		return nil
+	}
+	driver := dbDriver(a)
+	primary := ax.DBConnection{Role: "primary", Driver: driver, Pool: poolStats(a.db)}
+	if dsn := a.primaryDSN(ctx, driver); dsn != "" {
+		primary.DSN = data.RedactDSN(dsn)
+	}
+	out := []ax.DBConnection{primary}
+	if a.replica != nil && a.replica != a.db {
+		replica := ax.DBConnection{Role: "replica", Driver: driver, Pool: poolStats(a.replica)}
+		for _, v := range []any{a.nock, a.pool} {
+			if dsn := connString(v, "ReplicaPool"); dsn != "" {
+				replica.DSN = data.RedactDSN(dsn)
+				break
+			}
+		}
+		out = append(out, replica)
+	}
+	return out
+}
+
+// primaryDSN is the connection string of a pgx pool behind WithNock or
+// WithPgxPool, or the main file of a SQLite database.
+func (a *App) primaryDSN(ctx context.Context, driver string) string {
+	for _, v := range []any{a.pool, a.nock} {
+		if dsn := connString(v, "Pool"); dsn != "" {
+			return dsn
+		}
+	}
+	if driver != "sqlite" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var file string
+	_ = a.db.QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file)
+	return file
+}
+
+// connString follows v.<method>().Config().ConnString(), the shape of a
+// pgxpool.Pool behind nock/postgres and data/postgres, without linking pgx.
+func connString(v any, method string) string {
+	if v == nil {
+		return ""
+	}
+	rv := reflect.ValueOf(v)
+	for _, name := range []string{method, "Config", "ConnString"} {
+		m := rv.MethodByName(name)
+		if !m.IsValid() || m.Type().NumIn() != 0 || m.Type().NumOut() != 1 {
+			return ""
+		}
+		rv = m.Call(nil)[0]
+		if (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) && rv.IsNil() {
+			return ""
+		}
+	}
+	s, _ := rv.Interface().(string)
+	return s
+}
+
+func poolStats(db *sql.DB) *ax.DBPoolStats {
+	st := db.Stats()
+	return &ax.DBPoolStats{
+		MaxOpen: st.MaxOpenConnections, Open: st.OpenConnections, InUse: st.InUse, Idle: st.Idle,
+		WaitCount: st.WaitCount, WaitDurationMS: st.WaitDuration.Milliseconds(),
+	}
 }

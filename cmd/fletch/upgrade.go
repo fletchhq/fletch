@@ -81,6 +81,9 @@ type upgradeReport struct {
 	Steps         map[string]string `json:"steps"`
 	Warnings      []string          `json:"warnings"`
 	Check         *upgradeCheck     `json:"check"`
+	// UpgradeSkill is the temporary agent skill with the steps left to
+	// finish, written when the Fletch version changed.
+	UpgradeSkill string `json:"upgrade_skill,omitempty"`
 }
 
 func newUpgradeReport() *upgradeReport {
@@ -251,7 +254,56 @@ func runUpgrade(ctx context.Context, o upgradeOptions, rep *upgradeReport) (int,
 	if err := writeScaffoldManifest(".", next); err != nil {
 		return 0, err
 	}
+	if rep.FromVersion != "" && rep.FromVersion != rep.ToVersion {
+		wrote, err := ax.WriteUpgradeSkill(".", rep.FromVersion, rep.ToVersion, upgradeSkillBody(rep))
+		if err != nil {
+			rep.Warnings = append(rep.Warnings, "upgrade skill: "+err.Error())
+		} else if len(wrote) > 0 {
+			rep.UpgradeSkill = wrote[0]
+		}
+	}
 	return upgradeExit(rep), nil
+}
+
+// upgradeSkillBody turns the upgrade report into the steps an agent takes
+// to finish the upgrade.
+func upgradeSkillBody(r *upgradeReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Finish the Fletch upgrade from %s to %s\n\n", r.FromVersion, r.ToVersion)
+	b.WriteString("`fletch upgrade` brought the scaffold up to date. Work through this list; the next `fletch ax sync` removes this skill.\n")
+	if len(r.Conflicts) > 0 {
+		b.WriteString("\n## Conflicts to resolve first\n\n")
+		for _, c := range r.Conflicts {
+			fmt.Fprintf(&b, "- `%s`: %d conflicting hunk(s). The new scaffold version is `%s` and the patch `%s`. %s\n", c.Path, len(c.Hunks), c.NewFile, c.PatchFile, c.Action)
+		}
+	}
+	var review []string
+	for _, f := range slices.Concat(r.Merged, r.NeedsReview) {
+		note := ""
+		if f.Note != "" {
+			note = " (" + f.Note + ")"
+		}
+		review = append(review, "- `"+f.Path+"`"+note)
+	}
+	if len(review) > 0 {
+		b.WriteString("\n## Files to review\n\nThese merged your edits with the new scaffold or need a look:\n\n" + strings.Join(review, "\n") + "\n")
+	}
+	if len(r.Warnings) > 0 {
+		b.WriteString("\n## Warnings from the upgrade\n\n")
+		for _, w := range r.Warnings {
+			fmt.Fprintf(&b, "- %s\n", w)
+		}
+	}
+	if r.Check != nil && (r.Check.Errors > 0 || r.Check.Warnings > 0) {
+		fmt.Fprintf(&b, "\n## fletch check\n\nAfter the upgrade it reported %d error(s) and %d warning(s); fix them first.\n", r.Check.Errors, r.Check.Warnings)
+	}
+	b.WriteString("\n## Steps\n\n")
+	b.WriteString("1. Resolve the conflicts and review the files above.\n")
+	b.WriteString("2. Run `fletch gen`, then `go build ./...` and `go test ./...`.\n")
+	b.WriteString("3. Run `fletch check --json` until it reports no errors.\n")
+	b.WriteString("4. For each subsystem the app uses, read what changed with `fletch docs search \"<topic>\"`; `fletch docs show stability` lists the frozen and experimental APIs.\n")
+	b.WriteString("5. Run `fletch ax sync`; it refreshes the agent files and removes this skill.\n")
+	return b.String()
 }
 
 func upgradeExit(rep *upgradeReport) int {
@@ -761,6 +813,9 @@ func printUpgrade(w io.Writer, r *upgradeReport) {
 	}
 	if r.Check != nil {
 		fmt.Fprintf(w, "\ncheck: %d error(s), %d warning(s)\n", r.Check.Errors, r.Check.Warnings)
+	}
+	if r.UpgradeSkill != "" {
+		fmt.Fprintf(w, "\nagent skill: %s (the next fletch ax sync removes it)\n", st.Cyan(r.UpgradeSkill))
 	}
 	fmt.Fprintf(w, "\n%s\n", st.Dim(fmt.Sprintf("unchanged: %d file(s)", len(r.Unchanged))))
 }

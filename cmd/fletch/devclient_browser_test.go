@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,5 +269,46 @@ func TestDevClientLoadingTabGetsRelayedEvents(t *testing.T) {
 	loading.waitFor("the loading tab to get the relayed event", `document.readyState !== "complete" && document.body.innerText.includes("v=one")`, "true")
 	if n := s.hub.count(); n != 1 {
 		t.Fatalf("%d event streams open, want 1", n)
+	}
+}
+
+// TestDevClientForwardsBrowserLogs: console calls, an uncaught error, and
+// an unhandled rejection on a page fletch dev served reach the
+// browser_logs ring, and the console still prints.
+func TestDevClientForwardsBrowserLogs(t *testing.T) {
+	findChrome(t)
+	s, ts := newTestDev(t, &fakeBuild{}, nil)
+	s.rebuild(t.Context())
+	b := launchChrome(t)
+	tb := b.open(ts.URL + "/")
+	tb.waitFor("the page to load", `document.readyState === "complete" && window.__fletchDev === true`, "true")
+	tb.eval(`console.warn("careful", {n: 1}); console.error(new Error("bad thing")); console.log("plain");
+		setTimeout(() => { throw new Error("uncaught boom"); }, 0);
+		Promise.reject(new Error("rejected promise")); "ok"`)
+
+	var got []browserLog
+	waitFor(t, "four browser logs", func() bool {
+		got = s.browser.filter(100, logFilter{})
+		return len(got) >= 5
+	})
+	want := []struct{ kind, level, message string }{
+		{"console", "warn", `careful {"n":1}`},
+		{"console", "error", "Error: bad thing"},
+		{"console", "info", "plain"},
+	}
+	for _, w := range want {
+		if !slices.ContainsFunc(got, func(e browserLog) bool { return e.Kind == w.kind && e.Level == w.level && e.Message == w.message }) {
+			t.Errorf("missing %+v in %+v", w, got)
+		}
+	}
+	if !slices.ContainsFunc(got, func(e browserLog) bool {
+		return e.Kind == "error" && strings.Contains(e.Message, "uncaught boom") && e.Source != "" && strings.Contains(e.Stack, "uncaught boom")
+	}) {
+		t.Errorf("uncaught error missing: %+v", got)
+	}
+	if !slices.ContainsFunc(got, func(e browserLog) bool {
+		return e.Kind == "unhandledrejection" && e.Message == "rejected promise" && strings.HasPrefix(e.URL, ts.URL)
+	}) {
+		t.Errorf("unhandled rejection missing: %+v", got)
 	}
 }

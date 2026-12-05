@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +47,17 @@ type SyncInput struct {
 	// Modules are the names of the app's modules; Sync reads them from
 	// modules/*/module.go when nil.
 	Modules []string
+	// Agents are the agents to write files for, from Agents. Nil repeats
+	// the choice recorded in .fletch/ax.json; non-nil records it.
+	Agents []string
+	// Guidelines are merged into AGENTS.md in order, as many as fit the
+	// line budget; Sync reads .ai/guidelines/*.md when nil.
+	Guidelines []Guideline
+	// Rules are the project rules AGENTS.md points to; Sync reads
+	// .ai/rules when it runs.
+	Rules []RuleEntry
+
+	userSkills []Skill
 }
 
 // MarkerVersion is the release a version belongs to, as written in the
@@ -57,6 +69,13 @@ func MarkerVersion(version string) string {
 
 // RenderAgentsBlock renders the generated AGENTS.md block, markers included.
 func RenderAgentsBlock(in SyncInput) string {
+	block, _ := renderAgentsBlock(in)
+	return block
+}
+
+// renderAgentsBlock renders the block and returns the guidelines it had no
+// room for.
+func renderAgentsBlock(in SyncInput) (string, []Guideline) {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line("<!-- fletch:begin %s -->", MarkerVersion(in.Version))
@@ -132,7 +151,7 @@ func RenderAgentsBlock(in SyncInput) string {
 		"`fletch state plan [--fail-on-remount]`: what a deploy does to live sessions (see `multi-node` docs)",
 		"`fletch island build <name>`: build a TinyGo island under `islands/` and check its size budget",
 		"`fletch lsp`: the Crest language server for editors (wraps gopls); `fletch docs search \"<query>\"`: bundled docs for this version",
-		"`fletch ax inspect [section] [--json]`: one of all, subsystems, routes, live, jobs, pubsub, storage, config, modules, schema, openapi, assets, images, elements, commands; `fletch ax sync` rewrites these files",
+		"`fletch ax inspect [section] [--json]`: one of all, subsystems, routes, live, jobs, pubsub, storage, config, db_connections, modules, schema, openapi, assets, images, elements, commands; `fletch ax sync [--agents=claude,cursor,...]` rewrites these files",
 	)
 	for _, l := range commands {
 		line("- %s", l)
@@ -208,7 +227,14 @@ func RenderAgentsBlock(in SyncInput) string {
 			}
 		}
 	}
-	if skills, err := loadSkillsFrom(in.Skills); err == nil && len(skills) > 0 {
+	if len(in.Rules) > 0 {
+		line("")
+		line("### Project rules")
+		line("")
+		line("Read `%s` (%d rules) and every rule whose globs match the files you change. Record a new rule with the record_rule tool.", RulesIndexFile, len(in.Rules))
+	}
+	skills, _ := loadSkillsFrom(in.Skills)
+	if skills = append(skills, in.userSkills...); len(skills) > 0 {
 		line("")
 		line("### Skills")
 		line("")
@@ -216,8 +242,26 @@ func RenderAgentsBlock(in SyncInput) string {
 			line("- `%s`: %s", skillPath(s.Name), s.Description)
 		}
 	}
+	var overflow []Guideline
+	if len(in.Guidelines) > 0 {
+		// The heading, its blank lines, the pointer to the overflow skill,
+		// and the end marker.
+		room := MaxAgentsLines - strings.Count(b.String(), "\n") - 6
+		var fit []Guideline
+		fit, overflow = fitGuidelines(in.Guidelines, room)
+		line("")
+		line("### App guidelines")
+		for _, g := range fit {
+			line("")
+			line("%s", g.Text)
+		}
+		if len(overflow) > 0 {
+			line("")
+			line("More app guidelines: `%s`.", skillPath(GuidelinesSkill))
+		}
+	}
 	line("%s", agentsEnd)
-	return b.String()
+	return b.String(), overflow
 }
 
 func mcpRef(tool string) string { return fmt.Sprintf("%s (MCP server %q)", tool, MCPServerName) }
@@ -329,39 +373,64 @@ func MergeMCPConfig(existing []byte) ([]byte, error) {
 type SyncResult struct {
 	// Wrote lists the files written, slash-separated and relative.
 	Wrote []string
-	// Removed lists the managed skills pruned because the skills tree no
-	// longer has them.
+	// Removed lists the files Sync owned and pruned: retired topic skills,
+	// upgrade skills, stale copies and mirrors.
 	Removed []string
+	// Warnings name files Sync left alone because they are the user's.
+	Warnings []string
 }
 
 // Sync writes AGENTS.md, the topic skills, .mcp.json, and the docs index
-// under dir. Skills that carry the managed marker are rewritten in place
-// and pruned when the skills tree drops them; any other skill directory is
-// left alone.
+// under dir, then the files of the chosen agents: a mirror of the skills in
+// .claude/skills, .cursor/mcp.json and .cursor/rules/fletch.mdc,
+// .codex/config.toml, .gemini/settings.json, .vscode/mcp.json, and
+// opencode.json. It merges .ai/guidelines into AGENTS.md, copies
+// .ai/skills, and rewrites the .ai/rules index. Skills that carry the
+// managed marker are rewritten in place and pruned when the skills tree
+// drops them; any other skill directory is left alone. AGENTS.md is the
+// only instructions file: Sync writes no CLAUDE.md.
 func Sync(dir string, in SyncInput) (SyncResult, error) {
 	var res SyncResult
-	write := func(rel string, data []byte) error {
-		p := filepath.Join(dir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(p, data, 0o644); err != nil {
-			return err
-		}
-		res.Wrote = append(res.Wrote, rel)
-		return nil
-	}
-	read := func(rel string) ([]byte, error) {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return b, err
-	}
+	s := &syncer{dir: dir, res: &res}
 
 	skills, err := loadSkillsFrom(in.Skills)
 	if err != nil {
 		return res, err
+	}
+	agents := in.Agents
+	if agents == nil {
+		cfg, err := LoadAXConfig(dir)
+		if err != nil {
+			return res, err
+		}
+		agents = cfg.Agents
+	} else {
+		if agents, err = ParseAgents(strings.Join(agents, ",")); err != nil {
+			return res, err
+		}
+		if err := saveAXConfig(s, agents); err != nil {
+			return res, err
+		}
+	}
+	if in.Guidelines == nil {
+		if in.Guidelines, err = LoadGuidelines(dir); err != nil {
+			return res, err
+		}
+	}
+	if in.Rules, err = WriteRuleIndex(dir); err != nil {
+		return res, err
+	}
+	if len(in.Rules) > 0 {
+		res.Wrote = append(res.Wrote, RulesIndexFile)
+	}
+	user, err := s.skillFiles(UserSkillsDir)
+	if err != nil {
+		return res, err
+	}
+	for _, name := range slices.Sorted(mapKeys(user)) {
+		if _, desc, err := SkillFrontmatter(user[name]); err == nil && !slices.ContainsFunc(skills, func(t Skill) bool { return t.Name == name }) {
+			in.userSkills = append(in.userSkills, Skill{Name: name, Description: desc})
+		}
 	}
 	if in.Modules == nil {
 		in.Modules = appModules(dir)
@@ -369,22 +438,23 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 	if !in.Modular {
 		in.Modular = len(in.Modules) > 0 || exists(filepath.Join(dir, "modules")) || exists(filepath.Join(dir, "bootstrap", "app.go"))
 	}
-	block := RenderAgentsBlock(in)
+	block, overflow := renderAgentsBlock(in)
 	if n := strings.Count(block, "\n"); n > MaxAgentsLines {
 		return res, fmt.Errorf("ax: generated AGENTS.md block is %d lines, over the %d-line budget", n, MaxAgentsLines)
 	}
-	old, err := read("AGENTS.md")
+	old, err := s.read("AGENTS.md")
 	if err != nil {
 		return res, err
 	}
-	agents, err := MergeAgents(old, block)
+	agentsMD, err := MergeAgents(old, block)
 	if err != nil {
 		return res, err
 	}
-	if err := write("AGENTS.md", agents); err != nil {
+	if err := s.write("AGENTS.md", agentsMD); err != nil {
 		return res, err
 	}
 
+	mirror := map[string]string{}
 	if in.Skills != nil {
 		plan, err := PlanSkills(dir, in.Skills)
 		if err != nil {
@@ -394,23 +464,29 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 			switch st.State {
 			case SkillUserOwned:
 			case SkillRetired:
-				p := filepath.Join(dir, filepath.FromSlash(st.Path))
-				if err := os.Remove(p); err != nil {
+				if err := s.remove(st.Path); err != nil {
 					return res, err
 				}
-				// The directory stays when the user keeps other files in it.
-				_ = os.Remove(filepath.Dir(p))
-				res.Removed = append(res.Removed, st.Path)
 			default:
-				i := slices.IndexFunc(skills, func(s Skill) bool { return s.Name == st.Name })
-				if err := write(st.Path, []byte(RenderSkill(skills[i], in.Report))); err != nil {
+				i := slices.IndexFunc(skills, func(sk Skill) bool { return sk.Name == st.Name })
+				text := RenderSkill(skills[i], in.Report)
+				if err := s.write(st.Path, []byte(text)); err != nil {
 					return res, err
 				}
+				mirror[st.Name] = text
 			}
 		}
 	}
+	owned, err := s.syncOwnSkills(overflow, skills)
+	if err != nil {
+		return res, err
+	}
+	maps.Copy(mirror, owned)
+	if err := s.syncClaudeSkills(mirror, slices.Contains(agents, "claude")); err != nil {
+		return res, err
+	}
 
-	oldMCP, err := read(".mcp.json")
+	oldMCP, err := s.read(".mcp.json")
 	if err != nil {
 		return res, err
 	}
@@ -418,7 +494,10 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 	if err != nil {
 		return res, err
 	}
-	if err := write(".mcp.json", mcp); err != nil {
+	if err := s.write(".mcp.json", mcp); err != nil {
+		return res, err
+	}
+	if err := s.syncAgentConfigs(agents, in.Rules); err != nil {
 		return res, err
 	}
 
@@ -431,7 +510,7 @@ func Sync(dir string, in SyncInput) (SyncResult, error) {
 		if err != nil {
 			return res, err
 		}
-		if err := write(DocsIndexFile, b); err != nil {
+		if err := s.write(DocsIndexFile, b); err != nil {
 			return res, err
 		}
 	}
