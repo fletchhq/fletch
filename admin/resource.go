@@ -495,7 +495,7 @@ func targetOf[R any, RID comparable](target *Resource[R, RID]) func(p *Panel) (r
 	}
 }
 
-func (rt *resRT[T, ID]) basePath() string { return rt.p.path + "/" + rt.m.slug }
+func (rt *resRT[T, ID]) basePath() string { return rt.p.prefix + "/" + rt.m.slug }
 
 func (rt *resRT[T, ID]) rowPath(id ID) string {
 	return rt.basePath() + "/" + url.PathEscape(rt.formatID(id))

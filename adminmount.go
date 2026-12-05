@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/fletchhq/fletch/alpine"
 	"github.com/fletchhq/fletch/audit"
@@ -38,6 +39,20 @@ type AdminPanel interface {
 	Path() string
 	Handler() http.Handler
 	Adopt(AdminHost) error
+}
+
+// adminInfraPrefixes are the paths every host serves, which no panel or
+// root panel subtree may take: probes, metrics, assets, and Fletch's own
+// endpoints, including the Live and Alpine scripts panels load.
+var adminInfraPrefixes = []string{"/healthz", "/readyz", "/metrics", "/assets", "/_fletch"}
+
+func adminInfraPath(p string) bool {
+	for _, prefix := range adminInfraPrefixes {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 type adminHost struct {
@@ -82,9 +97,12 @@ func (a *App) adminAlpine() *alpine.Bundle {
 // and is served under its Path. A panel's Live sessions
 // join the app's, so logout eviction (App.EvictLiveBinding) and graceful
 // shutdown reach them. Configuration errors of
-// every panel are returned together, before anything is mounted.
+// every panel are returned together, before anything is mounted. A panel at
+// "/" is refused, since it would cover the app's own routes; serve it on a
+// host of its own with MountAdminHost. So is a panel under /healthz,
+// /readyz, /metrics, /assets, or /_fletch.
 func MountAdmin(a *App, panels ...AdminPanel) error {
-	return mountAdmin(a, "MountAdmin", a.router, panels)
+	return mountAdmin(a, "MountAdmin", a.router, false, panels)
 }
 
 // MountAdminHost mounts admin panels as MountAdmin does, but only for
@@ -93,12 +111,18 @@ func MountAdmin(a *App, panels ...AdminPanel) error {
 // bundle and other infrastructure routes stay host-agnostic, so they reach
 // the panel's host through host fallthrough (router.WithHostFallthrough).
 // An invalid host pattern is returned as an error and nothing is mounted.
+//
+// A panel with admin.WithPath("/") serves the host's root: its overview at
+// "/", its resources at /<slug>. It is mounted under its MountPrefixes
+// rather than as a catch-all, so /healthz, /readyz, /metrics, /assets,
+// /_fletch, and the app's other routes still reach the host; a resource
+// whose slug would take one of those paths is an error.
 func MountAdminHost(a *App, host string, panels ...AdminPanel) error {
 	rt, err := hostRouter(a.router, host)
 	if err != nil {
 		return fmt.Errorf("fletch: MountAdminHost: %w", err)
 	}
-	return mountAdmin(a, "MountAdminHost", rt, panels)
+	return mountAdmin(a, "MountAdminHost", rt, true, panels)
 }
 
 func hostRouter(rt *router.Router, host string) (hr *router.Router, err error) {
@@ -110,7 +134,9 @@ func hostRouter(rt *router.Router, host string) (hr *router.Router, err error) {
 	return rt.Host(host), nil
 }
 
-func mountAdmin(a *App, fn string, rt *router.Router, panels []AdminPanel) error {
+type adminPrefixer interface{ MountPrefixes() []string }
+
+func mountAdmin(a *App, fn string, rt *router.Router, hosted bool, panels []AdminPanel) error {
 	var errs []error
 	host := adminHost{a: a, alpine: a.adminAlpine()}
 	seen := map[string]bool{}
@@ -119,12 +145,43 @@ func mountAdmin(a *App, fn string, rt *router.Router, panels []AdminPanel) error
 			errs = append(errs, fmt.Errorf("fletch: %s: nil panel", fn))
 			continue
 		}
-		if seen[p.Path()] {
-			errs = append(errs, fmt.Errorf("fletch: %s: two panels at %s", fn, p.Path()))
+		path := p.Path()
+		switch {
+		case path == "/" && !hosted:
+			errs = append(errs, fmt.Errorf("fletch: %s: a panel at / would cover the app's routes; serve it on its own host with MountAdminHost", fn))
+		case path == "/":
+			if _, ok := p.(adminPrefixer); !ok {
+				errs = append(errs, fmt.Errorf("fletch: %s: a panel at / must list its MountPrefixes", fn))
+			}
+		case adminInfraPath(path):
+			errs = append(errs, fmt.Errorf("fletch: %s: panel path %s collides with the app's infrastructure routes", fn, path))
 		}
-		seen[p.Path()] = true
+		if seen[path] {
+			errs = append(errs, fmt.Errorf("fletch: %s: two panels at %s", fn, path))
+		}
+		seen[path] = true
 		if err := p.Adopt(host); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	for _, p := range panels {
+		if p == nil || p.Path() != "/" || !hosted {
+			continue
+		}
+		pp, ok := p.(adminPrefixer)
+		if !ok {
+			continue
+		}
+		for _, prefix := range pp.MountPrefixes() {
+			if prefix == "/" {
+				continue
+			}
+			if adminInfraPath(prefix) {
+				errs = append(errs, fmt.Errorf("fletch: %s: the root panel's %s collides with the app's infrastructure routes", fn, prefix))
+			}
+			if seen[prefix] {
+				errs = append(errs, fmt.Errorf("fletch: %s: the root panel's %s collides with the panel at %s", fn, prefix, prefix))
+			}
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -132,11 +189,37 @@ func mountAdmin(a *App, fn string, rt *router.Router, panels []AdminPanel) error
 	}
 	for _, p := range panels {
 		a.adminPanels = append(a.adminPanels, p)
-		rt.Mount(p.Path(), p.Handler())
+		if pp, ok := p.(adminPrefixer); ok && p.Path() == "/" {
+			if err := mountRootPanel(rt, pp.MountPrefixes(), p.Handler()); err != nil {
+				return fmt.Errorf("fletch: %s: %w", fn, err)
+			}
+		} else {
+			rt.Mount(p.Path(), p.Handler())
+		}
 		if lh, ok := p.(interface{ LiveHandlers() []*live.Handler }); ok {
 			for _, h := range lh.LiveHandlers() {
 				a.lives.add(h)
 			}
+		}
+	}
+	return nil
+}
+
+// mountRootPanel serves a root panel's overview at exactly "/" and its
+// subtrees under their prefixes, leaving every other path to the routes the
+// host falls through to.
+func mountRootPanel(rt *router.Router, prefixes []string, h http.Handler) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("%v", v)
+		}
+	}()
+	for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		rt.Handle(m, "/", h)
+	}
+	for _, prefix := range prefixes {
+		if prefix != "/" {
+			rt.Mount(prefix, h)
 		}
 	}
 	return nil

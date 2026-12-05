@@ -118,8 +118,8 @@ func (p *Panel) build() (http.Handler, error) {
 	for _, f := range append([]assets.File{css, js, theme}, assets.Fonts()...) {
 		p.files.Add(f)
 	}
-	p.styles = append([]string{p.path + "/_assets/" + css.Name, p.path + "/_assets/" + theme.Name}, p.theme.Stylesheets...)
-	p.script = p.path + "/_assets/" + js.Name
+	p.styles = append([]string{p.prefix + "/_assets/" + css.Name, p.prefix + "/_assets/" + theme.Name}, p.theme.Stylesheets...)
+	p.script = p.prefix + "/_assets/" + js.Name
 	extra, err := p.extraIcons()
 	if err != nil {
 		return nil, err
@@ -229,7 +229,7 @@ func (p *Panel) extraIcons() (string, error) {
 }
 
 func (p *Panel) serve(w http.ResponseWriter, r *http.Request) {
-	rel, ok := strings.CutPrefix(r.URL.Path, p.path)
+	rel, ok := strings.CutPrefix(r.URL.Path, p.prefix)
 	if !ok || rel != "" && rel[0] != '/' {
 		http.NotFound(w, r)
 		return
@@ -251,7 +251,7 @@ func (p *Panel) serveAuthed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	segs, ok := splitPath(r.URL.EscapedPath()[len(p.path):])
+	segs, ok := splitPath(r.URL.EscapedPath()[len(p.prefix):])
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -466,7 +466,7 @@ func (p *Panel) shell(r *http.Request, title string, crumbs []views.Crumb, body 
 	sh.Sprite = crest.RawString(p.sprite)
 	sh.Nav = p.nav(ctx, r.URL.Path)
 	if rt, _ := ctx.Value(routeKey).(route); rt.view != "search" {
-		sh.PaletteURL, sh.CSRF = p.path+"/_search", p.csrfToken(r)
+		sh.PaletteURL, sh.CSRF = p.prefix+"/_search", p.csrfToken(r)
 	}
 	return sh
 }
@@ -499,7 +499,7 @@ func (p *Panel) nav(ctx context.Context, current string) []views.NavGroup {
 	for i, g := range groups {
 		order[g.label] = i
 	}
-	out := []views.NavGroup{{Items: []views.NavItem{{Label: "Overview", Href: p.path, Icon: "layout-dashboard", Active: current == p.path || current == p.path+"/"}}}}
+	out := []views.NavGroup{{Items: []views.NavItem{{Label: "Overview", Href: p.path, Icon: "layout-dashboard", Active: current == p.path || current == p.prefix+"/"}}}}
 	byGroup := map[int][]navEntry{}
 	var extra []string
 	for _, e := range entries {
@@ -550,7 +550,7 @@ func (p *Panel) crumbs(rt route, title string) []views.Crumb {
 		return []views.Crumb{{Label: p.brandName(), Href: p.path}, {Label: "Overview"}}
 	}
 	m := rt.res.info()
-	base := p.path + "/" + m.slug
+	base := p.prefix + "/" + m.slug
 	switch rt.view {
 	case "index":
 		return append(out, views.Crumb{Label: m.plural})
@@ -715,17 +715,17 @@ func (p *Panel) serveDelete(w http.ResponseWriter, r *http.Request, rt route) {
 	if err := rt.res.deleteRow(r.Context(), rt.id); err != nil {
 		if errors.Is(err, errStillReferenced) {
 			tok := p.flashes.put("This "+strings.ToLower(rt.res.info().singular)+" is still referenced by other records and was not deleted.", userOf(r))
-			http.Redirect(w, r, p.path+"/"+rt.res.info().slug+"/"+url.PathEscape(rt.id)+"?flash="+tok, http.StatusSeeOther)
+			http.Redirect(w, r, p.prefix+"/"+rt.res.info().slug+"/"+url.PathEscape(rt.id)+"?flash="+tok, http.StatusSeeOther)
 			return
 		}
 		httpError(w, err)
 		return
 	}
-	http.Redirect(w, r, p.path+"/"+rt.res.info().slug+"?n=deleted", http.StatusSeeOther)
+	http.Redirect(w, r, p.prefix+"/"+rt.res.info().slug+"?n=deleted", http.StatusSeeOther)
 }
 
 func (p *Panel) serveAction(w http.ResponseWriter, r *http.Request, rt route) {
-	back := p.path + "/" + rt.res.info().slug + "/" + url.PathEscape(rt.id)
+	back := p.prefix + "/" + rt.res.info().slug + "/" + url.PathEscape(rt.id)
 	res, err := rt.res.runAction(r.Context(), rt.id, rt.action)
 	switch {
 	case errors.Is(err, errActionUnavailable):

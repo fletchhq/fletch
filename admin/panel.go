@@ -47,6 +47,7 @@ type Host = interface {
 // resources, brand, and Live endpoints.
 type Panel struct {
 	id, path   string
+	prefix     string
 	brand      Brand
 	theme      Theme
 	auth       auth.Authenticator
@@ -127,17 +128,21 @@ func New(id string, opts ...PanelOption) *Panel {
 	for _, o := range opts {
 		o(p)
 	}
+	p.prefix = strings.TrimSuffix(p.path, "/")
 	p.subjects.ttl = p.subjectTTL
 	p.badges.ttl = 30 * time.Second
 	return p
 }
 
 // WithPath sets the mount prefix, such as /partners. Default "/" + id.
+// "/" serves the panel at the root of a host of its own, under
+// fletch.MountAdminHost; fletch.MountAdmin refuses it, since the panel
+// would cover the app's routes.
 func WithPath(prefix string) PanelOption {
 	return func(p *Panel) {
 		prefix = "/" + strings.Trim(prefix, "/")
-		if prefix == "/" || strings.ContainsAny(prefix, "?#%\\ ") {
-			p.defErrs = append(p.defErrs, fmt.Errorf("panel path %q must be a non-root path", prefix))
+		if strings.ContainsAny(prefix, "?#%\\ ") || strings.Contains(prefix, "//") {
+			p.defErrs = append(p.defErrs, fmt.Errorf("panel path %q is not a clean path", prefix))
 		}
 		p.path = prefix
 	}
@@ -286,8 +291,27 @@ func (p *Panel) State() StateStore {
 // ID returns the panel id.
 func (p *Panel) ID() string { return p.id }
 
-// Path returns the mount prefix, such as /admin.
+// Path returns the mount prefix, such as /admin, or "/" for a root panel.
 func (p *Panel) Path() string { return p.path }
+
+// MountPrefixes lists the path prefixes the panel answers under: Path for
+// a panel below the root; for a root panel, "/" (the overview, matched
+// exactly) and one prefix per subtree: /_assets, /_search, /_upload,
+// /pages, and /<slug> for each resource. A host router mounts these in
+// place of a catch-all, so the host's other paths, such as /healthz, reach
+// the app. It is complete once the panel is registered.
+func (p *Panel) MountPrefixes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.prefix != "" {
+		return []string{p.path}
+	}
+	out := []string{"/", "/_assets", "/_search", "/_upload", "/pages"}
+	for _, rt := range p.resources {
+		out = append(out, "/"+rt.info().slug)
+	}
+	return out
+}
 
 // Register adds resources. It returns every definition error at once.
 func (p *Panel) Register(items ...Registrable) error {
@@ -432,7 +456,10 @@ type Route struct {
 // use Mount, which registers the shared scripts once.
 func (p *Panel) Routes() []Route {
 	h := p.Handler()
-	out := []Route{{Prefix: p.path, Handler: h}, {Prefix: p.path + "/", Handler: h}, {Prefix: client.Path(), Handler: client.Handler()}}
+	out := []Route{{Prefix: p.path, Handler: h}, {Prefix: p.prefix + "/", Handler: h}, {Prefix: client.Path(), Handler: client.Handler()}}
+	if p.prefix == "" {
+		out = out[1:]
+	}
 	ah := p.alpineBundle().Handler()
 	for _, path := range p.alpineBundle().Paths() {
 		out = append(out, Route{Prefix: path, Handler: ah})

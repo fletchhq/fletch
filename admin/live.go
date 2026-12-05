@@ -456,7 +456,7 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 	reload := func() error {
 		if err := st.load(ctx, v); err != nil {
 			if isNotFound(err) || errors.Is(err, rbac.ErrForbidden) {
-				return c.Redirect(p.path + "/" + st.res.info().slug)
+				return c.Redirect(p.prefix + "/" + st.res.info().slug)
 			}
 			return err
 		}

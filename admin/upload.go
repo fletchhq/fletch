@@ -298,7 +298,7 @@ func (p *Panel) beginUpload(ctx context.Context, resource string, f *fieldMeta, 
 		return uploadStart{}, err
 	}
 	tok := p.signUpload(uploadClaims{Panel: p.id, Resource: resource, Field: f.name, Subject: Actor(ctx), Key: key, Type: mt, Exp: now.Add(uploadTTL).Unix()})
-	st := uploadStart{Field: f.name, Token: tok, Method: http.MethodPut, URL: p.path + "/_upload/" + tok}
+	st := uploadStart{Field: f.name, Token: tok, Method: http.MethodPut, URL: p.prefix + "/_upload/" + tok}
 	if signer, ok := p.store.(storage.UploadSigner); ok {
 		// The exact size: an S3 PUT signature can pin one length but not a range.
 		pu, err := signer.PresignPut(ctx, key, storage.UploadSignOptions{ContentType: mt, MinSize: size, MaxSize: size, Expires: uploadTTL})
