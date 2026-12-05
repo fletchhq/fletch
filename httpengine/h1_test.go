@@ -68,6 +68,7 @@ var drivers = []driver{
 	{"goroutine", []Option{WithReactor(false)}},
 	{"reactor", nil},
 	{"inline", []Option{WithInlineDispatch(true)}},
+	{"mixed", []Option{withMixedInline()}},
 }
 
 // testFast serves the /fast routes itself and passes everything else on.

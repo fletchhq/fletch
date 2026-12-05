@@ -51,9 +51,27 @@ func (a *App) newServer(handler http.Handler, dev bool) httpServer {
 	opts := append([]httpengine.Option{httpengine.WithReadHeaderTimeout(10 * time.Second)}, a.fastOpts...)
 	opts = append(opts, httpengine.WithHandler(handler))
 	if !dev {
-		opts = append(opts, httpengine.WithFastHandler(a))
+		var fast httpengine.FastHandler = httpengine.FastHandlerFunc(a.ServeFast)
+		if a.hasInlineRoutes() {
+			fast = a
+		}
+		opts = append(opts, httpengine.WithFastHandler(fast))
 	}
 	return httpengine.New(opts...)
+}
+
+// hasInlineRoutes reports whether InlineFast can ever be true, so a server
+// for an app without inline routes never asks.
+func (a *App) hasInlineRoutes() bool {
+	if a.fast == nil {
+		return false
+	}
+	for _, r := range a.router.RouteTable() {
+		if r.Inline {
+			return true
+		}
+	}
+	return false
 }
 
 // ServeFast serves x without building an *http.Request when its route is a
@@ -73,6 +91,21 @@ func (a *App) ServeFast(x *httpengine.Context) bool {
 		}
 	}
 	return a.router.ServeFast(x, a.fast)
+}
+
+// InlineFast reports whether ServeFast serves x with a typed route
+// registered through router.Router.Inline, so an httpengine event loop can
+// serve it on the loop itself. It makes the app an httpengine.InlineHandler.
+func (a *App) InlineFast(x *httpengine.Context) bool {
+	if a.fast == nil {
+		return false
+	}
+	if live, ready := a.healthPaths(); live != "" || ready != "" {
+		if p := x.Path(); p == live || p == ready {
+			return false
+		}
+	}
+	return a.router.InlineFast(x)
 }
 
 // fastScope is the default middleware for router.ServeFast.

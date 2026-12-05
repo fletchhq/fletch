@@ -85,6 +85,7 @@ func (rt *Router) Host(pattern string, mw ...func(http.Handler) http.Handler) *R
 		sc:     &scope{parent: rt.sc, mws: mw, bypass: make([]bool, len(mw))},
 		prefix: rt.prefix,
 		host:   g,
+		inline: rt.inline,
 	}
 }
 

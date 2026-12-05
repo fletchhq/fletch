@@ -512,3 +512,63 @@ func canceledCtx() context.Context {
 	cancel()
 	return ctx
 }
+
+// TestFastServerInlineRoutes: a route registered through Inline is served
+// on the event loop, a blocking route next to it is not, and an inline
+// route that panics or reads its request context still behaves.
+func TestFastServerInlineRoutes(t *testing.T) {
+	block := make(chan struct{})
+	blocked := make(chan struct{})
+	a := New(WithFastServer(httpengine.WithWorkers(1)), WithAllowMemoryQueue(), WithRoutes(func(r *router.Router) {
+		fast := r.Inline()
+		router.GetText(fast, "", "/inline", func(c *router.Ctx, in *fastQueryInput) (string, error) {
+			return "n=" + in.N + " id=" + RequestIDFrom(c.Context()), nil
+		})
+		router.GetText(fast, "", "/inline/boom", func(*router.Ctx, *fastNoInput) (string, error) { panic("kaboom") })
+		router.GetText(r, "", "/block", func(*router.Ctx, *fastNoInput) (string, error) {
+			close(blocked)
+			<-block
+			return "unblocked", nil
+		})
+	}))
+	if !a.hasInlineRoutes() {
+		t.Fatal("hasInlineRoutes false for an app with inline routes")
+	}
+	base, _, _ := serveFastApp(t, a, serveConfig{})
+	slow := make(chan string, 1)
+	go func() {
+		res, err := http.Get(base + "/block")
+		if err != nil {
+			slow <- err.Error()
+			return
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		slow <- string(b)
+	}()
+	<-blocked
+	c := &http.Client{Timeout: 2 * time.Second}
+	req, _ := http.NewRequest("GET", base+"/inline?n=4", nil)
+	req.Header.Set("X-Request-Id", "inline-1")
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("inline route while a blocking one runs: %v", err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if string(b) != "n=4 id=inline-1" || res.Header.Get("X-Request-Id") != "inline-1" {
+		t.Fatalf("inline: %q %v", b, res.Header)
+	}
+	if res, err = c.Get(base + "/inline/boom"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 500 || len(res.Header.Get("X-Request-Id")) != requestIDLen || !strings.Contains(string(b), "Internal Server Error") {
+		t.Fatalf("inline panic: %d %v %q", res.StatusCode, res.Header, b)
+	}
+	close(block)
+	if got := <-slow; got != "unblocked" {
+		t.Fatalf("blocking route: %q", got)
+	}
+}

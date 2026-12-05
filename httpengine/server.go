@@ -42,6 +42,19 @@ type FastHandlerFunc func(x *Context) bool
 // ServeFast calls f(x).
 func (f FastHandlerFunc) ServeFast(x *Context) bool { return f(x) }
 
+// InlineHandler is a FastHandler that knows which requests it serves
+// without blocking. On an event loop, unless WithInlineDispatch is on, the
+// loop asks InlineFast about each request it parses and serves the ones it
+// accepts itself; the first one it refuses, and the rest of the batch after
+// it, go to another goroutine as they would without InlineFast.
+type InlineHandler interface {
+	FastHandler
+	// InlineFast reports whether ServeFast serves x without waiting on
+	// I/O, locks, or anything else that can block. It must not read or
+	// write the response.
+	InlineFast(x *Context) bool
+}
+
 // Option configures a Server.
 type Option func(*config)
 
@@ -123,7 +136,9 @@ func WithWorkers(n int) Option { return func(c *config) { c.workers = n } }
 // WithInlineDispatch runs the FastHandler on the event loop itself instead
 // of on a goroutine per busy connection. It is faster for handlers that
 // never block, and stalls every connection of the loop while one does:
-// use it only when no FastHandler route waits on I/O.
+// use it only when no FastHandler route waits on I/O. An InlineHandler gets
+// the same speed for the requests it names, with blocking ones kept off
+// the loop.
 func WithInlineDispatch(on bool) Option { return func(c *config) { c.inline = on } }
 
 // WithBaseContext sets the context whose values every request context
@@ -133,6 +148,9 @@ func WithBaseContext(ctx context.Context) Option { return func(c *config) { c.ba
 // Server serves HTTP/1.1 and HTTP/2.
 type Server struct {
 	cfg config
+	// inl is cfg.fast when it is an InlineHandler and the loops do not
+	// already run every request inline.
+	inl InlineHandler
 
 	mu         sync.Mutex
 	listeners  map[*net.Listener]struct{}
@@ -174,12 +192,16 @@ func New(opts ...Option) *Server {
 	if cfg.headerTimeout <= 0 {
 		cfg.headerTimeout = cfg.readTimeout
 	}
-	return &Server{
+	s := &Server{
 		cfg:       cfg,
 		listeners: map[*net.Listener]struct{}{},
 		conns:     map[*conn]struct{}{},
 		h2conns:   map[*h2Conn]struct{}{},
 	}
+	if ih, ok := cfg.fast.(InlineHandler); ok && !cfg.inline {
+		s.inl = ih
+	}
+	return s
 }
 
 func (s *Server) shuttingDown() bool { return s.inShutdown.Load() }

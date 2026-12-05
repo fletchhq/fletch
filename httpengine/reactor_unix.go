@@ -44,6 +44,8 @@ type reactorConn struct {
 	lastActive  atomic.Int64
 	headSince   atomic.Int64
 	pendingSend bool
+	// onLoop is set while the loop goroutine itself serves the connection.
+	onLoop bool
 
 	// watch is the request context of a handler running off the loop that
 	// asked for Done: the loop cancels it if the client goes away.
@@ -56,7 +58,7 @@ type reactorConn struct {
 // loop itself cannot be watched there, so it reports false.
 func (c *conn) watchOnLoop(rctx *reqContext) bool {
 	rc := c.rc
-	if rc == nil || c.srv.cfg.inline || !rc.busy.Load() {
+	if rc == nil || rc.onLoop || !rc.busy.Load() {
 		return false
 	}
 	rc.watch.Store(rctx)
@@ -365,20 +367,44 @@ func (l *loop) onReadable(c *conn, now time.Time) {
 	if idle {
 		rc.headSince.Store(now.UnixNano())
 	}
-	if l.srv.cfg.inline {
+	l.dispatch(c)
+}
+
+// dispatch serves the buffered requests of c: on the loop when every
+// request may run there or an InlineHandler decides per request, else on
+// another goroutine.
+func (l *loop) dispatch(c *conn) {
+	if l.srv.cfg.inline || l.srv.inl != nil {
 		l.serveBatch(c, true)
 		return
 	}
-	rc.busy.Store(true)
-	go l.serveBatch(c, false)
+	c.rc.busy.Store(true)
+	l.handoff(c)
 }
+
+func (l *loop) handoff(c *conn) { go l.serveBatch(c, false) }
 
 // serveBatch serves the buffered requests and writes their responses. On
 // the loop (inline) a connection that detaches moves to a new goroutine; on
-// a handoff goroutine it keeps that goroutine.
+// a handoff goroutine it keeps that goroutine. On the loop, with an
+// InlineHandler, the batch moves to a handoff goroutine at the first
+// request the handler does not take inline.
 func (l *loop) serveBatch(c *conn, onLoop bool) {
 	before := c.served
-	c.reactorServe()
+	c.rc.onLoop = onLoop
+	var inl InlineHandler
+	if onLoop && !l.srv.cfg.inline {
+		inl = l.srv.inl
+	}
+	moved := c.reactorServe(inl)
+	if c.rc != nil {
+		c.rc.onLoop = false
+	}
+	if moved {
+		c.rc.busy.Store(true)
+		l.handoff(c)
+		return
+	}
 	if c.nc != nil {
 		if onLoop {
 			go c.serve()
@@ -461,12 +487,7 @@ func (l *loop) onWritable(c *conn) {
 			c.state.Store(stateIdle)
 		}
 		if c.r < c.w {
-			rc.busy.Store(true)
-			if l.srv.cfg.inline {
-				l.serveBatch(c, true)
-			} else {
-				go l.serveBatch(c, false)
-			}
+			l.dispatch(c)
 			return
 		}
 		rc.busy.Store(false)
@@ -480,8 +501,9 @@ func (l *loop) onWritable(c *conn) {
 // blocking. It stops at, and leaves unconsumed, the first request that
 // needs more: a body not yet buffered, 100-continue, an Upgrade, HTTP/2, or
 // the net/http handler. Those detach the connection, so serve continues
-// with that request on a goroutine.
-func (c *conn) reactorServe() {
+// with that request on a goroutine. With inl set it also stops at the first
+// request inl does not take inline, leaving it unconsumed, and reports true.
+func (c *conn) reactorServe(inl InlineHandler) (handoff bool) {
 	for c.r < c.w && !c.closeAfter && c.nc == nil {
 		data := c.rbuf[c.r:c.w]
 		if c.served == 0 && data[0] == 'P' && c.srv.cfg.h2c {
@@ -524,6 +546,12 @@ func (c *conn) reactorServe() {
 		c.closeAfter = !keepAlive
 		x := &c.ctx
 		x.reset(c, req)
+		if inl != nil && !inl.InlineFast(x) {
+			c.r = start
+			c.headInBuf = false
+			c.closeAfter = false
+			return true
+		}
 		if !c.runFast(x) {
 			c.r = start
 			c.headInBuf = false
@@ -537,6 +565,7 @@ func (c *conn) reactorServe() {
 			return
 		}
 	}
+	return false
 }
 
 func (c *conn) detachOrClose() {

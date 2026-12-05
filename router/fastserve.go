@@ -74,32 +74,8 @@ func onlyBypassed(sc *scope) bool {
 // serves the request with ServeHTTP.
 func (rt *Router) ServeFast(x FastExchange, scope FastScope) (served bool) {
 	s := rt.st
-	s.freeze()
-	if s.observer != nil || s.forwarded != nil {
-		return false
-	}
-	var c *Ctx
-	var r *route
-	if s.hosts != nil {
-		hx, ok := x.(FastHostExchange)
-		if !ok {
-			return false
-		}
-		c = s.acquire(nil, nil)
-		g, ok := s.matchHost(c, hx.Host())
-		if ok {
-			r, _ = s.findHosted(g, x.Method(), x.Path(), c)
-		}
-	} else {
-		root := s.trees[x.Method()]
-		if root == nil {
-			return false
-		}
-		c = s.acquire(nil, nil)
-		r = root.find(x.Path(), c)
-	}
-	if r == nil || !r.fast {
-		s.release(c)
+	c, r := s.matchFast(x)
+	if r == nil {
 		return false
 	}
 	c.fx, c.st, c.pattern = x, s, r.info.Pattern
@@ -114,4 +90,50 @@ func (rt *Router) ServeFast(x FastExchange, scope FastScope) (served bool) {
 	defer func() { scope.Exit(ctx, x, recover()) }()
 	r.typed(c)
 	return true
+}
+
+// InlineFast reports whether ServeFast would serve x with a route
+// registered through Inline. It reads the request line and host only.
+func (rt *Router) InlineFast(x FastExchange) bool {
+	c, r := rt.st.matchFast(x)
+	if r == nil {
+		return false
+	}
+	rt.st.release(c)
+	return r.inline
+}
+
+// matchFast finds the route ServeFast serves x with and the Ctx holding
+// its parameters, which the caller releases; nil and nil when ServeFast
+// does not serve x.
+func (s *state) matchFast(x FastExchange) (*Ctx, *route) {
+	s.freeze()
+	if s.observer != nil || s.forwarded != nil {
+		return nil, nil
+	}
+	var c *Ctx
+	var r *route
+	if s.hosts != nil {
+		hx, ok := x.(FastHostExchange)
+		if !ok {
+			return nil, nil
+		}
+		c = s.acquire(nil, nil)
+		g, ok := s.matchHost(c, hx.Host())
+		if ok {
+			r, _ = s.findHosted(g, x.Method(), x.Path(), c)
+		}
+	} else {
+		root := s.trees[x.Method()]
+		if root == nil {
+			return nil, nil
+		}
+		c = s.acquire(nil, nil)
+		r = root.find(x.Path(), c)
+	}
+	if r == nil || !r.fast {
+		s.release(c)
+		return nil, nil
+	}
+	return c, r
 }
