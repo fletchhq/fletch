@@ -12,6 +12,7 @@ import (
 
 var (
 	durationBuckets = []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10}
+	aiBuckets       = []float64{.1, .25, .5, 1, 2.5, 5, 10, 30, 60, 120}
 	memoryBuckets   = []float64{1 << 10, 4 << 10, 16 << 10, 64 << 10, 256 << 10, 1 << 20, 4 << 20, 16 << 20}
 )
 
@@ -34,6 +35,15 @@ type metrics struct {
 	sqlQueries  *family
 	sqlDuration *family
 
+	aiTokens     *family
+	aiSteps      *family
+	aiStepDur    *family
+	aiToolCalls  *family
+	aiFailovers  *family
+	aiGuardrails *family
+	aiApprovals  *family
+	aiStops      *family
+
 	all []*family
 }
 
@@ -54,6 +64,14 @@ func newMetrics() *metrics {
 	m.quiverJobDur = add(newFamily("fletch_quiver_job_duration_seconds", "Time to run a job's handler.", "histogram", durationBuckets, "kind"))
 	m.sqlQueries = add(newFamily("fletch_sql_queries_total", "SQL statements run, by op and outcome.", "counter", nil, "op", "status"))
 	m.sqlDuration = add(newFamily("fletch_sql_query_duration_seconds", "Time until the driver answered a SQL statement.", "histogram", durationBuckets, "op"))
+	m.aiTokens = add(newFamily("fletch_ai_tokens_total", "Model tokens used, by kind: input, output, cache_read, cache_write, reasoning.", "counter", nil, "provider", "model", "kind"))
+	m.aiSteps = add(newFamily("fletch_ai_steps_total", "Model calls made, by outcome.", "counter", nil, "provider", "model", "status"))
+	m.aiStepDur = add(newFamily("fletch_ai_step_duration_seconds", "Time a model call took.", "histogram", aiBuckets, "provider", "model"))
+	m.aiToolCalls = add(newFamily("fletch_ai_tool_calls_total", "Tool calls run, by outcome: ok, tool_error, or error.", "counter", nil, "tool", "status"))
+	m.aiFailovers = add(newFamily("fletch_ai_failovers_total", "Switches to a fallback model.", "counter", nil, "from", "to"))
+	m.aiGuardrails = add(newFamily("fletch_ai_guardrail_trips_total", "Steps a guardrail refused.", "counter", nil))
+	m.aiApprovals = add(newFamily("fletch_ai_approvals_total", "Tool approvals, by outcome: requested, approved, or rejected.", "counter", nil, "outcome"))
+	m.aiStops = add(newFamily("fletch_ai_stops_total", "Runs stopped by middleware, such as a budget.", "counter", nil))
 	return m
 }
 
