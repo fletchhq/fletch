@@ -42,6 +42,7 @@ require (
 	github.com/fletchhq/fletch/nock/postgres v0.2.0
 	github.com/fletchhq/fletch/router v0.2.0
 	github.com/go-chi/chi/v5 v5.5.0
+	github.com/go-www/silverlining v1.3.3
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/panjf2000/gnet/v2 v2.10.0
 	github.com/valyala/fasthttp v1.81.0
@@ -64,10 +65,15 @@ require (
 	github.com/fletchhq/fletch/quiver v0.2.0 // indirect
 	github.com/fletchhq/fletch/quiver/sqlite v0.2.0 // indirect
 	github.com/fletchhq/fletch/storage v0.2.0 // indirect
+	github.com/gobwas/httphead v0.1.0 // indirect
+	github.com/gobwas/pool v0.2.1 // indirect
+	github.com/gobwas/ws v1.3.1 // indirect
+	github.com/goccy/go-json v0.10.3 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/libp2p/go-reuseport v0.4.0 // indirect
 	github.com/molecule-man/go-brrr v1.3.1 // indirect
 	github.com/panjf2000/ants/v2 v2.12.1 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
@@ -84,3 +90,5 @@ require (
 )
 
 replace github.com/fletchhq/fletch/ai/mcp => ../../../../../tmp/fletch-ai-phase2/ai/mcp
+
+replace github.com/go-www/silverlining => ./third_party/silverlining
