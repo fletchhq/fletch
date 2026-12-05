@@ -43,6 +43,22 @@ type FastScope interface {
 	ResponseWriter(ctx context.Context, w http.ResponseWriter) http.ResponseWriter
 }
 
+// LazyFastScope is a FastScope that builds its request context only when
+// the route asks for one, so a route that never does costs no context.
+// ServeFast calls EnterLazy before the route instead of Enter, Context the
+// first time the route needs the request context (Ctx.Context, Request,
+// or ResponseWriter, and Authorize unless the input's is router.Public's),
+// and Exit with the context Context returned, or nil if it was never
+// called.
+type LazyFastScope interface {
+	FastScope
+	// EnterLazy runs before the route, doing what Enter does to x.
+	EnterLazy(x FastExchange)
+	// Context returns the request context Enter would have, for the
+	// request EnterLazy saw.
+	Context(x FastExchange) context.Context
+}
+
 // UseFastBypass is Use for middleware that a ServeFast caller applies
 // itself, through its FastScope. ServeHTTP runs them as Use does.
 func (rt *Router) UseFastBypass(mw ...func(http.Handler) http.Handler) {
@@ -81,6 +97,14 @@ func (rt *Router) ServeFast(x FastExchange, scope FastScope) (served bool) {
 	c.fx, c.st, c.pattern = x, s, r.info.Pattern
 	defer s.release(c)
 	if scope == nil {
+		r.typed(c)
+		return true
+	}
+	if lazy, ok := scope.(LazyFastScope); ok {
+		lazy.EnterLazy(x)
+		c.fscope, c.flazy = scope, lazy
+		served = true
+		defer func() { scope.Exit(c.fctx, x, recover()) }()
 		r.typed(c)
 		return true
 	}

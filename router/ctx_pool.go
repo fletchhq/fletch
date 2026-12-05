@@ -21,7 +21,7 @@ func (s *state) release(c *Ctx) {
 	c.nparams = 0
 	c.w, c.r, c.query = nil, nil, nil
 	c.host, c.hostPattern = "", ""
-	c.fx, c.fctx, c.fscope = nil, nil, nil
+	c.fx, c.fctx, c.fscope, c.flazy = nil, nil, nil, nil
 	c.collectBind, c.bindErrs = false, nil
 	s.pool.Put(c)
 }

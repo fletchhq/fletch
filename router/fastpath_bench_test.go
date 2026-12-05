@@ -37,13 +37,13 @@ func benchServeFast(b *testing.B, r *Router, target string) {
 
 func BenchmarkServeFastText(b *testing.B) {
 	r := New()
-	GetText(r, "", "/plaintext", func(*Ctx, *nopIn) (string, error) { return "Hello, World!", nil })
+	GetText(r, "", "/plaintext", func(*Ctx, *bareIn) (string, error) { return "Hello, World!", nil })
 	benchServeFast(b, r, "/plaintext")
 }
 
 func BenchmarkServeFastJSON(b *testing.B) {
 	r := New()
-	GetJSON(r, "", "/json", func(*Ctx, *nopIn) (benchMessage, error) { return benchMessage{"Hello, World!"}, nil })
+	GetJSON(r, "", "/json", func(*Ctx, *bareIn) (benchMessage, error) { return benchMessage{"Hello, World!"}, nil })
 	benchServeFast(b, r, "/json")
 }
 
@@ -53,6 +53,6 @@ func BenchmarkServeFastJSONRows(b *testing.B) {
 		rows[i] = benchRow{int32(i + 1), int32(i * 97 % 10000)}
 	}
 	r := New()
-	GetJSON(r, "", "/rows", func(*Ctx, *nopIn) ([]benchRow, error) { return rows, nil })
+	GetJSON(r, "", "/rows", func(*Ctx, *bareIn) ([]benchRow, error) { return rows, nil })
 	benchServeFast(b, r, "/rows")
 }

@@ -717,7 +717,7 @@ func (c *conn) addTrailer(line []byte) error {
 	if c.body.trailerBytes > c.srv.cfg.maxHeaderBytes {
 		return errChunk
 	}
-	c.ctx.trailers = append(c.ctx.trailers, kv{string(line[:i]), string(value)})
+	c.ctx.trailers = append(c.ctx.trailers, kv{key: string(line[:i]), value: string(value)})
 	return nil
 }
 

@@ -572,3 +572,40 @@ func TestFastServerInlineRoutes(t *testing.T) {
 		t.Fatalf("blocking route: %q", got)
 	}
 }
+
+// TestFastScopeLazyRequestID: on the fast path the request context is
+// built only when a route reads it, and then carries the same request ID
+// the response header has, generated or sent by the client.
+func TestFastScopeLazyRequestID(t *testing.T) {
+	a := New(WithFastServer(), WithAllowMemoryQueue(), WithRoutes(func(r *router.Router) {
+		router.GetText(r, "", "/id", func(c *router.Ctx, _ *fastNoInput) (string, error) {
+			return RequestIDFrom(c.Context()), nil
+		})
+		router.GetText(r, "", "/plain", func(*router.Ctx, *fastNoInput) (string, error) { return "plain", nil })
+	}))
+	base, _, _ := serveFastApp(t, a, serveConfig{})
+	for _, sent := range []string{"", "client-id-1", "bad id!"} {
+		req, _ := http.NewRequest("GET", base+"/id", nil)
+		if sent != "" {
+			req.Header.Set("X-Request-Id", sent)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		got := res.Header.Get("X-Request-Id")
+		if string(b) != got || got == "" || sent == "client-id-1" && got != sent || sent != "client-id-1" && len(got) != requestIDLen {
+			t.Errorf("sent %q: header %q, context %q", sent, got, b)
+		}
+	}
+	res, err := http.Get(base + "/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(res.Header.Get("X-Request-Id")) != requestIDLen {
+		t.Errorf("plain route request ID %q", res.Header.Get("X-Request-Id"))
+	}
+}

@@ -32,6 +32,7 @@ type Ctx struct {
 	fx      FastExchange
 	fctx    context.Context
 	fscope  FastScope
+	flazy   LazyFastScope
 	params  [maxParams]param
 	nparams int
 	query   url.Values
@@ -71,12 +72,22 @@ func (c *Ctx) ParamBytes(name string) []byte {
 func (c *Ctx) Context() context.Context {
 	c.check()
 	if c.r == nil && c.fx != nil {
-		if c.fctx == nil {
-			c.fctx = exchangeContext(c.fx)
-		}
-		return c.fctx
+		return c.fastContext()
 	}
 	return c.r.Context()
+}
+
+// fastContext is the request context on ServeFast: the scope's, built on
+// first use for a LazyFastScope, or the exchange's own with no scope.
+func (c *Ctx) fastContext() context.Context {
+	if c.fctx == nil {
+		if c.flazy != nil {
+			c.fctx = c.flazy.Context(c.fx)
+		} else {
+			c.fctx = exchangeContext(c.fx)
+		}
+	}
+	return c.fctx
 }
 
 // exchangeContext is the request context of a ServeFast exchange with no
@@ -106,8 +117,8 @@ func (c *Ctx) ResponseWriter() http.ResponseWriter {
 func (c *Ctx) req() *http.Request {
 	if c.r == nil && c.fx != nil {
 		r := c.fx.Request()
-		if c.fctx != nil {
-			r = r.WithContext(c.fctx)
+		if c.fscope != nil {
+			r = r.WithContext(c.fastContext())
 		}
 		c.r = r
 	}
@@ -118,7 +129,7 @@ func (c *Ctx) rw() http.ResponseWriter {
 	if c.w == nil && c.fx != nil {
 		w := c.fx.ResponseWriter()
 		if c.fscope != nil {
-			w = c.fscope.ResponseWriter(c.fctx, w)
+			w = c.fscope.ResponseWriter(c.fastContext(), w)
 		}
 		c.w = w
 	}

@@ -166,6 +166,46 @@ func (s *fastScope) Enter(x router.FastExchange) context.Context {
 	return &st.ctx
 }
 
+// EnterLazy sets the request ID header, the client's when it is valid, as
+// Enter does, without building the request context: Context builds it if
+// the route asks.
+func (s *fastScope) EnterLazy(x router.FastExchange) {
+	hx, ok := x.(*httpengine.Context)
+	if !ok {
+		x.SetHeader(requestIDHeaderKey, newRequestID())
+		return
+	}
+	if v := hx.Header(requestIDHeaderKey); len(v) > 0 && validRequestID(string(v)) {
+		hx.SetHeaderBytes(requestIDHeaderKey, v)
+		return
+	}
+	var id [requestIDLen]byte
+	putRequestID(&id)
+	hx.SetHeaderBytes(requestIDHeaderKey, id[:])
+}
+
+// Context builds the request context of a request EnterLazy saw, with the
+// request ID it set.
+func (s *fastScope) Context(x router.FastExchange) context.Context {
+	st := &fastRequest{}
+	st.ctx.parent = context.Background()
+	st.ctx.static = s.static
+	st.ctx.fast = st
+	st.ctx.method, st.ctx.path = x.Method(), x.Path()
+	if hx, ok := x.(*httpengine.Context); ok {
+		st.hx = hx
+		if id := hx.ResponseHeader(requestIDHeaderKey); len(id) == requestIDLen {
+			copy(st.idb[:], id)
+			st.ctx.id = unsafe.String(&st.idb[0], requestIDLen)
+		} else {
+			st.ctx.id = string(id)
+		}
+	} else {
+		st.ctx.id = x.ResponseWriter().Header().Get(requestIDHeaderKey)
+	}
+	return &st.ctx
+}
+
 // ResponseWriter wraps a route's net/http writer as the default middleware
 // does, so an event stream started on the fast path still ends at shutdown.
 func (s *fastScope) ResponseWriter(ctx context.Context, w http.ResponseWriter) http.ResponseWriter {
@@ -174,17 +214,25 @@ func (s *fastScope) ResponseWriter(ctx context.Context, w http.ResponseWriter) h
 	return rc.fast.w
 }
 
+// Exit ends the request context, if the route had one built, and answers a
+// panic with 500.
 func (s *fastScope) Exit(ctx context.Context, x router.FastExchange, v any) {
-	rc := ctx.(*requestCtx)
-	if w := rc.fast.w; w != nil && w.streamID >= 0 {
-		s.set.remove(w.streamID)
+	rc, _ := ctx.(*requestCtx)
+	if rc != nil {
+		if w := rc.fast.w; w != nil && w.streamID >= 0 {
+			s.set.remove(w.streamID)
+		}
+		rc.end()
 	}
-	rc.end()
 	if v == nil {
 		return
 	}
 	if v == http.ErrAbortHandler {
 		panic(v)
+	}
+	if rc == nil {
+		rc = s.Context(x).(*requestCtx)
+		rc.end()
 	}
 	stack := string(debug.Stack())
 	if pt, ok := rc.Value(panicTraceKey{}).(*panicTrace); ok {

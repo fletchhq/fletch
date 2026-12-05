@@ -8,6 +8,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"strconv"
+	"strings"
 	"unsafe"
 )
 
@@ -24,9 +25,11 @@ type Context struct {
 
 	method, path, rawQuery, host string
 
-	status  int
-	ctype   string
-	hdrs    []kv
+	status int
+	ctype  string
+	hdrs   []kv
+	// hbuf holds the header values SetHeaderBytes copied, for this request.
+	hbuf    []byte
 	useMap  bool
 	hmap    http.Header
 	body    []byte
@@ -40,7 +43,11 @@ type Context struct {
 	rctx *reqContext
 }
 
-type kv struct{ key, value string }
+type kv struct {
+	key, value string
+	// inHbuf marks a value that aliases Context.hbuf.
+	inHbuf bool
+}
 
 func (x *Context) reset(c *conn, req *request) {
 	x.c, x.req = c, req
@@ -48,6 +55,7 @@ func (x *Context) reset(c *conn, req *request) {
 	x.status, x.ctype = 0, ""
 	clear(x.hdrs)
 	x.hdrs = x.hdrs[:0]
+	x.hbuf = x.hbuf[:0]
 	x.useMap = false
 	if x.hmap != nil {
 		clear(x.hmap)
@@ -234,13 +242,49 @@ func (x *Context) SetHeader(key, value string) {
 		x.hmap.Set(key, value)
 		return
 	}
+	x.setHeader(kv{key: key, value: value})
+}
+
+// SetHeaderBytes is SetHeader with the value in bytes, which it copies into
+// storage the Context reuses for later requests, so a value built in a
+// scratch buffer costs no allocation.
+func (x *Context) SetHeaderBytes(key string, value []byte) {
+	if x.useMap {
+		x.hmap.Set(key, string(value))
+		return
+	}
+	start := len(x.hbuf)
+	x.hbuf = append(x.hbuf, value...)
+	x.setHeader(kv{key: key, value: unsafe.String(unsafe.SliceData(x.hbuf[start:]), len(value)), inHbuf: true})
+}
+
+func (x *Context) setHeader(h kv) {
 	for i := range x.hdrs {
-		if equalFoldString(x.hdrs[i].key, key) {
-			x.hdrs[i].value = value
+		if equalFoldString(x.hdrs[i].key, h.key) {
+			x.hdrs[i] = h
 			return
 		}
 	}
-	x.hdrs = append(x.hdrs, kv{key, value})
+	x.hdrs = append(x.hdrs, h)
+}
+
+// ResponseHeader returns the value of the response header key set so far,
+// matched without regard to case, or nil. It aliases the Context's
+// storage: it is valid until ServeFast returns and must not be modified.
+func (x *Context) ResponseHeader(key string) []byte {
+	if x.useMap {
+		v := x.hmap.Get(key)
+		return unsafe.Slice(unsafe.StringData(v), len(v))
+	}
+	if equalFoldString(key, "Content-Type") && x.ctype != "" {
+		return unsafe.Slice(unsafe.StringData(x.ctype), len(x.ctype))
+	}
+	for _, h := range x.hdrs {
+		if equalFoldString(h.key, key) {
+			return unsafe.Slice(unsafe.StringData(h.value), len(h.value))
+		}
+	}
+	return nil
 }
 
 // Write appends b to the response body.
@@ -358,7 +402,11 @@ func (x *Context) toMap() {
 		x.hmap = make(http.Header, len(x.hdrs)+2)
 	}
 	for _, h := range x.hdrs {
-		x.hmap[textproto.CanonicalMIMEHeaderKey(h.key)] = []string{h.value}
+		v := h.value
+		if h.inHbuf {
+			v = strings.Clone(v)
+		}
+		x.hmap[textproto.CanonicalMIMEHeaderKey(h.key)] = []string{v}
 	}
 	if x.ctype != "" {
 		x.hmap["Content-Type"] = []string{x.ctype}
