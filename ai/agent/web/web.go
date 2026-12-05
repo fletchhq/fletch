@@ -17,6 +17,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -333,7 +334,7 @@ func (h *handler) resolveInterrupts(c *router.Ctx, thread string, items []resume
 			d = agent.Reject(it.Payload.Reason)
 			if it.Payload.Approved {
 				d = agent.Approve()
-				if len(it.Payload.EditedArgs) > 0 {
+				if len(it.Payload.EditedArgs) > 0 && string(bytes.TrimSpace(it.Payload.EditedArgs)) != "null" {
 					d = agent.Edit(it.Payload.EditedArgs)
 				}
 			}

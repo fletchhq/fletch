@@ -375,3 +375,66 @@ func TestStrictCSP(t *testing.T) {
 		}
 	}
 }
+
+func recoverFrame(t *testing.T, p *page, user, thread string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := http.Header{"X-User": {user}}
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(p.srv.URL, "http")+"/chat", &websocket.DialOptions{HTTPHeader: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	c := &conn{t: t, ws: ws}
+	c.send(map[string]any{"t": "join", "sid": "expired-sid", "fp": "x", "form": map[string]any{"thread": thread}})
+	return c.recv()
+}
+
+func secretAgent(t *testing.T) *agent.Agent {
+	t.Helper()
+	ctx := context.Background()
+	store := agent.MemoryStore()
+	a, err := agent.New("assistant", aitest.NewModel(), agent.WithStore(store))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Begin(ctx, "alice_secret_thread", ai.User("ALICE-SECRET-TEXT")); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// TestRecoverRefusesUnauthorizedThread: a client-supplied thread in a
+// recovery join must not bypass WithThread.
+func TestRecoverRefusesUnauthorizedThread(t *testing.T) {
+	p := newPage(t, secretAgent(t), ailive.WithThread(func(r *http.Request) string {
+		if r.Header.Get("X-User") == "alice" {
+			return "alice_secret_thread"
+		}
+		return ""
+	}))
+	if f := recoverFrame(t, p, "bob", "alice_secret_thread"); strings.Contains(f, "ALICE-SECRET-TEXT") || strings.Contains(f, "alice_secret_thread") {
+		t.Fatalf("bob recovered alice's thread:\n%s", f)
+	}
+	if f := recoverFrame(t, p, "alice", "alice_secret_thread"); !strings.Contains(f, "ALICE-SECRET-TEXT") {
+		t.Fatalf("alice lost her thread:\n%s", f)
+	}
+}
+
+func TestRecoverWithThreadAccess(t *testing.T) {
+	p := newPage(t, secretAgent(t),
+		ailive.WithThread(func(*http.Request) string { return "" }),
+		ailive.WithThreadAccess(func(r *http.Request, thread string) error {
+			if r.Header.Get("X-User") == "alice" {
+				return nil
+			}
+			return errors.New("denied")
+		}))
+	if f := recoverFrame(t, p, "bob", "alice_secret_thread"); strings.Contains(f, "ALICE-SECRET-TEXT") || strings.Contains(f, "alice_secret_thread") {
+		t.Fatalf("bob recovered alice's thread:\n%s", f)
+	}
+	if f := recoverFrame(t, p, "alice", "alice_secret_thread"); !strings.Contains(f, "ALICE-SECRET-TEXT") {
+		t.Fatalf("alice cannot recover her thread:\n%s", f)
+	}
+}

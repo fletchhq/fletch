@@ -219,3 +219,19 @@ func TestThreadAccess(t *testing.T) {
 		t.Fatalf("got %d %s", res.StatusCode, evs[0].data)
 	}
 }
+
+func TestAGUIResumeNullEditedArgsApproves(t *testing.T) {
+	m := aitest.NewModel(aitest.CallTool("pay", `{"amount":1}`), aitest.Text("Paid."))
+	f := newFixture(t, m, web.AGUI, web.WithAuthorize(func(*http.Request, *agent.Approval) error { return nil }))
+	f.do(t, "POST", "/", `{"threadId":"th_n","runId":"r1","messages":[{"id":"m1","role":"user","content":"pay 1"}]}`, nil)
+	_, evs := f.do(t, "POST", "/", `{"threadId":"th_n","runId":"r2","resume":[{"interruptId":"call_1","status":"resolved","payload":{"approved":true,"editedArgs": null }}]}`, nil)
+	got := joined(evs)
+	if !strings.Contains(got, `"outcome":{"type":"success"}`) {
+		t.Fatalf("resumed run:\n%s", got)
+	}
+	select {
+	case <-f.paid:
+	default:
+		t.Fatal("approved call did not run")
+	}
+}

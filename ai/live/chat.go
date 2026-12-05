@@ -41,6 +41,8 @@ type Option func(*config)
 
 type config struct {
 	thread    func(r *http.Request) string
+	threadSet bool
+	access    func(r *http.Request, threadID string) error
 	authorize func(r *http.Request, ap *agent.Approval) error
 	actor     func(r *http.Request) string
 	start     func(ctx context.Context, threadID string, in ai.Message) (agent.TurnID, error)
@@ -52,7 +54,15 @@ type config struct {
 // "thread" query parameter and starts a new thread without one. Check that
 // the user may read the thread here.
 func WithThread(fn func(r *http.Request) string) Option {
-	return func(c *config) { c.thread = fn }
+	return func(c *config) { c.thread, c.threadSet = fn, true }
+}
+
+// WithThreadAccess checks that the request may read a thread before the
+// chat opens it, on mount and when a lost session recovers the thread the
+// client names. A non-nil error refuses the thread. Without it, a custom
+// WithThread is the only gate, and recovery ignores client-named threads.
+func WithThreadAccess(fn func(r *http.Request, threadID string) error) Option {
+	return func(c *config) { c.access = fn }
 }
 
 // WithAuthorize decides who may approve or reject a tool call; r is the
@@ -166,6 +176,10 @@ func (c *Chat) Mount(lc *live.Ctx) error {
 	thread := c.cfg.thread(lc.Request())
 	if thread == "" {
 		thread = newThreadID()
+	} else if c.cfg.access != nil {
+		if err := c.cfg.access(lc.Request(), thread); err != nil {
+			return err
+		}
 	}
 	return c.open(lc, thread)
 }
@@ -174,10 +188,18 @@ func (c *Chat) Mount(lc *live.Ctx) error {
 // and the draft the user was typing.
 func (c *Chat) Recover(lc *live.Ctx, r live.Recovery) error {
 	r.Signal(&c.Draft)
-	if t := r.Form("thread"); t != "" && t != c.Thread && c.cfg.thread(lc.Request()) == "" {
-		return c.open(lc, t)
+	t := r.Form("thread")
+	if t == "" || t == c.Thread {
+		return nil
 	}
-	return nil
+	if c.cfg.access != nil {
+		if c.cfg.access(lc.Request(), t) != nil {
+			return nil
+		}
+	} else if c.cfg.threadSet {
+		return nil
+	}
+	return c.open(lc, t)
 }
 
 func (c *Chat) open(lc *live.Ctx, thread string) error {

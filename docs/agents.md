@@ -161,4 +161,4 @@ chatHandler := live.New(
 - Approvals: approve and reject Live actions are gated by `ailive.WithAuthorize`, returning `ailive.ErrForbidden` when denied.
 - Reloads and multi-node workers: recovers in-progress or completed turns after a page reload from `EventLog`, and streams Quiver worker turns across nodes when `agent.WithEvents` is wired.
 - Strict CSP: renders `ai-*` CSS classes with zero inline styles, zero inline scripts, and no `'unsafe-eval'` or `'unsafe-inline'`.
-- Options: `WithAuthorize`, `WithActor`, `WithThread`, `WithFrame`, `WithStart`, `WithResume`.
+- Options: `WithAuthorize`, `WithActor`, `WithThread`, `WithThreadAccess`, `WithFrame`, `WithStart`, `WithResume`.
