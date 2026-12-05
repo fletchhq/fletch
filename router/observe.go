@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"time"
 )
 
@@ -54,7 +55,7 @@ func (c *Ctx) render(page Renderer, w io.Writer) error {
 	}
 	start := time.Now()
 	err := page.Render(ctx, w)
-	c.st.renderHook(ctx, fmt.Sprintf("%T", page), time.Since(start), err)
+	c.st.renderHook(ctx, reflect.TypeOf(page).String(), time.Since(start), err)
 	return err
 }
 

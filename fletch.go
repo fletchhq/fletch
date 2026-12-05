@@ -132,6 +132,7 @@ func logServerError(ctx context.Context, err error) {
 		attrs = append([]any{"method", m, "path", p}, attrs...)
 	}
 	slog.ErrorContext(ctx, "fletch: handler error", attrs...)
+	recordServerError(ctx, err)
 }
 
 type requestLineKey struct{}
@@ -307,10 +308,11 @@ func New(opts ...Option) *App {
 		a.now = time.Now
 	}
 	if a.queue == nil {
-		qopts := []quiver.Option{quiver.WithClock(a.now)}
+		jobs := devJobObserver{}
 		if a.obs != nil {
-			qopts = append(qopts, quiver.WithObserver(a.obs.QuiverObserver()))
+			jobs.next = a.obs.QuiverObserver()
 		}
+		qopts := []quiver.Option{quiver.WithClock(a.now), quiver.WithObserver(jobs)}
 		a.queue = defaultQueue(a.db, qopts...)
 		a.memQueue = a.db != nil && isPostgres(a.db)
 	}
@@ -329,7 +331,7 @@ func New(opts ...Option) *App {
 	if a.mailer == nil {
 		a.mailer = defaultMailer()
 	}
-	ropts := []router.Option{router.WithErrorReporter(logServerError)}
+	ropts := []router.Option{router.WithErrorReporter(logServerError), router.WithRenderObserver(renderSpan)}
 	if o := a.routerObserver(); o != nil {
 		ropts = append(ropts, router.WithObserver(o))
 	}
@@ -1153,7 +1155,7 @@ func recoverHandler(next http.Handler, redact bool) http.Handler {
 			}
 			stack := string(debug.Stack())
 			if pt, ok := r.Context().Value(panicTraceKey{}).(*panicTrace); ok {
-				pt.value, pt.stack = fmt.Sprint(v), stack
+				pt.value, pt.typ, pt.stack = fmt.Sprint(v), fmt.Sprintf("%T", v), stack
 			}
 			if redact {
 				v = redacted

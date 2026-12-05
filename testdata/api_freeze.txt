@@ -1306,6 +1306,7 @@ mail: method (*OutboxMailer) Entries() []OutboxEntry
 mail: method (*OutboxMailer) Entry(string) (OutboxEntry, bool)
 mail: method (*OutboxMailer) Handler() net/http.Handler
 mail: method (*OutboxMailer) Messages() []Message
+mail: method (*OutboxMailer) OnSend(func(context.Context, OutboxEntry)) func()
 mail: method (*OutboxMailer) Reset()
 mail: method (*OutboxMailer) Send(context.Context, Message) error
 mail: method (Attachment) MediaType() string
