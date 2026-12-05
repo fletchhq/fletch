@@ -72,7 +72,9 @@ jobs:
           - auth/apikey
           - auth/jwt
           - auth/oauth
+          - auth/passkey
           - auth/rbac
+          - auth/totp
           - billing/stripe
           - cache/postgres
           - mail/ses

@@ -13,8 +13,10 @@ use (
 	./auth/jwt
 	./auth/oauth
 	./auth/oidc
+	./auth/passkey
 	./auth/rbac
 	./auth/redis
+	./auth/totp
 	./ax
 	./bench
 	./billing/stripe
@@ -82,8 +84,10 @@ replace (
 	github.com/fletchhq/fletch/auth/jwt v0.2.0 => ./auth/jwt
 	github.com/fletchhq/fletch/auth/oauth v0.2.0 => ./auth/oauth
 	github.com/fletchhq/fletch/auth/oidc v0.2.0 => ./auth/oidc
+	github.com/fletchhq/fletch/auth/passkey v0.2.0 => ./auth/passkey
 	github.com/fletchhq/fletch/auth/rbac v0.2.0 => ./auth/rbac
 	github.com/fletchhq/fletch/auth/redis v0.2.0 => ./auth/redis
+	github.com/fletchhq/fletch/auth/totp v0.2.0 => ./auth/totp
 	github.com/fletchhq/fletch/ax v0.2.0 => ./ax
 	github.com/fletchhq/fletch/billing/stripe v0.2.0 => ./billing/stripe
 	github.com/fletchhq/fletch/cache v0.2.0 => ./cache
