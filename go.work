@@ -4,6 +4,7 @@ use (
 	.
 	./admin
 	./ai
+	./ai/agent
 	./ai/anthropic
 	./ai/gemini
 	./ai/mcp
@@ -149,3 +150,5 @@ replace (
 	github.com/fletchhq/fletch/storage/variants v0.2.0 => ./storage/variants
 	github.com/fletchhq/fletch/testkit v0.2.0 => ./testkit
 )
+
+replace github.com/fletchhq/fletch/ai/agent v0.2.0 => ./ai/agent
