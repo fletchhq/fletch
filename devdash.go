@@ -48,12 +48,16 @@ type DevDashboard struct {
 
 // DevPanel is one panel of the dev dashboard. Its data is served as JSON at
 // /api/<ID> and refreshed live; a list of objects is shown as a table, any
-// other value as JSON.
+// other value as JSON. The panel with ID "ai" is drawn by the AI renderer
+// (runs, steps, tokens, tool I/O, approvals), fed by ai/airec.
 type DevPanel struct {
 	// ID is the panel's URL name: lower-case letters, digits, and '-'.
 	ID    string
 	Title string
 	Data  func(r *http.Request) (any, error)
+	// Action, when set, handles POST /api/<ID>/action from the panel's
+	// buttons, behind the dashboard's CSRF and same-origin checks.
+	Action func(r *http.Request) (any, error)
 }
 
 // WithDevDashboard configures the development dashboard.
@@ -453,6 +457,7 @@ func (d *dashboard) routesMux() *http.ServeMux {
 	})
 	m.HandleFunc("GET /api/events", d.events)
 	m.HandleFunc("GET /api/{panel}", d.servePanel)
+	m.Handle("POST /api/{panel}/action", d.mutating(d.panelAction))
 
 	m.HandleFunc("GET /api/requests/{id}", d.requestDetail)
 	m.Handle("POST /api/requests/clear", d.mutating(func(w http.ResponseWriter, _ *http.Request) {
@@ -528,6 +533,21 @@ func (d *dashboard) servePanel(w http.ResponseWriter, r *http.Request) {
 	v, err := panel.Data(r)
 	if err != nil {
 		writeDashJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeDashJSON(w, http.StatusOK, v)
+}
+
+func (d *dashboard) panelAction(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("panel")
+	panel := d.panel(id)
+	if panel == nil || panel.Action == nil {
+		writeDashJSON(w, http.StatusNotFound, map[string]string{"error": "no action for panel " + id})
+		return
+	}
+	v, err := panel.Action(r)
+	if err != nil {
+		writeDashJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	writeDashJSON(w, http.StatusOK, v)

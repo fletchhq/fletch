@@ -660,7 +660,7 @@ function teardown() {
 async function mount(id, sub) {
   teardown();
   closeDrawer();
-  const v = id.startsWith("p:") ? customPanelView(id.slice(2)) : VIEWS[id];
+  const v = id === "p:ai" ? aiPanelView("ai") : id.startsWith("p:") ? customPanelView(id.slice(2)) : VIEWS[id];
   const root = $("#view");
   root.replaceChildren();
   root.className = "view" + (v.cls ? " " + v.cls : "");
@@ -2218,6 +2218,164 @@ function customPanelView(id) {
         c.root.replaceChildren(bar(searchBox("Filter rows", (v) => { q = v.toLowerCase(); drawT(); })), slot);
       };
       await load();
+    },
+  };
+}
+
+// ------------------------------------------------------------------ AI panel
+// The "ai" panel is fed by ai/airec: runs newest first, each with its steps,
+// tool calls, and notices, plus tool calls waiting for approval. Prompt and
+// tool content appear only when the app captures it, already redacted.
+
+const AI_STATUS_TONE = { ok: "ok", running: "info", error: "err", awaiting_approval: "warn" };
+const AI_STATUS_LABEL = { ok: "ok", running: "running", error: "error", awaiting_approval: "approval" };
+const usd = (n) => (n == null ? "" : "$" + (n < 0.01 ? n.toFixed(5) : n.toFixed(4)));
+const tokens = (u) => (u ? num(u.input) + " → " + num(u.output) : "");
+
+// tokenBar draws input and output tokens as one hairline bar scaled to max.
+function tokenBar(u, max) {
+  const total = (u.input || 0) + (u.output || 0);
+  const w = (n) => (max ? Math.max(0, (100 * n) / max) : 0).toFixed(2) + "%";
+  return el("span", { class: "aibar", title: num(u.input) + " input, " + num(u.output) + " output tokens" + (u.cache_read ? ", " + num(u.cache_read) + " cached" : "") },
+    el("span", { class: "aibar__in", style: "width:" + w(u.input || 0) }),
+    el("span", { class: "aibar__out", style: "width:" + w(u.output || 0) }),
+    el("span", { class: "aibar__n mono" }, num(total)));
+}
+
+function aiTimeline(run) {
+  const span = Math.max(run.duration_ms || 0, ...run.steps.map((s) => (s.offset_ms || 0) + (s.duration_ms || 0)), 1);
+  const rows = run.steps.map((s) => {
+    const left = (100 * (s.offset_ms || 0)) / span, width = Math.max(0.5, (100 * (s.duration_ms || 0)) / span);
+    return el("div", { class: "aitl__row" },
+      el("span", { class: "aitl__label mono" }, "#" + s.index + " " + s.model),
+      el("span", { class: "aitl__track" }, el("span", { class: "aitl__bar" + (s.error ? " aitl__bar--err" : ""), style: `left:${left.toFixed(2)}%;width:${width.toFixed(2)}%`, title: dur(s.duration_ms) })),
+      el("span", { class: "aitl__dur mono" }, dur(s.duration_ms)));
+  });
+  return el("div", { class: "aitl" }, rows);
+}
+
+function aiRunDetail(run) {
+  const maxTok = Math.max(1, ...run.steps.map((s) => (s.usage.input || 0) + (s.usage.output || 0)));
+  const steps = run.steps.map((s) => el("div", { class: "card aistep" },
+    el("div", { class: "aistep__head" }, el("span", { class: "mono" }, "Step " + s.index), pill(s.provider + "/" + s.model, "", "mono"),
+      s.finish_reason ? pill(s.finish_reason, s.finish_reason === "stop" ? "ok" : "info") : null, s.error ? pill("error", "err") : null, spacer(),
+      el("span", { class: "note mono" }, dur(s.duration_ms) + (s.cost != null ? " · " + usd(s.cost) : ""))),
+    tokenBar(s.usage, maxTok),
+    s.error ? banner("err", el("span", { class: "mono" }, s.error)) : null,
+    s.prompt && s.prompt.length ? el("details", {}, el("summary", {}, "Prompt (" + s.prompt.length + " messages)"), tree(s.prompt, 3)) : null,
+    s.output ? el("details", {}, el("summary", {}, "Answer"), el("pre", { class: "pre" }, s.output)) : null));
+  const tools = run.tools.map((t) => el("div", { class: "card aistep" },
+    el("div", { class: "aistep__head" }, el("span", { class: "mono" }, t.name), el("span", { class: "note mono" }, "step " + t.step + " · " + t.call_id),
+      t.running ? pill("running", "info") : t.is_error || t.error ? pill("error", "err") : pill("ok", "ok"), spacer(), el("span", { class: "note mono" }, dur(t.duration_ms))),
+    t.error ? banner("err", el("span", { class: "mono" }, t.error)) : null,
+    t.args != null ? kv([["Input", tree(t.args, 2)]]) : null,
+    t.output != null ? kv([["Output", tree(t.output, 2)]]) : null,
+    t.args == null && t.output == null ? el("p", { class: "note" }, "Content capture is off for this run.") : null));
+  const notices = run.notices.map((n) => el("li", { class: "mono" }, pill(n.kind.replace(/_/g, " "), n.kind === "guardrail" || n.kind === "stopped" ? "err" : n.kind === "failover" ? "warn" : "info"),
+    " step " + n.step, n.from ? " " + n.from + " → " + n.to : "", n.tool ? " " + n.tool : "", n.reason ? " — " + n.reason : ""));
+  return el("div", { class: "stack" },
+    kv([["Run", el("span", { class: "mono" }, run.id)], ["Operation", run.operation], ["Model", el("span", { class: "mono" }, run.provider + "/" + run.model)],
+      ["Started", abs(run.start)], ["Duration", dur(run.duration_ms)], ["Tokens", tokens(run.usage)], ["Cost", usd(run.cost)],
+      ["Finish", run.finish_reason], ["Error", run.error ? el("span", { class: "mono" }, run.error) : null], ["Output", run.output ? el("span", {}, run.output) : null]]),
+    run.steps.length ? section("Timeline", aiTimeline(run)) : null,
+    run.steps.length ? section("Steps", ...steps) : null,
+    run.tools.length ? section("Tool calls", ...tools) : null,
+    notices.length ? section("Notices", el("ul", { class: "ainotices" }, notices)) : null);
+}
+
+function aiPanelView(id) {
+  const p = store.panels.find((x) => x.id === id) || { id, title: "AI" };
+  return {
+    title: p.title || "AI",
+    cls: "view--flush",
+    async mount(c) {
+      c.root.append(loadbar());
+      let data = null, selected = "";
+      const shown = { totals: "", pending: "", runs: "" };
+      const totalsBar = el("div", { class: "pane__bar" });
+      const pendingSlot = el("div", {});
+      const runsSlot = el("div", { class: "fill" });
+      const decide = async (op, appr, reasonInput) => {
+        try {
+          await send(enc(id) + "/action", { op, id: appr.id, reason: reasonInput ? reasonInput.value : "" });
+          toast((op === "approve" ? "Approved " : "Rejected ") + appr.tool, "ok");
+        } catch (e) { toast(e.message); }
+        await load();
+      };
+      const drawPending = () => {
+        if (pendingSlot.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return false;
+        if (!data.pending.length) { pendingSlot.replaceChildren(); return; }
+        pendingSlot.replaceChildren(el("div", { class: "stack aipending" }, section("Waiting for approval",
+          ...data.pending.map((a) => {
+            const reason = el("input", { class: "input", type: "text", placeholder: "Reason (optional)", "aria-label": "Reason for rejecting " + a.tool });
+            return el("div", { class: "card aistep" },
+              el("div", { class: "aistep__head" }, pill("approval", "warn"), el("span", { class: "mono" }, a.tool), el("span", { class: "note mono" }, a.id), spacer(),
+                el("span", { class: "note" }, rel(a.requested_at))),
+              a.args != null ? tree(a.args, 2) : el("p", { class: "note" }, "Arguments are hidden: content capture is off."),
+              a.resolvable
+                ? el("div", { class: "rowacts" }, reason, btn("Reject", { icon: "x", onclick: () => decide("reject", a, reason) }), btn("Approve", { icon: "check", cls: "btn--primary", onclick: () => decide("approve", a) }))
+                : el("p", { class: "note" }, "The run stopped to wait; the app resumes it after a decision. Approve here only works with airec's Approver."));
+          }))));
+      };
+      const openRun = (run) => {
+        selected = run.id;
+        shown.runs = "";
+        openDrawer([pill(AI_STATUS_LABEL[run.status] || run.status, AI_STATUS_TONE[run.status]), el("span", { class: "mono" }, run.model)], aiRunDetail(run), () => { selected = ""; shown.runs = ""; drawRuns(); });
+        drawRuns();
+      };
+      const drawRuns = () => {
+        if (!data.runs.length) { runsSlot.replaceChildren(empty("No AI runs yet.", "Pass ", code("ai.WithObserver(rec)"), " to a generation to record it here.")); return; }
+        const maxTok = Math.max(1, ...data.runs.map((r) => (r.usage.input || 0) + (r.usage.output || 0)));
+        const body = el("tbody", {}, data.runs.map((r) => {
+          const tr = el("tr", { class: "clickable", tabindex: "0", "aria-selected": r.id === selected ? "true" : null, onclick: () => openRun(r), onkeydown: activate(() => openRun(r)) },
+            el("td", { class: "c-fit" }, pill(AI_STATUS_LABEL[r.status] || r.status, AI_STATUS_TONE[r.status], "pill--m")),
+            el("td", { class: "c-fit c-dim" }, clock(r.start)),
+            el("td", { class: "c-fit" }, r.operation),
+            el("td", { class: "c-flex mono" }, r.provider + "/" + r.model),
+            el("td", { class: "c-fit c-r mono" }, String(r.steps.length)),
+            el("td", { class: "c-fit c-r mono" }, String(r.tools.length)),
+            el("td", { class: "c-fit" }, tokenBar(r.usage, maxTok)),
+            el("td", { class: "c-fit c-r mono" }, usd(r.cost)),
+            el("td", { class: "c-fit c-r mono" }, dur(r.duration_ms)));
+          return tr;
+        }));
+        const head = el("tr", {}, ["Status", "Time", "Operation", "Model", "Steps", "Tools", "Tokens", "Cost", "Duration"].map((h, i) => el("th", { class: i === 3 ? "c-flex" : i >= 4 && i !== 6 ? "c-fit c-r" : "c-fit" }, h)));
+        runsSlot.replaceChildren(el("div", { class: "tblwrap" }, el("table", { class: "tbl" }, el("thead", {}, head), body)));
+      };
+      const drawTotals = () => {
+        const t = data.totals;
+        totalsBar.replaceChildren(el("span", { class: "pane__pills" },
+          pill(num(t.runs) + " runs"), pill(num(t.steps) + " steps"), pill(num(t.tool_calls) + " tool calls"),
+          pill(num(t.input_tokens) + " in · " + num(t.output_tokens) + " out", "info"),
+          t.cost ? pill(usd(t.cost)) : null,
+          t.failovers ? pill(num(t.failovers) + " failovers", "warn") : null,
+          t.guardrail_trips ? pill(num(t.guardrail_trips) + " guardrail trips", "err") : null,
+          t.errors ? pill(num(t.errors) + " errors", "err") : null),
+          spacer(), iconBtn("refresh", "Refresh panel", load, "btn--ghost"));
+      };
+      const load = async () => {
+        let next;
+        try { next = await get(enc(id)); } catch (e) {
+          if (c.dead) return;
+          c.root.className = "view";
+          c.root.replaceChildren(errorBanner(e, async () => { c.root.className = "view view--flush"; await load(); }));
+          return;
+        }
+        if (c.dead) return;
+        if (!next || next.kind !== "ai") { c.root.replaceChildren(banner("warn", "Panel ", code(id), " did not return ai/airec data.")); return; }
+        const first = data === null;
+        data = next;
+        // Redraw a section only when its data changed, so a poll never
+        // swaps a button out from under a click.
+        for (const [k, draw] of [["totals", drawTotals], ["pending", drawPending], ["runs", drawRuns]]) {
+          const j = JSON.stringify(data[k]);
+          if (j !== shown[k] && draw() !== false) shown[k] = j;
+        }
+        c.meta(`${data.runs.length} runs` + (data.pending.length ? ` · ${data.pending.length} waiting` : ""));
+        if (first) c.root.replaceChildren(el("div", { class: "pane aipane" }, totalsBar, pendingSlot, runsSlot));
+      };
+      await load();
+      c.every(2000, load);
     },
   };
 }
