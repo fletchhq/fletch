@@ -27,6 +27,25 @@ type Writer[T any, ID comparable] interface {
 	Delete(ctx context.Context, id ID) error
 }
 
+// SoftDeletable is implemented by repositories whose Delete moves a row to
+// the trash instead of removing it. List, Find, and every other read keep
+// trashed rows out unless the ListQuery asks for them with Trash. A
+// resource with WithSoftDeletes uses it for its Trashed filter and its
+// Restore and Force delete actions.
+type SoftDeletable[T any, ID comparable] interface {
+	// FindTrashed returns the trashed row with id, or ErrNotFound when it is
+	// missing, not trashed, or out of scope.
+	FindTrashed(ctx context.Context, id ID) (T, error)
+	// Trashed reports which of ids are trashed rows in scope.
+	Trashed(ctx context.Context, ids []ID) (map[ID]bool, error)
+	// Restore takes the trashed row with id out of the trash, or returns
+	// ErrNotFound.
+	Restore(ctx context.Context, id ID) error
+	// ForceDelete removes the row with id for good, trashed or not, or
+	// returns ErrNotFound.
+	ForceDelete(ctx context.Context, id ID) error
+}
+
 // Streamer is implemented by repositories that can stream every row of a
 // query, for exports.
 type Streamer[T any] interface {
@@ -54,7 +73,11 @@ type ListQuery struct {
 	Filters []FilterValue
 	// Where holds conditions the panel compiled from column-bound fields,
 	// such as the search over Searchable columns. NockRepo applies them.
-	Where         []nock.Expr
+	Where []nock.Expr
+	// Trash picks live rows (the zero value), trashed rows too, or only
+	// trashed rows, from the Trashed filter of a resource with
+	// WithSoftDeletes. A SoftDeletable repository applies it in List.
+	Trash         nock.TrashScope
 	Lens          string
 	Parent        *ParentRef
 	Page, PerPage int

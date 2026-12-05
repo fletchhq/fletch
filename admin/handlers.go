@@ -576,6 +576,8 @@ var notices = map[string]string{
 	"updated":   "%s saved.",
 	"unchanged": "No changes to save.",
 	"deleted":   "%s deleted.",
+	"trashed":   "%s moved to the trash.",
+	"purged":    "Deleted permanently.",
 }
 
 func (p *Panel) notice(r *http.Request, rt route) string {
@@ -721,7 +723,11 @@ func (p *Panel) serveDelete(w http.ResponseWriter, r *http.Request, rt route) {
 		httpError(w, err)
 		return
 	}
-	http.Redirect(w, r, p.prefix+"/"+rt.res.info().slug+"?n=deleted", http.StatusSeeOther)
+	n := "deleted"
+	if rt.res.info().softDeletes {
+		n = "trashed"
+	}
+	http.Redirect(w, r, p.prefix+"/"+rt.res.info().slug+"?n="+n, http.StatusSeeOther)
 }
 
 func (p *Panel) serveAction(w http.ResponseWriter, r *http.Request, rt route) {

@@ -30,6 +30,7 @@ type resourceMeta struct {
 	cards          []*Metric
 	globalSearch   int
 	pages          []*pageDef
+	softDeletes    bool
 	errs           []error
 }
 
@@ -65,6 +66,19 @@ func DefaultSort(key string, desc bool) ResourceOption {
 // WithTxAudit, so its writes and their audit events commit together.
 func RequireTxAudit() ResourceOption {
 	return resourceOptionFunc(func(m *resourceMeta) { m.requireTxAudit = true })
+}
+
+// WithSoftDeletes turns on the trash for a resource whose repository is
+// SoftDeletable, such as a NockRepo with SoftDelete: the index gets a
+// Trashed filter (live rows by default, With trashed, Only trashed); Delete
+// moves a row to the trash; and the Restore and Force delete row and bulk
+// actions, which need "<kind>:restore" and "<kind>:force_delete" and are
+// audited like other actions, inside the panel's transaction when it has
+// one, work on trashed rows only. Every other read, such as search,
+// pickers, relation managers, and the detail and edit views, sees live
+// rows only.
+func WithSoftDeletes() ResourceOption {
+	return resourceOptionFunc(func(m *resourceMeta) { m.softDeletes = true })
 }
 
 // IDCodec parses and formats IDs of a type other than string, int, int32,
@@ -181,9 +195,23 @@ func (r *Resource[T, ID]) register(p *Panel) (resourceRT, error) {
 	if m.requireTxAudit && p.txRec == nil {
 		errs = append(errs, errors.New("RequireTxAudit needs a panel WithTxAudit"))
 	}
-	rt := &resRT[T, ID]{r: r, m: m, p: p, byName: map[string]FieldDef[T]{}, deps: map[string]bool{}}
+	rt := &resRT[T, ID]{r: r, m: m, p: p, byName: map[string]FieldDef[T]{}, deps: map[string]bool{},
+		actions: slices.Clone(r.actions), filters: slices.Clone(r.filters)}
 	rt.writer, _ = r.repo.(Writer[T, ID])
 	_, rt.nockBacked = r.repo.(nockRepo)
+	if m.softDeletes {
+		sd, ok := r.repo.(SoftDeletable[T, ID])
+		if nr, isNock := r.repo.(interface{ softDeletes() bool }); isNock && !nr.softDeletes() {
+			ok = false
+		}
+		if !ok || rt.writer == nil {
+			errs = append(errs, errors.New("WithSoftDeletes needs a writable SoftDeletable repository, such as a NockRepo with SoftDelete"))
+		} else {
+			rt.trash = sd
+			rt.filters = append(rt.filters, trashFilter())
+			rt.actions = append(rt.actions, rt.trashActions()...)
+		}
+	}
 	if err := rt.initIDCodec(); err != nil {
 		errs = append(errs, err)
 	}
@@ -217,7 +245,7 @@ func (r *Resource[T, ID]) register(p *Panel) (resourceRT, error) {
 		}
 	}
 	keys := map[string]bool{}
-	for _, a := range r.actions {
+	for _, a := range rt.actions {
 		am := a.actionMeta()
 		errs = append(errs, am.errs...)
 		if keys[am.key] || slices.Contains([]string{"list", "view", "create", "update", "delete", "export", "share-view"}, am.key) {
@@ -232,7 +260,7 @@ func (r *Resource[T, ID]) register(p *Panel) (resourceRT, error) {
 		}
 	}
 	fkeys := map[string]bool{}
-	for _, f := range r.filters {
+	for _, f := range rt.filters {
 		if f == nil {
 			errs = append(errs, errors.New("nil filter"))
 			continue
@@ -301,7 +329,7 @@ type resourceRT interface {
 	// and targets that are not registered.
 	check(p *Panel) []error
 	index(ctx context.Context, q indexQuery, o indexOpts) indexResult
-	detail(ctx context.Context, rawID string) (detailResult, error)
+	detail(ctx context.Context, rawID string, trashed bool) (detailResult, error)
 	openForm(ctx context.Context, rawID string, parent *formParent) (formHandle, error)
 	deleteRow(ctx context.Context, rawID string) error
 	runAction(ctx context.Context, rawID, key string) (Result, error)
@@ -346,6 +374,9 @@ type resRT[T any, ID comparable] struct {
 	m          resourceMeta
 	p          *Panel
 	writer     Writer[T, ID]
+	trash      SoftDeletable[T, ID]
+	actions    []ActionDef[T, ID]
+	filters    []Filter
 	nockBacked bool
 	parseID    func(string) (ID, error)
 	formatID   func(ID) string
@@ -383,7 +414,7 @@ func (rt *resRT[T, ID]) permissions() []rbac.Permission {
 			perms = append(perms, c)
 		}
 	}
-	for _, a := range rt.r.actions {
+	for _, a := range rt.actions {
 		perms = append(perms, a.actionMeta().perm(rt.m.kind))
 	}
 	for _, d := range rt.m.pages {
@@ -577,7 +608,7 @@ func (rt *resRT[T, ID]) check(p *Panel) []error {
 			errs = append(errs, fmt.Errorf("field %q uploads files but the panel has no WithStorage", fm.name))
 		}
 	}
-	for _, f := range rt.r.filters {
+	for _, f := range rt.filters {
 		if fd := f.filterDef(); fd.target != nil {
 			if _, err := fd.target(p); err != nil {
 				errs = append(errs, fmt.Errorf("filter %q: %w", fd.key, err))
