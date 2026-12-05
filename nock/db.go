@@ -237,7 +237,7 @@ func (d *Database) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Transacti
 	}
 	for _, h := range d.beginHooks {
 		if err := h(ctx, t); err != nil {
-			t.Rollback()
+			_ = t.Rollback()
 			return nil, err
 		}
 	}
@@ -322,7 +322,7 @@ func (t *Transaction) releaseConn() {
 	}
 	t.conn = nil
 	if _, err := conn.ExecContext(context.WithoutCancel(t.ctx), "PRAGMA query_only = 0"); err != nil {
-		conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		return
 	}
 	conn.Close()

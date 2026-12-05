@@ -379,7 +379,9 @@ func TestSnapshotRoundTripAndWriteMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	manual := filepath.Join(dir, "20991231000000_manual.sql")
-	os.WriteFile(manual, []byte("-- +fletch up\nSELECT 1;\n"), 0o644)
+	if err := os.WriteFile(manual, []byte("-- +fletch up\nSELECT 1;\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	res, err := diff.Generate(nil, s, diff.Options{Dialect: diff.SQLite})
 	if err != nil {
 		t.Fatal(err)

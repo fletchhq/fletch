@@ -57,6 +57,6 @@ func TestWrapperDelivers(t *testing.T) {
 	}
 	defer conn.Close(context.Background())
 	for _, tbl := range []string{name + "_deliveries", name + "_groups", name} {
-		conn.Exec(context.Background(), "DROP TABLE IF EXISTS "+pgx.Identifier{tbl}.Sanitize())
+		_, _ = conn.Exec(context.Background(), "DROP TABLE IF EXISTS "+pgx.Identifier{tbl}.Sanitize())
 	}
 }

@@ -237,7 +237,7 @@ func runTx(ctx context.Context, db DB, opts *sql.TxOptions, fn func(Executor) er
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			panic(p)
 		}
 	}()

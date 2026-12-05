@@ -39,6 +39,8 @@ func recv[T any](t *testing.T, ch <-chan T) T {
 
 func TestConformance(t *testing.T) {
 	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		t.Helper()
+
 		b, _ := newBroker(t)
 		return b
 	})
@@ -51,6 +53,8 @@ func TestConformanceRealRedis(t *testing.T) {
 	}
 	var n atomic.Int32
 	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		t.Helper()
+
 		b := New(url, WithPrefix(fmt.Sprintf("fletchtest:%d:%d:", time.Now().UnixNano(), n.Add(1))), WithRetryDelay(100*time.Millisecond))
 		t.Cleanup(func() { b.Close() })
 		return b
@@ -177,6 +181,8 @@ func TestStaleEntryOfDeadMemberIsClaimed(t *testing.T) {
 
 func TestRetryIsSkippedAfterAnotherMemberAcks(t *testing.T) {
 	runRetrySkippedAfterAnotherMemberAcks(t, func(t *testing.T) *Broker {
+		t.Helper()
+
 		b, _ := newBroker(t, WithAckWait(200*time.Millisecond), WithRetryDelay(2*time.Second))
 		return b
 	})
@@ -188,6 +194,8 @@ func TestRetryIsSkippedAfterAnotherMemberAcksRealRedis(t *testing.T) {
 		t.Skip("FLETCH_TEST_REDIS_URL not set")
 	}
 	runRetrySkippedAfterAnotherMemberAcks(t, func(t *testing.T) *Broker {
+		t.Helper()
+
 		b := New(url, WithPrefix(fmt.Sprintf("fletchtest:%d:", time.Now().UnixNano())), WithAckWait(200*time.Millisecond), WithRetryDelay(2*time.Second))
 		t.Cleanup(func() { b.Close() })
 		return b
@@ -195,6 +203,8 @@ func TestRetryIsSkippedAfterAnotherMemberAcksRealRedis(t *testing.T) {
 }
 
 func runRetrySkippedAfterAnotherMemberAcks(t *testing.T, newB func(*testing.T) *Broker) {
+	t.Helper()
+
 	b := newB(t)
 	ctx := context.Background()
 	var aCalls, bCalls atomic.Int32
@@ -233,6 +243,8 @@ func runRetrySkippedAfterAnotherMemberAcks(t *testing.T, newB func(*testing.T) *
 
 func TestRetryDoesNotStealFromMemberHoldingIt(t *testing.T) {
 	runRetryDoesNotSteal(t, func(t *testing.T) *Broker {
+		t.Helper()
+
 		b, _ := newBroker(t, WithAckWait(time.Minute), WithRetryDelay(300*time.Millisecond))
 		return b
 	})
@@ -244,6 +256,8 @@ func TestRetryDoesNotStealFromMemberHoldingItRealRedis(t *testing.T) {
 		t.Skip("FLETCH_TEST_REDIS_URL not set")
 	}
 	runRetryDoesNotSteal(t, func(t *testing.T) *Broker {
+		t.Helper()
+
 		b := New(url, WithPrefix(fmt.Sprintf("fletchtest:%d:", time.Now().UnixNano())), WithAckWait(time.Minute), WithRetryDelay(300*time.Millisecond))
 		t.Cleanup(func() { b.Close() })
 		return b
@@ -254,6 +268,8 @@ func TestRetryDoesNotStealFromMemberHoldingItRealRedis(t *testing.T) {
 // and hold it unacknowledged past A's retry delay. A must drop its retry
 // and leave B the owner.
 func runRetryDoesNotSteal(t *testing.T, newB func(*testing.T) *Broker) {
+	t.Helper()
+
 	b := newB(t)
 	ctx := context.Background()
 	key := b.stream("held")
@@ -336,6 +352,8 @@ func TestBatchEntryClaimedByAnotherMemberIsSkippedRealRedis(t *testing.T) {
 // wantRuns times: once while the claim may be too new to look for, never
 // once A has held the batch for half the ack wait.
 func runBatchSteal(t *testing.T, b *Broker, hold time.Duration, wantRuns int32) {
+	t.Helper()
+
 	ctx := context.Background()
 	key := b.stream("batch")
 	if err := b.client.XGroupCreateMkStream(ctx, key, "g", "$").Err(); err != nil {

@@ -83,7 +83,7 @@ func testDB(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+		_, _ = admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 		admin.Close()
 	})
 	u, err := url.Parse(base)
@@ -118,7 +118,6 @@ func (e *events) find(substr string) (nock.QueryEvent, bool) {
 
 var (
 	agentsT    = nock.T("agents")
-	agentID    = nock.NewCol[int64]("agents", "id")
 	agentEmail = nock.NewCol[string]("agents", "email")
 	agentName  = nock.NewCol[string]("agents", "name")
 	listingsT  = nock.T("listings")
@@ -323,11 +322,15 @@ func TestPostgresEndToEnd(t *testing.T) {
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*_init.sql"))
 	orig := must(os.ReadFile(files[0]))
-	os.WriteFile(files[0], append(orig, '\n'), 0o644)
+	if err := os.WriteFile(files[0], append(orig, '\n'), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if _, err := m.Up(ctx); !errors.Is(err, migrate.ErrChecksumDrift) {
 		t.Fatalf("drift: %v", err)
 	}
-	os.WriteFile(files[0], orig, 0o644)
+	if err := os.WriteFile(files[0], orig, 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if ms := must(m.Fresh(ctx, migrate.FreshOptions{})); len(ms) != 2 {
 		t.Fatalf("fresh applied %v", ms)
 	}

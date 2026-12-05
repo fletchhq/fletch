@@ -11,6 +11,7 @@ import (
 // Dialect is the SQL flavor of a generated migration.
 type Dialect string
 
+// The SQL dialects a migration can be generated for.
 const (
 	Postgres Dialect = "postgres"
 	SQLite   Dialect = "sqlite"

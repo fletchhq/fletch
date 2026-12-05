@@ -11,6 +11,7 @@ import "errors"
 // Dialect is the SQL flavor a query is rendered for.
 type Dialect string
 
+// The SQL dialects a query can be rendered for.
 const (
 	Postgres Dialect = "postgres"
 	SQLite   Dialect = "sqlite"

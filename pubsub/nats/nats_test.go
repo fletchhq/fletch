@@ -33,6 +33,8 @@ func TestConformance(t *testing.T) {
 	url := startServer(t)
 	var n atomic.Int32
 	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		t.Helper()
+
 		id := n.Add(1)
 		b := New(url, WithStream("S"+string(rune('A'+id))), WithSubjectPrefix("t"+string(rune('a'+id))))
 		if err := b.Start(context.Background()); err != nil {
@@ -260,7 +262,7 @@ func TestDedupID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pubsub.PublishRaw(ctx, b, "d", []byte("next"))
+	_ = pubsub.PublishRaw(ctx, b, "d", []byte("next"))
 	if got := <-ch; got != "first" {
 		t.Fatal(got)
 	}

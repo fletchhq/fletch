@@ -241,7 +241,7 @@ func restore(db *DB, image []byte) error {
 		return err
 	}
 	if _, err := bk.Step(-1); err != nil {
-		bk.Finish()
+		_ = bk.Finish()
 		return err
 	}
 	return bk.Finish()

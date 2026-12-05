@@ -54,10 +54,15 @@ func newEnv(t *testing.T, opts ...sns.Option) *env {
 }
 
 func TestConformance(t *testing.T) {
-	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker { return newEnv(t).b })
+	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		t.Helper()
+		return newEnv(t).b
+	})
 }
 
 func openSQLite(t *testing.T) *sql.DB {
+	t.Helper()
+
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "app.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		t.Fatal(err)
@@ -71,10 +76,14 @@ func openSQLite(t *testing.T) *sql.DB {
 func TestConformanceThroughOutbox(t *testing.T) {
 	db := openSQLite(t)
 	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		t.Helper()
+
 		bus := pubsub.NewBus(newEnv(t).b, pubsub.WithOutbox(db, pubsub.WithOutboxInterval(20*time.Millisecond)))
 		t.Cleanup(func() { bus.Close() })
 		return bus
 	}, pubsubtest.WithTx(func(t *testing.T, _ pubsub.Broker) (any, func() error, func() error) {
+		t.Helper()
+
 		tx, err := db.Begin()
 		if err != nil {
 			t.Fatal(err)

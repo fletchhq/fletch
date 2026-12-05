@@ -147,8 +147,13 @@ func TestConformance(t *testing.T) {
 	d := dsn(t)
 	db := stdlib.OpenDB(*mustConnConfig(t, d))
 	t.Cleanup(func() { db.Close() })
-	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker { return newBroker(t) },
+	pubsubtest.RunDriverSuite(t, func(t *testing.T) pubsub.Broker {
+		t.Helper()
+		return newBroker(t)
+	},
 		pubsubtest.WithTx(func(t *testing.T, _ pubsub.Broker) (any, func() error, func() error) {
+			t.Helper()
+
 			tx, err := db.Begin()
 			if err != nil {
 				t.Fatal(err)
@@ -158,6 +163,8 @@ func TestConformance(t *testing.T) {
 }
 
 func mustConnConfig(t *testing.T, d string) *pgx.ConnConfig {
+	t.Helper()
+
 	cfg, err := pgx.ParseConfig(d)
 	if err != nil {
 		t.Fatal(err)
@@ -373,11 +380,11 @@ func TestGroupDeliveryFailsForGoodAfterMaxAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c()
-	pubsub.PublishRaw(ctx, b, "bad", []byte("x"))
+	_ = pubsub.PublishRaw(ctx, b, "bad", []byte("x"))
 	deadline := time.Now().Add(10 * time.Second)
 	var failed int
 	for time.Now().Before(deadline) {
-		b.pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE failed_at IS NOT NULL AND last_error = 'always'`, b.deliveriesSQL())).Scan(&failed)
+		_ = b.pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE failed_at IS NOT NULL AND last_error = 'always'`, b.deliveriesSQL())).Scan(&failed)
 		if failed == 1 {
 			break
 		}
@@ -391,7 +398,7 @@ func TestGroupDeliveryFailsForGoodAfterMaxAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var left int
-	b.pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM %s`, b.eventsSQL())).Scan(&left)
+	_ = b.pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM %s`, b.eventsSQL())).Scan(&left)
 	if left != 0 {
 		t.Fatalf("%d events left after prune", left)
 	}
@@ -406,8 +413,8 @@ func TestPruneKeepsMessagesAGroupHasNotHandled(t *testing.T) {
 	}
 	c()
 	time.Sleep(50 * time.Millisecond)
-	pubsub.PublishRaw(ctx, b, "later", []byte("pending"))
-	pubsub.PublishRaw(ctx, b, "nobody", []byte("gone"))
+	_ = pubsub.PublishRaw(ctx, b, "later", []byte("pending"))
+	_ = pubsub.PublishRaw(ctx, b, "nobody", []byte("gone"))
 	n, err := b.Prune(ctx, -time.Hour)
 	if err != nil || n != 1 {
 		t.Fatalf("pruned %d, %v", n, err)
@@ -529,7 +536,7 @@ func TestUpgradesAPgnotifyTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c()
-	pubsub.PublishRaw(context.Background(), b, "x", []byte("hi"), pubsub.WithMeta("k", "v"))
+	_ = pubsub.PublishRaw(context.Background(), b, "x", []byte("hi"), pubsub.WithMeta("k", "v"))
 	select {
 	case m := <-ch:
 		if string(m.Payload) != "hi" || m.Meta["k"] != "v" {

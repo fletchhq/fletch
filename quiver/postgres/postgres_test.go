@@ -20,6 +20,8 @@ import (
 )
 
 func dsn(t *testing.T) string {
+	t.Helper()
+
 	for _, k := range []string{"FLETCH_TEST_POSTGRES_DSN", "POSTGRES_DSN"} {
 		if v := os.Getenv(k); v != "" {
 			return v
@@ -39,6 +41,8 @@ var (
 )
 
 func pool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+
 	url := dsn(t)
 	poolOnce.Do(func() {
 		cfg, err := pgxpool.ParseConfig(url)
@@ -57,17 +61,21 @@ func pool(t *testing.T) *pgxpool.Pool {
 
 // schema creates a schema of the test's own and drops it afterwards.
 func schema(t *testing.T, p *pgxpool.Pool) string {
+	t.Helper()
+
 	var b [6]byte
 	rand.Read(b[:])
 	name := "qt_" + hex.EncodeToString(b[:])
 	if _, err := p.Exec(t.Context(), `CREATE SCHEMA `+name); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { p.Exec(context.Background(), `DROP SCHEMA `+name+` CASCADE`) })
+	t.Cleanup(func() { _, _ = p.Exec(context.Background(), `DROP SCHEMA `+name+` CASCADE`) })
 	return name
 }
 
 func newDriver(t *testing.T) *postgres.Driver {
+	t.Helper()
+
 	p := pool(t)
 	d, err := postgres.New(p, postgres.WithSchema(schema(t, p)))
 	if err != nil {
@@ -78,8 +86,13 @@ func newDriver(t *testing.T) *postgres.Driver {
 
 func TestDriverContract(t *testing.T) {
 	p := pool(t)
-	quivertest.RunDriverSuite(t, func(t *testing.T, _ func() time.Time) quiver.Driver { return newDriver(t) },
+	quivertest.RunDriverSuite(t, func(t *testing.T, _ func() time.Time) quiver.Driver {
+		t.Helper()
+		return newDriver(t)
+	},
 		quivertest.WithTx(func(t *testing.T, _ quiver.Driver) (any, func() error, func() error) {
+			t.Helper()
+
 			tx, err := p.Begin(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -247,7 +260,7 @@ func TestSkipLockedDeliversEachJobOnce(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	for _, q := range queues {
-		wg.Go(func() { q.Run(runCtx) })
+		wg.Go(func() { _ = q.Run(runCtx) })
 	}
 	select {
 	case <-all:

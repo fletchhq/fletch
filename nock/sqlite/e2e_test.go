@@ -354,7 +354,9 @@ func TestEndToEnd(t *testing.T) {
 	if _, err := db.Migrator(os.DirFS(dir), migrate.WithAllowDrift()).Up(ctx); err != nil {
 		t.Fatalf("Up WithAllowDrift: %v", err)
 	}
-	os.WriteFile(files[0], orig, 0o644)
+	if err := os.WriteFile(files[0], orig, 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 
 	// Fresh and Seed.
 	if _, err := m.Fresh(ctx, migrate.FreshOptions{IsProduction: true}); !errors.Is(err, migrate.ErrProduction) {

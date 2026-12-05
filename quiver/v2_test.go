@@ -45,12 +45,12 @@ func TestJobDefaultsTimeoutAndBackoffApplyPerKind(t *testing.T) {
 		t.Fatal("JobDefaults.Timeout did not bound the handler")
 	}
 	clk.Advance(7*time.Minute - time.Second)
-	q.RunDue(ctx)
+	_, _ = q.RunDue(ctx)
 	if calls.Load() != 1 {
 		t.Fatal("retried before the kind's 7m backoff")
 	}
 	clk.Advance(time.Second)
-	q.RunDue(ctx)
+	_, _ = q.RunDue(ctx)
 	if calls.Load() != 2 {
 		t.Fatalf("calls = %d, want a retry after 7m", calls.Load())
 	}
@@ -175,7 +175,7 @@ func TestRunWakesOnEnqueue(t *testing.T) {
 	q.HandleRaw("ping", func(context.Context, *quiver.RawJob) error { ran <- struct{}{}; return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go q.Run(ctx)
+	go func() { _ = q.Run(ctx) }()
 	time.Sleep(20 * time.Millisecond)
 	if _, err := q.EnqueueRaw(context.Background(), quiver.EnqueueItem{Kind: "ping"}); err != nil {
 		t.Fatal(err)

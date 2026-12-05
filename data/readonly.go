@@ -9,6 +9,7 @@ import (
 // Dialect selects how a transaction is made read-only.
 type Dialect string
 
+// The dialects ReadOnlyTx supports.
 const (
 	SQLite   Dialect = "sqlite"
 	Postgres Dialect = "postgres"

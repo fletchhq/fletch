@@ -102,13 +102,6 @@ func newOutbox(db *sql.DB, opts []OutboxOption) *outbox {
 	return o
 }
 
-func (o *outbox) dialect() string {
-	if o.sqlite {
-		return "sqlite"
-	}
-	return "postgres"
-}
-
 func (o *outbox) arg(n int) string {
 	if o.sqlite {
 		return "?"
