@@ -32,6 +32,7 @@ This skill routes to one topic skill per task. Read the topic that matches the c
 | LLM generation, streaming, structured output, tools, AI providers, failover, middleware, observability | [ai](topics/ai/SKILL.md) |
 | MCP servers and clients (`ai/mcp`), RFC 9728 OAuth metadata, `mcptest` | [mcp](topics/mcp/SKILL.md) |
 | Stateful agents (`ai/agent`), durable threads (`ai/nock`), approvals, HTTP/Live chat UI (`ai/live`) | [agents](topics/agents/SKILL.md) |
+| Wiring agents to Web, Slack, GitHub, and Telegram webhooks (`ai/converse`), identity linking, approvals, `conversetest` | [converse](topics/converse/SKILL.md) |
 | Images and image presets | [images-and-uploads](topics/images-and-uploads/SKILL.md) |
 | CSS, JavaScript pipelines, Alpine.js, strict CSP | [alpine-and-assets](topics/alpine-and-assets/SKILL.md) |
 | Crest element plugins | [crest-plugins](topics/crest-plugins/SKILL.md) |

@@ -328,3 +328,94 @@ func TestOrderSupport(t *testing.T) {
     aitest.AssertPrompted(t, m, aitest.Contains("ord_123"))
 }
 ```
+
+## Cloud Provider Drivers
+
+### AWS Bedrock (`ai/bedrock`)
+
+`github.com/fletchhq/fletch/ai/bedrock` calls the AWS SDK v2 Bedrock Runtime `Converse` and `ConverseStream` APIs with standard SigV4 signing:
+
+```go
+cfg, err := config.LoadDefaultConfig(ctx)
+if err != nil {
+	return err
+}
+m := bedrock.New(bedrockruntime.NewFromConfig(cfg)).Model(modelID)
+```
+
+Read `modelID` from app configuration rather than hard-coding model identifiers. `bedrock.Provider` is `"bedrock"` and `bedrock.DefaultMaxTokens` is `4096`.
+
+### Google Vertex AI (`ai/vertex`)
+
+`github.com/fletchhq/fletch/ai/vertex` reuses the `ai/gemini` wire codecs over Google Application Default Credentials OAuth (`vertex.Scope = "https://www.googleapis.com/auth/cloud-platform"`):
+
+```go
+c, err := vertex.New(ctx, project, location)
+if err != nil {
+	return err
+}
+m := c.Model(modelID)
+```
+
+For custom credentials or endpoints, use `vertex.NewWithTokenSource(project, location, ts, opts...)` with `vertex.WithBaseURL` or `vertex.WithTransport` (`vertex.BaseURL(project, location)` builds the default regional endpoint).
+
+`ai/vertex` keeps the provider name `"gemini"`, so `Request.Provider["gemini"]` options and Gemini hosted tools apply without changes.
+
+## Vectors and RAG
+
+Core `ai` defines the minimal vector retrieval types:
+
+- `ai.VectorStore` with `Upsert`, `Query`, and `Delete`.
+- `ai.VectorDoc{ID, Vector, Text, Meta}` and `ai.VectorHit{VectorDoc, Score}`.
+- `ai.SimilaritySearch(store, embedder, ns, k)`: returns a read-only `ai.Tool` that embeds the query and searches namespace `ns` for the top `k` hits.
+
+### Nock Vector Store (`ai/nock`)
+
+`github.com/fletchhq/fletch/ai/nock` provides `ainock.Vectors(db, dim)`, an `ai.VectorStore` implementation backed by the `ai_vectors` table:
+
+- **Postgres**: stores `vector(dim)` columns with a `pgvector` HNSW index.
+- **SQLite**: stores little-endian float32 blobs and runs a pure-Go exact cosine scan (practical up to roughly 100k vectors per namespace).
+
+Schema and DDL helpers:
+
+- `ainock.VectorTable(dim)`: returns the `nock/schema` table definition for `ai_vectors`.
+- `ainock.VectorSQL(dialect, dim)`: returns `(up, down string, err error)`, the DDL that creates and drops the table for a `nock.Dialect`.
+- `ainock.CreateVectorTable(ctx, db, dim)`: runs the `up` DDL against a `nock.Executor`.
+
+## Evals (`ai/eval`)
+
+Put behavioral evaluations in `*_eval_test.go` files gated behind `//go:build eval` so regular `go test ./...` runs stay fast and free of live model calls.
+
+```go
+//go:build eval
+
+package evals_test
+
+import (
+	"testing"
+
+	"github.com/fletchhq/fletch/ai/eval"
+)
+
+func TestAssistantHelpfulness(t *testing.T) {
+	eval.Run(t,
+		eval.Model(m, opts...),
+		eval.Cases{
+			{Input: "How do I reset my password?", Expect: eval.Rubric("Explains the reset flow clearly without inventing URLs.")},
+		},
+		eval.Judge(judge),
+		eval.Threshold(0.8),
+		eval.Repeat(3),
+	)
+}
+```
+
+Key primitives:
+
+- `eval.Model(m, opts...)` and `eval.Func`: wrap a model or custom Go function as the eval target.
+- `eval.Evaluate(ctx, target, cases, opts...)`: programmatic runner when you are outside `testing.T`.
+- `eval.Rubric(...)`, `eval.Contains(subs...)`, and `eval.CheckFunc`: expectation checkers.
+- `eval.Judge(judge)`, `eval.Threshold(score)` (default `eval.DefaultThreshold = 0.8`), and `eval.Repeat(n)`: configure LLM-as-judge grading, pass thresholds, and multi-run averaging.
+- `eval.ReportDirEnv` (`"FLETCH_EVAL_REPORT_DIR"`): environment variable controlling where JSON eval reports are written.
+
+Run eval suites and compare against prior baselines with `fletch test --evals` (see [CLI and AX](cli-and-ax.md)).

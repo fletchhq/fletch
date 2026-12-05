@@ -38,6 +38,7 @@ These docs ship with the `github.com/fletchhq/fletch` module, so the copy in you
 | `ai.md` | Fletch AI SDK: text and structured generation, streaming, tools, pure-Go providers (`openai`, `anthropic`, `gemini`), failover, middleware, OTel/PHI observability, Dev Dashboard AI panel, and `aitest` |
 | `mcp.md` | `ai/mcp`: stdlib-only MCP servers and clients, Streamable HTTP and stdio, protocol negotiation, RFC 9728 OAuth metadata, sharing tools with `ai`, `mcptest`, `fletch mcp inspect` |
 | `agents.md` | Stateful agents (`ai/agent`), Nock thread persistence (`ai/nock`), HTTP/SSE chat handlers (`ai/agent/web`), and zero-Node Live chat UI (`ai/live`) |
+| `converse.md` | Multi-platform agent bots (`ai/converse`) for Web, Slack, GitHub, and Telegram with Quiver ack-then-process, identity linking, approvals, and `conversetest` |
 | `multi-node.md` | Sticky routing, pub/sub and session backends, deploy gating |
 | `benchmarks.md` | Measured numbers, Tier 3 island size budget |
 | `security.md` | v1.0 security review, Autobahn conformance, fuzzing |

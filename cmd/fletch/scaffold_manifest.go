@@ -26,6 +26,7 @@ type scaffoldManifest struct {
 	SingleConfig   bool                    `json:"single_config,omitempty"`
 	JS             string                  `json:"js,omitempty"`
 	PackageManager string                  `json:"package_manager,omitempty"`
+	Template       string                  `json:"template,omitempty"`
 	Files          map[string]scaffoldBase `json:"files"`
 	Generated      []string                `json:"generated"`
 }
@@ -105,6 +106,9 @@ func newScaffoldManifestWith(name, module, fletchPath string, v scaffoldVariant)
 		SingleConfig:   v.single,
 		PackageManager: v.pm,
 	}
+	if v.template != "web" {
+		m.Template = v.template
+	}
 	if v.js != "esbuild" {
 		m.JS = v.js
 	}
@@ -121,7 +125,7 @@ func newScaffoldManifestWith(name, module, fletchPath string, v scaffoldVariant)
 
 // variant is the scaffold variant the app was made with.
 func (m scaffoldManifest) variant() scaffoldVariant {
-	return scaffoldVariant{single: m.SingleConfig, js: m.JS, pm: m.PackageManager}
+	return scaffoldVariant{single: m.SingleConfig, js: m.JS, pm: m.PackageManager, template: m.Template}
 }
 
 func readScaffoldManifest(dir string) (scaffoldManifest, error) {

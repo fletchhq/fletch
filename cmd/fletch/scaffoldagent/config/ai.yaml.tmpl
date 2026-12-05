@@ -1,0 +1,41 @@
+# The assistant. Models are set here only: Fletch ships no model IDs or
+# prices, because both go stale. Keep keys out of this file: set them with
+# fletch credentials edit --set ai.api_key=... or the AI_API_KEY variable.
+ai:
+  # openai, anthropic, gemini, or compatible (any OpenAI-compatible
+  # endpoint, such as Ollama, with base_url). Empty runs an offline
+  # stand-in that explains this file.
+  provider: ""
+  model: ""
+  base_url: ""
+  # Tried in order when the model is rate-limited or down. Each entry takes
+  # provider, model, base_url, and api_key.
+  fallbacks: []
+  max_steps: 8
+  budget:
+    # Stops a turn past this many tokens; 0 sets no limit.
+    max_total_tokens: 0
+  mcp:
+    # Remote MCP servers whose tools the assistant may call, each call
+    # approved by a person first. Set enabled and the token variable to use
+    # one.
+    servers:
+      - name: github
+        url: https://api.githubcopilot.com/mcp/
+        token_env: GITHUB_MCP_TOKEN
+        enabled: false
+      - name: linear
+        url: https://mcp.linear.app/mcp
+        token_env: LINEAR_MCP_TOKEN
+        enabled: false
+  # Chat platforms besides the web chat. Keep secrets in credentials.
+  converse:
+    slack:
+      enabled: false
+      bot_user_id: ""
+    telegram:
+      enabled: false
+      bot_username: ""
+    github:
+      enabled: false
+      bot_login: ""

@@ -19,7 +19,7 @@ import (
 )
 
 const newUsage = `usage:
-  fletch new <name|path> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config] [--js esbuild|importmap|vite] [--pm npm|pnpm|bun]`
+  fletch new <name|path> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config] [--js esbuild|importmap|vite] [--pm npm|pnpm|bun] [--template web|agent]`
 
 var appNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
@@ -32,11 +32,16 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	single := fl.Bool("single-config", false, "write one config/app.yaml with every section instead of one file per section")
 	js := fl.String("js", "esbuild", "front end: esbuild (bundled by Fletch, no Node), importmap (unbundled ES modules, no Node), or vite (a Vite project in web/, needs Node or Bun)")
 	pm := fl.String("pm", "", "with --js vite: the package manager that runs Vite, npm, pnpm, or bun (default npm)")
+	template := fl.String("template", "web", "web, or agent: the web app plus an AI assistant module with web chat, tools, approvals, chat platforms, and evals")
 	if err := fl.Parse(interspersed(args, "single-config")); err != nil || fl.NArg() != 1 {
 		fmt.Fprintln(stderr, newUsage)
 		return 2
 	}
-	v := scaffoldVariant{single: *single, js: *js, pm: *pm}
+	v := scaffoldVariant{single: *single, js: *js, pm: *pm, template: *template}
+	if !slices.Contains(templates, v.template) {
+		fmt.Fprintf(stderr, "fletch new: --template %q: use one of %s\n", v.template, strings.Join(templates, ", "))
+		return 2
+	}
 	if !slices.Contains(jsModes, v.js) {
 		fmt.Fprintf(stderr, "fletch new: --js %q: use one of %s\n", v.js, strings.Join(jsModes, ", "))
 		return 2
@@ -134,7 +139,7 @@ func scaffoldFilesFor(name, module, fletchPath string, single bool) ([]scaffoldF
 
 // scaffoldFilesWith is scaffoldFiles for the variant v.
 func scaffoldFilesWith(name, module, fletchPath string, v scaffoldVariant) ([]scaffoldFile, error) {
-	gomod, gosum, err := scaffoldGoMod(module, fletchPath)
+	gomod, gosum, err := scaffoldGoModWith(module, fletchPath, v)
 	if err != nil {
 		return nil, err
 	}
@@ -154,11 +159,21 @@ func scaffoldFilesWith(name, module, fletchPath string, v scaffoldVariant) ([]sc
 // the checkout's requirements and go.sum are copied so the app builds with
 // no network.
 func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
+	return scaffoldGoModWith(module, fletchPath, scaffoldVariant{})
+}
+
+// scaffoldGoModWith is scaffoldGoMod for the variant v, which may import
+// more Fletch modules.
+func scaffoldGoModWith(module, fletchPath string, v scaffoldVariant) (gomod, gosum string, err error) {
+	mods := scaffoldModules
+	if v.template == "agent" {
+		mods = slices.Concat(scaffoldModules, scaffoldAgentModules)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "module %s\n\ngo %s\n", module, scaffoldGoVersion)
 	if fletchPath == "" {
 		fmt.Fprint(&b, "\nrequire (\n")
-		for _, m := range scaffoldModules {
+		for _, m := range mods {
 			fmt.Fprintf(&b, "\t%s v%s\n", m, fletch.Version)
 		}
 		fmt.Fprint(&b, ")\n")
@@ -189,6 +204,14 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 			replaces = append(replaces, r)
 		}
 	}
+	var agentSum []byte
+	if v.template == "agent" {
+		var dirs []string
+		for _, m := range scaffoldAgentModules {
+			dirs = append(dirs, strings.TrimPrefix(strings.TrimPrefix(m, fletchModule), "/"))
+		}
+		requires, agentSum = mergeModFiles(root, dirs, requires, nil)
+	}
 	have := map[string]bool{}
 	requires = slices.DeleteFunc(requires, func(r string) bool {
 		name := strings.Fields(r)[0]
@@ -196,7 +219,7 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 		have[name] = true
 		return dup
 	})
-	for _, m := range []string{"github.com/fletchhq/fletch", "github.com/fletchhq/fletch/testkit"} {
+	for _, m := range mods {
 		if !have[m] {
 			requires = append(requires, m+" v"+fletch.Version)
 		}
@@ -250,6 +273,15 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 			if !have[l] {
 				sum = append(sum, l...)
 			}
+		}
+	}
+	sumLines := map[string]bool{}
+	for l := range strings.Lines(string(sum)) {
+		sumLines[l] = true
+	}
+	for l := range strings.Lines(string(agentSum)) {
+		if !sumLines[l] {
+			sum = append(sum, l...)
 		}
 	}
 	return b.String(), string(sum), nil
@@ -342,6 +374,8 @@ type scaffoldVariant struct {
 	js string
 	// pm is "npm", "pnpm", or "bun" with js "vite", else "".
 	pm string
+	// template is "web" (or "") or "agent".
+	template string
 }
 
 var (
@@ -376,6 +410,14 @@ func scaffoldReplacer(name, module string, v scaffoldVariant) *strings.Replacer 
 
 // scaffoldTemplatesWith is scaffoldTemplatesFor with the front end of v.
 func scaffoldTemplatesWith(v scaffoldVariant) []scaffoldFile {
+	files := scaffoldFrontEnd(v)
+	if v.template == "agent" {
+		return withAgent(files)
+	}
+	return files
+}
+
+func scaffoldFrontEnd(v scaffoldVariant) []scaffoldFile {
 	base := scaffoldTemplatesFor(v.single)
 	overlay := scaffoldJS[v.js]
 	if len(overlay) == 0 {

@@ -272,6 +272,8 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 		{"ai/openai", []string{"ai"}, true},
 		{"ai/anthropic", []string{"ai"}, true},
 		{"ai/gemini", []string{"ai"}, true},
+		{"ai/bedrock", []string{"ai"}, false},
+		{"ai/vertex", []string{"ai", "ai/gemini"}, false},
 		// ai/agent's leaves come with it; TestAIRuntimeDependsOnlyOnLeaves
 		// holds ai/nock's own imports to ai, ai/agent, and nock.
 		{"ai/nock", []string{"ai", "ai/agent", "nock", "quiver", "pubsub", "router", "audit", "cli"}, false},
@@ -324,7 +326,7 @@ func TestAdminDependsOnlyOnLeaves(t *testing.T) {
 
 // TestAIRuntimeDependsOnlyOnLeaves: ai/agent requires, from Fletch, only
 // the stdlib-only leaves it builds on, tests included. The packages of
-// ai/live and ai/nock import only their contract from Fletch; their module
+// ai/live, ai/nock, and ai/converse import only their contract from Fletch; their module
 // graphs, tests included, add nothing beyond the contract and ai/agent's
 // leaves.
 func TestAIRuntimeDependsOnlyOnLeaves(t *testing.T) {
@@ -336,6 +338,7 @@ func TestAIRuntimeDependsOnlyOnLeaves(t *testing.T) {
 		{"ai/agent", agentLeaves},
 		{"ai/live", []string{"ai", "ai/agent", "live", "crest"}},
 		{"ai/nock", []string{"ai", "ai/agent", "nock"}},
+		{"ai/converse", []string{"ai", "ai/agent", "quiver", "router"}},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			t.Setenv("CGO_ENABLED", "0")
@@ -448,7 +451,7 @@ func TestCrestShotUsesOnlyThePublicPluginAPI(t *testing.T) {
 // TestStandaloneExamplesSkipMetaModule: the standalone examples build with
 // no fletch meta-module in their graph.
 func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
-	for _, name := range []string{"standalone-crest", "standalone-live", "crestshot"} {
+	for _, name := range []string{"standalone-crest", "standalone-live", "standalone-ai", "crestshot"} {
 		dir := filepath.Join("examples", name)
 		if _, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil {
 			t.Fatalf("%s: standalone example go.mod: %v", dir, err)
@@ -467,9 +470,9 @@ func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
 }
 
 // TestNoOtelInLeavesOrRoot: OpenTelemetry stays isolated to obs and never
-// leaks into crest, router, live, quiver, data, ai, ai/mcp, ai/agent, or the root meta-module.
+// leaks into crest, router, live, quiver, data, ai, ai/mcp, ai/agent, ai/converse, or the root meta-module.
 func TestNoOtelInLeavesOrRoot(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "ai", "ai/mcp", "ai/agent", "."} {
+	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "ai", "ai/mcp", "ai/agent", "ai/converse", "."} {
 		t.Run(dir, func(t *testing.T) {
 			for _, m := range requiredModules(t, dir) {
 				if strings.HasPrefix(m, "go.opentelemetry.io/") {

@@ -449,6 +449,9 @@ func (s *Schema) Validate() error {
 			if ix.Name == "" || len(ix.Columns) == 0 {
 				errs = append(errs, fmt.Errorf("index %q on %q needs a name and at least one column", ix.Name, t.Name))
 			}
+			if (ix.Opclass != "" && ix.Method == "") || !sqlWord(ix.Method) || !sqlWord(ix.Opclass) {
+				errs = append(errs, fmt.Errorf("index %q on %q: method %q and opclass %q must be plain SQL names, and an opclass needs a method", ix.Name, t.Name, ix.Method, ix.Opclass))
+			}
 		}
 	}
 	for _, t := range s.Tables {
@@ -461,6 +464,9 @@ func (s *Schema) Validate() error {
 			cols[c.Name] = true
 			if c.Type.Kind == "" {
 				errs = append(errs, fmt.Errorf("column %s.%s has no type", t.Name, c.Name))
+			}
+			if c.Type.Kind == schema.KindVector && c.Type.VectorDim < 1 {
+				errs = append(errs, fmt.Errorf("column %s.%s: Vector needs a dimension of at least 1", t.Name, c.Name))
 			}
 			if c.PrimaryKey {
 				pks++
@@ -488,6 +494,17 @@ func (s *Schema) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// sqlWord reports whether s is empty or a lower-case SQL name such as hnsw
+// or vector_cosine_ops.
+func sqlWord(s string) bool {
+	for i, r := range s {
+		if !(r == '_' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // SortTables orders tables so that every table comes after the tables it

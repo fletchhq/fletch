@@ -94,7 +94,7 @@ func goTypeOf(t schema.Type) string {
 		return "float64"
 	case schema.KindTimestamp, schema.KindTimestamptz, schema.KindDate:
 		return "time.Time"
-	case schema.KindJSONB, schema.KindBytes:
+	case schema.KindJSONB, schema.KindBytes, schema.KindVector:
 		return "[]byte"
 	}
 	return "string"

@@ -359,3 +359,21 @@ nock.ForceDelete(users.Table).Where(...)
 ```
 
 `nock.SoftDelete` enforces the same `ErrUnscopedMutation` safety guard as `Update` and `Delete`, rejecting calls that omit a `Where` clause.
+
+## Vector Columns and Custom Indexes
+
+`nock/schema` supports fixed-dimension vector columns and backend-specific index methods:
+
+- `ColumnDef.Vector(dim int)`: declares a vector column of dimension `dim`. On Postgres this emits `vector(dim)`; on SQLite it emits a `BLOB` storing little-endian `float32` values.
+- `TableDef.IndexUsing(name, method, opclass string, cols ...string)`: declares an index with an explicit access method and operator class, for example:
+
+```go
+IndexUsing("docs_embedding_idx", "hnsw", "vector_cosine_ops", "embedding")
+```
+
+Migration generation handles dialect differences automatically:
+
+- **Postgres**: emits `CREATE EXTENSION IF NOT EXISTS vector` once and generates `CREATE INDEX ... USING <method> (<col> <opclass>)`.
+- **SQLite**: skips the `IndexUsing` statement (the column remains a `BLOB` for exact in-process cosine scans).
+
+If you want a ready-made `ai.VectorStore` on Nock without hand-rolling a table, use `ainock.Vectors(db, dim)` along with `ainock.VectorTable(dim)`, `ainock.VectorSQL(dialect, dim)` (returns `up, down, err`), or `ainock.CreateVectorTable(ctx, db, dim)` from `github.com/fletchhq/fletch/ai/nock`.

@@ -72,6 +72,9 @@ jobs:
           - ai/agent
           - ai/nock
           - ai/live
+          - ai/converse
+          - ai/bedrock
+          - ai/vertex
           - bench
           - bench/techempower
           - testkit
@@ -95,6 +98,7 @@ jobs:
           - router/ratelimit/redis
           - examples/standalone-crest
           - examples/standalone-live
+          - examples/standalone-ai
           - examples/crestshot
           - examples/admin
           - examples/multisite
@@ -394,6 +398,7 @@ jobs:
         module:
           - examples/standalone-crest
           - examples/standalone-live
+          - examples/standalone-ai
           - examples/crestshot
           - domains
     steps:
@@ -449,7 +454,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        # Postgres 17 with pgvector, for ai/nock's vector store.
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: fletch
           POSTGRES_PASSWORD: fletch
@@ -473,6 +479,7 @@ jobs:
           - router/ratelimit/postgres
           - nock/postgres
           - data/postgres
+          - ai/nock
           - examples/admin
     env:
       POSTGRES_DSN: postgres://fletch:fletch@127.0.0.1:5432/fletch?sslmode=disable

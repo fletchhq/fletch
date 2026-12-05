@@ -701,6 +701,7 @@ type authMethod struct {
 // another; a struct that another embeds is a mixin and is not reported.
 func checkAuth(t *sourceTree) []ax.Diagnostic {
 	types := map[string]*inputType{}
+	toolInputs := map[string]bool{}
 	var methods []authMethod
 	mod, _ := modulePath()
 	pkgNames := map[string]string{}
@@ -720,6 +721,9 @@ func checkAuth(t *sourceTree) []ax.Diagnostic {
 				name = im.Name.Name
 			}
 			imports[name] = p
+		}
+		for _, name := range aiToolInputs(f, imports) {
+			toolInputs[dir+"."+name] = true
 		}
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
@@ -792,7 +796,7 @@ func checkAuth(t *sourceTree) []ax.Diagnostic {
 	}
 	var diags []ax.Diagnostic
 	for key, it := range types {
-		if embedded[key] || !binds(key) {
+		if embedded[key] || toolInputs[key] || !binds(key) {
 			continue
 		}
 		ok, ambiguous := promotesAuthorize(key, types, hasAuthorize)
@@ -820,6 +824,52 @@ func checkAuth(t *sourceTree) []ax.Diagnostic {
 }
 
 const publicKey = "\x00Public"
+
+// aiToolInputs names the types of f that are the input of an ai.NewTool:
+// the model fills them, not a request, so their validate tags bind nothing.
+func aiToolInputs(f *goast.File, imports map[string]string) []string {
+	var names []string
+	goast.Inspect(f, func(n goast.Node) bool {
+		call, ok := n.(*goast.CallExpr)
+		if !ok {
+			return true
+		}
+		fun := call.Fun
+		var typeArgs []goast.Expr
+		switch x := fun.(type) {
+		case *goast.IndexExpr:
+			fun, typeArgs = x.X, []goast.Expr{x.Index}
+		case *goast.IndexListExpr:
+			fun, typeArgs = x.X, x.Indices
+		}
+		sel, ok := fun.(*goast.SelectorExpr)
+		if !ok || sel.Sel.Name != "NewTool" {
+			return true
+		}
+		if pkg, ok := sel.X.(*goast.Ident); !ok || imports[pkg.Name] != "github.com/fletchhq/fletch/ai" {
+			return true
+		}
+		var in goast.Expr
+		switch {
+		case len(typeArgs) > 0:
+			in = typeArgs[0]
+		case len(call.Args) > 2:
+			if lit, ok := call.Args[2].(*goast.FuncLit); ok && len(lit.Type.Params.List) > 0 {
+				params := lit.Type.Params.List
+				last := params[len(params)-1]
+				in = last.Type
+				if len(params) == 1 && len(last.Names) < 2 {
+					in = nil
+				}
+			}
+		}
+		if id, ok := in.(*goast.Ident); ok {
+			names = append(names, id.Name)
+		}
+		return true
+	})
+	return names
+}
 
 // promotesAuthorize reports whether the type keyed key has an Authorize
 // method, declared or promoted by Go's rules: the shallowest embedding

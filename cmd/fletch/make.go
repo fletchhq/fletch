@@ -36,6 +36,14 @@ const makeUsage = `usage:
                                             an admin resource over a Nock table, its admintest test, and bootstrap/admin.go
   fletch make admin-page <name> [--module m] [--record <resource>]
                                             an admin page (a Live view on admin/ui), or a record page of a resource
+  fletch make agent <name> [--module assistant]
+                                            modules/<module>/agent_<name>.go: an agent constructor
+  fletch make tool <name> [--module assistant]
+                                            modules/<module>/tool_<name>.go: a typed tool with its input and output
+  fletch make eval <name> [--module assistant]
+                                            modules/<module>/evals/<name>_eval_test.go behind //go:build eval
+  fletch make mcp-server <name> [--module assistant]
+                                            modules/<module>/mcp_<name>.go: serve tools over MCP with a bearer token
   flags: --social    auth: add social sign-in (auth/oauth) and account linking
          --passkeys  auth: add passkey (WebAuthn) registration and sign-in
          --json  print what was written as JSON (failures too, as {"error":{"code","message","hint"}});
@@ -139,7 +147,7 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	method := fl.String("method", "GET", "handler: the HTTP method")
 	path := fl.String("path", "", "handler: the route path (default /<module>/<name>)")
 	fl.Bool("sql", false, "migration: write a manual SQL migration (the default)")
-	module := fl.String("module", "", "resource, admin-page: the module")
+	module := fl.String("module", "", "resource, admin-page: the module; agent, tool, eval, mcp-server: the module (default assistant)")
 	table := fl.String("table", "", "resource: the table (default <name>, or <name>s)")
 	panel := fl.String("panel", "admin", "resource, admin-page: the panel bootstrap/admin.go creates")
 	record := fl.String("record", "", "admin-page: make a record page of this resource")
@@ -148,13 +156,13 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	wantJSON := slices.Contains(args, "--json") || slices.Contains(args, "-json")
 	if err := fl.Parse(interspersed(args, "json", "force", "sql", "social", "passkeys")); err != nil || fl.NArg() < 1 {
 		if wantJSON {
-			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder|email|resource|admin-page <name...>"})
+			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder|email|resource|admin-page|agent|tool|eval|mcp-server <name...>"})
 		}
 		fmt.Fprintln(stderr, makeUsage)
 		return 2
 	}
 	kind, rest := fl.Arg(0), fl.Args()[1:]
-	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "email": 1, "resource": 1, "admin-page": 1, "auth": 0, "handler": 2, "live": 2, "job": 2, "policy": 2}
+	want := map[string]int{"module": 1, "command": 1, "migration": 1, "seeder": 1, "email": 1, "resource": 1, "admin-page": 1, "agent": 1, "tool": 1, "eval": 1, "mcp-server": 1, "auth": 0, "handler": 2, "live": 2, "job": 2, "policy": 2}
 	n, ok := want[kind]
 	if !ok || len(rest) != n {
 		if *asJSON {
@@ -218,6 +226,14 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = mk.adminPage(ctx, rest[0], stderr)
 	case "auth":
 		err = mk.auth(ctx, stderr)
+	case "agent":
+		err = mk.agent(rest[0])
+	case "tool":
+		err = mk.tool(rest[0])
+	case "eval":
+		err = mk.eval(rest[0])
+	case "mcp-server":
+		err = mk.mcpServer(rest[0])
 	}
 	if err != nil {
 		me := asMakeError(err)

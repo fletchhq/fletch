@@ -1,0 +1,74 @@
+-- +fletch up
+CREATE TABLE "ai_threads" (
+  "id" TEXT PRIMARY KEY,
+  "agent" TEXT NOT NULL,
+  "meta" TEXT,
+  "created_at" TIMESTAMP NOT NULL
+);
+CREATE TABLE "converse_links" (
+  "id" INTEGER PRIMARY KEY,
+  "kind" TEXT NOT NULL,
+  "platform" TEXT NOT NULL,
+  "channel" TEXT NOT NULL,
+  "thread" TEXT NOT NULL,
+  "platform_user" TEXT NOT NULL,
+  "target" TEXT NOT NULL,
+  "created_at" TIMESTAMP NOT NULL
+);
+CREATE UNIQUE INDEX "converse_links_kind_platform_channel_thread_platform_user_key" ON "converse_links" ("kind", "platform", "channel", "thread", "platform_user");
+CREATE TABLE "ai_messages" (
+  "id" INTEGER PRIMARY KEY,
+  "thread_id" TEXT NOT NULL CONSTRAINT "ai_messages_thread_id_fkey" REFERENCES "ai_threads" ("id") ON DELETE CASCADE,
+  "seq" INTEGER NOT NULL,
+  "turn_id" TEXT NOT NULL,
+  "message" TEXT NOT NULL,
+  "created_at" TIMESTAMP NOT NULL
+);
+CREATE UNIQUE INDEX "ai_messages_thread_id_seq_key" ON "ai_messages" ("thread_id", "seq");
+CREATE TABLE "ai_turns" (
+  "id" TEXT PRIMARY KEY,
+  "thread_id" TEXT NOT NULL CONSTRAINT "ai_turns_thread_id_fkey" REFERENCES "ai_threads" ("id") ON DELETE CASCADE,
+  "agent" TEXT NOT NULL,
+  "status" TEXT NOT NULL,
+  "step" INTEGER NOT NULL,
+  "seq" INTEGER NOT NULL,
+  "usage" TEXT NOT NULL,
+  "error" TEXT NOT NULL,
+  "version" INTEGER NOT NULL,
+  "created_at" TIMESTAMP NOT NULL,
+  "updated_at" TIMESTAMP NOT NULL
+);
+CREATE INDEX "ai_turns_thread_id_idx" ON "ai_turns" ("thread_id");
+CREATE TABLE "ai_approvals" (
+  "id" TEXT PRIMARY KEY,
+  "turn_id" TEXT NOT NULL CONSTRAINT "ai_approvals_turn_id_fkey" REFERENCES "ai_turns" ("id") ON DELETE CASCADE,
+  "thread_id" TEXT NOT NULL,
+  "position" INTEGER NOT NULL,
+  "call_id" TEXT NOT NULL,
+  "tool" TEXT NOT NULL,
+  "args" TEXT NOT NULL,
+  "status" TEXT NOT NULL,
+  "reason" TEXT NOT NULL,
+  "edited_args" TEXT,
+  "actor" TEXT NOT NULL,
+  "created_at" TIMESTAMP NOT NULL,
+  "resolved_at" TIMESTAMP
+);
+CREATE INDEX "ai_approvals_turn_id_idx" ON "ai_approvals" ("turn_id");
+CREATE INDEX "ai_approvals_thread_id_status_idx" ON "ai_approvals" ("thread_id", "status");
+CREATE TABLE "ai_turn_events" (
+  "id" INTEGER PRIMARY KEY,
+  "turn_id" TEXT NOT NULL CONSTRAINT "ai_turn_events_turn_id_fkey" REFERENCES "ai_turns" ("id") ON DELETE CASCADE,
+  "seq" INTEGER NOT NULL,
+  "event" TEXT NOT NULL,
+  "created_at" TIMESTAMP NOT NULL
+);
+CREATE UNIQUE INDEX "ai_turn_events_turn_id_seq_key" ON "ai_turn_events" ("turn_id", "seq");
+
+-- +fletch down
+DROP TABLE "ai_turn_events";
+DROP TABLE "ai_approvals";
+DROP TABLE "ai_turns";
+DROP TABLE "ai_messages";
+DROP TABLE "converse_links";
+DROP TABLE "ai_threads";

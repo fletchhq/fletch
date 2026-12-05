@@ -1,0 +1,486 @@
+{
+  "version": 1,
+  "tables": [
+    {
+      "name": "ai_approvals",
+      "module": "modules/assistant",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "text"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "turn_id",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true,
+          "references": {
+            "table": "ai_turns",
+            "column": "id",
+            "on_delete": "CASCADE"
+          }
+        },
+        {
+          "name": "thread_id",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "position",
+          "type": {
+            "kind": "int"
+          },
+          "not_null": true
+        },
+        {
+          "name": "call_id",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "tool",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "args",
+          "type": {
+            "kind": "jsonb"
+          },
+          "not_null": true
+        },
+        {
+          "name": "status",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "reason",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "edited_args",
+          "type": {
+            "kind": "jsonb"
+          }
+        },
+        {
+          "name": "actor",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true
+        },
+        {
+          "name": "resolved_at",
+          "type": {
+            "kind": "timestamptz"
+          }
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ai_approvals_thread_id_status_idx",
+          "columns": [
+            "thread_id",
+            "status"
+          ]
+        },
+        {
+          "name": "ai_approvals_turn_id_idx",
+          "columns": [
+            "turn_id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ai_messages",
+      "module": "modules/assistant",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "bigint"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "thread_id",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true,
+          "references": {
+            "table": "ai_threads",
+            "column": "id",
+            "on_delete": "CASCADE"
+          }
+        },
+        {
+          "name": "seq",
+          "type": {
+            "kind": "bigint"
+          },
+          "not_null": true
+        },
+        {
+          "name": "turn_id",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "message",
+          "type": {
+            "kind": "jsonb"
+          },
+          "not_null": true
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ai_messages_thread_id_seq_key",
+          "columns": [
+            "thread_id",
+            "seq"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "ai_threads",
+      "module": "modules/assistant",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "text"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "agent",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "meta",
+          "type": {
+            "kind": "jsonb"
+          }
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true
+        }
+      ]
+    },
+    {
+      "name": "ai_turn_events",
+      "module": "modules/assistant",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "bigint"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "turn_id",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true,
+          "references": {
+            "table": "ai_turns",
+            "column": "id",
+            "on_delete": "CASCADE"
+          }
+        },
+        {
+          "name": "seq",
+          "type": {
+            "kind": "bigint"
+          },
+          "not_null": true
+        },
+        {
+          "name": "event",
+          "type": {
+            "kind": "jsonb"
+          },
+          "not_null": true
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ai_turn_events_turn_id_seq_key",
+          "columns": [
+            "turn_id",
+            "seq"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "ai_turns",
+      "module": "modules/assistant",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "text"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "thread_id",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true,
+          "references": {
+            "table": "ai_threads",
+            "column": "id",
+            "on_delete": "CASCADE"
+          }
+        },
+        {
+          "name": "agent",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "status",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "step",
+          "type": {
+            "kind": "int"
+          },
+          "not_null": true
+        },
+        {
+          "name": "seq",
+          "type": {
+            "kind": "bigint"
+          },
+          "not_null": true
+        },
+        {
+          "name": "usage",
+          "type": {
+            "kind": "jsonb"
+          },
+          "not_null": true
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "version",
+          "type": {
+            "kind": "bigint"
+          },
+          "not_null": true
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ai_turns_thread_id_idx",
+          "columns": [
+            "thread_id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "converse_links",
+      "module": "modules/assistant",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "bigint"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "platform",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "channel",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "thread",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "platform_user",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "target",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "converse_links_kind_platform_channel_thread_platform_user_key",
+          "columns": [
+            "kind",
+            "platform",
+            "channel",
+            "thread",
+            "platform_user"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "notes",
+      "module": "modules/home",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "bigint"
+          },
+          "primary_key": true,
+          "not_null": true
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "text"
+          },
+          "not_null": true
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true,
+          "default": "CURRENT_TIMESTAMP"
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamptz"
+          },
+          "not_null": true,
+          "default": "CURRENT_TIMESTAMP"
+        }
+      ]
+    }
+  ]
+}

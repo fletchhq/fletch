@@ -65,6 +65,21 @@ func Register(q quiver.Queue, agents ...*Agent) error {
 	return nil
 }
 
+// ResumeJob is Resume as RunJob runs it, for job handlers of their own
+// such as Converse's: it takes over a turn a crashed worker left running,
+// and a transient failure leaves the turn queued for the job's next
+// attempt. JobError maps its error to the job's outcome.
+func (a *Agent) ResumeJob(ctx context.Context, turn TurnID) (*Result, error) {
+	return a.resumeTurn(ctx, turn, true, func(ai.Event, error) bool { return true })
+}
+
+// JobError maps the error of a background turn to what Quiver does with
+// its job, as RunJob does: nil once the turn waits for approval, is
+// finished, or runs elsewhere; quiver.Snooze for a rate limit with a
+// Retry-After; quiver.Discard for a guardrail trip or an invalid request;
+// err itself, retried, otherwise.
+func JobError(err error) error { return jobError(err) }
+
 // failQueued fails a turn whose last attempt left it queued.
 func (a *Agent) failQueued(ctx context.Context, id TurnID, cause error) {
 	t, err := a.store.Turn(ctx, id)

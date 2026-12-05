@@ -2,7 +2,7 @@ package ainock
 
 import "github.com/fletchhq/fletch/nock/schema"
 
-// Tables are the tables Store uses. Copy this file into a module's
+// Tables are the tables Store and Links use. Copy this file into a module's
 // schema.go, or import Tables there, so `fletch db generate` writes their
 // migration with the app's own; SQL returns the same DDL directly.
 var Tables = []*schema.TableDef{
@@ -55,4 +55,14 @@ var Tables = []*schema.TableDef{
 		schema.Col("created_at").Timestamptz().NotNull(),
 		schema.Col("resolved_at").Timestamptz(),
 	).Index("turn_id").Index("thread_id", "status"),
+	schema.Table("converse_links",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("kind").Text().NotNull(),
+		schema.Col("platform").Text().NotNull(),
+		schema.Col("channel").Text().NotNull(),
+		schema.Col("thread").Text().NotNull(),
+		schema.Col("platform_user").Text().NotNull(),
+		schema.Col("target").Text().NotNull(),
+		schema.Col("created_at").Timestamptz().NotNull(),
+	).Unique("kind", "platform", "channel", "thread", "platform_user"),
 }

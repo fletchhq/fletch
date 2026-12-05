@@ -32,9 +32,10 @@ import (
 
 const usage = `usage:
   fletch new <name> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]
-             [--js esbuild|importmap|vite] [--pm npm|pnpm|bun]
+             [--js esbuild|importmap|vite] [--pm npm|pnpm|bun] [--template web|agent]
                                            write a runnable app (--single-config: one config/app.yaml;
-                                           --js: the front end, default esbuild; --pm: what runs Vite)
+                                           --js: the front end, default esbuild; --pm: what runs Vite;
+                                           --template agent: add an AI assistant module)
   fletch upgrade [--dry-run] [--json] [--to <version>] [--fletch-path <checkout>] [--adopt] [--write-conflicts]
                                            3-way merge the app's scaffold files with this Fletch's templates
   fletch mod sync [--dir <app>] [--dry-run] [--json]
@@ -57,8 +58,11 @@ const usage = `usage:
   fletch sites [--json]                    list the linked apps
   fletch proxy [--http-addr 127.0.0.1:80] [--https-addr 127.0.0.1:443] [--dns-addr 127.0.0.1:53535] [--tld test]
                                            local HTTPS proxy and DNS for the linked apps
-  fletch make module|handler|live|job|command|policy|migration|seeder <name...> [--json] [--force]
+  fletch make module|handler|live|job|command|policy|migration|seeder|agent|tool|eval|mcp-server <name...> [--json] [--force]
                                            generate a module or one of its parts (fletch make for the list)
+  fletch test [--evals] [--baseline <file>] [--tolerance 0.05] [--json] [packages and go test flags...]
+                                           go test; --evals runs the //go:build eval tests, saves .fletch/evals/<time>.json,
+                                           and fails on a failing case or a regression from the last run
   fletch gen [dir...]                      Crest templates, Nock schema_gen.go, router binders, and command wiring (dirs default to ./...)
   fletch gen openapi [--out openapi.json]  an OpenAPI 3.1 document from the routes and their input and output types
   fletch assets build [--src resources] [--out public/dist]
@@ -157,6 +161,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return storageCmd(ctx, args[1:], os.Stdin, stdout, stderr)
 	case "make":
 		return makeCmd(ctx, args[1:], stdout, stderr)
+	case "test":
+		return testCmd(ctx, args[1:], stdout, stderr)
 	case "assets":
 		return assetsCmd(ctx, args[1:], stdout, stderr)
 	case "inspect":
