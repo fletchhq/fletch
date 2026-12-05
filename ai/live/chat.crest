@@ -1,0 +1,20 @@
+<section class="ai-chat" data-thread={c.Thread}>
+  <ol class="ai-messages" aria-live="polite">
+    {for _, m := range c.Messages key m.Key}<li><Message M={m} /></li>{/for}
+    {if c.Streaming}<li class="ai-streaming"><Message M={c.Pending} /></li>{/if}
+  </ol>
+  {for _, ap := range c.Approvals key ap.ID}
+    <ApprovalCard A={ap}>
+      {if ap.CanDecide}
+        <form class="ai-decide" on:submit={c.Approve}><input type="hidden" name="id" value={ap.ID}><button type="submit" class="ai-approve">Approve</button></form>
+        <form class="ai-decide" on:submit={c.Reject}><input type="hidden" name="id" value={ap.ID}><input name="reason" class="ai-reason" placeholder="Reason (optional)" aria-label="Reason"><button type="submit" class="ai-reject">Reject</button></form>
+      {/if}
+    </ApprovalCard>
+  {/for}
+  {if c.Error != ""}<p class="ai-error" role="alert">{c.Error}</p>{/if}
+  <form class="ai-compose" on:submit={c.Send}>
+    <input type="hidden" name="thread" value={c.Thread}>
+    <textarea name="message" class="ai-input" rows="2" placeholder="Message" aria-label="Message" bind:value={$draft}></textarea>
+    <button type="submit" class="ai-send" disabled={c.Streaming || len(c.Approvals) > 0}>Send</button>
+  </form>
+</section>

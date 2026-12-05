@@ -7,6 +7,7 @@ use (
 	./ai/agent
 	./ai/anthropic
 	./ai/gemini
+	./ai/live
 	./ai/mcp
 	./ai/mcp/conformance
 	./ai/nock
@@ -155,3 +156,5 @@ replace (
 replace github.com/fletchhq/fletch/ai/agent v0.2.0 => ./ai/agent
 
 replace github.com/fletchhq/fletch/ai/nock v0.2.0 => ./ai/nock
+
+replace github.com/fletchhq/fletch/ai/live v0.2.0 => ./ai/live
