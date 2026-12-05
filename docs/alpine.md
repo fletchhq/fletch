@@ -112,3 +112,29 @@ tags, err := b.Tags("", nonce)      // or alpine.ModeCSP, alpine.ModeStandard
 For `<f:alpine />` outside Fletch, install `alpinert.WithTags(ctx, fn)` in each request's context. For `$fletch.signal`, give the Live handler `live.WithSignalNames(func(*http.Request) bool { return true })`.
 
 Alpine.js is © 2019-2025 Caleb Porzio and contributors, MIT licensed. The embedded `cdn.min.js` builds are unmodified; the license is in `alpine/dist/LICENSE.md`.
+
+## Live validation with fletchPrecognition
+
+Fletch registers a built-in `x-data="fletchPrecognition"` component that runs under strict `@alpinejs/csp` with no `eval` or `new Function`. It validates fields against the form's own route as the user types by sending `Precognition: true` and `Precognition-Validate-Only: <field>`.
+
+```html
+<form method="post" action="/signup" x-data="fletchPrecognition">
+  <input name="email" :aria-invalid="hasError('email')">
+  <p x-show="hasError('email')" x-text="errors.email"></p>
+</form>
+```
+
+### Configuration attributes
+
+- `data-precognition-debounce`: debounce delay in milliseconds (default `300`).
+- `data-precognition-action`: override the target URL instead of the form's `action`.
+- `data-precognition-method`: override the HTTP method instead of the form's `method`.
+
+### Component state and methods
+
+- `errors`: map of field names to validation error messages.
+- `valid`: map of field names to boolean validation results.
+- `touched`: tracks fields the user has interacted with.
+- `validating`: indicates an in-flight validation request.
+- `hasError(name)`: returns whether the named field currently has an error.
+- `isValid(name)`: returns whether the named field has been validated with no errors.

@@ -20,12 +20,17 @@ import (
 // devHub is the dev state that outlives one dashboard and that package
 // functions such as Dump reach: the log and dump rings and the events they
 // publish. It is active while at least one dashboard runs.
-var devHub = &hub{logs: ring[devLog]{size: logRingSize}, dumps: ring[devDump]{size: dumpRingSize}}
+var devHub = &hub{logs: ring[devLog]{size: logRingSize}, dumps: ring[devDump]{size: dumpRingSize},
+	spans: ring[devSpan]{size: spanRingSize}, scheduleRuns: ring[scheduleRun]{size: scheduleRunRingSize}}
 
 type hub struct {
 	events eventHub
 	logs   ring[devLog]
 	dumps  ring[devDump]
+	// spans, scheduleRuns, and exceptions are the watchers' records.
+	spans        ring[devSpan]
+	scheduleRuns ring[scheduleRun]
+	exceptions   exceptionBook
 
 	mu      sync.Mutex
 	active  int
@@ -150,6 +155,8 @@ type devLog struct {
 	Message string         `json:"message"`
 	Attrs   map[string]any `json:"attrs,omitempty"`
 	Source  string         `json:"source,omitempty"`
+	// RequestID is the request whose context the record was logged with.
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // logTee sends every record to next and, at any level, to the hub's ring.
@@ -179,8 +186,12 @@ func (t *logTee) Handle(ctx context.Context, r slog.Record) error {
 	if s := r.Source(); s != nil && s.File != "" {
 		src = s.File + ":" + strconv.Itoa(s.Line)
 	}
+	reqID := ""
+	if ctx != nil {
+		reqID = RequestIDFrom(ctx)
+	}
 	e := t.hub.logs.add(func(id int64) devLog {
-		return devLog{ID: id, Time: r.Time, Level: r.Level.String(), Message: r.Message, Attrs: attrs, Source: src}
+		return devLog{ID: id, Time: r.Time, Level: r.Level.String(), Message: r.Message, Attrs: attrs, Source: src, RequestID: reqID}
 	})
 	t.hub.events.publish("log", e)
 	if t.next.Enabled(ctx, r.Level) {

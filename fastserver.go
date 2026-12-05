@@ -236,7 +236,7 @@ func (s *fastScope) Exit(ctx context.Context, x router.FastExchange, v any) {
 	}
 	stack := string(debug.Stack())
 	if pt, ok := rc.Value(panicTraceKey{}).(*panicTrace); ok {
-		pt.value, pt.stack = fmt.Sprint(v), stack
+		pt.value, pt.typ, pt.stack = fmt.Sprint(v), fmt.Sprintf("%T", v), stack
 	}
 	if s.redact {
 		v = redacted

@@ -106,3 +106,46 @@ Notes:
 - A leaf is minted only for `localhost`, `*.localhost`, `*.test`, and loopback addresses, so a stray client cannot fill the store.
 - TLS advertises HTTP/1.1 only, so Live WebSockets never meet HTTP/2 extended CONNECT.
 - The CA key stays on your machine in `~/.fletch/ca`. Anyone who can read it can mint certificates your browser trusts: do not share or commit that directory, and run `fletch tls untrust` if you stop using Fletch.
+
+## ProGrade UI
+
+The dev dashboard uses a monochrome limestone and graphite design system built with CSS `light-dark()`, hairline borders, Inter and JetBrains Mono typography, and tabular numerics. It runs under a strict CSP with no inline scripts or `eval`, and includes a theme toggle for `system`, `light`, and `dark`.
+
+## Request timeline
+
+Opening a request in the Request Detail drawer loads its correlated timeline from `GET /api/requests/{id}`. All events recorded with the same `request_id` appear together:
+
+- SQL queries
+- Logs and dumps
+- Sent mail
+- Queued Quiver jobs
+- Outbound HTTP calls
+- Cache operations
+- Crest page render timings
+- RBAC gate decisions
+
+The drawer includes a time-in-handler breakdown bar and a Copy as cURL action.
+
+## Query insights
+
+The Queries view pulls aggregated query telemetry from `GET /api/query-insights`:
+
+- **Slow queries:** flagged against `DevDashboard.SlowQuery` (default `100ms`).
+- **Duplicate and N+1 detection:** queries are grouped by normalized shape (displaying badges such as `14× duplicate`) with formatted SQL and bound arguments.
+- **Opt-in `EXPLAIN` plans:** `POST /api/queries/explain` returns the database plan for a recorded query. The endpoint is restricted to the dev-only loopback server, requires a CSRF token and same-origin request, accepts only a single read-only `SELECT` or `WITH` statement, reuses the recorded arguments inside a rolled-back read-only transaction, and never runs `ANALYZE`.
+
+## Grouped exceptions
+
+Panics and recorded errors are grouped at `GET /api/exceptions` by fingerprint (error type plus top application frame). Each group tracks occurrence count, first and last seen timestamps, linked request IDs, and stack traces that separate application frames from framework and standard-library frames. Clear recorded groups with `POST /api/exceptions/clear`.
+
+## Telemetry watchers
+
+All watchers have zero overhead when no dev dashboard is running. General recorded spans can be queried by kind at `GET /api/spans?kind=`.
+
+| Subsystem | API | Notes |
+| --- | --- | --- |
+| Outbound HTTP | `fletch.ObserveTransport(rt http.RoundTripper) http.RoundTripper`<br>`fletch.WrapHTTPClient(c *http.Client) *http.Client` | Redacts credential query parameters. |
+| Cache | `fletch.ObserveCache(c cache.Cache) cache.Cache` | Default cache is observed automatically; wrap custom `WithCache` stores. |
+| Quiver jobs & schedules | `app.JobObserver() quiver.Observer` | Default queue is observed automatically; pass to `quiver.WithObserver` for custom queues. Schedule run history is served at `GET /api/schedule-runs`. |
+| RBAC gate decisions | `app.GateObserver() fletch.DecisionObserver` | Wire with `policy.Observe(app.GateObserver())`. |
+| Crest page renders | `router.WithRenderObserver(fn)` | Wired automatically on typed HTML and page routes (two `time.Now` calls, zero allocations). |

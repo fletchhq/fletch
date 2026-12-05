@@ -14,6 +14,9 @@ Read when a change adds a route or input, or touches who may sign in or call som
 - Route names are unique; patterns start with `/` and a `{param}` fills a whole segment (W01xx).
 - For hot, non-blocking routes on `fletch.WithFastServer`, register on `r.Inline()` to run directly on `httpengine`'s event loop without goroutine handoff; keep database and blocking routes off `r.Inline()`.
 - Mark hot JSON response structs or slices with `//fletch:json` and run `fletch gen` to emit `fletch_json.go` (`router.JSONAppender`). `c.JSON` and typed JSON routes use `AppendJSON` automatically and fall back to `encoding/json` otherwise.
+- Typed routes handle Precognition validate-only requests (`Precognition: true`, optional `Precognition-Validate-Only: field1,field2`) automatically: auth, middleware, binding, and validation run, then the request short-circuits before the handler with `204 No Content` (`Precognition: true`, `Precognition-Success: true`, `Vary: Precognition`) or `422 Unprocessable Entity` JSON (`router.PrecognitionErrors`, `Precognition: true`, `Vary: Precognition`).
+- Plain `http.Handler` routes opt in with `router.IsPrecognition`, `router.PrecognitionValidateOnly`, `router.BindRequestErrors` (collects all field errors), `router.PrecognitionRespond`, and `router.PrecognitionVary` (for cached routes).
+- On `ServeFast`, Precognition headers are recognized whenever the exchange implements `Header(name) []byte` (`httpengine` does, preserving zero-allocation dispatch).
 
 ## Sessions
 

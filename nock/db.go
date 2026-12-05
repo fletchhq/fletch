@@ -37,6 +37,10 @@ type QueryEvent struct {
 	// Caller is the file:line of the first stack frame outside nock, its
 	// drivers, database/sql, and pgx.
 	Caller string
+	// Context is the statement's context, so an observer can tie it to the
+	// request or job that ran it. It is nil when the driver reports
+	// statements without one.
+	Context context.Context
 }
 
 // QueryObserver sees every statement. It is called synchronously from many
@@ -181,18 +185,18 @@ func (d *Database) NormalizeError(err error) error {
 
 func (d *Database) normalizeError(err error) error { return d.NormalizeError(err) }
 
-func (d *Database) record(op, query string, args []any, start time.Time, err error) {
+func (d *Database) record(ctx context.Context, op, query string, args []any, start time.Time, err error) {
 	if d.driverEvents || !d.observed() {
 		return
 	}
-	d.Observe(QueryEvent{Op: op, SQL: query, Args: args, Start: start, Duration: time.Since(start), Err: err, Caller: Caller()})
+	d.Observe(QueryEvent{Op: op, SQL: query, Args: args, Start: start, Duration: time.Since(start), Err: err, Caller: Caller(), Context: ctx})
 }
 
 // ExecContext runs a statement that returns no rows.
 func (d *Database) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	start := time.Now()
 	res, err := d.db.ExecContext(ctx, query, args...)
-	d.record("exec", query, args, start, err)
+	d.record(ctx, "exec", query, args, start, err)
 	return res, d.NormalizeError(err)
 }
 
@@ -205,7 +209,7 @@ func (d *Database) QueryContext(ctx context.Context, query string, args ...any) 
 	}
 	start := time.Now()
 	rows, err := db.QueryContext(ctx, query, args...)
-	d.record("query", query, args, start, err)
+	d.record(ctx, "query", query, args, start, err)
 	return rows, d.NormalizeError(err)
 }
 
@@ -300,7 +304,7 @@ func (t *Transaction) normalizeError(err error) error { return t.db.NormalizeErr
 func (t *Transaction) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	start := time.Now()
 	res, err := t.tx.ExecContext(ctx, query, args...)
-	t.db.record("exec", query, args, start, err)
+	t.db.record(ctx, "exec", query, args, start, err)
 	return res, t.db.NormalizeError(err)
 }
 
@@ -308,7 +312,7 @@ func (t *Transaction) ExecContext(ctx context.Context, query string, args ...any
 func (t *Transaction) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	start := time.Now()
 	rows, err := t.tx.QueryContext(ctx, query, args...)
-	t.db.record("query", query, args, start, err)
+	t.db.record(ctx, "query", query, args, start, err)
 	return rows, t.db.NormalizeError(err)
 }
 

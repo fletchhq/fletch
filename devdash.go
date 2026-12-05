@@ -44,6 +44,9 @@ type DevDashboard struct {
 	Disabled bool
 	// Panels are shown after the built-in ones.
 	Panels []DevPanel
+	// SlowQuery is the time at or above which a statement is flagged slow
+	// in the Queries panel and request timelines. Default: 100ms.
+	SlowQuery time.Duration
 }
 
 // DevPanel is one panel of the dev dashboard. Its data is served as JSON at
@@ -165,8 +168,10 @@ type devRequest struct {
 	RequestHeaders  map[string][]string `json:"request_headers,omitempty"`
 	ResponseHeaders map[string][]string `json:"response_headers,omitempty"`
 	RemoteAddr      string              `json:"remote_addr,omitempty"`
-	Panic           string              `json:"panic,omitempty"`
-	Stack           string              `json:"stack,omitempty"`
+	// Queries counts the statements tied to the request.
+	QueryCount int    `json:"query_count"`
+	Panic      string `json:"panic,omitempty"`
+	Stack      string `json:"stack,omitempty"`
 }
 
 // requestRingSize is how many requests the dashboard keeps.
@@ -272,6 +277,7 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 			if len(e.Query) == 0 {
 				e.Query = nil
 			}
+			e.QueryCount = countRequestQueries(e.RequestID)
 			if status >= 500 {
 				e.Error = http.StatusText(status)
 			}
@@ -279,6 +285,7 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 				e.Error = "panic: " + e.Panic
 			}
 			ring.add(e)
+			recordPanic(trace, e.RequestID, start)
 			if log != nil {
 				mu.Lock()
 				fmt.Fprintf(log, "%s %s %s %s %s\n", st.Dim(start.Format("15:04:05")), st.Bold(fmt.Sprintf("%-6s", r.Method)), path, st.Status(status), st.Dim(formatMS(e.DurationMS)))
@@ -291,7 +298,7 @@ func devRequestLog(next http.Handler, ring *requestRing, log io.Writer) http.Han
 
 // panicTrace is where Recover leaves a recovered panic for the dev request
 // log.
-type panicTrace struct{ value, stack string }
+type panicTrace struct{ value, typ, stack string }
 
 type panicTraceKey struct{}
 
@@ -401,7 +408,7 @@ type dashboard struct {
 }
 
 // reservedPanelIDs are dashboard API paths a custom panel cannot take.
-var reservedPanelIDs = []string{"panels", "events", "pubsub", "config", "storage", "database", "logs", "dumps"}
+var reservedPanelIDs = []string{"panels", "events", "pubsub", "config", "storage", "database", "logs", "dumps", "exceptions", "query-insights", "queries", "schedule-runs", "spans"}
 
 func (a *App) newDashboard(ring *requestRing, appURL string) *dashboard {
 	d := &dashboard{app: a, ring: ring, appURL: appURL, csrf: rand.Text(), queries: newQueryHistory(), pubsub: newPubSubLog()}
@@ -506,6 +513,26 @@ func (d *dashboard) routesMux() *http.ServeMux {
 		devHub.logs.clear()
 		writeDashJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}))
+	m.HandleFunc("GET /api/exceptions", d.exceptions)
+	m.Handle("POST /api/exceptions/clear", d.mutating(func(w http.ResponseWriter, _ *http.Request) {
+		devHub.exceptions.clear()
+		writeDashJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}))
+	m.HandleFunc("GET /api/query-insights", d.queryInsights)
+	m.Handle("POST /api/queries/explain", d.mutating(d.explain))
+	m.HandleFunc("GET /api/schedule-runs", func(w http.ResponseWriter, _ *http.Request) {
+		writeDashJSON(w, http.StatusOK, map[string]any{"runs": devHub.scheduleRuns.list(), "capacity": scheduleRunRingSize})
+	})
+	m.HandleFunc("GET /api/spans", func(w http.ResponseWriter, r *http.Request) {
+		kind := r.URL.Query().Get("kind")
+		out := []devSpan{}
+		for _, s := range devHub.spans.list() {
+			if kind == "" || s.Kind == kind {
+				out = append(out, s)
+			}
+		}
+		writeDashJSON(w, http.StatusOK, map[string]any{"spans": out, "capacity": spanRingSize})
+	})
 	m.HandleFunc("GET /api/dumps", d.dumps)
 	m.Handle("POST /api/dumps/clear", d.mutating(func(w http.ResponseWriter, _ *http.Request) {
 		devHub.dumps.clear()
@@ -555,7 +582,7 @@ func (d *dashboard) panelAction(w http.ResponseWriter, r *http.Request) {
 
 // dashIcon is served at /favicon.ico; index.html links the same mark as a
 // data: URL.
-const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M6.5 0 H25.5 C29.08995 0 32 2.91005 32 6.5 V25.5 C32 29.08995 29.08995 32 25.5 32 H6.5 C2.91005 32 0 29.08995 0 25.5 V23.2 L8.2 16 L0 8.8 V6.5 C0 2.91005 2.91005 0 6.5 0 Z M8.64 23.8 L12.96 23.8 L13.92 19 L18.48 19 L20.76 15.4 L14.646 15.4 L15.36 11.8 L23.16 11.8 L25.56 8.2 L12.48 8.2 Z" fill="#E6972A"/></svg>`
+const dashIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M6.5 0 H25.5 C29.08995 0 32 2.91005 32 6.5 V25.5 C32 29.08995 29.08995 32 25.5 32 H6.5 C2.91005 32 0 29.08995 0 25.5 V23.2 L8.2 16 L0 8.8 V6.5 C0 2.91005 2.91005 0 6.5 0 Z M8.64 23.8 L12.96 23.8 L13.92 19 L18.48 19 L20.76 15.4 L14.646 15.4 L15.36 11.8 L23.16 11.8 L25.56 8.2 L12.48 8.2 Z" fill="#18181B"/></svg>`
 
 // dashCSP keeps scripts to the dashboard's own files. Mail previews are
 // frames of /api/mail/{id}/html, which sets its own sandboxed policy.
@@ -698,7 +725,7 @@ func (d *dashboard) requestDetail(w http.ResponseWriter, r *http.Request) {
 		dashError(w, http.StatusNotFound, "no request "+r.PathValue("id"))
 		return
 	}
-	writeDashJSON(w, http.StatusOK, e)
+	writeDashJSON(w, http.StatusOK, buildRequestDetail(e))
 }
 
 // dashPing is how often the event stream sends a keep-alive.
@@ -920,9 +947,11 @@ func (a *App) startDashboard(cfg serveConfig, appLn net.Listener, ring *requestR
 	d.dashURL, _ = cli.LocalURL(ln.Addr().String())
 	d.tls = cfg.tls
 	release := devHub.activate()
+	slowQueryNS.Store(int64(cmp.Or(a.dash.SlowQuery, defaultSlowQuery)))
 	unobservePubSub := d.observePubSub()
+	unobserveOutbox := observeOutbox(a.mailer)
 	prevRelease := release
-	release = func() { unobservePubSub(); prevRelease() }
+	release = func() { unobserveOutbox(); unobservePubSub(); prevRelease() }
 	if a.nock != nil {
 		unobserve := a.nock.AddObserver(devQueryObserver{})
 		prev := release

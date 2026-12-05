@@ -52,3 +52,19 @@ func TestRemoveObserver(t *testing.T) {
 		t.Fatalf("observer saw %d statements, want 1", n)
 	}
 }
+
+type statementKey struct{}
+
+func TestObserverGetsStatementContext(t *testing.T) {
+	db := sqlite.Memory(t)
+	var got []any
+	defer db.AddObserver(nock.QueryObserverFunc(func(e nock.QueryEvent) { got = append(got, e.Context.Value(statementKey{})) }))()
+	ctx := context.WithValue(context.Background(), statementKey{}, "req-1")
+	must(db.ExecContext(ctx, "SELECT 1"))
+	tx := must(db.BeginTx(context.WithValue(context.Background(), statementKey{}, "tx"), nil))
+	must(tx.ExecContext(context.WithValue(ctx, statementKey{}, "req-2"), "SELECT 1"))
+	_ = tx.Rollback()
+	if len(got) < 2 || got[0] != "req-1" || got[len(got)-1] != "req-2" {
+		t.Fatalf("contexts = %v", got)
+	}
+}

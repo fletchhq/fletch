@@ -114,7 +114,7 @@ func (st *requestState) finish(r *http.Request, w http.ResponseWriter, redact bo
 	}
 	stack := string(debug.Stack())
 	if pt, ok := st.ctx.Value(panicTraceKey{}).(*panicTrace); ok {
-		pt.value, pt.stack = fmt.Sprint(v), stack
+		pt.value, pt.typ, pt.stack = fmt.Sprint(v), fmt.Sprintf("%T", v), stack
 	}
 	if redact {
 		v = redacted

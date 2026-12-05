@@ -344,26 +344,30 @@ func TestDashboardCarriesTheBrand(t *testing.T) {
 	}
 	rec, icon := get("/favicon.ico")
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/svg+xml" ||
-		!strings.Contains(icon, `fill-rule="evenodd"`) || !strings.Contains(icon, "#E6972A") || strings.Contains(icon, "#a21caf") {
+		!strings.Contains(icon, `fill-rule="evenodd"`) || !strings.Contains(icon, "#18181B") || strings.Contains(icon, "#E6972A") {
 		t.Fatalf("GET /favicon.ico = %d %q %q", rec.Code, rec.Header().Get("Content-Type"), icon)
 	}
 	_, page := get("/")
-	for _, want := range []string{"M2.6 28.355", `id="i-fletch" viewBox="0 0 32 32"`, "fill-rule='evenodd'", "%23E6972A"} {
+	for _, want := range []string{"M2.6 28.355", `id="i-fletch" viewBox="0 0 32 32"`, "fill-rule='evenodd'", "%2318181B", `class="brandtile"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("index.html lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "a21caf") {
-		t.Error("index.html still carries the old magenta mark")
+	for _, old := range []string{"a21caf", "E6972A"} {
+		if strings.Contains(page, old) {
+			t.Errorf("index.html still carries the old %s mark", old)
+		}
 	}
 	_, css := get("/static/app.css")
-	for _, want := range []string{"#E6972A", "#8A5300", "#F5B544"} {
+	for _, want := range []string{"light-dark(#FAFAFA, #09090B)", "light-dark(#18181B, #FAFAFA)", "--row: 36px", "JetBrains Mono", "Inter"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("app.css lacks %q", want)
 		}
 	}
-	if strings.Contains(strings.ToLower(css), "#a21caf") {
-		t.Error("app.css still carries #a21caf")
+	for _, old := range []string{"#a21caf", "#e6972a", "#f5b544", "#8a5300"} {
+		if strings.Contains(strings.ToLower(css), old) {
+			t.Errorf("app.css still carries %s", old)
+		}
 	}
 }
 

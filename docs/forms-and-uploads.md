@@ -357,3 +357,22 @@ func (m *Module) uploadAvatar(c *router.Ctx, in *UploadAvatarInput) (*router.Pag
 ```
 
 For multiple files in one field (`<input type="file" name="attachments" multiple />`), declare ``Attachments []*multipart.FileHeader `form:"attachments"` `` on the input struct and validate each header in a loop.
+
+## Precognition validate-only requests
+
+Clients can validate form input against the route's real server-side rules without running the handler by sending `Precognition: true`. To validate a subset of fields, include `Precognition-Validate-Only: field1,field2`.
+
+On typed routes, Fletch runs authentication, middleware, input binding, and validation as normal, then short-circuits before the handler executes:
+
+- **Valid** (no errors remain after `Precognition-Validate-Only` filtering): responds `204 No Content` with `Precognition: true`, `Precognition-Success: true`, and `Vary: Precognition`.
+- **Invalid**: responds `422 Unprocessable Entity` with `Precognition: true`, `Vary: Precognition`, and a JSON `router.PrecognitionErrors` body (`{Message string, Errors map[string][]string}`).
+
+For plain `http.Handler` routes, opt in with the helpers in `router`:
+
+- `router.IsPrecognition(r *http.Request) bool` checks whether the request is a Precognition request.
+- `router.PrecognitionValidateOnly(r *http.Request) []string` returns the requested field subset, if any.
+- `router.BindRequestErrors(r *http.Request, dst any) ([]*router.BindError, error)` binds the request and collects every field error instead of stopping at the first.
+- `router.PrecognitionRespond(w, r, errs) error` writes the `204` or `422` Precognition response.
+- `router.PrecognitionVary(next http.Handler) http.Handler` adds `Vary: Precognition` for cached routes.
+
+On `ServeFast`, Precognition headers are recognized whenever the exchange implements `Header(name) []byte` (which `httpengine` does, preserving zero-allocation dispatch).

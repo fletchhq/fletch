@@ -162,6 +162,13 @@ type devQuery struct {
 	DurationMS float64   `json:"duration_ms"`
 	Error      string    `json:"error,omitempty"`
 	Caller     string    `json:"caller,omitempty"`
+	RequestID  string    `json:"request_id,omitempty"`
+	// Shape is SQL with its values replaced by "?", for the N+1 detector.
+	Shape string `json:"shape"`
+	Slow  bool   `json:"slow,omitempty"`
+	// args are the arguments EXPLAIN reuses, kept only when every one is
+	// a plain value; nil otherwise.
+	args []any
 }
 
 var devQueries = &ring[devQuery]{size: queryRingSize}
@@ -174,7 +181,11 @@ func (devQueryObserver) ObserveQuery(e nock.QueryEvent) {
 		return
 	}
 	q := devQueries.add(func(id int64) devQuery {
-		d := devQuery{ID: id, Time: e.Start, Op: e.Op, SQL: e.SQL, DurationMS: float64(e.Duration.Microseconds()) / 1000, Caller: e.Caller}
+		d := devQuery{ID: id, Time: e.Start, Op: e.Op, SQL: e.SQL, DurationMS: float64(e.Duration.Microseconds()) / 1000, Caller: e.Caller, Shape: queryShape(e.SQL), args: plainArgs(e.Args)}
+		d.Slow = d.DurationMS >= slowQueryMS()
+		if e.Context != nil {
+			d.RequestID = RequestIDFrom(e.Context)
+		}
 		for _, arg := range e.Args {
 			s := fmt.Sprint(arg)
 			if len(s) > 200 {
@@ -188,6 +199,29 @@ func (devQueryObserver) ObserveQuery(e nock.QueryEvent) {
 		return d
 	})
 	devHub.events.publish("query", q)
+}
+
+// plainArgs copies args when every one is a plain value EXPLAIN can bind
+// again, and returns nil otherwise.
+func plainArgs(args []any) []any {
+	if len(args) == 0 {
+		return []any{}
+	}
+	out := make([]any, len(args))
+	for i, a := range args {
+		switch v := a.(type) {
+		case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, time.Time:
+			out[i] = v
+		case string:
+			if len(v) > 4096 {
+				return nil
+			}
+			out[i] = v
+		default:
+			return nil
+		}
+	}
+	return out
 }
 
 // dbConnections describes the app's primary database and read replica for

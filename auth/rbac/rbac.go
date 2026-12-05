@@ -51,6 +51,38 @@ type Policy struct {
 	roles    map[string]Role
 	resolved map[string][]Permission
 	resource map[string]PolicyFunc
+	observer DecisionObserver
+}
+
+// DecisionObserver sees every decision Authorize, Require, and RequireOn
+// make, for a dev dashboard or an audit trail. Its method uses only
+// standard library types, so an implementation need not import rbac.
+// subject is the subject's ID ("" when there is none), action the
+// permission, resource the resource kind and Go type ("" without one), and
+// reason why access was denied. It runs on the caller's goroutine and must
+// not block.
+type DecisionObserver interface {
+	ObserveDecision(ctx context.Context, subject, action, resource string, allowed bool, reason string)
+}
+
+// Observe sets the observer that sees every decision. Call it before the
+// policy is used.
+func (p *Policy) Observe(o DecisionObserver) { p.observer = o }
+
+func (p *Policy) decided(ctx context.Context, s Subject, perm Permission, resource any, err error) error {
+	if p.observer == nil {
+		return err
+	}
+	res := ""
+	if resource != nil {
+		res = kindOf(perm) + " " + fmt.Sprintf("%T", resource)
+	}
+	reason := ""
+	if err != nil {
+		reason = err.Error()
+	}
+	p.observer.ObserveDecision(ctx, s.ID, string(perm), res, err == nil, reason)
+	return err
 }
 
 // NewPolicy checks the roles and resolves inheritance. It fails on an empty or
@@ -176,6 +208,10 @@ func kindOf(perm Permission) string {
 // resource kind has a policy and resource is not nil, that the policy allows
 // it. It returns an error wrapping ErrForbidden otherwise.
 func (p *Policy) Authorize(ctx context.Context, s Subject, perm Permission, resource any) error {
+	return p.decided(ctx, s, perm, resource, p.authorize(ctx, s, perm, resource))
+}
+
+func (p *Policy) authorize(ctx context.Context, s Subject, perm Permission, resource any) error {
 	if !p.Can(s.Roles, perm) {
 		return forbidden("%s", perm)
 	}
@@ -214,7 +250,7 @@ func (p *Policy) Require(ctx context.Context, perm Permission) error {
 func (p *Policy) RequireOn(ctx context.Context, perm Permission, resource any) error {
 	s, ok := SubjectFrom(ctx)
 	if !ok {
-		return rbacError{ErrUnauthenticated, http.StatusUnauthorized}
+		return p.decided(ctx, s, perm, resource, rbacError{ErrUnauthenticated, http.StatusUnauthorized})
 	}
 	return p.Authorize(ctx, s, perm, resource)
 }

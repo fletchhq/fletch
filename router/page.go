@@ -173,7 +173,7 @@ func writePage(c *Ctx, p *PageResult) {
 	b := getBuffer()
 	defer putBuffer(b)
 	if p.Body != nil {
-		if err := p.Body.Render(c.Context(), b); err != nil {
+		if err := c.render(p.Body, b); err != nil {
 			writePageErr(c, err, http.StatusInternalServerError)
 			return
 		}

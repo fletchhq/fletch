@@ -35,7 +35,7 @@ func defaultImages(store storage.Store, extra []images.Option) images.Service {
 	return images.New(append(opts, extra...)...)
 }
 
-func defaultCache() cache.Cache { return cache.Memory() }
+func defaultCache() cache.Cache { return ObserveCache(cache.Memory()) }
 
 func defaultBroker() pubsub.Broker { return pubsub.Memory() }
 

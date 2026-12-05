@@ -22,6 +22,8 @@ Read when a change touches `resources/`, client-side JavaScript, Alpine.js, or t
 - `$fletch` talks to the nearest Live root: `$fletch.push`, `$fletch.call` (a Promise), `$fletch.on`, and `$fletch.signal(name)` to entangle a property with a Live signal.
 - Never put a Go value in an Alpine directive (`x-data={...}`, `@click={...}`): that is W0313. Pass data in `data-*` attributes or through `$fletch.signal`.
 - Alpine and Live must not own the same DOM: keep Crest expressions out of `<template x-if>`/`x-for` and wrap Alpine-owned regions in `data-f-ignore`.
+- Use the built-in `x-data="fletchPrecognition"` component for live per-field form validation under strict `@alpinejs/csp` (zero `eval`/`new Function`); it sends `Precognition: true` and `Precognition-Validate-Only: <field>` to the form's route.
+- Configure it with `data-precognition-debounce` (ms, default `300`), `data-precognition-action`, and `data-precognition-method`, and bind UI state with `errors`, `valid`, `touched`, `validating`, `hasError(name)`, and `isValid(name)`.
 
 ## Strict CSP
 

@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 type obsKey struct{}
@@ -137,5 +139,39 @@ func TestObserverKeepsHijackAndFlush(t *testing.T) {
 	}
 	if calls := o.snapshot(); len(calls) != 1 || calls[0].status != http.StatusSwitchingProtocols {
 		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+type timedPage struct{}
+
+func (timedPage) Render(_ context.Context, w io.Writer) error {
+	_, err := io.WriteString(w, "<p>hi</p>")
+	return err
+}
+
+func TestRenderObserverTimesPages(t *testing.T) {
+	type seen struct {
+		page string
+		reqv any
+		err  error
+	}
+	var got []seen
+	r := New(WithRenderObserver(func(ctx context.Context, page string, d time.Duration, err error) {
+		got = append(got, seen{page, ctx.Value(scopeKey{}), err})
+	}))
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			next.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), scopeKey{}, "req")))
+		})
+	})
+	GetHTML(r, "", "/html", func(*Ctx, *fastIn) (Renderer, error) { return timedPage{}, nil })
+	GetPage(r, "", "/page", func(*Ctx, *fastIn) (*PageResult, error) { return &PageResult{Body: timedPage{}}, nil })
+	for _, p := range []string{"/html", "/page"} {
+		if rec := do(r, "GET", p); rec.Code != 200 || rec.Body.String() != "<p>hi</p>" {
+			t.Fatalf("%s: %d %q", p, rec.Code, rec.Body.String())
+		}
+	}
+	if len(got) != 2 || got[0].page != "router.timedPage" || got[0].reqv != "req" || got[1].page != "router.timedPage" || got[0].err != nil {
+		t.Fatalf("observed %+v", got)
 	}
 }

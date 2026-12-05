@@ -505,11 +505,11 @@ function seg(options, value, onChange) {
 // -------------------------------------------------------------------- shell
 
 const NAV = [
-  ["App", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"], ["config", "Config", "lock"]]],
-  ["Data", [["database", "Database", "database"], ["storage", "Storage", "storage"], ["jobs", "Jobs", "jobs"], ["events", "Events", "events"], ["mail", "Mail", "mail"]]],
-  ["Runtime", [["requests", "Requests", "requests"], ["logs", "Logs", "logs"], ["dumps", "Dumps", "dumps"], ["commands", "Commands", "terminal"]]],
+  ["Runtime", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"], ["requests", "Requests", "requests"], ["exceptions", "Exceptions", "alert"], ["logs", "Logs", "logs"]]],
+  ["Data", [["database", "Database", "database"], ["queries", "Queries", "search"], ["config", "Config", "lock"], ["storage", "Storage", "storage"]]],
+  ["Work", [["jobs", "Jobs", "jobs"], ["commands", "Commands", "terminal"], ["mail", "Mail", "mail"], ["events", "Events", "events"], ["dumps", "Dumps", "dumps"]]],
 ];
-const FIXED = new Set(["overview", "routes", "requests", "jobs", "mail", "commands"]);
+const FIXED = new Set(["overview", "routes", "requests", "jobs", "mail", "commands", "queries"]);
 const badges = { database: null };
 
 function navItem(view, href, label, ic) {
@@ -541,7 +541,9 @@ function setBadge(view, text, kind) {
 function updateBadges() {
   const o = store.overview;
   if (o) { setBadge("routes", o.routes); setBadge("commands", o.commands); }
-  setBadge("requests", store.requests.length);
+  setBadge("requests", store.requests.length ? "live" : "", "live");
+  setBadge("exceptions", store.exceptions, "err");
+  setBadge("queries", store.queries || "");
   setBadge("logs", store.logs.length);
   setBadge("dumps", store.dumps.length, "hot");
   const u = unread();
@@ -552,7 +554,8 @@ function updateBadges() {
 function applyOverview(o) {
   $("#appname").textContent = o.app;
   $("#appname").title = o.app;
-  $("#railver").textContent = `fletch ${o.version} · ${o.go_version}`;
+  $("#apphost").textContent = location.host;
+  $("#railver").textContent = `fletch ${o.version} · up ${uptime(o.uptime_seconds)} · ${o.go_version}`;
   document.title = `${o.app} · Fletch dev`;
   const a = $("#appurl");
   if (o.app_url) {
@@ -589,7 +592,18 @@ async function refreshMail() {
     updateBadges();
   } catch { /* the mail panel reports its own errors */ }
 }
+async function refreshExceptions() {
+  try {
+    const x = await get("exceptions");
+    store.exceptionGroups = x.groups || [];
+    store.exceptions = store.exceptionGroups.length;
+    emit("exceptions", store.exceptionGroups);
+    updateBadges();
+  } catch { /* the exceptions panel reports its own errors */ }
+}
 async function primeStores() {
+  refreshExceptions();
+  get("query-insights").then((q) => { store.queries = q.total; updateBadges(); }, () => {});
   const [rq, lg, dp] = await Promise.allSettled([get("requests"), get("logs"), get("dumps")]);
   if (rq.status === "fulfilled") store.requests = rq.value || [];
   if (lg.status === "fulfilled") store.logs = (lg.value.entries || []);
@@ -630,6 +644,9 @@ function connect() {
   es.addEventListener("log", (e) => { const r = parse(e); if (r && ring(store.logs, r, 500)) { emit("log", r); updateBadges(); } });
   es.addEventListener("dump", (e) => { const r = parse(e); if (r && ring(store.dumps, r, 200)) { emit("dump", r); updateBadges(); } });
   es.addEventListener("mail", debounce(refreshMail, 120));
+  es.addEventListener("query", (e) => { const r = parse(e); if (r) { store.queries = (store.queries || 0) + 1; emit("query", r); updateBadges(); } });
+  es.addEventListener("exception", debounce(refreshExceptions, 150));
+  es.addEventListener("schedule_run", (e) => { const r = parse(e); if (r) emit("schedule_run", r); });
   es.onerror = () => {
     es.close();
     clearTimeout(retryTimer);
@@ -697,62 +714,105 @@ function route() {
 // ----------------------------------------------------------------- overview
 
 const statusTones = { ok: "ok", warn: "warn", error: "err", off: "" };
+// percentile of a sorted array of numbers.
+function percentile(sorted, p) {
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
+}
+const statusClass = (s) => "st-" + String(s)[0];
+function verb(m) { return el("span", { class: "verb" }, m); }
+
 VIEWS.overview = {
   title: "Overview",
   async mount(c) {
     c.root.append(loadbar());
-    const draw = (o) => {
-      c.meta(`${o.mode} · pid ${o.pid}`);
-      const st = o.status || {};
-      const names = { db: "DB", queue: "Queue", mail: "Mail", tls: "TLS" };
-      const pills = Object.keys(names).filter((k) => st[k]).map((k) => {
-        const s = st[k];
-        const p = dotPill(`${names[k]} ${s.label}${s.detail && k === "queue" ? " · " + s.detail : ""}`, statusTones[s.state] ?? "");
-        if (s.detail) p.title = s.detail;
-        return p;
+    let insights = null, jobs = null;
+    const WINDOW = 15 * 60 * 1000, BUCKET = 20 * 1000;
+    const kpi = (k, v, s, tone, big) => el("div", { class: "card metric" },
+      el("div", { class: "metric__k" }, k),
+      el("div", { class: "metric__v" + (big ? " metric__v--err" : "") }, v),
+      el("div", { class: "metric__s" + (tone ? " metric__s--" + tone : "") }, s || " "));
+    const draw = () => {
+      const o = store.overview;
+      if (!o || c.dead) return;
+      c.meta(o.app_url || `${o.mode} · pid ${o.pid}`);
+      const now = Date.now();
+      const recent = store.requests.filter((r) => now - new Date(r.time) <= WINDOW);
+      const durs = recent.map((r) => r.duration_ms).sort((a, b) => a - b);
+      const errs = recent.filter((r) => r.status >= 500);
+      const panics = errs.filter((r) => r.panic).length;
+      const mins = Math.max(1, Math.min(15, (now - processStart(o)) / 60000));
+      const slowN = insights ? insights.slow.length : 0;
+      const counts = (jobs && jobs.counts) || {};
+      const unsent = store.mail.total;
+      const kpis = el("div", { class: "kpis" },
+        kpi("Requests · 15m", num(recent.length), `${Math.round(recent.length / mins)} / min`),
+        kpi("P95 latency", durs.length ? dur(percentile(durs, 95)) : "—", durs.length ? `p50 ${dur(percentile(durs, 50))} · max ${dur(durs[durs.length - 1])}` : "no requests yet"),
+        kpi("5xx · panics", num(errs.length), `${panics} panic${panics === 1 ? "" : "s"} · ${errs.length - panics} × 5xx`, errs.length ? "err" : "", errs.length > 0),
+        kpi("Nock queries", insights ? num(insights.total) : "—", insights ? `${slowN} over ${insights.slow_ms} ms` : "no Nock database", slowN ? "warn" : ""),
+        kpi("Quiver pending", jobs && jobs.managed ? num(counts.pending || 0) : "—", jobs && jobs.managed ? `${counts.running || 0} running · ${counts.failed || 0} failed` : (jobs ? jobs.provider : ""), counts.failed ? "err" : ""),
+        kpi("Mail captured", num(unsent), store.mail.inbox ? "outbox · nothing sent" : store.mail.provider));
+      const buckets = new Array(Math.ceil(WINDOW / BUCKET)).fill(null).map(() => ({ n: 0, worst: 0 }));
+      for (const r of recent) {
+        const i = buckets.length - 1 - Math.floor((now - new Date(r.time)) / BUCKET);
+        if (i < 0 || i >= buckets.length) continue;
+        buckets[i].n++;
+        buckets[i].worst = Math.max(buckets[i].worst, r.status);
+      }
+      const peak = Math.max(1, ...buckets.map((b) => b.n));
+      const bars = el("div", { class: "chart__bars", role: "img", "aria-label": `${recent.length} requests in the last 15 minutes` },
+        buckets.map((b, i) => {
+          const bar = el("span", { class: b.worst >= 500 ? "b5" : b.worst >= 400 ? "b4" : i === buckets.length - 1 ? "now" : "", title: `${b.n} requests` });
+          bar.style.height = Math.round((b.n / peak) * 100) + "%";
+          return bar;
+        }));
+      const legend = el("span", { class: "note" },
+        el("span", { class: "swatch", style: "background:var(--line-strong)" }), "2xx ",
+        el("span", { class: "swatch", style: "background:var(--warn)" }), "4xx ",
+        el("span", { class: "swatch", style: "background:var(--err)" }), "5xx · 20s buckets");
+      const chart = el("div", { class: "card" }, el("div", { class: "cardhead" }, "Throughput", spacer(), legend),
+        el("div", { class: "chart" }, bars, el("div", { class: "chart__axis" }, el("span", {}, "-15m"), el("span", {}, "-10m"), el("span", {}, "-5m"), el("span", {}, "now"))));
+      const reqRows = store.requests.slice(0, 6).map((r) => {
+        const tr = el("tr", { class: "clickable" + (r.status >= 500 ? " row--err" : ""), tabindex: "0" },
+          el("td", { class: "c-fit" }, verb(r.method)),
+          el("td", { class: "c-flex c-mono", title: r.path }, r.path),
+          el("td", { class: "c-fit c-mono c-r " + statusClass(r.status) }, String(r.status)),
+          el("td", { class: "c-fit c-mono c-r" + (r.status >= 500 ? " st-5" : "") }, dur(r.duration_ms)));
+        const go = () => { location.hash = "requests/" + r.id; };
+        tr.addEventListener("click", go);
+        tr.addEventListener("keydown", activate(go));
+        return tr;
       });
-      const m = o.memory || {};
-      const https = (o.app_url || "").startsWith("https:");
-      const metric = (k, v, s) => el("div", { class: "card metric" }, el("div", { class: "metric__k" }, k), el("div", { class: "metric__v" }, v), el("div", { class: "metric__s" }, s || " "));
-      const subs = Object.entries(o.subsystems || {}).sort(([a], [b]) => a.localeCompare(b));
-      const hero = el("div", { class: "card hero" },
-        el("div", { class: "hero__top" },
-          o.app_url ? el("a", { class: "urlpill", href: o.app_url, target: "_blank", rel: "noopener", style: "height:32px" },
-            https ? icon("lock", 14) : null, o.app_url, icon("external", 12)) : null,
-          pill("DEV", "acc", "pill--lg"),
-          el("span", { class: "pill pill--lg" }, icon("clock", 12), "up " + uptime(o.uptime_seconds))),
-        el("div", { class: "hero__meta" },
-          el("span", {}, "fletch ", el("b", {}, o.version)),
-          el("span", {}, "go ", el("b", {}, (o.go_version || "").replace(/^go/, ""))),
-          el("span", {}, "pid ", el("b", {}, String(o.pid))),
-          el("span", {}, "started ", el("b", {}, clock(o.started, false))),
-          el("span", { class: "truncate", title: o.working_dir }, "cwd ", el("b", {}, o.working_dir)),
-          o.tls && o.tls.enabled ? el("span", { class: "truncate", title: (o.tls.hosts || []).join(", ") }, "tls ", el("b", {}, (o.tls.hosts || []).join(" "))) : null,
-          o.tls && o.tls.ca_file ? el("span", { class: "truncate", title: o.tls.ca_file }, "ca ", el("b", {}, o.tls.ca_file)) : null),
-        el("div", { class: "hero__pills" }, pills));
-      const metrics = el("div", { class: "metrics" },
-        metric("Goroutines", num(o.goroutines)),
-        metric("Heap in use", bytes(m.heap_alloc_bytes), "sys " + bytes(m.sys_bytes)),
-        metric("GC cycles", num(m.num_gc)),
-        metric("Requests", num(o.requests), `${num(o.routes)} routes · ${num(o.live_pages)} live`));
-      const table = subs.length
-        ? el("div", { class: "tblwrap" }, el("table", { class: "tbl" },
-          el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Subsystem"), el("th", { class: "c-fit" }, "Provider"), el("th", { class: "c-flex" }, "Settings"))),
-          el("tbody", {}, subs.map(([name, s]) => {
-            const settings = Object.entries(s.settings || {}).map(([k, v]) => `${k}=${v}`);
-            if (s.store) settings.push("store=" + s.store);
-            if (s.processor) settings.push("processor=" + s.processor);
-            const text = settings.join("  ");
-            return el("tr", {}, el("td", {}, name), el("td", { class: "c-mono" }, s.provider || ""), el("td", { class: "c-dim c-flex", title: text }, text));
-          }))))
-        : empty("No subsystems registered.");
-      c.root.replaceChildren(hero, metrics, el("div", { class: "section" }, el("h2", { class: "section__h" }, "Subsystems"), table));
+      const reqCard = el("div", { class: "card" },
+        el("div", { class: "cardhead" }, "Recent requests", spacer(), el("span", { class: "note" }, el("span", { class: "st-2" }, "● "), "streaming"), el("a", { href: "#requests" }, "Open panel →")),
+        reqRows.length ? el("table", { class: "tbl" }, el("tbody", {}, reqRows)) : empty("No requests yet", "Open the app; every request shows up here."),
+        el("div", { class: "cardhead note" }, `Ring buffer holds the last 200 requests · cleared on restart`));
+      const slowest = insights ? insights.slowest.slice(0, 5) : [];
+      const dup = insights && insights.duplicates.length ? insights.duplicates[0] : null;
+      const qCard = el("div", { class: "card" },
+        el("div", { class: "cardhead" }, "Slowest Nock queries", spacer(), el("a", { href: "#queries" }, "Open panel →")),
+        slowest.length ? el("table", { class: "tbl" }, el("tbody", {}, slowest.map((q) => el("tr", { class: q.duration_ms >= insights.slow_ms ? "row--warn" : "" },
+          el("td", { class: "c-fit" }, verb((q.sql.trim().split(/\s+/)[0] || q.op).toUpperCase())),
+          el("td", { class: "c-flex c-mono", title: q.sql }, q.sql),
+          el("td", { class: "c-fit c-dim hide-md" }, baseName(q.caller)),
+          el("td", { class: "c-fit c-mono c-r" + (q.duration_ms >= insights.slow_ms ? " st-4" : "") }, dur(q.duration_ms)))))) : empty(insights ? "No statements yet" : "No Nock database", insights ? "" : "Configure fletch.WithNock to see statements here."),
+        dup ? el("div", { class: "cardhead note" }, icon("alert", 12), `${dup.group.count} identical reads in one request — load them in one statement (nock.Preload) instead of a loop.`) : null);
+      c.root.replaceChildren(kpis, chart, el("div", { class: "twocol" }, reqCard, qCard));
     };
-    if (store.overview) draw(store.overview);
+    const processStart = (o) => new Date(o.started).getTime();
+    const loadExtras = async () => {
+      const [qi, jb] = await Promise.allSettled([get("query-insights"), get("jobs?limit=1")]);
+      insights = qi.status === "fulfilled" ? qi.value : null;
+      jobs = jb.status === "fulfilled" ? jb.value : null;
+      draw();
+    };
     c.on("overview", draw);
-    const o = await refreshOverview();
-    if (!store.overview || c.dead) return;
-    if (!c.root.querySelector(".hero")) draw(o);
+    c.on("request", debounce(draw, 250));
+    c.on("query", debounce(loadExtras, 1000));
+    c.on("mail", draw);
+    c.every(5000, () => { refreshOverview(); loadExtras(); });
+    await refreshOverview();
+    await loadExtras();
   },
 };
 
@@ -812,48 +872,188 @@ VIEWS.routes = {
 
 // ----------------------------------------------------------------- requests
 
+const SQL_KW = /\b(SELECT|FROM|WHERE|AND|OR|JOIN|LEFT|RIGHT|INNER|OUTER|ON|GROUP BY|ORDER BY|LIMIT|OFFSET|INSERT INTO|VALUES|UPDATE|SET|DELETE FROM|RETURNING|WITH|AS|IN|IS|NOT|NULL|HAVING|UNION|DISTINCT|CASE|WHEN|THEN|ELSE|END)\b/gi;
+// sqlBlock shows SQL with keywords set bold and a line break before the
+// main clauses; it only builds text nodes.
+function sqlBlock(sql) {
+  const text = sql.replace(/\s+/g, " ").trim().replace(/\s(FROM|WHERE|GROUP BY|ORDER BY|LIMIT|RETURNING|JOIN|LEFT JOIN|VALUES|SET)\s/gi, "\n$1 ");
+  const pre = el("pre", { class: "sql" });
+  let last = 0;
+  for (const m of text.matchAll(SQL_KW)) {
+    if (m.index > last) pre.append(text.slice(last, m.index));
+    pre.append(el("span", { class: "kw" }, m[0].toUpperCase()));
+    last = m.index + m[0].length;
+  }
+  pre.append(text.slice(last));
+  return pre;
+}
+async function explainInto(slot, id) {
+  slot.replaceChildren(loadbar());
+  try {
+    const p = await send("queries/explain", { id });
+    slot.replaceChildren(el("div", { class: "plan" }, (p.plan || []).join("\n") || "(empty plan)"));
+  } catch (e) {
+    slot.replaceChildren(banner("warn", e.message));
+  }
+}
+function queryCard(q, o = {}) {
+  const slot = el("div");
+  const head = el("div", { class: "qcard__head" },
+    o.count > 1 ? el("span", { class: "pill dupbadge mono" }, `${o.count}× duplicate`) : null,
+    q.duration_ms >= (o.slow ?? Infinity) ? el("span", { class: "pill slowbadge mono" }, "slow") : null,
+    q.error ? pill("error", "err") : null,
+    el("span", { class: "mono" }, baseName(q.caller)),
+    el("span", { class: "num" }, o.count > 1 ? `${dur(o.total)} total` : dur(q.duration_ms)));
+  const isRead = /^\s*(select|with)\b/i.test(q.sql);
+  return el("div", { class: "qcard" }, head, sqlBlock(q.sql),
+    q.args && q.args.length ? kv(q.args.map((v, i) => ["$" + (i + 1), v])) : null,
+    q.error ? el("div", { class: "st-5 mono" }, q.error) : null,
+    el("div", { class: "rowacts", style: "justify-content:flex-start" },
+      isRead ? btn("EXPLAIN", { icon: "sql", onclick: () => explainInto(slot, q.id) }) : null,
+      copyBtn(() => q.sql, "Copy SQL")),
+    slot);
+}
+const KIND_LABEL = { query: "sql", http: "http", cache: "cache", render: "crest", job: "quiver", mail: "mail", gate: "gate", log: "log", dump: "dump" };
+const KIND_TONE = { http: "info", job: "acc", mail: "acc", gate: "warn" };
+function timelineView(rd) {
+  const total = Math.max(rd.duration_ms, 0.001);
+  if (!rd.timeline.length) return empty("Nothing recorded for this request", "Statements, logs, dumps, mail, jobs, HTTP calls, cache operations, renders, and gate decisions tied to its request ID show up here.");
+  return el("div", { class: "timeline" }, rd.timeline.map((it) => {
+    const bar = el("span");
+    bar.style.left = Math.min(100, (it.offset_ms / total) * 100) + "%";
+    bar.style.width = Math.max(0.5, Math.min(100, (it.duration_ms / total) * 100)) + "%";
+    const cls = "tlrow" + (it.status === "slow" ? " tlrow--slow" : it.status === "error" || it.error ? " tlrow--error" : it.status === "deny" ? " tlrow--deny" : "");
+    const label = it.kind === "gate" ? `${it.status} ${it.label}${it.detail && it.detail.subject ? " · " + it.detail.subject : ""}${it.detail && it.detail.reason ? " — " + it.detail.reason : ""}`
+      : it.kind === "cache" ? `${it.label} · ${it.status}` : it.kind === "http" ? `${it.label} → ${it.status}` : it.label;
+    return el("div", { class: cls, title: it.error || label },
+      el("span", { class: "tlrow__off" }, "+" + dur(it.offset_ms)),
+      el("span", { class: "pill kindtag pill--" + (it.status === "deny" || it.status === "error" ? "err" : KIND_TONE[it.kind] || "") }, KIND_LABEL[it.kind] || it.kind),
+      el("span", { class: "tlrow__label" }, label),
+      el("span", { class: "tlrow__dur" }, it.duration_ms ? dur(it.duration_ms) : ""),
+      el("span"), el("span"), el("div", { class: "tlrow__bar" }, bar));
+  }));
+}
+function handlerBar(rd) {
+  const b = rd.breakdown, total = Math.max(b.total_ms, 0.001);
+  const parts = [["other", "router + middleware + handler", b.other_ms, "var(--line-strong)"], ["query", `nock queries (${b.queries})`, b.query_ms, "var(--text-ghost)"],
+    ["http", "outbound HTTP", b.http_ms, "var(--err)"], ["render", "crest render", b.render_ms, "var(--accent-solid)"]];
+  const bar = el("div", { class: "hbar", role: "img", "aria-label": "time in handler" }, parts.filter((p) => p[2] > 0).map(([k, , ms]) => {
+    const sp = el("span", { class: "hbar__" + k });
+    sp.style.width = (ms / total) * 100 + "%";
+    return sp;
+  }));
+  return el("div", { class: "section" },
+    el("div", { class: "qcard__head" }, el("span", { class: "eyebrow" }, "Time in handler"), el("span", { class: "num" }, dur(b.total_ms) + " total")),
+    bar,
+    el("div", { class: "legend" }, parts.map(([, label, ms, color]) => {
+      const sw = el("span", { class: "legend__sw" });
+      sw.style.background = color;
+      return el("div", { class: "legend__row" }, sw, label, el("span", { class: "num" }, dur(ms)));
+    })));
+}
+function framesView(frames, raw) {
+  if (!frames || !frames.length) return raw ? el("pre", { class: "pre errstack" }, raw) : null;
+  return el("div", { class: "frames" }, frames.map((f) => el("div", { class: "frame" + (f.app ? " frame--app" : "") },
+    el("div", {}, f.func), el("div", { class: "frame__loc" }, `${f.file}:${f.line}`))));
+}
+function curlOf(rd) {
+  const url = (store.overview && store.overview.app_url ? store.overview.app_url.replace(/\/$/, "") : "") + rd.path;
+  const q = rd.query ? "?" + Object.entries(rd.query).flatMap(([k, vs]) => vs.map((v) => encodeURIComponent(k) + "=" + encodeURIComponent(v))).join("&") : "";
+  const hs = Object.entries(rd.request_headers || {}).filter(([k]) => !/^(host|content-length|connection)$/i.test(k)).map(([k, v]) => ` -H '${k}: ${(v || []).join(", ").replace(/'/g, "'\\''")}'`);
+  return `curl -X ${rd.method} '${url}${q}'${hs.join("")}`;
+}
+async function showRequestDetail(r, onClose) {
+  const body = el("div", { class: "stack", style: "padding:0" }, loadbar());
+  openDrawer([el("div", { class: "reqhead" },
+    el("span", { class: "eyebrow" }, "Request detail"),
+    el("div", { class: "reqhead__path" }, verb(r.method), el("span", { class: "truncate", title: r.path }, r.path)),
+    el("div", { class: "reqhead__id" }, `${r.request_id || "no request id"} · ${clock(r.time)}`))], [body], onClose);
+  let rd;
+  try { rd = await get("requests/" + r.id); } catch (e) { body.replaceChildren(errorBanner(e)); return; }
+  const tabs = [["timeline", "Timeline", rd.timeline.length]];
+  if (rd.panic || rd.stack || rd.exception) tabs.unshift(["panic", rd.panic ? "Panic" : "Error", null]);
+  tabs.push(["headers", "Headers", null]);
+  if (rd.query && Object.keys(rd.query).length) tabs.push(["form", "Query", Object.keys(rd.query).length]);
+  tabs.push(["queries", "Queries", rd.queries.length], ["logs", "Logs", rd.logs.length], ["dumps", "Dumps", rd.dumps.length]);
+  const hdrs = (h) => kv(Object.entries(h || {}).sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => [k, (v || []).join(", ")]));
+  const panes = {
+    timeline: () => timelineView(rd),
+    panic: () => el("div", { class: "stack", style: "padding:0" },
+      rd.panic || rd.error ? el("div", { class: "panicbox" }, el("div", { class: "panicbox__msg" }, rd.panic || rd.error),
+        el("div", {}, rd.panic ? "Recovered by fletch.Recover — the response was replaced with 500." : `Answered ${rd.status}.`)) : null,
+      rd.exception ? el("div", { class: "note" }, `Seen ${rd.exception.count}× · first ${clock(rd.exception.first_seen)} · group `, el("a", { href: "#exceptions/" + rd.exception.fingerprint }, rd.exception.fingerprint)) : null,
+      framesView(rd.frames, rd.stack),
+      rd.frames && rd.frames.length ? el("div", { class: "hint" }, icon("alert", 12), "Frames in your own module are bold; Fletch and standard library frames are dimmed.") : null),
+    headers: () => el("div", { class: "stack", style: "padding:0" }, section("Request headers", hdrs(rd.request_headers)), section("Response headers", hdrs(rd.response_headers)),
+      section("Connection", kv([["Remote", rd.remote_addr], ["Size", bytes(rd.bytes)], ["Time", abs(rd.time)]]))),
+    form: () => hdrs(rd.query),
+    queries: () => rd.queries.length ? el("div", { class: "stack", style: "padding:0" },
+      rd.query_groups.filter((g) => g.duplicate).map((g) => el("div", { class: "hint" }, icon("alert", 12), `${g.count} statements share one shape (${dur(g.total_ms)} total) — likely an N+1 loop; load them in one statement with nock.Preload.`)),
+      rd.query_groups.map((g) => queryCard(rd.queries.find((q) => q.id === g.query_ids[0]), { count: g.count, total: g.total_ms, slow: rd.slow_ms })))
+      : empty("No statements", "Nock statements run with this request's context show up here."),
+    logs: () => rd.logs.length ? el("div", { class: "logs" }, rd.logs.map((l) => el("div", { class: "logline" },
+      el("span", { class: "logline__t" }, clock(l.time)), " ", pill(l.level, LEVEL_TONE[l.level] || ""), " ", el("span", { class: "logline__m" }, l.message)))) : empty("No logs", "slog records logged with this request's context show up here."),
+    dumps: () => rd.dumps.length ? el("div", { class: "stack", style: "padding:0" }, rd.dumps.map((d) => el("div", { class: "qcard" },
+      el("div", { class: "qcard__head" }, el("span", { class: "mono" }, `${baseName(d.file)}:${d.line}`)), d.values.map((v) => v.json !== undefined ? tree(v.json, 2) : el("pre", { class: "pre" }, v.text))))) : empty("No dumps", "fletch.DumpCtx(ctx, ...) calls show up here."),
+  };
+  const list = el("div", { class: "tabs", role: "tablist", style: "margin:0 -20px;padding:0 20px" });
+  const pane = el("div", { role: "tabpanel" });
+  const pick = (id) => {
+    for (const t of list.children) t.setAttribute("aria-selected", String(t.dataset.tab === id));
+    pane.replaceChildren(panes[id]());
+  };
+  for (const [id, label, n] of tabs) {
+    list.append(el("button", { type: "button", class: "tab", role: "tab", "data-tab": id, onclick: () => pick(id) }, label, n ? pill(String(n)) : null));
+  }
+  const alert = rd.status >= 500 || rd.panic
+    ? el("div", { class: "alertrow" }, icon("alert", 14), `${rd.status} · ${rd.panic ? "panic recovered by fletch.Recover" : rd.error || "server error"}`, el("span", { class: "num" }, dur(rd.duration_ms)))
+    : rd.query_groups.some((g) => g.duplicate) ? el("div", { class: "alertrow alertrow--warn" }, icon("alert", 14), "Duplicate statements in this request", el("span", { class: "num" }, dur(rd.duration_ms)))
+      : null;
+  const foot = el("div", { class: "drawer__foot", style: "margin:0 -20px -20px" },
+    btn("Copy as cURL", { icon: "copy", onclick: async () => { toast((await copyText(curlOf(rd))) ? "Copied cURL" : "Copy failed", "ok"); } }),
+    btn("Copy request ID", { onclick: async () => { await copyText(rd.request_id || ""); } }),
+    spacer(), pill(String(rd.status), statusTone(rd.status), "pill--s"));
+  body.replaceChildren(alert, handlerBar(rd), list, pane, foot);
+  wireTabs(list, pane);
+  pick(tabs[0][0]);
+}
+
 VIEWS.requests = {
   title: "Requests",
   cls: "view--flush",
   async mount(c) {
-    let q = "", paused = false, pending = 0, selectedId = null;
+    let q = "", cls = "all", hideAssets = false, paused = false, pending = 0, selectedId = null;
     const body = el("tbody");
     const wrap = el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
       el("thead", {}, el("tr", {},
-        el("th", { class: "c-fit" }, "Time"), el("th", { class: "c-fit" }, "Method"), el("th", { class: "c-flex" }, "Path"),
-        el("th", { class: "c-fit" }, "Status"), el("th", { class: "c-fit c-r" }, "Duration"),
-        el("th", { class: "c-fit c-r hide-md" }, "Size"), el("th", { class: "c-fit hide-lg" }, "Request ID"))), body));
-    const matches = (r) => !q || `${r.method} ${r.path} ${r.status}`.toLowerCase().includes(q);
-    const hdrs = (h) => kv(Object.entries(h || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, (v || []).join(", ")]));
-    const show = (r, tr) => {
+        el("th", { class: "c-fit" }, "Time"), el("th", { class: "c-fit" }, "Verb"), el("th", { class: "c-flex" }, "Path"),
+        el("th", { class: "c-fit c-r" }, "St"), el("th", { class: "c-fit c-r" }, "Dur"),
+        el("th", { class: "c-fit c-r hide-md" }, "Size"), el("th", { class: "c-fit c-r" }, "Q"))), body));
+    const matches = (r) => (!q || `${r.method} ${r.path} ${r.status} ${r.request_id || ""}`.toLowerCase().includes(q))
+      && (cls === "all" || String(r.status)[0] === cls[0]) && !(hideAssets && /^\/(assets|static|_fletch\/assets)\//.test(r.path));
+    const select = (r, tr) => {
       selectedId = r.id;
       body.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
-      tr.setAttribute("aria-selected", "true");
-      const sections = [
-        section("Summary", kv([["Time", abs(r.time)], ["Duration", dur(r.duration_ms)], ["Size", bytes(r.bytes)], ["Request ID", r.request_id], ["Remote", r.remote_addr]])),
-      ];
-      if (r.error || r.panic || r.stack) {
-        sections.push(section("Error", kv([["Error", r.error], ["Panic", r.panic]]), r.stack ? el("pre", { class: "pre errstack" }, r.stack) : null));
-      }
-      if (r.query && Object.keys(r.query).length) sections.push(section("Query params", hdrs(r.query)));
-      sections.push(section("Request headers", hdrs(r.request_headers)), section("Response headers", hdrs(r.response_headers)));
-      openDrawer([pill(r.method, methodTone[r.method], "pill--m"), el("span", { class: "mono truncate", title: r.path }, r.path), pill(String(r.status), statusTone(r.status), "pill--s")],
-        sections, () => { selectedId = null; tr.removeAttribute("aria-selected"); if (tr.isConnected) tr.focus(); });
+      if (tr) tr.setAttribute("aria-selected", "true");
+      showRequestDetail(r, () => { selectedId = null; if (tr) { tr.removeAttribute("aria-selected"); if (tr.isConnected) tr.focus(); } });
     };
     const rowFor = (r, flash) => {
       const tr = el("tr", { class: "clickable" + (flash ? " flash" : ""), tabindex: "0", dataset: { id: r.id }, "aria-selected": r.id === selectedId ? "true" : null },
-        el("td", { class: "c-fit c-dim", title: abs(r.time) }, clock(r.time)),
-        el("td", {}, pill(r.method, methodTone[r.method], "pill--m")),
+        el("td", { class: "c-fit c-mono", title: abs(r.time) }, clock(r.time).slice(0, 10)),
+        el("td", {}, verb(r.method)),
         el("td", { class: "c-flex c-mono", title: r.path }, r.path),
-        el("td", {}, pill(String(r.status), statusTone(r.status), "pill--s")),
-        el("td", { class: "c-fit c-r c-mono" }, dur(r.duration_ms)),
+        el("td", { class: "c-fit c-r c-mono " + statusClass(r.status) }, String(r.status)),
+        el("td", { class: "c-fit c-r c-mono" + (r.status >= 500 ? " st-5" : "") }, dur(r.duration_ms)),
         el("td", { class: "c-fit c-r c-mono hide-md" }, bytes(r.bytes)),
-        el("td", { class: "c-fit c-dim hide-lg" }, r.request_id || ""));
-      tr.addEventListener("click", () => show(r, tr));
-      tr.addEventListener("keydown", activate(() => show(r, tr)));
+        el("td", { class: "c-fit c-r c-mono" }, String(r.query_count || 0)));
+      tr.addEventListener("click", () => select(r, tr));
+      tr.addEventListener("keydown", activate(() => select(r, tr)));
       return tr;
     };
     const countNote = el("span", { class: "note" });
+    const fivexx = () => store.requests.filter((r) => r.status >= 500).length;
+    const classSeg = el("span");
+    const drawSeg = () => classSeg.replaceChildren(seg([["all", "All"], ["2xx", "2xx"], ["3xx", "3xx"], ["4xx", "4xx"], ["5xx", "5xx" + (fivexx() ? " · " + fivexx() : "")]], cls, (v) => { cls = v; draw(); }));
     const draw = () => {
       const rows = store.requests.filter(matches).map((r) => rowFor(r, false));
       body.replaceChildren(...rows);
@@ -863,17 +1063,21 @@ VIEWS.requests = {
           : empty("No requests yet", "Open the app at ", code(store.overview ? store.overview.app_url : "the app URL"), "; every request it serves shows up here."))));
       }
       countNote.textContent = `${store.requests.length} kept · newest first`;
+      drawSeg();
     };
-    const pauseBtn = btn("Pause", { icon: "pause", onclick: () => {
+    const pauseBtn = btn("Pause stream", { icon: "pause", onclick: () => {
       paused = !paused;
       if (!paused) { pending = 0; draw(); }
       drawPause();
     } });
     const drawPause = () => {
-      pauseBtn.replaceChildren(icon(paused ? "play" : "pause"), paused ? "Resume" : "Pause", paused && pending ? pill(`${pending} new`, "acc") : null);
+      pauseBtn.replaceChildren(icon(paused ? "play" : "pause"), paused ? "Resume stream" : "Pause stream", paused && pending ? pill(`${pending} new`, "acc") : null);
     };
+    const assetsSwitch = el("button", { type: "button", class: "switch", role: "switch", "aria-checked": "false", "aria-label": "Hide /assets" });
+    assetsSwitch.addEventListener("click", () => { hideAssets = !hideAssets; assetsSwitch.setAttribute("aria-checked", String(hideAssets)); draw(); });
     c.on("request", (r) => {
       if (paused) { pending++; drawPause(); return; }
+      drawSeg();
       if (!matches(r)) return;
       const first = body.firstElementChild;
       if (first && !first.dataset.id) body.replaceChildren();
@@ -881,10 +1085,20 @@ VIEWS.requests = {
       while (body.children.length > 200) body.lastElementChild.remove();
       countNote.textContent = `${store.requests.length} kept · newest first`;
     });
-    c.on("reset", draw);
+    let wanted = "";
+    const openSub = (sub) => {
+      const r = store.requests.find((x) => String(x.id) === sub);
+      wanted = r ? "" : sub;
+      if (r) select(r, body.querySelector(`tr[data-id="${r.id}"]`));
+    };
+    c.on("reset", () => { draw(); if (wanted) openSub(wanted); });
+    c.onSub = openSub;
+    c.meta(store.overview ? store.overview.app_url : "");
+    c.on("overview", (o) => c.meta(o.app_url));
     c.root.append(
       el("div", { class: "pane__bar" },
-        searchBox("Filter method, path, status", (v) => { q = v.toLowerCase(); draw(); }),
+        searchBox("Filter by path, status, request id…", (v) => { q = v.toLowerCase(); draw(); }),
+        classSeg, el("label", { class: "confirm" }, assetsSwitch, "Hide /assets"),
         spacer(), countNote, pauseBtn,
         confirmAction({
           label: "Clear", icon: "trash", prompt: () => `Clear ${store.requests.length} requests?`, confirmLabel: "Clear",
@@ -892,6 +1106,115 @@ VIEWS.requests = {
         })),
       wrap);
     draw();
+    if (c.sub) openSub(c.sub);
+  },
+};
+
+// ------------------------------------------------------------------ queries
+
+VIEWS.queries = {
+  title: "Queries",
+  cls: "view--flush",
+  async mount(c) {
+    c.root.append(loadbar());
+    let view = "all", q = "";
+    const slot = el("div", { class: "fill" });
+    const note = el("span", { class: "note" });
+    const draw = async () => {
+      let ins;
+      try { ins = await get("query-insights"); } catch (e) { slot.replaceChildren(errorBanner(e, draw)); return; }
+      if (c.dead) return;
+      let all = [];
+      try { all = await get("queries"); } catch { all = []; }
+      c.meta(`${ins.total} kept · slow ≥ ${ins.slow_ms} ms`);
+      note.textContent = `${ins.duplicates.length} duplicate groups · ${ins.slow.length} slow`;
+      if (view === "dups") {
+        slot.replaceChildren(ins.duplicates.length ? el("div", { class: "stack" }, ins.duplicates.map((d) => el("div", { class: "section" },
+          el("div", { class: "qcard__head" }, el("span", { class: "eyebrow" }, "request"), el("a", { class: "mono", href: "#requests/" + (store.requests.find((r) => r.request_id === d.request_id) || {}).id }, d.request_id)),
+          queryCard(all.find((x) => x.id === d.group.query_ids[0]) || { sql: d.group.sql, caller: d.group.caller, duration_ms: d.group.max_ms, id: d.group.query_ids[0] }, { count: d.group.count, total: d.group.total_ms, slow: ins.slow_ms }))))
+          : empty("No duplicate statements", "A statement shape run more than once in one request — the usual N+1 — shows up here."));
+        return;
+      }
+      const list = (view === "slow" ? ins.slow : all).filter((x) => !q || `${x.sql} ${x.caller}`.toLowerCase().includes(q));
+      if (!list.length) { slot.replaceChildren(empty(view === "slow" ? "No slow statements" : "No statements yet", view === "slow" ? `Nothing took ${ins.slow_ms} ms or more.` : "Statements run through the app's Nock database show up here.")); return; }
+      const shapeCounts = new Map();
+      for (const x of all) if (x.request_id) { const k = x.request_id + "\u0000" + x.shape; shapeCounts.set(k, (shapeCounts.get(k) || 0) + 1); }
+      const body = el("tbody", {}, list.map((x) => {
+        const dupN = x.request_id ? shapeCounts.get(x.request_id + "\u0000" + x.shape) || 1 : 1;
+        const tr = el("tr", { class: "clickable" + (x.duration_ms >= ins.slow_ms ? " row--warn" : ""), tabindex: "0" },
+          el("td", { class: "c-fit c-mono" }, clock(x.time).slice(0, 10)),
+          el("td", { class: "c-fit" }, verb((x.sql.trim().split(/\s+/)[0] || x.op).toUpperCase())),
+          el("td", { class: "c-flex c-mono", title: x.sql }, x.sql),
+          el("td", { class: "c-fit" }, dupN > 1 ? el("span", { class: "pill dupbadge mono" }, `${dupN}×`) : null, x.duration_ms >= ins.slow_ms ? el("span", { class: "pill slowbadge mono" }, "slow") : null),
+          el("td", { class: "c-fit c-dim hide-md" }, baseName(x.caller)),
+          el("td", { class: "c-fit c-r c-mono" + (x.duration_ms >= ins.slow_ms ? " st-4" : "") }, dur(x.duration_ms)));
+        const open = () => openDrawer([el("div", { class: "reqhead" }, el("span", { class: "eyebrow" }, "Statement"), el("div", { class: "reqhead__id" }, `#${x.id} · ${clock(x.time)} · ${x.request_id || "no request"}`))],
+          [queryCard(x, { count: dupN, total: dupN * x.duration_ms, slow: ins.slow_ms })]);
+        tr.addEventListener("click", open);
+        tr.addEventListener("keydown", activate(open));
+        return tr;
+      }));
+      slot.replaceChildren(el("div", { class: "tblwrap" }, el("table", { class: "tbl" },
+        el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Time"), el("th", { class: "c-fit" }, "Op"), el("th", { class: "c-flex" }, "SQL"), el("th", { class: "c-fit" }, ""), el("th", { class: "c-fit hide-md" }, "Caller"), el("th", { class: "c-fit c-r" }, "Dur"))), body)));
+    };
+    c.root.replaceChildren(el("div", { class: "pane__bar" },
+      searchBox("Filter SQL or caller", (v) => { q = v.toLowerCase(); draw(); }),
+      seg([["all", "All"], ["slow", "Slow"], ["dups", "Duplicates"]], view, (v) => { view = v; draw(); }),
+      spacer(), note, btn("Refresh", { icon: "refresh", onclick: draw })), slot);
+    c.on("query", debounce(draw, 800));
+    await draw();
+  },
+};
+
+// --------------------------------------------------------------- exceptions
+
+VIEWS.exceptions = {
+  title: "Exceptions",
+  cls: "view--flush",
+  async mount(c) {
+    c.root.append(loadbar());
+    const slot = el("div", { class: "fill" });
+    const open = (g, tr) => {
+      body.querySelectorAll("tr[aria-selected]").forEach((x) => x.removeAttribute("aria-selected"));
+      if (tr) tr.setAttribute("aria-selected", "true");
+      openDrawer([el("div", { class: "reqhead" }, el("span", { class: "eyebrow" }, g.source === "panic" ? "Panic group" : "Error group"),
+        el("div", { class: "reqhead__path" }, el("span", { class: "truncate" }, g.type)), el("div", { class: "reqhead__id" }, g.fingerprint))], [
+        el("div", { class: "panicbox" }, el("div", { class: "panicbox__msg" }, g.message)),
+        kv([["Occurrences", num(g.count)], ["First seen", abs(g.first_seen)], ["Last seen", abs(g.last_seen)], ["Top app frame", g.location]]),
+        section("Requests", el("div", { class: "frames" }, (g.request_ids || []).slice().reverse().map((id) => {
+          const r = store.requests.find((x) => x.request_id === id);
+          return r ? el("a", { class: "mono", href: "#requests/" + r.id }, `${id} · ${r.method} ${r.path}`) : el("span", { class: "mono dim" }, id + " (no longer kept)");
+        }))),
+        g.frames && g.frames.length ? section("Stack", framesView(g.frames)) : el("div", { class: "note" }, "Errors returned by handlers carry no stack; they group by type and message."),
+      ], () => { if (tr) tr.removeAttribute("aria-selected"); });
+    };
+    let body = el("tbody");
+    const draw = (groups) => {
+      if (c.dead) return;
+      c.meta(`${groups.length} groups`);
+      if (!groups.length) { slot.replaceChildren(empty("No exceptions", "Panics and errors answered with a 5xx status group here by type and top app frame.")); return; }
+      body = el("tbody", {}, groups.map((g) => {
+        const tr = el("tr", { class: "clickable", tabindex: "0" },
+          el("td", { class: "c-fit" }, pill(g.source, g.source === "panic" ? "err" : "warn")),
+          el("td", { class: "c-flex" }, el("div", { class: "exc" }, el("span", { class: "exc__type" }, g.type), el("span", { class: "exc__msg", title: g.message }, g.message), g.location ? el("span", { class: "exc__loc" }, g.location) : null)),
+          el("td", { class: "c-fit c-r c-mono" }, num(g.count)),
+          el("td", { class: "c-fit c-mono hide-md", title: abs(g.first_seen) }, rel(g.first_seen)),
+          el("td", { class: "c-fit c-mono", title: abs(g.last_seen) }, rel(g.last_seen)));
+        tr.addEventListener("click", () => open(g, tr));
+        tr.addEventListener("keydown", activate(() => open(g, tr)));
+        return tr;
+      }));
+      slot.replaceChildren(el("div", { class: "tblwrap" }, el("table", { class: "tbl" },
+        el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Kind"), el("th", { class: "c-flex" }, "Exception"), el("th", { class: "c-fit c-r" }, "Count"), el("th", { class: "c-fit hide-md" }, "First seen"), el("th", { class: "c-fit" }, "Last seen"))), body)));
+      if (c.sub) { const g = groups.find((x) => x.fingerprint === c.sub); if (g) open(g, null); c.sub = ""; }
+    };
+    c.onSub = (sub) => { const g = (store.exceptionGroups || []).find((x) => x.fingerprint === sub); if (g) open(g, null); };
+    c.root.replaceChildren(el("div", { class: "pane__bar" }, el("span", { class: "note" }, "Grouped by type and top app frame"), spacer(),
+      confirmAction({ label: "Clear", icon: "trash", prompt: () => `Clear ${(store.exceptionGroups || []).length} groups?`, confirmLabel: "Clear",
+        onConfirm: async () => { await send("exceptions/clear"); await refreshExceptions(); closeDrawer(); } })), slot);
+    c.on("exceptions", draw);
+    await refreshExceptions();
+    draw(store.exceptionGroups || []);
   },
 };
 
@@ -1910,6 +2233,16 @@ function purgePrompt(state, kind, listed, total, searching, queue) {
   const what = scoped ? `${num(n)}${more} ${state} ${kind ? kind + " " : ""}job${n === 1 && !more ? "" : "s"}${where}` : n === 1 ? `the 1 ${state} job` : `all ${num(n)} ${state} jobs`;
   return { count: n, text: `Purge ${what}?${searching ? " The search filter does not limit it." : ""}` };
 }
+// scheduleHistory lists the kept runs of the named schedule, newest first.
+async function scheduleHistory(name) {
+  let runs;
+  try { runs = (await get("schedule-runs")).runs || []; } catch (e) { return banner("warn", e.message); }
+  runs = runs.filter((r) => r.name === name);
+  if (!runs.length) return el("div", { class: "note" }, "No runs seen since the dashboard started.");
+  return el("div", { class: "stack", style: "padding:0" }, runs.map((r) => el("div", { class: "qcard" + (r.status === "error" ? " row--err" : "") },
+    el("div", { class: "qcard__head" }, el("b", { class: r.status === "error" ? "st-5" : "" }, `Attempt ${r.attempt} · ${clock(r.time, false)}`), el("span", { class: "mono" }, r.job_id), el("span", { class: "num" }, dur(r.duration_ms))),
+    r.error ? el("div", { class: "mono st-5" }, r.error) : el("div", { class: "note" }, "completed"))));
+}
 const JOB_STATES = ["pending", "running", "failed", "completed", "cancelled"];
 const JOB_TONE = { pending: "info", running: "acc", failed: "err", completed: "ok", cancelled: "warn" };
 const JOB_LABEL = { pending: "Pending", running: "Running", failed: "Dead", completed: "Completed", cancelled: "Cancelled", all: "All", scheduled: "Scheduled" };
@@ -1953,6 +2286,7 @@ VIEWS.jobs = {
         j.tags && j.tags.length ? section("Tags", el("div", { class: "rowacts" }, j.tags.map((t) => pill(t, "")))) : null,
         j.meta && Object.keys(j.meta).length ? section("Meta", kv(Object.entries(j.meta))) : null,
         j.error ? section("Error", el("pre", { class: "pre errstack" }, j.error)) : null,
+        j.meta && j.meta["quiver.schedule"] ? section("Schedule runs", (() => { const h = el("div", {}, loadbar()); scheduleHistory(j.meta["quiver.schedule"]).then((n) => h.replaceChildren(n)); return h; })()) : null,
         section("Payload", j.payload === undefined || j.payload === null ? el("span", { class: "nl" }, "null") : tree(j.payload, 2)),
       ], () => { detailId = null; tr.removeAttribute("aria-selected"); });
     };
@@ -1975,16 +2309,31 @@ VIEWS.jobs = {
       tr.addEventListener("keydown", activate(() => openJob(j, tr)));
       return tr;
     };
+    const openSchedule = (sc) => {
+      const hist = el("div", {}, loadbar());
+      openDrawer([el("div", { class: "reqhead" }, el("span", { class: "eyebrow" }, "Schedule"), el("div", { class: "reqhead__path" }, el("span", { class: "truncate" }, sc.name)),
+        el("div", { class: "reqhead__id" }, `${sc.spec}${sc.kind ? " · " + sc.kind : ""}`))], [
+        kv([["Spec", sc.spec], ["Kind", sc.kind], ["Next run", sc.next ? `${abs(sc.next)} (${rel(sc.next)})` : "—"]]),
+        section("Run history", hist),
+        el("div", { class: "rowacts", style: "justify-content:flex-start" }, btn("Run now", { cls: "btn--primary", icon: "play", onclick: () => act(() => send("jobs/schedule/run", { name: sc.name }), `Queued ${sc.name}`) })),
+      ]);
+      scheduleHistory(sc.name).then((n) => hist.replaceChildren(n));
+    };
     const drawTable = () => {
       if (jobsTab === "scheduled") {
         const sc = data.schedules || [];
         if (!sc.length) { tableSlot.replaceChildren(empty("No periodic jobs", "Add one with ", code("quiver.Every(...)"), ".")); return; }
         tableSlot.replaceChildren(el("table", { class: "tbl" },
           el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Name"), el("th", { class: "c-flex" }, "Spec"), el("th", { class: "c-fit" }, "Next run"), el("th", { class: "c-fit" }, ""))),
-          el("tbody", {}, sc.map((s) => el("tr", {},
-            el("td", { class: "c-fit c-mono" }, s.name), el("td", { class: "c-flex c-mono c-dim" }, s.spec),
-            el("td", { class: "c-fit c-mono", title: s.next ? abs(s.next) : "" }, s.next ? rel(s.next) : "—"),
-            el("td", { class: "c-act" }, el("div", { class: "rowacts" }, btn("Run now", { icon: "play", onclick: () => act(() => send("jobs/schedule/run", { name: s.name }), `Queued ${s.name}`) }))))))));
+          el("tbody", {}, sc.map((s) => {
+            const tr = el("tr", { class: "clickable", tabindex: "0" },
+              el("td", { class: "c-fit c-mono" }, s.name), el("td", { class: "c-flex c-mono c-dim" }, s.spec),
+              el("td", { class: "c-fit c-mono", title: s.next ? abs(s.next) : "" }, s.next ? rel(s.next) : "—"),
+              el("td", { class: "c-act" }, el("div", { class: "rowacts" }, btn("Run now", { icon: "play", onclick: (e) => { e.stopPropagation(); act(() => send("jobs/schedule/run", { name: s.name }), `Queued ${s.name}`); } }))));
+            tr.addEventListener("click", () => openSchedule(s));
+            tr.addEventListener("keydown", activate(() => openSchedule(s)));
+            return tr;
+          }))));
         return;
       }
       const rows = visible();
@@ -1998,7 +2347,21 @@ VIEWS.jobs = {
       tableSlot.replaceChildren(el("table", { class: "tbl" },
         el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "ID"), el("th", { class: "c-fit" }, "State"), el("th", { class: "c-fit" }, "Queue"), el("th", { class: "c-fit" }, "Kind"), el("th", { class: "c-fit" }, "Attempts"),
           el("th", { class: "c-flex" }, "Error"), el("th", { class: "c-fit hide-md" }, jobsTab === "completed" || jobsTab === "cancelled" ? "Finished" : "When"), el("th", { class: "c-fit" }, ""))),
-        el("tbody", {}, rows.map(jobRow))));
+        el("tbody", {}, rows.map(jobRow))), schedulesBlock());
+    };
+    const schedulesBlock = () => {
+      const sc = data.schedules || [];
+      if (!sc.length) return null;
+      return el("table", { class: "tbl" },
+        el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Recurring schedules · quiver.Schedule"), el("th", { class: "c-flex" }, ""), el("th", { class: "c-fit c-r" }, "Next run"))),
+        el("tbody", {}, sc.map((x) => {
+          const tr = el("tr", { class: "clickable", tabindex: "0" },
+            el("td", { class: "c-fit c-mono" }, x.spec), el("td", { class: "c-flex c-mono" }, x.kind || x.name),
+            el("td", { class: "c-fit c-r c-mono", title: x.next ? abs(x.next) : "" }, x.next ? rel(x.next) : "—"));
+          tr.addEventListener("click", () => openSchedule(x));
+          tr.addEventListener("keydown", activate(() => openSchedule(x)));
+          return tr;
+        })));
     };
     const draw = () => {
       if (!data) return;
