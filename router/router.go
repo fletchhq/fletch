@@ -110,6 +110,7 @@ type state struct {
 	pool   sync.Pool
 
 	observer    Observer
+	forwarded   func(*http.Request) *http.Request
 	errReporter func(context.Context, error)
 	errMappers  []func(error) int
 	errorPage   func(*http.Request, int, error) Renderer
@@ -426,6 +427,9 @@ func (r *route) serve(c *Ctx) {
 func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	s := rt.st
 	s.freeze()
+	if s.forwarded != nil {
+		req = s.forwarded(req)
+	}
 	c := s.acquire(w, req)
 	c.st = s
 	defer s.release(c)

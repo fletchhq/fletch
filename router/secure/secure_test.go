@@ -2,6 +2,7 @@ package secure
 
 import (
 	"crypto/tls"
+	"github.com/fletchhq/fletch/router"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -62,8 +63,19 @@ func TestHSTSOnlyOverHTTPS(t *testing.T) {
 		t.Fatal("HSTS sent over plain HTTP")
 	}
 	rec, _ := serve(Default(), func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "https") })
-	if rec.Header().Get("Strict-Transport-Security") == "" {
-		t.Fatal("HSTS missing behind an HTTPS proxy")
+	if rec.Header().Get("Strict-Transport-Security") != "" {
+		t.Fatal("HSTS sent for a raw X-Forwarded-Proto")
+	}
+	for peer, want := range map[string]bool{"10.0.0.1:1": true, "203.0.113.9:1": false} {
+		h := router.ForwardedHeaders(router.PrivateRanges, router.WithForwardedProto())(New(Default())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = peer
+		req.Header.Set("X-Forwarded-Proto", "https")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Strict-Transport-Security") != ""; got != want {
+			t.Fatalf("%s: HSTS=%v want %v", peer, got, want)
+		}
 	}
 	cfg := Config{HSTSMaxAge: time.Hour, HSTSSubdomains: true, HSTSPreload: true}
 	rec, _ = serve(cfg, func(r *http.Request) { r.TLS = &tls.ConnectionState{} })
