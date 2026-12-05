@@ -3,7 +3,7 @@ package assistant
 import (
 	"context"
 
-	"github.com/fletchhq/fletch/ai"
+	"github.com/fletchhq/aikit"
 
 	"{{module}}/modules/home"
 )
@@ -25,9 +25,9 @@ type addNoteOut struct {
 }
 
 // Tools are the assistant's own tools. fletch make tool adds one.
-func Tools(notes *home.Service) []ai.Tool {
-	return []ai.Tool{
-		ai.NewTool("list_notes", "List the most recent notes.", func(ctx context.Context, in listNotesIn) (listNotesOut, error) {
+func Tools(notes *home.Service) []aikit.Tool {
+	return []aikit.Tool{
+		aikit.NewTool("list_notes", "List the most recent notes.", func(ctx context.Context, in listNotesIn) (listNotesOut, error) {
 			recent, err := notes.Recent(ctx, in.Limit)
 			if err != nil {
 				return listNotesOut{}, err
@@ -37,12 +37,12 @@ func Tools(notes *home.Service) []ai.Tool {
 				out.Notes = append(out.Notes, n.Body)
 			}
 			return out, nil
-		}, ai.ReadOnly()),
-		ai.NewTool("add_note", "Add a note. A person approves it first.", func(ctx context.Context, in addNoteIn) (addNoteOut, error) {
+		}, aikit.ReadOnly()),
+		aikit.NewTool("add_note", "Add a note. A person approves it first.", func(ctx context.Context, in addNoteIn) (addNoteOut, error) {
 			if err := notes.Add(ctx, in.Body); err != nil {
 				return addNoteOut{}, err
 			}
 			return addNoteOut{Added: true}, nil
-		}, ai.RequireApproval()),
+		}, aikit.RequireApproval()),
 	}
 }

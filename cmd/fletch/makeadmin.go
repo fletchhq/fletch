@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fletchhq/fletch"
 	"github.com/fletchhq/fletch/nock/diff"
 	nockgen "github.com/fletchhq/fletch/nock/gen"
 	"github.com/fletchhq/fletch/nock/schema"
@@ -161,7 +160,7 @@ func resourceSource(name string, t adminTarget, deps map[string]adminTarget) (sr
 	for _, c := range ts.Columns {
 		if c.References != nil {
 			if d, ok := deps[c.References.Table]; ok && !slices.ContainsFunc(params, func(p string) bool { return strings.HasPrefix(p, resourceVar(d.table.Name)+" ") }) {
-				params = append(params, fmt.Sprintf("%s *admin.Resource[%s, %s]", resourceVar(d.table.Name), d.row, d.idType))
+				params = append(params, fmt.Sprintf("%s *sight.Resource[%s, %s]", resourceVar(d.table.Name), d.row, d.idType))
 			}
 		}
 	}
@@ -175,9 +174,9 @@ func resourceSource(name string, t adminTarget, deps map[string]adminTarget) (sr
 	if title == "" {
 		title = fmt.Sprintf(`fmt.Sprintf("%s #%%v", r.%s)`, humanLabel(name), nockgen.GoName(t.pk.Name))
 	}
-	repoOpts := []string{t.col(t.pk.Name), "admin.Unscoped()"}
+	repoOpts := []string{t.col(t.pk.Name), "sight.Unscoped()"}
 	if c, ok := ts.Column("updated_at"); ok && goTypeOf(c.Type) == "time.Time" && c.NotNull {
-		repoOpts = append(repoOpts, "admin.Version("+t.col("updated_at")+")")
+		repoOpts = append(repoOpts, "sight.Version("+t.col("updated_at")+")")
 	}
 	for _, c := range ts.Columns {
 		if c.PrimaryKey {
@@ -186,9 +185,9 @@ func resourceSource(name string, t adminTarget, deps map[string]adminTarget) (sr
 		gt := goTypeOf(c.Type)
 		field := nockgen.GoName(c.Name)
 		nullable := !c.NotNull && gt != "[]byte"
-		getter := fmt.Sprintf("admin.Get(func(r *%s) %s { return r.%s })", t.row, gt, field)
+		getter := fmt.Sprintf("sight.Get(func(r *%s) %s { return r.%s })", t.row, gt, field)
 		if nullable {
-			getter = fmt.Sprintf("admin.GetNull(func(r *%s) *%s { return r.%s })", t.row, gt, field)
+			getter = fmt.Sprintf("sight.GetNull(func(r *%s) *%s { return r.%s })", t.row, gt, field)
 		}
 		f := genField{col: c}
 		var call string
@@ -196,41 +195,41 @@ func resourceSource(name string, t adminTarget, deps map[string]adminTarget) (sr
 		case c.References != nil:
 			if d, ok := deps[c.References.Table]; ok && gt == d.idType {
 				f.kind, f.target = "belongsto", d.table.Name
-				call = fmt.Sprintf("admin.BelongsTo(%q, %s, %s)", c.Name, getter, resourceVar(d.table.Name))
+				call = fmt.Sprintf("sight.BelongsTo(%q, %s, %s)", c.Name, getter, resourceVar(d.table.Name))
 				break
 			}
 			hints = append(hints, fmt.Sprintf("%s.%s references %s: it is a plain field until %s has a resource in this module; then rerun with --force for a BelongsTo", ts.Name, c.Name, c.References.Table, c.References.Table))
-			f.kind, call = "number", fmt.Sprintf("admin.Number(%q, %s)", c.Name, getter)
+			f.kind, call = "number", fmt.Sprintf("sight.Number(%q, %s)", c.Name, getter)
 			if gt == "string" {
-				f.kind, call = "text", fmt.Sprintf("admin.Text(%q, %s)", c.Name, getter)
+				f.kind, call = "text", fmt.Sprintf("sight.Text(%q, %s)", c.Name, getter)
 			}
 		case len(opts) > 0 && gt == "string":
 			var os []string
 			for _, o := range opts {
-				os = append(os, fmt.Sprintf("admin.Opt(%q, %q)", o, humanLabel(o)))
+				os = append(os, fmt.Sprintf("sight.Opt(%q, %q)", o, humanLabel(o)))
 			}
 			f.kind, f.opts = "status", opts
-			call = fmt.Sprintf("admin.Status(%q, %s, %s).Editable()", c.Name, getter, strings.Join(os, ", "))
+			call = fmt.Sprintf("sight.Status(%q, %s, %s).Editable()", c.Name, getter, strings.Join(os, ", "))
 		case gt == "string":
-			f.kind, call = "text", fmt.Sprintf("admin.Text(%q, %s)", c.Name, getter)
+			f.kind, call = "text", fmt.Sprintf("sight.Text(%q, %s)", c.Name, getter)
 			if c.Type.Kind == schema.KindVarChar && c.Type.Length > 0 {
 				call += fmt.Sprintf(".MaxLen(%d)", c.Type.Length)
 			}
 		case gt == "int64" && strings.HasSuffix(c.Name, "_cents"):
-			f.kind, call = "money", fmt.Sprintf("admin.Money(%q, %s, \"USD\")", c.Name, getter)
+			f.kind, call = "money", fmt.Sprintf("sight.Money(%q, %s, \"USD\")", c.Name, getter)
 		case gt == "bool":
-			f.kind, call = "toggle", fmt.Sprintf("admin.Toggle(%q, %s)", c.Name, getter)
+			f.kind, call = "toggle", fmt.Sprintf("sight.Toggle(%q, %s)", c.Name, getter)
 		case gt == "time.Time" && c.Type.Kind == schema.KindDate:
-			f.kind, call = "date", fmt.Sprintf("admin.Date(%q, %s)", c.Name, getter)
+			f.kind, call = "date", fmt.Sprintf("sight.Date(%q, %s)", c.Name, getter)
 		case gt == "time.Time":
-			f.kind, call = "datetime", fmt.Sprintf("admin.DateTime(%q, %s)", c.Name, getter)
+			f.kind, call = "datetime", fmt.Sprintf("sight.DateTime(%q, %s)", c.Name, getter)
 		case c.Type.Kind == schema.KindJSONB:
-			f.kind, call = "json", fmt.Sprintf("admin.JSON(%q, %s)", c.Name, getter)
+			f.kind, call = "json", fmt.Sprintf("sight.JSON(%q, %s)", c.Name, getter)
 		case gt == "[]byte":
 			hints = append(hints, fmt.Sprintf("%s.%s is binary and has no admin field", ts.Name, c.Name))
 			continue
 		default:
-			f.kind, call = "number", fmt.Sprintf("admin.Number(%q, %s)", c.Name, getter)
+			f.kind, call = "number", fmt.Sprintf("sight.Number(%q, %s)", c.Name, getter)
 		}
 		call += ".Col(" + t.col(c.Name) + ")"
 		stamp := c.Name == "created_at" || c.Name == "updated_at"
@@ -258,7 +257,7 @@ func resourceSource(name string, t adminTarget, deps map[string]adminTarget) (sr
 	if slices.ContainsFunc(fields, func(f genField) bool { return strings.Contains(f.line, "time.Time") }) {
 		std = append(std, `"time"`)
 	}
-	groups := [][]string{std, {`"github.com/fletchhq/fletch/admin"`}}
+	groups := [][]string{std, {`"github.com/fletchhq/sight"`}}
 	if t.schImp != "" {
 		groups = append(groups, []string{fmt.Sprintf("%q", t.schImp)})
 	}
@@ -278,9 +277,9 @@ func resourceSource(name string, t adminTarget, deps map[string]adminTarget) (sr
 	}
 	b.WriteString(")\n\n")
 	fmt.Fprintf(&b, "// %s is the admin resource over the %s table. fletch make resource\n// wrote it; it is yours to change.\n", fn, ts.Name)
-	fmt.Fprintf(&b, "func %s(%s) *admin.Resource[%s, %s] {\n", fn, strings.Join(params, ", "), t.row, t.idType)
-	fmt.Fprintf(&b, "\treturn admin.NewResource(%q, admin.NockRepo[%s](%s, %s),\n", ts.Name, t.row, t.tbl, strings.Join(repoOpts, ", "))
-	fmt.Fprintf(&b, "\t\tadmin.Labels(%q, %q), admin.Kind(%q)).\n", humanLabel(name), humanLabel(ts.Name), name)
+	fmt.Fprintf(&b, "func %s(%s) *sight.Resource[%s, %s] {\n", fn, strings.Join(params, ", "), t.row, t.idType)
+	fmt.Fprintf(&b, "\treturn sight.NewResource(%q, sight.NockRepo[%s](%s, %s),\n", ts.Name, t.row, t.tbl, strings.Join(repoOpts, ", "))
+	fmt.Fprintf(&b, "\t\tsight.Labels(%q, %q), sight.Kind(%q)).\n", humanLabel(name), humanLabel(ts.Name), name)
 	fmt.Fprintf(&b, "\t\tKey(func(r *%s) %s { return r.%s }).\n", t.row, t.idType, nockgen.GoName(t.pk.Name))
 	fmt.Fprintf(&b, "\t\tTitle(func(r *%s) string { return %s }).\n", t.row, title)
 	b.WriteString("\t\tFields(\n")
@@ -298,14 +297,14 @@ func resourceSource(name string, t adminTarget, deps map[string]adminTarget) (sr
 const adminModuleFile = `package {{pkg}}
 
 import (
-	"github.com/fletchhq/fletch/admin"
+	"github.com/fletchhq/sight"
 )
 
 // AdminResources are the module's admin resources and pages.
 // bootstrap/admin.go registers them; fletch make resource and fletch make
 // admin-page add to them.
-func AdminResources() []admin.Registrable {
-	return []admin.Registrable{}
+func AdminResources() []sight.Registrable {
+	return []sight.Registrable{}
 }
 `
 
@@ -315,8 +314,8 @@ import (
 	"context"
 
 	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/admin"
 	"github.com/fletchhq/fletch/auth/rbac"
+	"github.com/fletchhq/sight"
 )
 
 // adminRoles are the roles of the back office. Each resource needs
@@ -334,8 +333,8 @@ func adminSubject(ctx context.Context, userID string) (rbac.Subject, error) {
 
 // adminResources lists every module's admin resources. fletch make
 // resource adds to it.
-func adminResources() []admin.Registrable {
-	var out []admin.Registrable
+func adminResources() []sight.Registrable {
+	var out []sight.Registrable
 	return out
 }
 
@@ -345,7 +344,7 @@ func mountAdmin(app *fletch.App) error {
 	if err != nil {
 		return err
 	}
-	p := admin.New("{{panel}}", admin.WithPolicy(pol), admin.WithSubject(adminSubject), admin.WithState(admin.MemoryState()))
+	p := sight.New("{{panel}}", sight.WithPolicy(pol), sight.WithSubject(adminSubject), sight.WithState(sight.MemoryState()))
 	if err := p.Register(adminResources()...); err != nil {
 		return err
 	}
@@ -378,11 +377,11 @@ func (m *maker) ensureAdminBootstrap(mod, panel string) error {
 		if strings.Contains(src, line) {
 			return true
 		}
-		i := strings.Index(src, "\tvar out []admin.Registrable\n")
+		i := strings.Index(src, "\tvar out []sight.Registrable\n")
 		if i < 0 {
 			return false
 		}
-		at := i + len("\tvar out []admin.Registrable\n")
+		at := i + len("\tvar out []sight.Registrable\n")
 		src = src[:at] + "\t" + line + "\n" + src[at:]
 		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 			return false
@@ -454,7 +453,7 @@ func (m *maker) ensureModuleAdmin(mod string) (string, error) {
 	return file, nil
 }
 
-var adminReturnRE = regexp.MustCompile(`(?m)^\treturn \[\]admin\.Registrable\{(.*)\}$`)
+var adminReturnRE = regexp.MustCompile(`(?m)^\treturn \[\]sight\.Registrable\{(.*)\}$`)
 
 // addToAdminResources declares v := expr in AdminResources (or adds the
 // statement expr when v is ""), and adds v to what it returns. A v that is
@@ -466,12 +465,12 @@ func addToAdminResources(file, v, expr string, register bool) bool {
 		return false
 	}
 	src := string(b)
-	start := strings.Index(src, "func AdminResources() []admin.Registrable {\n")
+	start := strings.Index(src, "func AdminResources() []sight.Registrable {\n")
 	loc := adminReturnRE.FindStringSubmatchIndex(src)
 	if start < 0 || loc == nil || loc[0] < start {
 		return false
 	}
-	bodyStart := start + len("func AdminResources() []admin.Registrable {\n")
+	bodyStart := start + len("func AdminResources() []sight.Registrable {\n")
 	var lines []string
 	if body := src[bodyStart:loc[0]]; body != "" {
 		lines = strings.Split(strings.TrimSuffix(body, "\n"), "\n")
@@ -519,22 +518,30 @@ func addToAdminResources(file, v, expr string, register bool) bool {
 		}
 		items += v
 	}
-	out := src[:bodyStart] + strings.Join(lines, "\n") + "\n\treturn []admin.Registrable{" + items + "}" + src[loc[1]:]
+	out := src[:bodyStart] + strings.Join(lines, "\n") + "\n\treturn []sight.Registrable{" + items + "}" + src[loc[1]:]
 	return os.WriteFile(file, []byte(out), 0o644) == nil
 }
 
-// ensureRequires adds the admin and rbac modules to go.mod when missing.
-func ensureRequires(mods ...string) error {
+// ensureRequires adds mods to go.mod when missing, each at requireVersion.
+// An ecosystem module it adds comes from the module proxy, so it hints to
+// run go mod tidy for its go.sum lines.
+func (m *maker) ensureRequires(mods ...string) error {
 	b, err := os.ReadFile("go.mod")
 	if err != nil {
 		return err
 	}
 	src := string(b)
-	var add []string
+	var add, fetch []string
 	for _, mod := range mods {
 		if !regexp.MustCompile(`(?m)^\s*(require\s+)?` + regexp.QuoteMeta(mod) + `\s+v`).MatchString(src) {
-			add = append(add, "\t"+mod+" v"+fletch.Version+"\n")
+			add = append(add, "\t"+mod+" "+requireVersion(mod)+"\n")
+			if isEcosystemModule(mod) {
+				fetch = append(fetch, mod)
+			}
 		}
+	}
+	if len(fetch) > 0 {
+		m.hint("go.mod now requires %s; run go mod tidy to fetch it, then fletch ax sync for its agent skill", strings.Join(fetch, " and "))
 	}
 	if len(add) == 0 {
 		return nil
@@ -572,7 +579,7 @@ func (m *maker) resource(name string) error {
 	if err := moduleExists(t.mod); err != nil {
 		return err
 	}
-	if err := ensureRequires(adminModule, fletchModule+"/auth/rbac"); err != nil {
+	if err := m.ensureRequires(adminModule, fletchModule+"/auth/rbac"); err != nil {
 		return err
 	}
 	file, err := m.ensureModuleAdmin(t.mod)
@@ -616,7 +623,7 @@ func (m *maker) resource(name string) error {
 		m.hint("%s", h)
 	}
 	m.hint("go test ./modules/%s/..., then fletch check", t.mod)
-	m.hint("the panel keeps saved views and action runs in memory (admin.MemoryState); for several instances, declare admin.Tables in your schema and drop WithState from bootstrap/admin.go")
+	m.hint("the panel keeps saved views and action runs in memory (sight.MemoryState); for several instances, declare sight.Tables in your schema and drop WithState from bootstrap/admin.go")
 	return nil
 }
 
@@ -652,11 +659,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/admin"
-	"github.com/fletchhq/fletch/admin/admintest"
 	"github.com/fletchhq/fletch/auth/rbac"
 	"github.com/fletchhq/fletch/nock/migrate"
 	"github.com/fletchhq/fletch/nock/sqlite"
+	"github.com/fletchhq/sight"
+	"github.com/fletchhq/sight/sighttest"
 
 	"{{module}}/modules/{{pkg}}"
 )
@@ -664,7 +671,7 @@ import (
 // new{{Name}}Admin serves the module's admin resources at /admin over a
 // migrated in-memory database, for ed, who may manage {{kind}} rows, and
 // gus, who may only open the panel.
-func new{{Name}}Admin(t *testing.T) *admintest.Client {
+func new{{Name}}Admin(t *testing.T) *sighttest.Client {
 	t.Helper()
 	db := sqlite.Memory(t)
 	if _, err := migrate.New(db.Database, os.DirFS("../../database/migrations")).Up(t.Context()); err != nil {
@@ -677,9 +684,9 @@ func new{{Name}}Admin(t *testing.T) *admintest.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := admin.New("admin", admin.WithDB(db), admin.WithState(admin.MemoryState()), admin.WithPolicy(pol), admin.WithAuth(admintest.Auth()),
-		admin.WithCSRFSecret([]byte("{{pkg}}-admin-test-csrf-secret-0123456789")),
-		admin.WithSubject(admintest.Subjects(map[string]rbac.Subject{
+	p := sight.New("admin", sight.WithDB(db), sight.WithState(sight.MemoryState()), sight.WithPolicy(pol), sight.WithAuth(sighttest.Auth()),
+		sight.WithCSRFSecret([]byte("{{pkg}}-admin-test-csrf-secret-0123456789")),
+		sight.WithSubject(sighttest.Subjects(map[string]rbac.Subject{
 			"ed":  {Roles: []string{"editor"}},
 			"gus": {Roles: []string{"guest"}},
 		})))
@@ -690,7 +697,7 @@ func new{{Name}}Admin(t *testing.T) *admintest.Client {
 	for _, r := range p.Routes() {
 		mux.Handle(r.Prefix, r.Handler)
 	}
-	return admintest.New(t, mux)
+	return sighttest.New(t, mux)
 }
 
 func Test{{Name}}AdminCRUD(t *testing.T) {
@@ -758,8 +765,8 @@ func resourceTestSource(name string, t adminTarget, fields []genField) string {
 const adminPageGoTemplate = `package {{pkg}}
 
 import (
-	"github.com/fletchhq/fletch/admin"
-	_ "github.com/fletchhq/fletch/admin/ui"
+	"github.com/fletchhq/sight"
+	_ "github.com/fletchhq/sight/ui"
 	"github.com/fletchhq/fletch/live"
 {{imports}})
 
@@ -772,7 +779,7 @@ type {{Name}}Page struct {
 
 // Mount runs when the page opens{{mountdoc}}.
 func (p *{{Name}}Page) Mount(c *live.Ctx) error {
-{{mount}}	p.Who = admin.Actor(c)
+{{mount}}	p.Who = sight.Actor(c)
 	return nil
 }
 `
@@ -813,7 +820,7 @@ func (m *maker) adminPage(ctx context.Context, name string, stderr io.Writer) er
 	if err := moduleExists(mod); err != nil {
 		return err
 	}
-	if err := ensureRequires(adminModule, fletchModule+"/auth/rbac"); err != nil {
+	if err := m.ensureRequires(adminModule, fletchModule+"/auth/rbac"); err != nil {
 		return err
 	}
 	file, err := m.ensureModuleAdmin(mod)
@@ -835,9 +842,9 @@ func (m *maker) adminPage(ctx context.Context, name string, stderr io.Writer) er
 		}
 		goVars = append(slices.Clone(vars),
 			"{{imports}}", imports,
-			"{{fields}}", fmt.Sprintf("\tres *admin.Resource[%s, %s]\n", rec.row, rec.idType),
-			"{{mountdoc}}", ", for the record admin.CurrentRecord loads through the resource",
-			"{{mount}}", fmt.Sprintf("\tif _, err := admin.CurrentRecord(c, p.res); err != nil {\n\t\treturn err\n\t}\n\tp.Title = \"%s #\" + admin.CurrentID(c)\n", humanLabel(name)))
+			"{{fields}}", fmt.Sprintf("\tres *sight.Resource[%s, %s]\n", rec.row, rec.idType),
+			"{{mountdoc}}", ", for the record sight.CurrentRecord loads through the resource",
+			"{{mount}}", fmt.Sprintf("\tif _, err := sight.CurrentRecord(c, p.res); err != nil {\n\t\treturn err\n\t}\n\tp.Title = \"%s #\" + sight.CurrentID(c)\n", humanLabel(name)))
 	}
 	base := filepath.Join("modules", mod, "admin_page_"+name)
 	goSrc := m.fill(adminPageGoTemplate, goVars...)
@@ -857,7 +864,7 @@ func (m *maker) adminPage(ctx context.Context, name string, stderr io.Writer) er
 	var expr string
 	if rec.table != nil {
 		v := resourceVar(rec.table.Name)
-		expr = fmt.Sprintf(`%s.Pages(admin.RecordPage[%s, %s](%q, %q, func() live.Component { return &%sPage{res: %s} }, admin.Can("%s:%s")))`,
+		expr = fmt.Sprintf(`%s.Pages(sight.RecordPage[%s, %s](%q, %q, func() live.Component { return &%sPage{res: %s} }, sight.Can("%s:%s")))`,
 			v, rec.row, rec.idType, slug, humanLabel(name), pascal(name), v, mod, slug)
 		if !m.edit(file, func() bool {
 			return addToAdminResources(file, "", expr, false) && addImport(file, "github.com/fletchhq/fletch/live") && (rec.schImp == "" || addLocalImport(file, rec.schImp))
@@ -866,7 +873,7 @@ func (m *maker) adminPage(ctx context.Context, name string, stderr io.Writer) er
 		}
 	} else {
 		v := camel(name) + "Page"
-		expr = fmt.Sprintf(`admin.CustomPage(%q, %q, func() live.Component { return &%sPage{} }, admin.Can("%s:%s"))`, slug, humanLabel(name), pascal(name), mod, slug)
+		expr = fmt.Sprintf(`sight.CustomPage(%q, %q, func() live.Component { return &%sPage{} }, sight.Can("%s:%s"))`, slug, humanLabel(name), pascal(name), mod, slug)
 		if !m.edit(file, func() bool {
 			return addToAdminResources(file, v, expr, true) && addImport(file, "github.com/fletchhq/fletch/live")
 		}) {

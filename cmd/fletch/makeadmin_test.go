@@ -79,11 +79,11 @@ func TestMakeResourceAndAdminPage(t *testing.T) {
 	}
 	src, _ := os.ReadFile("modules/catalog/admin_product.go")
 	for _, want := range []string{
-		`admin.Text("name", admin.Get(func(r *schema.ProductsRow) string { return r.Name })).Col(schema.Products.Name).Required().Searchable()`,
-		`admin.Text("sku", admin.Get(func(r *schema.ProductsRow) string { return r.SKU })).MaxLen(32).Col(schema.Products.SKU).Required().Sortable().Searchable()`,
-		`admin.Money("price_cents"`, `admin.Toggle("active"`, `admin.Status("status"`, `admin.Opt("draft", "Draft")`,
-		`admin.BelongsTo("category_id", admin.GetNull(func(r *schema.ProductsRow) *int64 { return r.CategoryID }), categoriesResource).Col(schema.Products.CategoryID).Nullable()`,
-		`admin.Date("released_on"`, `admin.JSON("specs"`, `.ExceptOnForms().Sortable()`, `admin.Version(schema.Products.UpdatedAt)`,
+		`sight.Text("name", sight.Get(func(r *schema.ProductsRow) string { return r.Name })).Col(schema.Products.Name).Required().Searchable()`,
+		`sight.Text("sku", sight.Get(func(r *schema.ProductsRow) string { return r.SKU })).MaxLen(32).Col(schema.Products.SKU).Required().Sortable().Searchable()`,
+		`sight.Money("price_cents"`, `sight.Toggle("active"`, `sight.Status("status"`, `sight.Opt("draft", "Draft")`,
+		`sight.BelongsTo("category_id", sight.GetNull(func(r *schema.ProductsRow) *int64 { return r.CategoryID }), categoriesResource).Col(schema.Products.CategoryID).Nullable()`,
+		`sight.Date("released_on"`, `sight.JSON("specs"`, `.ExceptOnForms().Sortable()`, `sight.Version(schema.Products.UpdatedAt)`,
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("admin_product.go lacks %s", want)

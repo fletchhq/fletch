@@ -8,16 +8,18 @@ import (
 // AdminPanelInspect is one admin panel as the running app registered it:
 // `fletch ax inspect admin` and InspectReport.Admin.
 type AdminPanelInspect struct {
-	ID          string                 `json:"id"`
-	Path        string                 `json:"path"`
-	Access      string                 `json:"access"`
-	Brand       string                 `json:"brand"`
-	TxAudit     bool                   `json:"tx_audit"`
-	Resources   []AdminResourceInspect `json:"resources"`
-	Pages       []AdminPageInspect     `json:"pages"`
-	Widgets     []AdminWidgetInspect   `json:"widgets"`
-	Permissions []string               `json:"permissions"`
-	Routes      []string               `json:"routes"`
+	ID        string                 `json:"id"`
+	Path      string                 `json:"path"`
+	Access    string                 `json:"access"`
+	Brand     string                 `json:"brand"`
+	TxAudit   bool                   `json:"tx_audit"`
+	Resources []AdminResourceInspect `json:"resources"`
+	Pages     []AdminPageInspect     `json:"pages"`
+	Widgets   []AdminWidgetInspect   `json:"widgets"`
+	// Plugins are the names of the plugins installed on the panel.
+	Plugins     []string `json:"plugins,omitempty"`
+	Permissions []string `json:"permissions"`
+	Routes      []string `json:"routes"`
 	// Diagnostics are the problems the panel finds in its own definition,
 	// in the W07xx range. They carry no file position.
 	Diagnostics []Diagnostic `json:"diagnostics"`
@@ -173,6 +175,7 @@ func cloneAdminPanel(p AdminPanelInspect) AdminPanelInspect {
 	}
 	p.Pages = nonNil(p.Pages)
 	p.Widgets = nonNil(p.Widgets)
+	p.Plugins = slices.Clone(p.Plugins)
 	p.Permissions = nonNil(p.Permissions)
 	p.Routes = nonNil(p.Routes)
 	p.Diagnostics = nonNil(p.Diagnostics)

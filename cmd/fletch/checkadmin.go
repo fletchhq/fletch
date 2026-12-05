@@ -17,7 +17,7 @@ import (
 	"github.com/fletchhq/fletch/nock/schema"
 )
 
-const adminModule = fletchModule + "/admin"
+const adminModule = sightModule
 
 // The W07xx diagnostics of fletch check, about admin panels.
 const (
@@ -110,7 +110,7 @@ func checkAdmin(ctx context.Context, stderr io.Writer, t *sourceTree) ([]ax.Diag
 	return out, nil
 }
 
-// adminCall is one admin.F("name", ...) call in the source.
+// adminCall is one sight.F("name", ...) call in the source.
 type adminCall struct {
 	fn, name, file string
 	line, col      int
@@ -123,7 +123,7 @@ type adminIndex []adminCall
 func indexAdminCalls(t *sourceTree) adminIndex {
 	var idx adminIndex
 	for i, f := range t.files {
-		name := importName(f, adminModule, "admin")
+		name := importName(f, adminModule, "sight")
 		if name == "" || name == "_" || name == "." {
 			continue
 		}
@@ -199,7 +199,7 @@ func (idx adminIndex) resource(slug string) adminCall {
 }
 
 func adminDiag(code string, sev ax.Severity, at adminCall, msg, hint string) ax.Diagnostic {
-	return ax.Diagnostic{Code: code, Severity: sev, File: at.file, Line: at.line, Col: at.col, Message: msg, Hint: hint, Doc: "admin"}
+	return ax.Diagnostic{Code: code, Severity: sev, File: at.file, Line: at.line, Col: at.col, Message: msg, Hint: hint, Doc: "sight/sight"}
 }
 
 func panelDiagnostics(p ax.AdminPanelInspect, snap *diff.Schema, kinds []string, idx adminIndex) []ax.Diagnostic {
@@ -209,7 +209,7 @@ func panelDiagnostics(p ax.AdminPanelInspect, snap *diff.Schema, kinds []string,
 		if p.Access != "*" && strings.HasPrefix(r.Repo, "nock:") && !r.Scoped && !r.Unscoped {
 			out = append(out, adminDiag(codeAdminScope, ax.SeverityWarning, at,
 				fmt.Sprintf("panel %q is open to %q, and resource %q lists every row of %s: its NockRepo has no Scope", p.ID, p.Access, r.Slug, strings.TrimPrefix(r.Repo, "nock:")),
-				"add admin.Scope(...) to the NockRepo, or admin.Unscoped() when every subject of the panel may see every row"))
+				"add sight.Scope(...) to the NockRepo, or sight.Unscoped() when every subject of the panel may see every row"))
 		}
 		for _, f := range r.Fields {
 			fat := idx.near(at, f.Name, fieldConstructors...)
@@ -232,7 +232,7 @@ func panelDiagnostics(p ax.AdminPanelInspect, snap *diff.Schema, kinds []string,
 			if pg.Can == "" {
 				out = append(out, adminDiag(codeAdminRecordPage, ax.SeverityWarning, idx.near(at, pg.Slug, "RecordPage"),
 					fmt.Sprintf("record page %q of %q has no Can, so anyone who may view the record may open it", pg.Slug, r.Slug),
-					fmt.Sprintf(`add admin.Can("%s:%s") to the RecordPage`, r.Kind, pg.Slug)))
+					fmt.Sprintf(`add sight.Can("%s:%s") to the RecordPage`, r.Kind, pg.Slug)))
 			}
 		}
 	}
@@ -319,7 +319,7 @@ func registrationDiagnostics(stderr string, idx adminIndex) []ax.Diagnostic {
 		case strings.Contains(msg, "RequireTxAudit needs a panel WithTxAudit"):
 			out = append(out, adminDiag(codeAdminTxAudit, ax.SeverityError, at,
 				fmt.Sprintf("resource %q uses RequireTxAudit, but panel %q has no WithTxAudit", slug, panel),
-				"add admin.WithTxAudit(admin.SQLAudit) to the panel, or drop RequireTxAudit"))
+				"add sight.WithTxAudit(sight.SQLAudit) to the panel, or drop RequireTxAudit"))
 		case targetErrRE.MatchString(msg):
 			target := targetErrRE.FindStringSubmatch(msg)[1]
 			fat := at

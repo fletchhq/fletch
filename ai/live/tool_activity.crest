@@ -1,1 +1,0 @@
-<div class="ai-tool" data-state={t.T.State}><span class="ai-tool-name">{t.T.Name}</span><code class="ai-tool-args">{t.T.Args}</code>{if t.T.Output != ""}<pre class="ai-tool-output">{t.T.Output}</pre>{/if}</div>

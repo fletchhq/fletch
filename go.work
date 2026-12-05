@@ -2,19 +2,6 @@ go 1.27
 
 use (
 	.
-	./admin
-	./ai
-	./ai/agent
-	./ai/anthropic
-	./ai/bedrock
-	./ai/converse
-	./ai/gemini
-	./ai/live
-	./ai/mcp
-	./ai/mcp/conformance
-	./ai/nock
-	./ai/openai
-	./ai/vertex
 	./alpine
 	./assets
 	./assets/pipeline
@@ -31,7 +18,6 @@ use (
 	./auth/totp
 	./ax
 	./bench
-	./billing/stripe
 	./cache
 	./cache/postgres
 	./cache/redis
@@ -43,7 +29,6 @@ use (
 	./data
 	./data/postgres
 	./data/sqlite
-	./domains
 	./httpengine
 	./images
 	./images/prewarm
@@ -85,19 +70,6 @@ use (
 // each released version back at the workspace copy.
 replace (
 	github.com/fletchhq/fletch v0.2.0 => ./
-	github.com/fletchhq/fletch/admin v0.2.0 => ./admin
-	github.com/fletchhq/fletch/ai v0.2.0 => ./ai
-	github.com/fletchhq/fletch/ai/agent v0.2.0 => ./ai/agent
-	github.com/fletchhq/fletch/ai/anthropic v0.2.0 => ./ai/anthropic
-	github.com/fletchhq/fletch/ai/bedrock v0.2.0 => ./ai/bedrock
-	github.com/fletchhq/fletch/ai/converse v0.2.0 => ./ai/converse
-	github.com/fletchhq/fletch/ai/gemini v0.2.0 => ./ai/gemini
-	github.com/fletchhq/fletch/ai/live v0.2.0 => ./ai/live
-	github.com/fletchhq/fletch/ai/mcp v0.2.0 => ./ai/mcp
-	github.com/fletchhq/fletch/ai/mcp/conformance v0.2.0 => ./ai/mcp/conformance
-	github.com/fletchhq/fletch/ai/nock v0.2.0 => ./ai/nock
-	github.com/fletchhq/fletch/ai/openai v0.2.0 => ./ai/openai
-	github.com/fletchhq/fletch/ai/vertex v0.2.0 => ./ai/vertex
 	github.com/fletchhq/fletch/alpine v0.2.0 => ./alpine
 	github.com/fletchhq/fletch/assets v0.2.0 => ./assets
 	github.com/fletchhq/fletch/assets/pipeline v0.2.0 => ./assets/pipeline
@@ -113,7 +85,6 @@ replace (
 	github.com/fletchhq/fletch/auth/redis v0.2.0 => ./auth/redis
 	github.com/fletchhq/fletch/auth/totp v0.2.0 => ./auth/totp
 	github.com/fletchhq/fletch/ax v0.2.0 => ./ax
-	github.com/fletchhq/fletch/billing/stripe v0.2.0 => ./billing/stripe
 	github.com/fletchhq/fletch/cache v0.2.0 => ./cache
 	github.com/fletchhq/fletch/cache/postgres v0.2.0 => ./cache/postgres
 	github.com/fletchhq/fletch/cache/redis v0.2.0 => ./cache/redis
@@ -125,7 +96,6 @@ replace (
 	github.com/fletchhq/fletch/data v0.2.0 => ./data
 	github.com/fletchhq/fletch/data/postgres v0.2.0 => ./data/postgres
 	github.com/fletchhq/fletch/data/sqlite v0.2.0 => ./data/sqlite
-	github.com/fletchhq/fletch/domains v0.2.0 => ./domains
 	github.com/fletchhq/fletch/httpengine v0.2.0 => ./httpengine
 	github.com/fletchhq/fletch/images v0.2.0 => ./images
 	github.com/fletchhq/fletch/images/prewarm v0.2.0 => ./images/prewarm

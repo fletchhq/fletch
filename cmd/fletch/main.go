@@ -104,10 +104,11 @@ const usage = `usage:
   fletch lsp [--gopls path] [--no-gopls] [--compiler path] [--log file]
                                            Crest language server on stdio (wraps gopls)
   fletch island gen|build ...              generate island codecs or build a TinyGo island
-  fletch docs [list] [--json]              list the doc topics bundled with this Fletch version
+  fletch docs [list] [--json]              list the doc topics of this Fletch version and of the
+                                           github.com/fletchhq modules in go.mod (as <module>/<topic>)
   fletch docs show <topic> [--json]        print one doc topic (a name from fletch docs list)
   fletch docs path                         the docs directory of this app's Fletch version
-  fletch docs search <query> [--json]      search the bundled docs
+  fletch docs search <query> [--json]      search the docs of Fletch and of those modules
   fletch version                           print the Fletch version (also --version, -v)
   fletch app <command> [args...]           run the app's own command line (also: fletch run), even when a
                                            command shares a name with a fletch command

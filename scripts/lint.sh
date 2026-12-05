@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Runs golangci-lint with the repo's .golangci.yml over every go.work module
-# and the examples outside it (examples/admin, examples/multisite), with
-# CGO_ENABLED=0. Exits non-zero on any finding.
+# Runs golangci-lint with the repo's .golangci.yml over every go.work module,
+# with CGO_ENABLED=0. Exits non-zero on any finding.
 #
 #   scripts/lint.sh                  lint every module
 #   scripts/lint.sh router nock      lint only these module directories
@@ -28,7 +27,8 @@ if [ "$have" != "$GOLANGCI_LINT_VERSION" ]; then
   exit 2
 fi
 
-# The examples are outside go.work; they build in module mode.
+# Examples are outside go.work; one named on the command line builds in
+# module mode.
 module_mode='^examples/'
 
 workspace_modules() {
@@ -48,7 +48,6 @@ while [ $# -gt 0 ]; do
 done
 if [ ${#mods[@]} -eq 0 ]; then
   while IFS= read -r m; do mods+=("$m"); done < <(workspace_modules)
-  mods+=(examples/admin examples/multisite)
 fi
 
 export CGO_ENABLED=0

@@ -25,8 +25,8 @@ import (
 	"os"
 	"strings"
 
+	fdomains "github.com/fletchhq/domains"
 	"github.com/fletchhq/fletch"
-	fdomains "github.com/fletchhq/fletch/domains"
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/pubsub"
 )
@@ -111,8 +111,8 @@ func addrs(list string) []netip.Addr {
 import (
 	"net/http"
 
+	fdomains "github.com/fletchhq/domains"
 	"github.com/fletchhq/fletch"
-	fdomains "github.com/fletchhq/fletch/domains"
 	"github.com/fletchhq/fletch/router"
 )
 
@@ -135,7 +135,7 @@ import (
 	"errors"
 	"time"
 
-	fdomains "github.com/fletchhq/fletch/domains"
+	fdomains "github.com/fletchhq/domains"
 	"github.com/fletchhq/fletch/pubsub"
 	"github.com/fletchhq/fletch/quiver"
 )
@@ -256,7 +256,7 @@ import (
 	"errors"
 	"time"
 
-	fdomains "github.com/fletchhq/fletch/domains"
+	fdomains "github.com/fletchhq/domains"
 	"github.com/fletchhq/fletch/nock"
 
 	"{{module}}/modules/domains/schema"
@@ -432,8 +432,8 @@ import (
 	"errors"
 	"time"
 
+	fdomains "github.com/fletchhq/domains"
 	"github.com/fletchhq/fletch"
-	fdomains "github.com/fletchhq/fletch/domains"
 	"github.com/fletchhq/fletch/quiver"
 )
 
@@ -573,7 +573,7 @@ func retryDelay(age time.Duration) time.Duration {
 import (
 	"context"
 
-	fdomains "github.com/fletchhq/fletch/domains"
+	fdomains "github.com/fletchhq/domains"
 	"github.com/fletchhq/fletch/pubsub"
 )
 
@@ -623,9 +623,9 @@ import (
 	"testing/fstest"
 	"time"
 
+	fdomains "github.com/fletchhq/domains"
+	"github.com/fletchhq/domains/domainstest"
 	"github.com/fletchhq/fletch"
-	fdomains "github.com/fletchhq/fletch/domains"
-	"github.com/fletchhq/fletch/domains/domainstest"
 	"github.com/fletchhq/fletch/nock/diff"
 	"github.com/fletchhq/fletch/nock/sqlite"
 	"github.com/fletchhq/fletch/quiver"
@@ -772,7 +772,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fletchhq/fletch/admin"
+	"github.com/fletchhq/sight"
 
 	"{{module}}/modules/domains/schema"
 )
@@ -781,25 +781,25 @@ import (
 // domains through Service.Add, which normalizes the name and makes the
 // token; staff use the panel to inspect them and change their state. A
 // change made here reaches every resolver within its positive TTL (60s).
-func DomainsResource() *admin.Resource[schema.DomainsRow, string] {
-	return admin.NewResource("domains", admin.NockRepo[schema.DomainsRow](schema.Domains, schema.Domains.Host, admin.Unscoped(), admin.Version(schema.Domains.UpdatedAt)),
-		admin.Labels("Domain", "Domains"), admin.Kind("domains")).
+func DomainsResource() *sight.Resource[schema.DomainsRow, string] {
+	return sight.NewResource("domains", sight.NockRepo[schema.DomainsRow](schema.Domains, schema.Domains.Host, sight.Unscoped(), sight.Version(schema.Domains.UpdatedAt)),
+		sight.Labels("Domain", "Domains"), sight.Kind("domains")).
 		Key(func(r *schema.DomainsRow) string { return r.Host }).
 		Title(func(r *schema.DomainsRow) string { return r.Host }).
 		Subtitle(func(r *schema.DomainsRow) string { return fmt.Sprintf("tenant %s", r.TenantID) }).
 		Fields(
-			admin.Text("host", admin.Get(func(r *schema.DomainsRow) string { return r.Host })).Col(schema.Domains.Host).CreateOnly().Required().Sortable(),
-			admin.Text("tenant_id", admin.Get(func(r *schema.DomainsRow) string { return r.TenantID })).Col(schema.Domains.TenantID).Required().Sortable(),
-			admin.Status("state", admin.Get(func(r *schema.DomainsRow) string { return r.State }), admin.Opt("pending_dns", "Pending DNS"), admin.Opt("verified", "Verified"), admin.Opt("active", "Active"), admin.Opt("degraded", "Degraded"), admin.Opt("suspended", "Suspended")).Editable().Col(schema.Domains.State).Required().Sortable(),
-			admin.Toggle("apex", admin.Get(func(r *schema.DomainsRow) bool { return r.Apex })).Col(schema.Domains.Apex),
-			admin.Text("token", admin.Get(func(r *schema.DomainsRow) string { return r.Token })).Col(schema.Domains.Token).Required().HideFromIndex(),
-			admin.Number("failures", admin.Get(func(r *schema.DomainsRow) int32 { return r.Failures })).Col(schema.Domains.Failures).ExceptOnForms(),
-			admin.Text("last_problem", admin.Get(func(r *schema.DomainsRow) string { return r.LastProblem })).Col(schema.Domains.LastProblem).ExceptOnForms(),
-			admin.DateTime("verified_at", admin.GetNull(func(r *schema.DomainsRow) *time.Time { return r.VerifiedAt })).Col(schema.Domains.VerifiedAt).Nullable().ExceptOnForms(),
-			admin.DateTime("checked_at", admin.GetNull(func(r *schema.DomainsRow) *time.Time { return r.CheckedAt })).Col(schema.Domains.CheckedAt).Nullable().ExceptOnForms(),
-			admin.DateTime("degraded_at", admin.GetNull(func(r *schema.DomainsRow) *time.Time { return r.DegradedAt })).Col(schema.Domains.DegradedAt).Nullable().ExceptOnForms().HideFromIndex(),
-			admin.DateTime("created_at", admin.Get(func(r *schema.DomainsRow) time.Time { return r.CreatedAt })).Col(schema.Domains.CreatedAt).ExceptOnForms(),
-			admin.DateTime("updated_at", admin.Get(func(r *schema.DomainsRow) time.Time { return r.UpdatedAt })).Col(schema.Domains.UpdatedAt).ExceptOnForms().HideFromIndex(),
+			sight.Text("host", sight.Get(func(r *schema.DomainsRow) string { return r.Host })).Col(schema.Domains.Host).CreateOnly().Required().Sortable(),
+			sight.Text("tenant_id", sight.Get(func(r *schema.DomainsRow) string { return r.TenantID })).Col(schema.Domains.TenantID).Required().Sortable(),
+			sight.Status("state", sight.Get(func(r *schema.DomainsRow) string { return r.State }), sight.Opt("pending_dns", "Pending DNS"), sight.Opt("verified", "Verified"), sight.Opt("active", "Active"), sight.Opt("degraded", "Degraded"), sight.Opt("suspended", "Suspended")).Editable().Col(schema.Domains.State).Required().Sortable(),
+			sight.Toggle("apex", sight.Get(func(r *schema.DomainsRow) bool { return r.Apex })).Col(schema.Domains.Apex),
+			sight.Text("token", sight.Get(func(r *schema.DomainsRow) string { return r.Token })).Col(schema.Domains.Token).Required().HideFromIndex(),
+			sight.Number("failures", sight.Get(func(r *schema.DomainsRow) int32 { return r.Failures })).Col(schema.Domains.Failures).ExceptOnForms(),
+			sight.Text("last_problem", sight.Get(func(r *schema.DomainsRow) string { return r.LastProblem })).Col(schema.Domains.LastProblem).ExceptOnForms(),
+			sight.DateTime("verified_at", sight.GetNull(func(r *schema.DomainsRow) *time.Time { return r.VerifiedAt })).Col(schema.Domains.VerifiedAt).Nullable().ExceptOnForms(),
+			sight.DateTime("checked_at", sight.GetNull(func(r *schema.DomainsRow) *time.Time { return r.CheckedAt })).Col(schema.Domains.CheckedAt).Nullable().ExceptOnForms(),
+			sight.DateTime("degraded_at", sight.GetNull(func(r *schema.DomainsRow) *time.Time { return r.DegradedAt })).Col(schema.Domains.DegradedAt).Nullable().ExceptOnForms().HideFromIndex(),
+			sight.DateTime("created_at", sight.Get(func(r *schema.DomainsRow) time.Time { return r.CreatedAt })).Col(schema.Domains.CreatedAt).ExceptOnForms(),
+			sight.DateTime("updated_at", sight.Get(func(r *schema.DomainsRow) time.Time { return r.UpdatedAt })).Col(schema.Domains.UpdatedAt).ExceptOnForms().HideFromIndex(),
 		)
 }
 `},
@@ -810,14 +810,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/admin"
-	"github.com/fletchhq/fletch/admin/admintest"
 	"github.com/fletchhq/fletch/auth/rbac"
+	"github.com/fletchhq/sight"
+	"github.com/fletchhq/sight/sighttest"
 )
 
 // newDomainsAdmin serves the module's admin resources at /admin for ed, who
 // may manage domains, and gus, who may only open the panel.
-func newDomainsAdmin(t *testing.T) (*admintest.Client, *Store) {
+func newDomainsAdmin(t *testing.T) (*sighttest.Client, *Store) {
 	t.Helper()
 	st := newStore(t)
 	pol, err := rbac.NewPolicy(
@@ -827,9 +827,9 @@ func newDomainsAdmin(t *testing.T) (*admintest.Client, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := admin.New("admin", admin.WithDB(st.db), admin.WithState(admin.MemoryState()), admin.WithPolicy(pol), admin.WithAuth(admintest.Auth()),
-		admin.WithCSRFSecret([]byte("domains-admin-test-csrf-secret-0123456789")),
-		admin.WithSubject(admintest.Subjects(map[string]rbac.Subject{
+	p := sight.New("admin", sight.WithDB(st.db), sight.WithState(sight.MemoryState()), sight.WithPolicy(pol), sight.WithAuth(sighttest.Auth()),
+		sight.WithCSRFSecret([]byte("domains-admin-test-csrf-secret-0123456789")),
+		sight.WithSubject(sighttest.Subjects(map[string]rbac.Subject{
 			"ed":  {Roles: []string{"editor"}},
 			"gus": {Roles: []string{"guest"}},
 		})))
@@ -840,7 +840,7 @@ func newDomainsAdmin(t *testing.T) (*admintest.Client, *Store) {
 	for _, r := range p.Routes() {
 		mux.Handle(r.Prefix, r.Handler)
 	}
-	return admintest.New(t, mux), st
+	return sighttest.New(t, mux), st
 }
 
 func TestDomainsAdmin(t *testing.T) {

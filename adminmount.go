@@ -20,9 +20,9 @@ import (
 	"github.com/fletchhq/fletch/storage"
 )
 
-// AdminHost is what MountAdmin hands a panel. admin.Host is the same
-// interface literal, so the two types are identical without either module
-// importing the other.
+// AdminHost is what MountAdmin hands a panel. sight.Host, from
+// github.com/fletchhq/sight, is the same interface literal, so the two types
+// are identical without either module importing the other.
 type AdminHost = interface {
 	NockDB() nock.DB
 	AuditRecorder() audit.Recorder
@@ -34,7 +34,7 @@ type AdminHost = interface {
 	Broker() pubsub.Broker
 }
 
-// AdminPanel is satisfied by *admin.Panel from github.com/fletchhq/fletch/admin.
+// AdminPanel is satisfied by *sight.Panel from github.com/fletchhq/sight.
 type AdminPanel interface {
 	Path() string
 	Handler() http.Handler
@@ -112,7 +112,7 @@ func MountAdmin(a *App, panels ...AdminPanel) error {
 // the panel's host through host fallthrough (router.WithHostFallthrough).
 // An invalid host pattern is returned as an error and nothing is mounted.
 //
-// A panel with admin.WithPath("/") serves the host's root: its overview at
+// A panel with sight.WithPath("/") serves the host's root: its overview at
 // "/", its resources at /<slug>. It is mounted under its MountPrefixes
 // rather than as a catch-all, so /healthz, /readyz, /metrics, /assets,
 // /_fletch, and the app's other routes still reach the host; a resource

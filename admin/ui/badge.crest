@@ -1,1 +1,0 @@
-<span class={"badge " + tone(b.Tone)}><span class="badge-dot"></span>{b.Text}</span>

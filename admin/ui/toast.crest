@@ -1,1 +1,0 @@
-<div class={"toast " + tone(t.Tone)} role="status"><span class="badge-dot"></span><p>{t.Text}</p></div>

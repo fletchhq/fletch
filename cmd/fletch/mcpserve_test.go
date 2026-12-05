@@ -13,8 +13,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/ai/mcp"
-	"github.com/fletchhq/fletch/ai/mcp/mcptest"
+	"github.com/fletchhq/aikit/mcp"
+	"github.com/fletchhq/aikit/mcp/mcptest"
 	"github.com/fletchhq/fletch/ax"
 )
 
@@ -42,7 +42,7 @@ var mcpTestSkills = fstest.MapFS{
 
 func testMCPServer(t *testing.T, docs, skills fs.FS) *mcp.Server {
 	t.Helper()
-	srv, err := newMCPServer("0.1.0", ax.Tools(), stubCall, docs, skills)
+	srv, err := newMCPServer("0.1.0", ax.Tools(), stubCall, docs, skills, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func testMCPServer(t *testing.T, docs, skills fs.FS) *mcp.Server {
 
 // serveTestMCP is the stdio server the inspector test runs as a process.
 func serveTestMCP() int {
-	srv, err := newMCPServer("0.1.0", ax.Tools(), stubCall, mcpTestDocs, mcpTestSkills)
+	srv, err := newMCPServer("0.1.0", ax.Tools(), stubCall, mcpTestDocs, mcpTestSkills, nil)
 	if err != nil {
 		return 1
 	}
@@ -185,8 +185,26 @@ func TestMCPDocsAndSkills(t *testing.T) {
 	}
 }
 
+// TestMCPServesEcosystemDocsAndSkills: an ecosystem module's docs are
+// resources under its prefix and its skills are prompts beside Fletch's.
+func TestMCPServesEcosystemDocsAndSkills(t *testing.T) {
+	sight := ax.Source{
+		Module: "github.com/fletchhq/sight", Version: "v0.1.0",
+		Docs:   fstest.MapFS{"plugins.md": {Data: []byte("# Sight plugins\n\nInstallers mount routes.\n")}},
+		Skills: fstest.MapFS{"sight/SKILL.md": {Data: []byte("---\nname: sight\ndescription: Use when building an admin panel.\n---\n\n# Sight\n\nDeclare resources.\n")}},
+	}
+	srv, err := newMCPServer("0.1.0", ax.Tools(), stubCall, mcpTestDocs, mcpTestSkills, []ax.Source{sight})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcptest.ReadResource(srv, "fletch-docs://sight/plugins").AssertOK(t).AssertContains(t, "Installers mount routes.")
+	mcptest.ReadResource(srv, "fletch-docs://live-components").AssertOK(t)
+	mcptest.GetPrompt(srv, "sight", nil).AssertOK(t).AssertContains(t, "# Sight\n\nDeclare resources.")
+	mcptest.GetPrompt(srv, "live-components", nil).AssertOK(t)
+}
+
 func TestMCPServesTheRealDocsAndSkills(t *testing.T) {
-	srv, err := newMCPServer("0.1.0", ax.Tools(), stubCall, docsFS(context.Background()), skillsFS(context.Background()))
+	srv, err := newMCPServer("0.1.0", ax.Tools(), stubCall, docsFS(context.Background()), skillsFS(context.Background()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

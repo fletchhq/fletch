@@ -40,7 +40,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/fletchhq/fletch/ai/eval"
+	"github.com/fletchhq/aikit/eval"
 )
 
 func TestGreeting(t *testing.T) {
@@ -55,13 +55,9 @@ func TestGreeting(t *testing.T) {
 `
 
 func TestTestEvalsSavesAndDiffs(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
 	app := t.TempDir()
 	files := map[string]string{
-		"go.mod":           "module example.com/bot\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/ai v0.2.0\n\nreplace github.com/fletchhq/fletch/ai => " + filepath.ToSlash(filepath.Join(root, "ai")) + "\n",
+		"go.mod":           "module example.com/bot\n\ngo 1.27\n\nrequire github.com/fletchhq/aikit " + aikitVersion + "\n",
 		"bot.go":           "package bot\n",
 		"bot_eval_test.go": evalTestSrc,
 	}

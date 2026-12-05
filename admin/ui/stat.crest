@@ -1,1 +1,0 @@
-<div class="stat"><p class="stat-label">{s.Label}</p><p class="stat-value mono">{s.Value}</p>{if s.Delta != ""}<p class={"stat-delta mono " + tone(s.Tone)}>{s.Delta}</p>{/if}</div>

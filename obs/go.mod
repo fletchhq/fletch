@@ -4,7 +4,6 @@ go 1.27
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/fletchhq/fletch/ai v0.2.0
 	github.com/fletchhq/fletch/crest v0.2.0
 	github.com/fletchhq/fletch/data v0.2.0
 	github.com/fletchhq/fletch/live v0.2.0

@@ -22,8 +22,6 @@ import (
 
 // frozenPackages are the v1.0 contracts of docs/stability.md. crest/ast is
 // frozen with crest/plugin because ElementPlugin.Build receives its nodes.
-// ai and ai/mcp, the core AI contracts, joined after the agent runtime was
-// built on them.
 var frozenPackages = []string{
 	"crest/plugin",
 	"crest/ast",
@@ -37,8 +35,6 @@ var frozenPackages = []string{
 	"pubsub",
 	"mail",
 	"data",
-	"ai",
-	"ai/mcp",
 }
 
 const apiFreezeFile = "testdata/api_freeze.txt"
@@ -252,7 +248,7 @@ var apiEnv = []string{"GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64
 // compiled export data, so type-checking resolves inferred var types,
 // constant values, and embedded interfaces the way the compiler does.
 // Packages of modules the root module requires are listed from the root;
-// the others (ai, which the root must not require) from their own module.
+// the others from their own module.
 var exportData = sync.OnceValues(func() (map[string]string, error) {
 	rootMod, err := os.ReadFile("go.mod")
 	if err != nil {

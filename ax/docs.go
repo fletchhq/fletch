@@ -26,7 +26,10 @@ type DocSection struct {
 // DocIndex is an offline BM25 index over the bundled docs. `fletch ax sync`
 // writes it to .fletch/docs.index.json.
 type DocIndex struct {
-	Version  string       `json:"version"`
+	Version string `json:"version"`
+	// Modules are the modules other than Fletch whose docs are indexed, as
+	// module@version.
+	Modules  []string     `json:"modules,omitempty"`
 	Sections []DocSection `json:"sections"`
 
 	df     map[string]int
@@ -45,6 +48,16 @@ type DocHit struct {
 // BuildDocIndex indexes every .md file in fsys, one entry per section.
 func BuildDocIndex(fsys fs.FS, version string) (*DocIndex, error) {
 	ix := &DocIndex{Version: version}
+	if err := ix.add(fsys, ""); err != nil {
+		return nil, err
+	}
+	ix.prepare()
+	return ix, nil
+}
+
+// add indexes every .md file in fsys, its path under prefix when one is
+// given.
+func (ix *DocIndex) add(fsys fs.FS, prefix string) error {
 	err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || path.Ext(name) != ".md" {
 			return err
@@ -53,14 +66,16 @@ func BuildDocIndex(fsys fs.FS, version string) (*DocIndex, error) {
 		if err != nil {
 			return err
 		}
+		if prefix != "" {
+			name = prefix + "/" + name
+		}
 		ix.Sections = append(ix.Sections, splitSections(name, string(b))...)
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("ax: index docs: %w", err)
+		return fmt.Errorf("ax: index docs: %w", err)
 	}
-	ix.prepare()
-	return ix, nil
+	return nil
 }
 
 // LoadDocIndex reads an index written as JSON.

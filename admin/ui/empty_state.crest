@@ -1,1 +1,0 @@
-<div class="empty"><svg class="icon icon-lg" aria-hidden="true"><use href={icon(e.Icon, "inbox")}></use></svg><p>{e.Text}</p><slot /></div>

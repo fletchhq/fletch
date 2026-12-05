@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -10,14 +11,23 @@ import (
 )
 
 // TestOpenAPIMatchesAISchemaGolden: fletch gen openapi derives the same
-// schema from ai/schema's Golden fixture as package ai/schema does, so
-// validate tags mean the same in OpenAPI and in AI tool and output schemas
-// (RFC D10). ai/schema's TestValidateGolden checks the other side.
+// schema from aikit/schema's Golden fixture as package aikit/schema does,
+// so validate tags mean the same in OpenAPI and in AI tool and output
+// schemas (RFC D10). aikit/schema's TestValidateGolden checks the other
+// side. The fixture is read from aikit at the version scaffolds pin.
 func TestOpenAPIMatchesAISchemaGolden(t *testing.T) {
-	dir, err := filepath.Abs(filepath.Join("..", "..", "ai", "schema"))
+	cmd := exec.Command("go", "mod", "download", "-json", aikitModule+"@"+aikitVersion)
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	cmd.Dir = t.TempDir()
+	raw, err := cmd.Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("go mod download %s: %v", aikitModule, err)
 	}
+	var mod struct{ Dir string }
+	if err := json.Unmarshal(raw, &mod); err != nil || mod.Dir == "" {
+		t.Fatalf("go mod download %s: %v %s", aikitModule, err, raw)
+	}
+	dir := filepath.Join(mod.Dir, "schema")
 	src, err := os.ReadFile(filepath.Join(dir, "golden_types_test.go"))
 	if err != nil {
 		t.Fatal(err)

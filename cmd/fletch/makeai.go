@@ -82,15 +82,15 @@ func (m *maker) mcpServer(name string) error {
 const agentTemplate = `package {{pkg}}
 
 import (
-	"github.com/fletchhq/fletch/ai"
-	"github.com/fletchhq/fletch/ai/agent"
+	"github.com/fletchhq/aikit"
+	"github.com/fletchhq/aikit/agent"
 )
 
 const {{camel}}Instructions = ` + "`" + `You are the {{name}} agent. Answer briefly and plainly.` + "`" + `
 
 // New{{Name}}Agent builds the {{name}} agent. It keeps its threads in store;
 // tools that need approval wait for a person.
-func New{{Name}}Agent(m ai.Model, store agent.ThreadStore, tools ...ai.Tool) (*agent.Agent, error) {
+func New{{Name}}Agent(m aikit.Model, store agent.ThreadStore, tools ...aikit.Tool) (*agent.Agent, error) {
 	return agent.New("{{name}}", m,
 		agent.WithStore(store),
 		agent.WithInstructions({{camel}}Instructions),
@@ -104,7 +104,7 @@ const toolTemplate = `package {{pkg}}
 import (
 	"context"
 
-	"github.com/fletchhq/fletch/ai"
+	"github.com/fletchhq/aikit"
 )
 
 // {{Name}}Input is what the model sends to {{name}}. Its json tags name the
@@ -118,12 +118,12 @@ type {{Name}}Output struct {
 	Result string ` + "`" + `json:"result"` + "`" + `
 }
 
-// {{Name}}Tool is the {{name}} tool. Add ai.RequireApproval() when a call
-// changes anything, and ai.ReadOnly() when none does.
-func {{Name}}Tool() ai.Tool {
-	return ai.NewTool("{{name}}", "Describe what {{name}} does for the model.", func(ctx context.Context, in {{Name}}Input) ({{Name}}Output, error) {
+// {{Name}}Tool is the {{name}} tool. Add aikit.RequireApproval() when a call
+// changes anything, and aikit.ReadOnly() when none does.
+func {{Name}}Tool() aikit.Tool {
+	return aikit.NewTool("{{name}}", "Describe what {{name}} does for the model.", func(ctx context.Context, in {{Name}}Input) ({{Name}}Output, error) {
 		return {{Name}}Output{Result: in.Query}, nil
-	}, ai.ReadOnly())
+	}, aikit.ReadOnly())
 }
 `
 
@@ -135,9 +135,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/fletchhq/fletch/ai"
-	"github.com/fletchhq/fletch/ai/agent"
-	"github.com/fletchhq/fletch/ai/eval"
+	"github.com/fletchhq/aikit"
+	"github.com/fletchhq/aikit/agent"
+	"github.com/fletchhq/aikit/eval"
 
 	"{{module}}/config"
 	"{{module}}/modules/{{pkg}}"
@@ -162,7 +162,7 @@ func Test{{Name}}Evals(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := eval.Func(func(ctx context.Context, input string) (string, error) {
-		res, err := a.Run(ctx, "", ai.User(input))
+		res, err := a.Run(ctx, "", aikit.User(input))
 		if err != nil {
 			return "", err
 		}
@@ -184,16 +184,16 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/fletchhq/aikit"
+	"github.com/fletchhq/aikit/mcp"
 	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/ai"
-	"github.com/fletchhq/fletch/ai/mcp"
 )
 
 // mount{{Name}}MCP serves tools to MCP clients at /mcp/{{slug}}. Every request
 // needs the bearer token in {{ENV}}; with none set the server is not
 // mounted. A call that needs a person's approval is refused, since no one
 // is there to give it: such tools stay in the app's own chat.
-func mount{{Name}}MCP(a *fletch.App, tools ...ai.Tool) {
+func mount{{Name}}MCP(a *fletch.App, tools ...aikit.Tool) {
 	token := os.Getenv("{{ENV}}")
 	if token == "" {
 		slog.Warn("{{pkg}}: {{ENV}} is not set; /mcp/{{slug}} is off")
@@ -216,20 +216,20 @@ func mount{{Name}}MCP(a *fletch.App, tools ...ai.Tool) {
 }
 
 // unattended is a tool called with no person to approve it.
-type unattended struct{ ai.Tool }
+type unattended struct{ aikit.Tool }
 
 func (t unattended) ReadOnly() bool {
-	a, ok := t.Tool.(ai.ToolAnnotated)
+	a, ok := t.Tool.(aikit.ToolAnnotated)
 	return ok && a.ReadOnly()
 }
 
 func (t unattended) Destructive() bool {
-	a, ok := t.Tool.(ai.ToolAnnotated)
+	a, ok := t.Tool.(aikit.ToolAnnotated)
 	return !ok || a.Destructive()
 }
 
 func (t unattended) Call(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	if g, ok := t.Tool.(ai.ToolApproval); ok && g.NeedsApproval(ctx, args) {
+	if g, ok := t.Tool.(aikit.ToolApproval); ok && g.NeedsApproval(ctx, args) {
 		return nil, errors.New("this call needs a person's approval; make it in the app's chat")
 	}
 	return t.Tool.Call(ctx, args)

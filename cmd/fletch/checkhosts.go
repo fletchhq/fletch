@@ -23,8 +23,7 @@ const (
 )
 
 const (
-	domainsModule = fletchModule + "/domains"
-	askPath       = "/_fletch/tls/ask"
+	askPath = "/_fletch/tls/ask"
 )
 
 // askGuards are the domains.AskOption constructors that restrict who may
