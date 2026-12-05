@@ -173,11 +173,14 @@ func mountedModules(root, modPath string) map[string]bool {
 		goast.Inspect(af, func(n goast.Node) bool {
 			switch n := n.(type) {
 			case *goast.AssignStmt:
-				if len(n.Lhs) == len(n.Rhs) {
-					for i, l := range n.Lhs {
-						if id, ok := l.(*goast.Ident); ok {
-							vars[id.Name] = append(vars[id.Name], bootstrapExpr{n.Rhs[i], imports})
-						}
+				for i, l := range n.Lhs {
+					id, ok := l.(*goast.Ident)
+					switch {
+					case !ok:
+					case len(n.Lhs) == len(n.Rhs):
+						vars[id.Name] = append(vars[id.Name], bootstrapExpr{n.Rhs[i], imports})
+					case len(n.Rhs) == 1 && i == 0:
+						vars[id.Name] = append(vars[id.Name], bootstrapExpr{n.Rhs[0], imports})
 					}
 				}
 			case *goast.ValueSpec:

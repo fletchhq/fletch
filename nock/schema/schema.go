@@ -41,6 +41,7 @@ const (
 	KindDate        Kind = "date"
 	KindJSONB       Kind = "jsonb"
 	KindBytes       Kind = "bytes"
+	KindVector      Kind = "vector"
 )
 
 // Type is a column type with its parameters.
@@ -49,6 +50,7 @@ type Type struct {
 	Length    int  `json:"length,omitempty"`
 	Precision int  `json:"precision,omitempty"`
 	Scale     int  `json:"scale,omitempty"`
+	VectorDim int  `json:"vector_dim,omitempty"`
 }
 
 // IsInteger reports whether t is INT, BIGINT, or SMALLINT.
@@ -86,12 +88,16 @@ type ColumnSpec struct {
 	References *Reference `json:"references,omitempty"`
 }
 
-// IndexSpec is an index's definition.
+// IndexSpec is an index's definition. Method and Opclass, set by
+// IndexUsing, are Postgres access methods such as hnsw; SQLite has no such
+// index, so migrations for SQLite leave the index out.
 type IndexSpec struct {
 	Name    string   `json:"name"`
 	Columns []string `json:"columns"`
 	Unique  bool     `json:"unique,omitempty"`
 	Where   string   `json:"where,omitempty"`
+	Method  string   `json:"method,omitempty"`
+	Opclass string   `json:"opclass,omitempty"`
 }
 
 // TableSpec is a table's definition. Module is the directory that declares
@@ -178,6 +184,10 @@ func (d *ColumnDef) JSONB() *ColumnDef { return d.typ(Type{Kind: KindJSONB}) }
 
 // Bytes makes the column binary, BYTEA on Postgres.
 func (d *ColumnDef) Bytes() *ColumnDef { return d.typ(Type{Kind: KindBytes}) }
+
+// Vector makes the column an embedding of dim float32 values: pgvector's
+// vector(dim) on Postgres, a BLOB of little-endian float32s on SQLite.
+func (d *ColumnDef) Vector(dim int) *ColumnDef { return d.typ(Type{Kind: KindVector, VectorDim: dim}) }
 
 // Numeric is NUMERIC(precision, scale).
 func (d *ColumnDef) Numeric(precision, scale int) *ColumnDef {
@@ -303,6 +313,14 @@ func (d *TableDef) PartialIndex(name, whereExpr string, cols ...string) *TableDe
 // subscription per user.
 func (d *TableDef) UniquePartialIndex(name, whereExpr string, cols ...string) *TableDef {
 	return d.addIndex(IndexSpec{Name: name, Columns: cols, Unique: true, Where: whereExpr})
+}
+
+// IndexUsing adds CREATE INDEX name ON table USING method (col opclass, ...)
+// on Postgres, such as IndexUsing("docs_embedding_idx", "hnsw",
+// "vector_cosine_ops", "embedding"). opclass may be empty. Migrations for
+// SQLite skip the index.
+func (d *TableDef) IndexUsing(name, method, opclass string, cols ...string) *TableDef {
+	return d.addIndex(IndexSpec{Name: name, Columns: cols, Method: method, Opclass: opclass})
 }
 
 // GoName sets the Go name fletch gen uses for the table in place of the one

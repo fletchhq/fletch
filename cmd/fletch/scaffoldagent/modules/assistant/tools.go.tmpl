@@ -1,0 +1,48 @@
+package assistant
+
+import (
+	"context"
+
+	"github.com/fletchhq/fletch/ai"
+
+	"{{module}}/modules/home"
+)
+
+type listNotesIn struct {
+	Limit int `json:"limit" desc:"How many notes, newest first" validate:"min=1,max=50"`
+}
+
+type listNotesOut struct {
+	Notes []string `json:"notes"`
+}
+
+type addNoteIn struct {
+	Body string `json:"body" desc:"The note's text" validate:"min=1,max=500"`
+}
+
+type addNoteOut struct {
+	Added bool `json:"added"`
+}
+
+// Tools are the assistant's own tools. fletch make tool adds one.
+func Tools(notes *home.Service) []ai.Tool {
+	return []ai.Tool{
+		ai.NewTool("list_notes", "List the most recent notes.", func(ctx context.Context, in listNotesIn) (listNotesOut, error) {
+			recent, err := notes.Recent(ctx, in.Limit)
+			if err != nil {
+				return listNotesOut{}, err
+			}
+			out := listNotesOut{Notes: []string{}}
+			for _, n := range recent {
+				out.Notes = append(out.Notes, n.Body)
+			}
+			return out, nil
+		}, ai.ReadOnly()),
+		ai.NewTool("add_note", "Add a note. A person approves it first.", func(ctx context.Context, in addNoteIn) (addNoteOut, error) {
+			if err := notes.Add(ctx, in.Body); err != nil {
+				return addNoteOut{}, err
+			}
+			return addNoteOut{Added: true}, nil
+		}, ai.RequireApproval()),
+	}
+}

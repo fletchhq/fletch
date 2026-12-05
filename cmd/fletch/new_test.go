@@ -450,8 +450,23 @@ func TestScaffoldModulesMatchImports(t *testing.T) {
 	}
 	importRE := regexp.MustCompile(`"(github\.com/fletchhq/fletch(?:/[^"]*)?)"`)
 	want := map[string]bool{}
+	agentWant := map[string]bool{}
 	for _, single := range []bool{false, true} {
 		for _, js := range jsModes {
+			for _, f := range scaffoldTemplatesWith(scaffoldVariant{single: single, js: js, template: "agent"}) {
+				if !strings.HasSuffix(f.path, ".go") {
+					continue
+				}
+				for _, m := range importRE.FindAllStringSubmatch(f.content, -1) {
+					owner := ""
+					for _, mod := range mods {
+						if (m[1] == mod || strings.HasPrefix(m[1], mod+"/")) && len(mod) > len(owner) {
+							owner = mod
+						}
+					}
+					agentWant[owner] = true
+				}
+			}
 			for _, f := range scaffoldTemplatesWith(scaffoldVariant{single: single, js: js}) {
 				if !strings.HasSuffix(f.path, ".go") {
 					continue
@@ -474,6 +489,16 @@ func TestScaffoldModulesMatchImports(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("scaffoldModules = %v, the scaffold imports from %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+	for m := range want {
+		delete(agentWant, m)
+	}
+	agentGot := map[string]bool{}
+	for _, m := range scaffoldAgentModules {
+		agentGot[m] = true
+	}
+	if !maps.Equal(agentGot, agentWant) {
+		t.Errorf("scaffoldAgentModules = %v, the agent template adds imports from %v", slices.Sorted(maps.Keys(agentGot)), slices.Sorted(maps.Keys(agentWant)))
 	}
 }
 

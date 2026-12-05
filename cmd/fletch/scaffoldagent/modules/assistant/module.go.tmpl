@@ -1,0 +1,105 @@
+// Package assistant is the app's AI assistant: an agent with tools and
+// approvals, a web chat at /assistant, and the same agent on the chat
+// platforms enabled in config/ai.yaml.
+package assistant
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"net/http"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/fletch/ai/agent"
+	ailive "github.com/fletchhq/fletch/ai/live"
+	ainock "github.com/fletchhq/fletch/ai/nock"
+	"github.com/fletchhq/fletch/crest"
+	"github.com/fletchhq/fletch/live"
+	"github.com/fletchhq/fletch/nock"
+	"github.com/fletchhq/fletch/router"
+	"github.com/fletchhq/fletch/router/secure"
+
+	"{{module}}/config"
+	"{{module}}/modules/assistant/views"
+	"{{module}}/modules/home"
+)
+
+var _ fletch.Module = (*Module)(nil)
+
+// Module is the assistant slice of the app.
+type Module struct {
+	cfg   config.AIConfig
+	db    nock.DB
+	notes *home.Service
+	agent *agent.Agent
+}
+
+// New returns the module. Its agent keeps threads in db and works on the
+// notes of the home module.
+func New(ctx context.Context, cfg config.AIConfig, db nock.DB, notes *home.Service) (*Module, error) {
+	a, err := NewAgent(ctx, cfg, ainock.Store(db), Tools(notes)...)
+	if err != nil {
+		return nil, err
+	}
+	return &Module{cfg: cfg, db: db, notes: notes, agent: a}, nil
+}
+
+// Name implements fletch.Module.
+func (m *Module) Name() string { return "assistant" }
+
+// Agent returns the assistant.
+func (m *Module) Agent() *agent.Agent { return m.agent }
+
+// Register implements fletch.Module.
+func (m *Module) Register(a *fletch.App) error {
+	bot, err := NewBot(m.cfg.Converse, m.agent, a.Quiver(), ainock.Links(m.db), visitor)
+	if err != nil {
+		return err
+	}
+	bot.Mount(a.Router())
+	fletch.MountLive(a.Router(), "assistant.live", "/assistant/live", ailive.New(m.agent,
+		ailive.WithThread(webThread),
+	), live.WithNonce(func(r *http.Request) string { return secure.Nonce(r.Context()) }))
+	a.Router().Handle(http.MethodGet, "/assistant", http.HandlerFunc(m.page), router.WithName("assistant.chat"))
+	return nil
+}
+
+func (m *Module) page(w http.ResponseWriter, r *http.Request) {
+	ensureVisitor(w, r)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	page := views.Chat{Embed: crest.RawString(string(live.EmbedHTML("/assistant/live", secure.Nonce(r.Context()))))}
+	if err := page.Render(r.Context(), w); err != nil {
+		http.Error(w, "render failed", http.StatusInternalServerError)
+	}
+}
+
+// webThread is the browser's own chat thread, or "" for a new one when the
+// browser has no visitor cookie yet.
+func webThread(r *http.Request) string {
+	if v := visitor(r); v != "" {
+		return "web-" + v
+	}
+	return ""
+}
+
+const visitorCookie = "assistant_visitor"
+
+// visitor names the browser's chat. Replace it with the signed-in user
+// once the app has accounts (fletch make auth).
+func visitor(r *http.Request) string {
+	if c, err := r.Cookie(visitorCookie); err == nil && len(c.Value) == 32 {
+		return c.Value
+	}
+	return ""
+}
+
+func ensureVisitor(w http.ResponseWriter, r *http.Request) {
+	if visitor(r) != "" {
+		return
+	}
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	c := &http.Cookie{Name: visitorCookie, Value: hex.EncodeToString(b[:]), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 365 * 24 * 3600}
+	http.SetCookie(w, c)
+	r.AddCookie(c)
+}

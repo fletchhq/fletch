@@ -852,5 +852,8 @@ func adoptVariant() scaffoldVariant {
 	case strings.Contains(string(assetsGo), "assets.ImportMap("):
 		v.js = "importmap"
 	}
+	if pathExists(filepath.Join("modules", "assistant", "bot.go")) {
+		v.template = "agent"
+	}
 	return v
 }

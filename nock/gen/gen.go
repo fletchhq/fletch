@@ -113,7 +113,7 @@ func goType(t schema.Type) (string, bool) {
 		return "float64", false
 	case schema.KindTimestamp, schema.KindTimestamptz, schema.KindDate:
 		return "time.Time", true
-	case schema.KindJSONB, schema.KindBytes:
+	case schema.KindJSONB, schema.KindBytes, schema.KindVector:
 		return "[]byte", false
 	}
 	return "string", false

@@ -1,0 +1,33 @@
+package assistant
+
+import (
+	"net/http"
+
+	"github.com/fletchhq/fletch/ai/agent"
+	"github.com/fletchhq/fletch/ai/converse"
+	"github.com/fletchhq/fletch/ai/converse/github"
+	"github.com/fletchhq/fletch/ai/converse/slack"
+	"github.com/fletchhq/fletch/ai/converse/telegram"
+	"github.com/fletchhq/fletch/ai/converse/web"
+	"github.com/fletchhq/fletch/quiver"
+
+	"{{module}}/config"
+)
+
+// NewBot puts the assistant on the web (POST and GET /converse/web) and on
+// the platforms enabled in config/ai.yaml, each at /converse/<platform>.
+// Turns run on q, which `./app serve` works by default. Once the app has
+// accounts, add converse.Link so platform users act as app users.
+func NewBot(cfg config.ConverseConfig, a *agent.Agent, q quiver.Queue, links converse.LinkStore, user func(*http.Request) string) (*converse.Bot, error) {
+	conns := []converse.Connector{web.New(user)}
+	if cfg.Slack.Enabled {
+		conns = append(conns, slack.New(slack.Config{SigningSecret: cfg.Slack.SigningSecret.Expose(), BotToken: cfg.Slack.BotToken.Expose(), BotUserID: cfg.Slack.BotUserID}))
+	}
+	if cfg.Telegram.Enabled {
+		conns = append(conns, telegram.New(telegram.Config{Token: cfg.Telegram.Token.Expose(), SecretToken: cfg.Telegram.SecretToken.Expose(), BotUsername: cfg.Telegram.BotUsername}))
+	}
+	if cfg.GitHub.Enabled {
+		conns = append(conns, github.New(github.Config{WebhookSecret: cfg.GitHub.WebhookSecret.Expose(), Token: cfg.GitHub.Token.Expose(), BotLogin: cfg.GitHub.BotLogin}))
+	}
+	return converse.New("assistant", converse.Agent(a), converse.Connect(conns...), converse.WithQueue(q), converse.WithStore(links))
+}

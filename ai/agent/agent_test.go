@@ -719,3 +719,32 @@ func TestChatCommand(t *testing.T) {
 		t.Fatalf("two agents, none named: %v", err)
 	}
 }
+
+func TestResumeJobKeepsTransientFailuresQueued(t *testing.T) {
+	ctx := context.Background()
+	store := agent.MemoryStore()
+	m := aitest.NewModel(aitest.Error(&ai.ProviderError{Provider: "fake", Status: 429, RetryAfter: 3 * time.Second, Err: ai.ErrRateLimited}), aitest.Text("done"))
+	a, err := agent.New("a", m, agent.WithStore(store))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := a.Begin(ctx, "th", ai.User("hi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.ResumeJob(ctx, turn)
+	if out := agent.JobError(err); !quiver.IsSnooze(out) {
+		t.Fatalf("JobError(%v) = %v, want a snooze", err, out)
+	}
+	if tt, _ := store.Turn(ctx, turn); tt.Status != agent.StatusQueued {
+		t.Fatalf("status after a rate limit = %s, want queued", tt.Status)
+	}
+	res, err := a.ResumeJob(ctx, turn)
+	if err != nil || res.Status != agent.StatusCompleted || res.Response.Text() != "done" {
+		t.Fatalf("retry = %+v, %v", res, err)
+	}
+	_, err = a.ResumeJob(ctx, turn)
+	if !errors.Is(err, agent.ErrNotResumable) || agent.JobError(err) != nil {
+		t.Errorf("finished turn: %v -> %v", err, agent.JobError(err))
+	}
+}

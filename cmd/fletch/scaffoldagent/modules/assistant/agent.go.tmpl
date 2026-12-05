@@ -1,0 +1,133 @@
+package assistant
+
+import (
+	"context"
+	"fmt"
+	"iter"
+	"log/slog"
+	"os"
+
+	"github.com/fletchhq/fletch/ai"
+	"github.com/fletchhq/fletch/ai/agent"
+	"github.com/fletchhq/fletch/ai/anthropic"
+	"github.com/fletchhq/fletch/ai/gemini"
+	"github.com/fletchhq/fletch/ai/mcp"
+	"github.com/fletchhq/fletch/ai/openai"
+
+	"{{module}}/config"
+)
+
+const instructions = `You are the assistant of {{name}}. Answer briefly and plainly.
+Use the tools to read and add notes; a person approves each new note.`
+
+// NewAgent builds the assistant from cfg: its model and fallbacks, its
+// tools plus those of the enabled MCP servers, and its budget.
+func NewAgent(ctx context.Context, cfg config.AIConfig, store agent.ThreadStore, tools ...ai.Tool) (*agent.Agent, error) {
+	m, err := NewModel(cfg)
+	if err != nil {
+		return nil, err
+	}
+	remote, names := mcpTools(ctx, cfg.MCP)
+	opts := []agent.Option{
+		agent.WithStore(store),
+		agent.WithInstructions(instructions),
+		agent.WithTools(append(tools, remote...)...),
+		agent.WithApprovals(agent.RequireApprovalFor(names...)),
+	}
+	if cfg.MaxSteps > 0 {
+		opts = append(opts, agent.WithMaxSteps(cfg.MaxSteps))
+	}
+	if cfg.Budget.MaxTotalTokens > 0 {
+		opts = append(opts, agent.WithBudget(ai.MaxTotalTokens(cfg.Budget.MaxTotalTokens)))
+	}
+	return agent.New("assistant", m, opts...)
+}
+
+// NewModel is the configured model, failing over to the fallbacks.
+func NewModel(cfg config.AIConfig) (ai.Model, error) {
+	primary, err := model(cfg.Provider, cfg.Model, cfg.BaseURL, cfg.APIKey.Expose())
+	if err != nil {
+		return nil, err
+	}
+	var fallbacks []ai.Model
+	for _, f := range cfg.Fallbacks {
+		m, err := model(f.Provider, f.Model, f.BaseURL, f.APIKey.Expose())
+		if err != nil {
+			return nil, fmt.Errorf("ai.fallbacks: %w", err)
+		}
+		fallbacks = append(fallbacks, m)
+	}
+	if len(fallbacks) == 0 {
+		return primary, nil
+	}
+	return ai.Failover(primary, fallbacks...), nil
+}
+
+func model(provider, id, baseURL, key string) (ai.Model, error) {
+	if provider != "" && id == "" {
+		return nil, fmt.Errorf("ai.model is empty for provider %s; set it in config/ai.yaml", provider)
+	}
+	switch provider {
+	case "":
+		return offline{}, nil
+	case "openai":
+		return openai.New(key).Model(id), nil
+	case "anthropic":
+		return anthropic.New(key).Model(id), nil
+	case "gemini":
+		return gemini.New(key).Model(id), nil
+	case "compatible":
+		return openai.Compatible(baseURL, key).Model(id), nil
+	}
+	return nil, fmt.Errorf("ai.provider %q: use openai, anthropic, gemini, or compatible", provider)
+}
+
+// mcpTools connects to the enabled MCP servers and returns their tools and
+// names; every call of one waits for approval. A server that cannot be
+// reached is skipped with a warning.
+func mcpTools(ctx context.Context, cfg config.MCPConfig) ([]ai.Tool, []string) {
+	var tools []ai.Tool
+	var names []string
+	for _, s := range cfg.Servers {
+		if !s.Enabled {
+			continue
+		}
+		token := os.Getenv(s.TokenEnv)
+		c, err := mcp.Dial(ctx, s.URL, mcp.WithBearer(func(context.Context) (string, error) { return token, nil }))
+		if err != nil {
+			slog.Warn("assistant: MCP server unavailable", "server", s.Name, "error", err)
+			continue
+		}
+		remote, err := c.Tools(ctx)
+		if err != nil {
+			slog.Warn("assistant: MCP server lists no tools", "server", s.Name, "error", err)
+			continue
+		}
+		for _, t := range remote {
+			tools = append(tools, t)
+			names = append(names, t.Name())
+		}
+	}
+	return tools, names
+}
+
+// offline stands in for a model until config/ai.yaml names one.
+type offline struct{}
+
+const offlineText = "No model is configured yet. Set ai.provider and ai.model in config/ai.yaml, and the key with fletch credentials edit --set ai.api_key=..."
+
+func (offline) Provider() string { return "offline" }
+func (offline) ID() string       { return "setup" }
+
+func (offline) Generate(context.Context, *ai.Request) (*ai.Response, error) {
+	return &ai.Response{Message: ai.Assistant(offlineText), FinishReason: ai.FinishStop}, nil
+}
+
+func (o offline) Stream(ctx context.Context, req *ai.Request) iter.Seq2[ai.Event, error] {
+	return func(yield func(ai.Event, error) bool) {
+		res, _ := o.Generate(ctx, req)
+		if yield(ai.TextDelta{Text: offlineText}, nil) {
+			yield(ai.Finish{Response: res}, nil)
+		}
+	}
+}

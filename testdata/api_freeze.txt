@@ -1388,6 +1388,7 @@ ai: const RoleSystem Role = "system"
 ai: const RoleTool Role = "tool"
 ai: const RoleUser Role = "user"
 ai: const SearchToolsName untyped string = "search_tools"
+ai: const SimilaritySearchName untyped string = "similarity_search"
 ai: const ToolAuto ToolChoice = ""
 ai: const ToolNone ToolChoice = "none"
 ai: const ToolRequired ToolChoice = "required"
@@ -1412,6 +1413,8 @@ ai: field File.FileID string
 ai: field File.MIMEType string
 ai: field File.Name string
 ai: field File.URL string
+ai: field Filter.Key string
+ai: field Filter.Value string
 ai: field Finish.Response *Response
 ai: field GeneratedImage.Data []byte
 ai: field GeneratedImage.MIMEType string
@@ -1492,6 +1495,10 @@ ai: field SchemaError.Err error
 ai: field SchemaError.Problems []ai/schema.Problem
 ai: field SchemaError.Schema string
 ai: field SchemaError.Text string
+ai: field SimilarDoc.ID string `json:"id"`
+ai: field SimilarDoc.Meta map[string]string `json:"meta,omitempty"`
+ai: field SimilarDoc.Score float64 `json:"score"`
+ai: field SimilarDoc.Text string `json:"text"`
 ai: field SpeechConfig.Format string
 ai: field SpeechConfig.Instructions string
 ai: field SpeechConfig.Voice string
@@ -1565,6 +1572,12 @@ ai: field Usage.CacheWrite int
 ai: field Usage.Input int
 ai: field Usage.Output int
 ai: field Usage.Reasoning int
+ai: field VectorDoc.ID string
+ai: field VectorDoc.Meta map[string]string
+ai: field VectorDoc.Text string
+ai: field VectorDoc.Vector []float32
+ai: field VectorHit embeds VectorDoc
+ai: field VectorHit.Score float64
 ai: func Assistant(string, ...Part) Message
 ai: func Budget(...Limit) Middleware
 ai: func Collect(iter.Seq2[Event, error]) (*Response, error)
@@ -1587,6 +1600,7 @@ ai: func ReadOnly() ToolOption
 ai: func Redact(Redactor, RedactScope) Middleware
 ai: func RequireApproval(...func(context.Context, any) bool) ToolOption
 ai: func RouteModel(func(*Step) Model) Middleware
+ai: func SimilaritySearch(VectorStore, Embedder, string, int) Tool
 ai: func StatusError(string, string, int, net/http.Header, string, string) *ProviderError
 ai: func Stop(string) error
 ai: func StreamObject[T any](context.Context, Model, Prompt, ...Option) iter.Seq2[Partial[T], error]
@@ -1658,6 +1672,9 @@ ai: imethod ToolCallGuardrail.CheckToolCall(context.Context, ToolCall) error
 ai: imethod ToolDeferred.Deferred() bool
 ai: imethod ToolOutputSchema.OutputSchema() encoding/json.RawMessage
 ai: imethod Transcriber.Transcribe(context.Context, io.Reader, ...TranscribeOption) (*Transcript, error)
+ai: imethod VectorStore.Delete(context.Context, string, ...string) error
+ai: imethod VectorStore.Query(context.Context, string, []float32, int, ...Filter) ([]VectorHit, error)
+ai: imethod VectorStore.Upsert(context.Context, string, ...VectorDoc) error
 ai: method (*GuardrailError) Error() string
 ai: method (*ProviderError) Error() string
 ai: method (*ProviderError) Unwrap() error
@@ -1701,6 +1718,7 @@ ai: type Embeddings struct
 ai: type Event interface
 ai: type FailoverEvent struct
 ai: type File struct
+ai: type Filter struct
 ai: type Finish struct
 ai: type FinishReason string
 ai: type GeneratedImage struct
@@ -1741,6 +1759,7 @@ ai: type Role string
 ai: type RunEnd struct
 ai: type RunInfo struct
 ai: type SchemaError struct
+ai: type SimilarDoc struct
 ai: type SpeechConfig struct
 ai: type SpeechGenerator interface
 ai: type SpeechOption func(*SpeechConfig)
@@ -1776,6 +1795,9 @@ ai: type Transcriber interface
 ai: type Transcript struct
 ai: type TypedTool[In any, Out any] struct
 ai: type Usage struct
+ai: type VectorDoc struct
+ai: type VectorHit struct
+ai: type VectorStore interface
 ai: var ErrContentFiltered error
 ai: var ErrContextLength error
 ai: var ErrInsufficientCredits error

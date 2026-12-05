@@ -208,3 +208,26 @@ func mount(app interface{ Mount(...any) error }, db any) error {
 		t.Errorf("mounted = %v", mounted)
 	}
 }
+
+func TestCheckMountedThroughConstructorWithError(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFiles(t, map[string]string{
+		"go.mod": "module example.com/app\n\ngo 1.27\n",
+		"bootstrap/app.go": `package bootstrap
+
+import "example.com/app/modules/assistant"
+
+func mount(app interface{ Mount(...any) error }, db any) error {
+	asst, err := assistant.New(db)
+	if err != nil {
+		return err
+	}
+	return app.Mount(asst)
+}
+`,
+		"modules/assistant/module.go": "package assistant\n\nfunc New(db any) (any, error) { return nil, nil }\n",
+	})
+	if un := codes(checkDiags(t), codeUnmounted); len(un) != 0 {
+		t.Errorf("unmounted = %+v", un)
+	}
+}

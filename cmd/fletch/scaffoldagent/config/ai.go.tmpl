@@ -1,0 +1,73 @@
+package config
+
+import fconfig "github.com/fletchhq/fletch/config"
+
+// AIConfig is the ai section, config/ai.yaml.
+type AIConfig struct {
+	Provider  string         `yaml:"provider" env:"AI_PROVIDER"`
+	Model     string         `yaml:"model" env:"AI_MODEL"`
+	BaseURL   string         `yaml:"base_url" env:"AI_BASE_URL"`
+	APIKey    fconfig.Secret `yaml:"api_key" env:"AI_API_KEY"`
+	Fallbacks []ModelConfig  `yaml:"fallbacks"`
+	MaxSteps  int            `yaml:"max_steps" default:"8"`
+	Budget    BudgetConfig   `yaml:"budget"`
+	MCP       MCPConfig      `yaml:"mcp"`
+	Converse  ConverseConfig `yaml:"converse"`
+}
+
+// ModelConfig is a fallback model.
+type ModelConfig struct {
+	Provider string         `yaml:"provider"`
+	Model    string         `yaml:"model"`
+	BaseURL  string         `yaml:"base_url"`
+	APIKey   fconfig.Secret `yaml:"api_key"`
+}
+
+// BudgetConfig limits each turn.
+type BudgetConfig struct {
+	MaxTotalTokens int `yaml:"max_total_tokens"`
+}
+
+// MCPConfig lists the remote MCP servers the assistant may use.
+type MCPConfig struct {
+	Servers []MCPServerConfig `yaml:"servers"`
+}
+
+// MCPServerConfig is one remote MCP server.
+type MCPServerConfig struct {
+	Name     string `yaml:"name"`
+	URL      string `yaml:"url"`
+	TokenEnv string `yaml:"token_env"`
+	Enabled  bool   `yaml:"enabled"`
+}
+
+// ConverseConfig turns chat platforms on.
+type ConverseConfig struct {
+	Slack    SlackConfig    `yaml:"slack"`
+	Telegram TelegramConfig `yaml:"telegram"`
+	GitHub   GitHubConfig   `yaml:"github"`
+}
+
+// SlackConfig is the Slack app of the assistant.
+type SlackConfig struct {
+	Enabled       bool           `yaml:"enabled"`
+	SigningSecret fconfig.Secret `yaml:"signing_secret" env:"SLACK_SIGNING_SECRET"`
+	BotToken      fconfig.Secret `yaml:"bot_token" env:"SLACK_BOT_TOKEN"`
+	BotUserID     string         `yaml:"bot_user_id"`
+}
+
+// TelegramConfig is the Telegram bot of the assistant.
+type TelegramConfig struct {
+	Enabled     bool           `yaml:"enabled"`
+	Token       fconfig.Secret `yaml:"token" env:"TELEGRAM_BOT_TOKEN"`
+	SecretToken fconfig.Secret `yaml:"secret_token" env:"TELEGRAM_SECRET_TOKEN"`
+	BotUsername string         `yaml:"bot_username"`
+}
+
+// GitHubConfig is the GitHub account of the assistant.
+type GitHubConfig struct {
+	Enabled       bool           `yaml:"enabled"`
+	WebhookSecret fconfig.Secret `yaml:"webhook_secret" env:"GITHUB_WEBHOOK_SECRET"`
+	Token         fconfig.Secret `yaml:"token" env:"GITHUB_TOKEN"`
+	BotLogin      string         `yaml:"bot_login"`
+}

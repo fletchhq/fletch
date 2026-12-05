@@ -67,6 +67,8 @@ const (
 	CreateIndex  = "create_index"
 	DropIndex    = "drop_index"
 	RebuildTable = "rebuild_table"
+	// CreateExtension is CREATE EXTENSION IF NOT EXISTS, on Postgres.
+	CreateExtension = "create_extension"
 )
 
 // Result is a generated migration.
@@ -110,6 +112,9 @@ func Generate(prev, next *Schema, opts Options) (*Result, error) {
 	if prev == nil {
 		prev = &Schema{}
 	}
+	if opts.Dialect == SQLite {
+		prev, next = withoutMethodIndexes(prev), withoutMethodIndexes(next)
+	}
 	up, err := plan(prev, next, opts.Renames, opts.Dialect)
 	if err != nil {
 		return nil, err
@@ -132,6 +137,28 @@ func Generate(prev, next *Schema, opts Options) (*Result, error) {
 	res.Up = up.render(res.NoTransaction, opts.Dialect)
 	res.Down = down.render(res.NoTransaction, opts.Dialect)
 	return res, nil
+}
+
+// withoutMethodIndexes returns s without the IndexUsing indexes, which
+// SQLite cannot build.
+func withoutMethodIndexes(s *Schema) *Schema {
+	out := &Schema{Tables: make([]schema.TableSpec, len(s.Tables))}
+	for i, t := range s.Tables {
+		t.Indexes = slices.DeleteFunc(slices.Clone(t.Indexes), func(ix schema.IndexSpec) bool { return ix.Method != "" })
+		out.Tables[i] = t
+	}
+	return out
+}
+
+func hasVector(s *Schema) bool {
+	for _, t := range s.Tables {
+		for _, c := range t.Columns {
+			if c.Type.Kind == schema.KindVector {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type planned struct {
@@ -210,6 +237,11 @@ func plan(prev, next *Schema, renames []Rename, d Dialect) (*planned, error) {
 		}
 	}
 
+	if d == Postgres && hasVector(next) && !hasVector(prev) {
+		p.add("CREATE EXTENSION IF NOT EXISTS vector;")
+		p.changes = append(p.changes, Change{Kind: CreateExtension, Detail: "vector"})
+	}
+
 	for _, t := range nextSorted {
 		if _, ok := prev.Table(t.Name); !ok {
 			p.createTable(d, t)
@@ -251,7 +283,7 @@ func sqlType(d Dialect, t schema.Type) string {
 			return "TIMESTAMP"
 		case schema.KindDate:
 			return "DATE"
-		case schema.KindBytes:
+		case schema.KindBytes, schema.KindVector:
 			return "BLOB"
 		}
 		return "TEXT"
@@ -289,6 +321,8 @@ func sqlType(d Dialect, t schema.Type) string {
 		return "JSONB"
 	case schema.KindBytes:
 		return "BYTEA"
+	case schema.KindVector:
+		return fmt.Sprintf("vector(%d)", t.VectorDim)
 	}
 	return "TEXT"
 }
@@ -347,8 +381,15 @@ func indexSQL(table string, ix schema.IndexSpec) string {
 	cols := make([]string, len(ix.Columns))
 	for i, c := range ix.Columns {
 		cols[i] = q(c)
+		if ix.Opclass != "" {
+			cols[i] += " " + ix.Opclass
+		}
 	}
-	s += "INDEX " + q(ix.Name) + " ON " + q(table) + " (" + strings.Join(cols, ", ") + ")"
+	s += "INDEX " + q(ix.Name) + " ON " + q(table)
+	if ix.Method != "" {
+		s += " USING " + ix.Method
+	}
+	s += " (" + strings.Join(cols, ", ") + ")"
 	if ix.Where != "" {
 		s += " WHERE " + ix.Where
 	}
@@ -363,7 +404,7 @@ func (p *planned) createTable(d Dialect, t schema.TableSpec) {
 }
 
 func sameIndex(a, b schema.IndexSpec) bool {
-	return a.Name == b.Name && a.Unique == b.Unique && a.Where == b.Where && slices.Equal(a.Columns, b.Columns)
+	return a.Name == b.Name && a.Unique == b.Unique && a.Where == b.Where && a.Method == b.Method && a.Opclass == b.Opclass && slices.Equal(a.Columns, b.Columns)
 }
 
 func sameRef(a, b *schema.Reference) bool {
