@@ -42,22 +42,53 @@ func BindStruct(c *Ctx, in any) error {
 // limited to 1 MiB unless dst implements FormLimiter; a form already parsed
 // with r.ParseMultipartForm or r.ParseForm is reused.
 func BindRequest(r *http.Request, dst any) error {
+	_, err := bindRequest(r, dst, false)
+	return err
+}
+
+// BindRequestErrors is BindRequest that goes on past a field error and
+// returns every one, as a Precognition answer needs. err is an error that
+// names no field, such as a malformed body or a dst that is not a pointer
+// to a struct; the field errors are then nil.
+func BindRequestErrors(r *http.Request, dst any) (fieldErrs []*BindError, err error) {
+	return bindRequest(r, dst, true)
+}
+
+func bindRequest(r *http.Request, dst any, collect bool) ([]*BindError, error) {
 	v := reflect.ValueOf(dst)
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		return fmt.Errorf("router: BindRequest needs a non-nil pointer to a struct, got %T", dst)
+		return nil, fmt.Errorf("router: BindRequest needs a non-nil pointer to a struct, got %T", dst)
 	}
 	b, err := binderFor(v.Elem().Type())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c := detachedCtx(r)
+	c.collectBind = collect
 	for _, f := range b.path {
 		if c.nparams < maxParams {
 			c.params[c.nparams] = param{name: f.name, value: r.PathValue(f.name)}
 			c.nparams++
 		}
 	}
-	return b.bind(c, dst, v.Elem())
+	err = b.bind(c, dst, v.Elem())
+	if !collect || err == nil {
+		return nil, err
+	}
+	var be *BindError
+	if !errors.As(err, &be) {
+		return nil, err
+	}
+	errs := c.bindErrs
+	if len(errs) == 0 {
+		errs = []*BindError{be}
+	}
+	for _, e := range errs {
+		if e.Field == "" {
+			return nil, e
+		}
+	}
+	return errs, nil
 }
 
 // BindRequestAs is BindRequest into a new T.

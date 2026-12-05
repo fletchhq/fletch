@@ -117,3 +117,20 @@ func TestTags(t *testing.T) {
 		t.Fatalf("csp on a standard bundle: %s", tags)
 	}
 }
+
+// The plugin registers fletchPrecognition and, like the CSP build, never
+// evaluates strings as code.
+func TestPluginRegistersPrecognitionWithoutEval(t *testing.T) {
+	b := alpine.New()
+	_, _, src := get(t, b.Handler(), b.Paths()[0])
+	for _, want := range []string{`Alpine.data("fletchPrecognition"`, `Precognition: "true"`, `"Precognition-Validate-Only"`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("plugin has no %s", want)
+		}
+	}
+	for _, bad := range []string{"eval(", "new Function", "Function(", "setTimeout(\"", "innerHTML"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("plugin uses %s", bad)
+		}
+	}
+}

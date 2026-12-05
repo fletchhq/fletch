@@ -236,6 +236,7 @@ func addText[In any, P interface {
 // add registers a typed route: Bind, then Authorize, then serve. The input
 // type is checked against the pattern once, here. A page route answers
 // errors as text and hands bind errors to an input that embeds FormErrors.
+// A Precognition request stops before serve; see servePrecognition.
 func add[In any, P interface {
 	*In
 	Input
@@ -252,6 +253,10 @@ func add[In any, P interface {
 	public := authorizeIsPublic(inType)
 	typed := func(c *Ctx) {
 		in := P(new(In))
+		if isPrecognitionValue(c.requestHeader(HeaderPrecognition)) {
+			servePrecognition(c, in, page, public)
+			return
+		}
 		sink, collect := any(in).(bindErrorSink)
 		c.collectBind = page && collect
 		if err := in.Bind(c); err != nil {
