@@ -228,17 +228,21 @@ func (g *hostGroup) sameShape(o *hostGroup) bool {
 	return true
 }
 
-// freeze orders parameter groups: more static labels, then more
-// constrained parameters, then registration order. It also orders each
-// group's mounts longest prefix first, as the root mounts are.
-func (t *hostTable) freeze() {
-	sort.SliceStable(t.params, func(i, j int) bool {
-		a, b := t.params[i], t.params[j]
+func sortParamGroups(params []*hostGroup) {
+	sort.SliceStable(params, func(i, j int) bool {
+		a, b := params[i], params[j]
 		if a.nstatic != b.nstatic {
 			return a.nstatic > b.nstatic
 		}
 		return a.nre > b.nre
 	})
+}
+
+// freeze orders parameter groups: more static labels, then more
+// constrained parameters, then registration order. It also orders each
+// group's mounts longest prefix first, as the root mounts are.
+func (t *hostTable) freeze() {
+	sortParamGroups(t.params)
 	groups := append([]*hostGroup{t.any}, t.params...)
 	for _, g := range t.exact {
 		groups = append(groups, g)

@@ -79,7 +79,7 @@ fletch tls trust          # once per machine
 fletch dev --https        # https://shop.localhost:3000
 ```
 
-`*.localhost` resolves to loopback by itself, so there is nothing to configure. The leaf covers `<app>.localhost`, `localhost`, `127.0.0.1`, and `::1`. `./app serve --dev --https` (or `FLETCH_HTTPS=1`) does the same without `fletch dev`. The dashboard stays on plain `http://localhost:<port+1000>`. `--https` outside dev mode is an error.
+`*.localhost` resolves to loopback by itself, so there is nothing to configure. The leaf covers `<app>.localhost`, `*.<app>.localhost` (for `tenant.<app>.localhost`), `localhost`, `127.0.0.1`, and `::1`. `./app serve --dev --https` (or `FLETCH_HTTPS=1`) does the same without `fletch dev`. The dashboard stays on plain `http://localhost:<port+1000>`. `--https` outside dev mode is an error.
 
 ### Mode B: `https://<app>.test` on port 443
 

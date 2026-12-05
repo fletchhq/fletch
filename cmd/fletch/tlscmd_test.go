@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -709,7 +710,7 @@ func TestDevHTTPSListenerServesTheLocalhostName(t *testing.T) {
 		},
 		TLSClientConfig: &tls.Config{RootCAs: pool},
 	}}
-	for _, host := range []string{"shop-app.localhost", "localhost"} {
+	for _, host := range []string{"shop-app.localhost", "tenant.shop-app.localhost", "localhost"} {
 		resp, err := client.Get("https://" + host + ":" + port + "/")
 		if err != nil {
 			t.Fatalf("%s: %v", host, err)
@@ -717,6 +718,9 @@ func TestDevHTTPSListenerServesTheLocalhostName(t *testing.T) {
 		resp.Body.Close()
 		if resp.TLS == nil || resp.TLS.NegotiatedProtocol == "h2" {
 			t.Errorf("%s: TLS state %+v", host, resp.TLS)
+		}
+		if !slices.Contains(resp.TLS.PeerCertificates[0].DNSNames, "*.shop-app.localhost") {
+			t.Errorf("%s: SANs %v lack *.shop-app.localhost", host, resp.TLS.PeerCertificates[0].DNSNames)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(sb.home, ".fletch")); err == nil {

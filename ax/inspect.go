@@ -18,6 +18,45 @@ type InspectReport struct {
 	Storage *StorageInspect `json:"storage,omitempty"`
 	// Admin lists the admin panels mounted with fletch.MountAdmin.
 	Admin []AdminPanelInspect `json:"admin,omitempty"`
+	// Hosts is set when the app has Host groups, forwarded-header trust,
+	// or an ask endpoint.
+	Hosts *HostsInspect `json:"hosts,omitempty"`
+}
+
+// HostsInspect is the hosts section: the Host groups in precedence order,
+// whether unmatched requests fall through to host-agnostic routes, the
+// forwarded-header trust, and the on-demand TLS ask endpoint.
+type HostsInspect struct {
+	Enabled     bool               `json:"enabled"`
+	Fallthrough bool               `json:"fallthrough"`
+	Groups      []HostGroupInspect `json:"groups"`
+	Forwarded   ForwardedInspect   `json:"forwarded"`
+	Ask         AskInspect         `json:"ask"`
+}
+
+// HostGroupInspect is one Host group. Kind is "exact", "param", or "any".
+type HostGroupInspect struct {
+	Pattern string `json:"pattern"`
+	Kind    string `json:"kind"`
+	Routes  int    `json:"routes"`
+}
+
+// ForwardedInspect is the router's WithForwarded configuration.
+type ForwardedInspect struct {
+	Enabled bool     `json:"enabled"`
+	Proto   bool     `json:"proto"`
+	Host    bool     `json:"host"`
+	Trusted []string `json:"trusted"`
+}
+
+// AskInspect reports whether a route or mount serves the on-demand TLS ask
+// path. Host is the Host group it sits in, empty when it is host-agnostic,
+// which is what Caddy needs.
+type AskInspect struct {
+	Path         string `json:"path"`
+	Registered   bool   `json:"registered"`
+	Host         string `json:"host,omitempty"`
+	HostAgnostic bool   `json:"host_agnostic"`
 }
 
 // JobsInspect is the jobs section: the queue provider, the job kinds with

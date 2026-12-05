@@ -135,7 +135,8 @@ func (r *Registry) Unlink(name string) (bool, error) {
 }
 
 // Lookup finds the site a request host names: <name>.<tld> routes to the
-// app and dashboard.<name>.<tld> to its dashboard. A port is ignored.
+// app and dashboard.<name>.<tld> to its dashboard. A host under a site, such
+// as tenant.<name>.<tld>, routes to the site's app. A port is ignored.
 func (r *Registry) Lookup(host string) (Site, Target, bool) {
 	sites, err := r.List()
 	if err != nil {
@@ -159,6 +160,24 @@ func lookup(sites []Site, host string) (Site, Target, bool) {
 				return Site{}, "", false
 			}
 			return s, target, true
+		}
+	}
+	// A subdomain falls back, one leading label at a time, to the nearest
+	// linked site; the proxy keeps the request's own Host. The dashboard
+	// prefix is only a prefix of the whole host, so a subdomain of the
+	// dashboard host is not a dashboard request.
+	if target == TargetApp {
+		for rest := host; ; {
+			_, parent, ok := strings.Cut(rest, ".")
+			if !ok || !strings.Contains(parent, ".") {
+				break
+			}
+			rest = parent
+			for _, s := range sites {
+				if s.Host == rest {
+					return s, TargetApp, true
+				}
+			}
 		}
 	}
 	return Site{}, "", false

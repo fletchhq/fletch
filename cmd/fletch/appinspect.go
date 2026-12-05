@@ -30,7 +30,7 @@ import (
 
 // inspectSections are the sections of `fletch ax inspect` that come from
 // the app's report.
-var inspectSections = []string{"subsystems", "routes", "live", "components", "jobs", "pubsub", "storage", "config", "assets", "images", "elements", "commands", "admin"}
+var inspectSections = []string{"subsystems", "routes", "live", "components", "jobs", "pubsub", "storage", "config", "assets", "images", "elements", "commands", "admin", "hosts"}
 
 // axInspectSections are every section of `fletch ax inspect`.
 var axInspectSections = slices.Concat([]string{"all"}, inspectSections, staticSections)
@@ -487,6 +487,8 @@ func inspectSection(rep ax.InspectReport, section string) (any, error) {
 		return storageFromReport(rep), nil
 	case "admin":
 		return orEmpty(rep.Admin), nil
+	case "hosts":
+		return hostsFromReport(rep), nil
 	}
 	return nil, unknownSectionError(section)
 }
@@ -502,6 +504,18 @@ func sortedStrings(s []string) []string {
 	out := slices.Clone(orEmpty(s))
 	slices.Sort(out)
 	return out
+}
+
+// hostsFromReport is the hosts section; an app without Host groups
+// reports it disabled.
+func hostsFromReport(rep ax.InspectReport) ax.HostsInspect {
+	if rep.Hosts != nil {
+		h := *rep.Hosts
+		h.Groups = orEmpty(h.Groups)
+		h.Forwarded.Trusted = orEmpty(h.Forwarded.Trusted)
+		return h
+	}
+	return ax.HostsInspect{Fallthrough: true, Groups: []ax.HostGroupInspect{}, Forwarded: ax.ForwardedInspect{Trusted: []string{}}, Ask: ax.AskInspect{Path: "/_fletch/tls/ask", HostAgnostic: true}}
 }
 
 // jobsFromReport is the jobs section, built from the queue subsystem when
@@ -663,9 +677,16 @@ func printSection(w io.Writer, v any) {
 		if len(x) == 0 {
 			fmt.Fprintln(w, "no routes")
 		}
+		hosted := slices.ContainsFunc(x, func(r ax.RouteInfo) bool { return r.Host != "" })
 		for _, r := range x {
+			if hosted {
+				fmt.Fprintf(w, "%-7s %-24s %-32s %s\n", r.Method, r.Host, r.Pattern, r.Name)
+				continue
+			}
 			fmt.Fprintf(w, "%-7s %-32s %s\n", r.Method, r.Pattern, r.Name)
 		}
+	case ax.HostsInspect:
+		printHostsInspect(w, x)
 	case []ax.ComponentInfo:
 		if len(x) == 0 {
 			fmt.Fprintln(w, "no Live pages")
@@ -833,6 +854,31 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// printHostsInspect prints the host groups in precedence order, then the
+// fallthrough mode, forwarded-header trust, and the ask endpoint.
+func printHostsInspect(w io.Writer, h ax.HostsInspect) {
+	if !h.Enabled {
+		fmt.Fprintln(w, "no Host groups")
+	}
+	for i, g := range h.Groups {
+		fmt.Fprintf(w, "%d. %-32s %-6s %d routes\n", i+1, g.Pattern, g.Kind, g.Routes)
+	}
+	fmt.Fprintf(w, "fallthrough: %t\n", h.Fallthrough)
+	if h.Forwarded.Enabled {
+		fmt.Fprintf(w, "forwarded: proto=%t host=%t trusted=%s\n", h.Forwarded.Proto, h.Forwarded.Host, orNone(h.Forwarded.Trusted))
+	} else {
+		fmt.Fprintln(w, "forwarded: off")
+	}
+	switch {
+	case !h.Ask.Registered:
+		fmt.Fprintf(w, "ask %s: not registered\n", h.Ask.Path)
+	case h.Ask.HostAgnostic:
+		fmt.Fprintf(w, "ask %s: registered, host-agnostic\n", h.Ask.Path)
+	default:
+		fmt.Fprintf(w, "ask %s: registered inside host %s\n", h.Ask.Path, h.Ask.Host)
+	}
 }
 
 // printAdminInspect prints each panel's resources, pages, and widgets.

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,6 +24,7 @@ import (
 	"github.com/fletchhq/fletch/nock"
 	"github.com/fletchhq/fletch/nock/migrate"
 	"github.com/fletchhq/fletch/quiver"
+	"github.com/fletchhq/fletch/router"
 )
 
 // WithCommands adds commands to the app's command line (see RunCLI). A
@@ -220,22 +222,44 @@ func (a *App) workCommand() cli.Command {
 
 func (a *App) routesCommand() cli.Command {
 	return cli.Command{
-		Name: "routes", BuiltIn: true, Usage: "routes [--json]",
+		Name: "routes", BuiltIn: true, Usage: "routes [--host <host>] [--json]",
 		Summary: "List the registered routes",
-		Flags:   func(fs *flag.FlagSet) { fs.Bool("json", false, "print JSON") },
+		Flags: func(fs *flag.FlagSet) {
+			fs.Bool("json", false, "print JSON")
+			fs.String("host", "", "list only the routes a request for this host reaches")
+		},
 		Run: func(ctx context.Context, c *cli.Context) error {
 			routes := a.Registry().Routes()
+			if c.IsSet("host") {
+				reach, err := a.router.RoutesFor(c.String("host"))
+				if err != nil {
+					return fmt.Errorf("routes: %w", err)
+				}
+				routes = slices.DeleteFunc(routes, func(r ax.RouteInfo) bool {
+					return !slices.ContainsFunc(reach, func(x router.Route) bool {
+						return x.Host == r.Host && x.Method == r.Method && x.Path == r.Pattern
+					})
+				})
+			}
 			if c.Bool("json") {
 				enc := json.NewEncoder(c.Stdout)
 				enc.SetIndent("", "  ")
 				return enc.Encode(routes)
 			}
 			st := cli.StyleFor(c.Stdout)
+			hosted := slices.ContainsFunc(routes, func(r ax.RouteInfo) bool { return r.Host != "" })
+			header := []string{"METHOD", "PATTERN", "NAME"}
+			if hosted {
+				header = []string{"METHOD", "HOST", "PATTERN", "NAME"}
+			}
 			rows := make([][]string, len(routes))
 			for i, r := range routes {
 				rows[i] = []string{st.Cyan(r.Method), r.Pattern, st.Dim(r.Name)}
+				if hosted {
+					rows[i] = []string{st.Cyan(r.Method), r.Host, r.Pattern, st.Dim(r.Name)}
+				}
 			}
-			cli.Table(c.Stdout, st, "", []string{"METHOD", "PATTERN", "NAME"}, rows)
+			cli.Table(c.Stdout, st, "", header, rows)
 			return nil
 		},
 	}

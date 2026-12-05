@@ -29,8 +29,9 @@ func devHostLabel(name string) string {
 	return label[:min(len(label), 63)]
 }
 
-// devHTTPS wraps ln in TLS with a leaf for <app>.localhost and localhost
-// from the local CA store, minting both on first use. It returns the
+// devHTTPS wraps ln in TLS with a leaf for <app>.localhost, its
+// *.<app>.localhost subdomains, localhost, and the loopback addresses from
+// the local CA store, minting it on first use. It returns the
 // listener, the app's HTTPS URL, and what the dashboard shows about it.
 func devHTTPS(ln net.Listener) (net.Listener, string, *devTLSInfo, error) {
 	dir, err := devtls.DefaultDir()
@@ -39,7 +40,7 @@ func devHTTPS(ln net.Listener) (net.Listener, string, *devTLSInfo, error) {
 	}
 	store := devtls.NewStore(dir)
 	host := devHostLabel(programName()) + ".localhost"
-	hosts := []string{host, "localhost", "127.0.0.1", "::1"}
+	hosts := []string{host, "*." + host, "localhost", "127.0.0.1", "::1"}
 	if _, err := store.MintCert(hosts...); err != nil {
 		return nil, "", nil, fmt.Errorf("serve --https: %w", err)
 	}

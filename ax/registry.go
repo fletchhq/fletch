@@ -11,7 +11,9 @@ import (
 
 // RouteInfo is one registered route.
 type RouteInfo struct {
-	Method     string `json:"method"`
+	Method string `json:"method"`
+	// Host is the Host group pattern, empty for a host-agnostic route.
+	Host       string `json:"host,omitempty"`
 	Pattern    string `json:"pattern"`
 	Name       string `json:"name,omitempty"`
 	InputType  string `json:"input_type,omitempty"`
@@ -57,12 +59,12 @@ func NewRegistry(fletchVersion string) *Registry {
 	}
 }
 
-// AddRoute registers a route. Registering the same method and pattern again
-// replaces the earlier entry.
+// AddRoute registers a route. Registering the same host, method, and pattern
+// again replaces the earlier entry.
 func (r *Registry) AddRoute(info RouteInfo) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.routes[routeKey(info.Method, info.Pattern)] = info
+	r.routes[routeKey(info.Host, info.Method, info.Pattern)] = info
 }
 
 // AddComponent registers a component, replacing one of the same name.
@@ -126,7 +128,7 @@ func (r *Registry) SetConfig(c ConfigInspect) {
 	r.config = &c
 }
 
-// Routes lists routes ordered by pattern, then method.
+// Routes lists routes ordered by pattern, then method, then host.
 func (r *Registry) Routes() []RouteInfo {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -135,16 +137,19 @@ func (r *Registry) Routes() []RouteInfo {
 		if c := strings.Compare(a.Pattern, b.Pattern); c != 0 {
 			return c
 		}
-		return strings.Compare(a.Method, b.Method)
+		if c := strings.Compare(a.Method, b.Method); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Host, b.Host)
 	})
 	return out
 }
 
-// Route finds a route by method and pattern.
+// Route finds a host-agnostic route by method and pattern.
 func (r *Registry) Route(method, pattern string) (RouteInfo, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	info, ok := r.routes[routeKey(method, pattern)]
+	info, ok := r.routes[routeKey("", method, pattern)]
 	return info, ok
 }
 
@@ -283,7 +288,12 @@ func marshal(v any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func routeKey(method, pattern string) string { return method + " " + pattern }
+func routeKey(host, method, pattern string) string {
+	if host == "" {
+		return method + " " + pattern
+	}
+	return host + " " + method + " " + pattern
+}
 
 func cloneSubsystem(s SubsystemInfo) SubsystemInfo {
 	s.Settings = maps.Clone(s.Settings)

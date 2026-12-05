@@ -20,6 +20,7 @@ These docs ship with the `github.com/fletchhq/fletch` module, so the copy in you
 | `live-components.md` | Live pages: Mount, actions, signals, forms, recovery |
 | `alpine.md` | Opt-in Alpine.js: `fletch.WithAlpine`, `<f:alpine />`, CSP and standard builds, the `$fletch` Live bridge |
 | `admin.md` | `fletch/admin`: panels, resources, fields, relations, filters, lenses, CSV export, queued actions, signed uploads, pure-SVG dashboard metrics, `Cmd+K` search, custom pages, `admin/ui`, six access layers, audit, `fletch make resource`/`admin-page`, `fletch ax inspect admin`, `W0700`–`W0709`, `admintest` and `LeakScan` |
+| `hosting.md` | Multi-domain hosting: `Host` groups, parameter hosts, `*` and fallthrough, forwarded headers, `fletch routes --host`, `fletch ax inspect hosts`, `W0800`–`W0804`, `*.<app>.localhost` and `*.<site>.test` in dev |
 | `routing-and-auth.md` | Router, typed inputs, `Authorize`, sessions |
 | `crest-plugins.md` | Element plugins, `fletch.plugins.go`, `ElementSpec` |
 | `data-and-migrations.md` | Nock: declarative `schema.go`, `fletch db generate\|migrate\|rollback\|status\|fresh\|seed`, typed query builder, SQLite and Postgres |

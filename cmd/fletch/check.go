@@ -94,6 +94,7 @@ func runCheck(ctx context.Context, stderr io.Writer, opts checkOptions) ([]ax.Di
 	diags := []ax.Diagnostic{}
 	diags = append(diags, checkRoutes(tree)...)
 	diags = append(diags, checkAuth(tree)...)
+	diags = append(diags, checkHosts(tree)...)
 	diags = append(diags, checkAssets(tree)...)
 	diags = append(diags, checkCardFields(tree)...)
 	diags = append(diags, checkAlpineStandard(tree)...)
@@ -200,8 +201,12 @@ var typedRoutes = map[string]string{
 type foundRoute struct {
 	method, pattern, name string
 	opaque                bool
-	file                  string
-	line, col             int
+	// hosted is true for a route registered on a Host group; host is the
+	// group's pattern, empty when it is not a string literal.
+	hosted    bool
+	host      string
+	file      string
+	line, col int
 }
 
 // groupVal is what the check knows about a router value: a Group with a
@@ -210,6 +215,8 @@ type groupVal struct {
 	group  bool
 	prefix string
 	opaque bool
+	hosted bool
+	host   string
 }
 
 func mergeGroup(old groupVal, had bool, v groupVal) groupVal {
@@ -265,6 +272,7 @@ type routeWalker struct {
 	pushed []bool
 	funcs  []string
 	out    []foundRoute
+	asks   []foundPos
 }
 
 func (w *routeWalker) push() { w.scopes = append(w.scopes, map[string]groupVal{}) }
@@ -315,9 +323,14 @@ func (w *routeWalker) eval(e goast.Expr) groupVal {
 		if sel, ok := e.Fun.(*goast.SelectorExpr); ok && sel.Sel.Name == "Group" && len(e.Args) > 0 {
 			base := w.eval(sel.X)
 			if lit, ok := stringLit(e.Args[0]); ok {
-				return groupVal{group: true, prefix: base.prefix + lit, opaque: base.opaque}
+				return groupVal{group: true, prefix: base.prefix + lit, opaque: base.opaque, hosted: base.hosted, host: base.host}
 			}
-			return groupVal{group: true, opaque: true}
+			return groupVal{group: true, opaque: true, hosted: base.hosted, host: base.host}
+		}
+		if sel, ok := e.Fun.(*goast.SelectorExpr); ok && sel.Sel.Name == "Host" && len(e.Args) > 0 {
+			base := w.eval(sel.X)
+			host, _ := stringLit(e.Args[0])
+			return groupVal{group: true, prefix: base.prefix, opaque: base.opaque, hosted: true, host: host}
 		}
 		return w.flow.returns[callName(e.Fun)]
 	}
@@ -425,6 +438,7 @@ func (w *routeWalker) Visit(n goast.Node) goast.Visitor {
 			r.file, r.line, r.col = w.t.pos(n.Pos())
 			w.out = append(w.out, r)
 		}
+		w.noteAsk(n)
 	}
 	w.pushed = append(w.pushed, pushed)
 	if _, ok := n.(*goast.FuncDecl); ok {
@@ -473,11 +487,19 @@ func (w *routeWalker) declareParams(fn string, ft *goast.FuncType) {
 // ...). Group prefixes follow lexical scope and flow through helper
 // parameters, helper return values, and struct fields in the package.
 func findRoutes(t *sourceTree) []foundRoute {
+	routes, _ := findRoutesAndAsks(t)
+	return routes
+}
+
+// findRoutesAndAsks is findRoutes plus the calls that register the
+// on-demand TLS ask endpoint on a Host group.
+func findRoutesAndAsks(t *sourceTree) ([]foundRoute, []foundPos) {
 	flow := &groupFlow{params: map[string]map[int]groupVal{}, returns: map[string]groupVal{}, fields: map[string]groupVal{}}
 	var out []foundRoute
+	var asks []foundPos
 	flow.rootCur = map[string]map[int]bool{}
 	for pass := 0; pass < 4; pass++ {
-		out = nil
+		out, asks = nil, nil
 		flow.rootPrev, flow.rootCur = flow.rootCur, map[string]map[int]bool{}
 		for _, f := range t.files {
 			w := &routeWalker{t: t, flow: flow}
@@ -486,9 +508,10 @@ func findRoutes(t *sourceTree) []foundRoute {
 				goast.Walk(w, decl)
 			}
 			out = append(out, w.out...)
+			asks = append(asks, w.asks...)
 		}
 	}
-	return out
+	return out, asks
 }
 
 func (w *routeWalker) routeCall(call *goast.CallExpr) (foundRoute, bool) {
@@ -511,7 +534,7 @@ func (w *routeWalker) routeCall(call *goast.CallExpr) (foundRoute, bool) {
 			return foundRoute{}, false
 		}
 		g := w.eval(sel.X)
-		r := foundRoute{method: method, pattern: g.prefix + pattern, opaque: g.opaque}
+		r := foundRoute{method: method, pattern: g.prefix + pattern, opaque: g.opaque, hosted: g.hosted, host: g.host}
 		for _, opt := range call.Args[3:] {
 			if c, ok := opt.(*goast.CallExpr); ok {
 				if _, n := selector(c.Fun); n == "WithName" && len(c.Args) == 1 {
@@ -531,7 +554,7 @@ func (w *routeWalker) routeCall(call *goast.CallExpr) (foundRoute, bool) {
 			method = http.MethodGet
 		}
 		g := w.eval(call.Args[0])
-		return foundRoute{method: method, name: routeName, pattern: g.prefix + pattern, opaque: g.opaque}, true
+		return foundRoute{method: method, name: routeName, pattern: g.prefix + pattern, opaque: g.opaque, hosted: g.hosted, host: g.host}, true
 	}
 	return foundRoute{}, false
 }
@@ -573,7 +596,7 @@ func checkRoutes(t *sourceTree) []ax.Diagnostic {
 	var diags []ax.Diagnostic
 	names := map[string]foundRoute{}
 	paths := map[string]foundRoute{}
-	rt := router.New()
+	rts := map[string]*router.Router{}
 	for _, r := range findRoutes(t) {
 		check := r.pattern
 		if r.opaque {
@@ -597,6 +620,9 @@ func checkRoutes(t *sourceTree) []ax.Diagnostic {
 			continue
 		}
 		key := r.method + " " + r.pattern
+		if r.hosted {
+			key = r.host + " " + key
+		}
 		if first, dup := paths[key]; dup {
 			diags = append(diags, diag("W0102", ax.SeverityError, r.file, r.line, r.col,
 				fmt.Sprintf("route %s is already registered at %s:%d", key, filepath.ToSlash(first.file), first.line),
@@ -612,6 +638,14 @@ func checkRoutes(t *sourceTree) []ax.Diagnostic {
 				continue
 			}
 			names[r.name] = r
+		}
+		if r.hosted && r.host == "" {
+			continue
+		}
+		rt := rts[r.host]
+		if rt == nil {
+			rt = router.New()
+			rts[r.host] = rt
 		}
 		if err := registerRoute(rt, r.method, r.pattern, ""); err != nil {
 			diags = append(diags, diag("W0104", ax.SeverityError, r.file, r.line, r.col, err.Error(),
