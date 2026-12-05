@@ -22,6 +22,8 @@ import (
 
 // frozenPackages are the v1.0 contracts of docs/stability.md. crest/ast is
 // frozen with crest/plugin because ElementPlugin.Build receives its nodes.
+// ai and ai/mcp, the core AI contracts, joined after the agent runtime was
+// built on them.
 var frozenPackages = []string{
 	"crest/plugin",
 	"crest/ast",
@@ -35,6 +37,8 @@ var frozenPackages = []string{
 	"pubsub",
 	"mail",
 	"data",
+	"ai",
+	"ai/mcp",
 }
 
 const apiFreezeFile = "testdata/api_freeze.txt"
@@ -247,35 +251,73 @@ var apiEnv = []string{"GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64
 // exportData maps every import path the frozen packages reach to its
 // compiled export data, so type-checking resolves inferred var types,
 // constant values, and embedded interfaces the way the compiler does.
+// Packages of modules the root module requires are listed from the root;
+// the others (ai, which the root must not require) from their own module.
 var exportData = sync.OnceValues(func() (map[string]string, error) {
+	rootMod, err := os.ReadFile("go.mod")
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	byDir := map[string][]string{}
+	for _, p := range frozenPackages {
+		dir := moduleDirOf(p)
+		if dir != "." && strings.Contains(string(rootMod), "\t"+root+"/"+dir+" ") {
+			dir = "."
+		}
+		if _, ok := byDir[dir]; !ok {
+			dirs = append(dirs, dir)
+		}
+		byDir[dir] = append(byDir[dir], root+"/"+p)
+	}
+	m := map[string]string{}
+	for _, dir := range dirs {
+		if err := listExports(dir, byDir[dir], m); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+})
+
+// moduleDirOf returns the directory of the module that holds the package
+// in dir: the nearest one up with a go.mod.
+func moduleDirOf(dir string) string {
+	for d := dir; d != "."; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, "go.mod")); err == nil {
+			return d
+		}
+	}
+	return "."
+}
+
+// listExports adds the export data of pkgs and their dependencies, listed
+// from the module in dir, to m.
+func listExports(dir string, pkgs []string, m map[string]string) error {
 	tmp, err := os.MkdirTemp("", "fletch-api-freeze-")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.RemoveAll(tmp)
-	modFile, err := writeLocalModFile(".", tmp)
+	modFile, err := writeLocalModFile(dir, tmp)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	args := []string{"list", "-modfile=" + modFile, "-export", "-deps", "-f", "{{.ImportPath}}\t{{.Export}}"}
-	for _, p := range frozenPackages {
-		args = append(args, root+"/"+p)
-	}
+	args := append([]string{"list", "-modfile=" + modFile, "-export", "-deps", "-f", "{{.ImportPath}}\t{{.Export}}"}, pkgs...)
 	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), apiEnv...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go list -export: %v\n%s", err, stderr.String())
+		return fmt.Errorf("go list -export in %s: %v\n%s", dir, err, stderr.String())
 	}
-	m := map[string]string{}
 	for l := range strings.Lines(string(out)) {
 		path, file, _ := strings.Cut(strings.TrimSpace(l), "\t")
 		m[path] = file
 	}
-	return m, nil
-})
+	return nil
+}
 
 // packageAPI type-checks a frozen package and lists its exported API, one
 // sorted line per declaration, field, and method, each prefixed with the

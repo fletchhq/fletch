@@ -287,6 +287,19 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
+### AG-UI (`ai/stream/agui`)
+
+For CopilotKit and other AG-UI clients, `github.com/fletchhq/fletch/ai/stream/agui` (part of the stdlib-only `ai` module) encodes an `iter.Seq2[ai.Event, error]` stream as AG-UI SSE events. Use `agui.Headers` for response headers and `agui.NewSink(w)` to adapt an `http.ResponseWriter` to `agui.Sink`:
+
+```go
+err := agui.Encode(
+	agui.NewSink(w),
+	events,
+	agui.WithRunID(runID),
+	agui.WithThreadID(threadID),
+)
+```
+
 ## Testing
 
 `github.com/fletchhq/fletch/ai/aitest` gives you deterministic unit tests without hitting live APIs:

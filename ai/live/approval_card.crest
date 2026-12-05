@@ -1,0 +1,1 @@
+<section class="ai-approval" role="group" aria-label={"Approve " + a.A.Tool}><p class="ai-approval-title">The assistant wants to run <strong>{a.A.Tool}</strong></p><pre class="ai-approval-args">{a.A.Args}</pre><slot /></section>

@@ -1,0 +1,1 @@
+<article class="ai-message" data-role={m.M.Role}>{if m.M.Text != ""}<p class="ai-text">{m.M.Text}</p>{/if}{for _, t := range m.M.Tools key t.ID}<ToolActivity T={t} />{/for}</article>
