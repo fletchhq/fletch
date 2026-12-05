@@ -139,7 +139,7 @@ func (l *Login) Describe() auth.Description {
 		"pkce":          "S256",
 		"signing_key":   auth.Redacted,
 	}
-	if l.client.cfg.ClientSecret != "" {
+	if l.client.cfg.ClientSecret != "" || l.client.cfg.ClientSecretFunc != nil {
 		s["client_secret"] = auth.Redacted
 	}
 	return auth.Description{Provider: "auth.oauth", Settings: s}
@@ -150,6 +150,11 @@ type flowState struct {
 	Verifier string `json:"v"`
 	ReturnTo string `json:"r"`
 	Expires  int64  `json:"e"`
+	Nonce    string `json:"n,omitempty"`
+	// Provider, Intent and UserID are set by Registry flows.
+	Provider string `json:"p,omitempty"`
+	Intent   string `json:"i,omitempty"`
+	UserID   string `json:"u,omitempty"`
 }
 
 func (l *Login) mac(payload string) string {
@@ -159,7 +164,7 @@ func (l *Login) mac(payload string) string {
 }
 
 func (l *Login) flowCookie(value string, maxAge int) *http.Cookie {
-	c := &http.Cookie{Name: l.cfg.flowCookie, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: l.cfg.secure, SameSite: http.SameSiteLaxMode}
+	c := &http.Cookie{Name: l.cfg.flowCookie, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: l.cfg.secure, SameSite: flowSameSite(l.client, l.cfg.secure)}
 	if maxAge < 0 {
 		c.Expires = time.Unix(0, 0)
 	}
@@ -186,6 +191,40 @@ func (l *Login) decodeFlow(r *http.Request) (flowState, error) {
 	return f, nil
 }
 
+// flowSameSite is Lax, except for form_post providers, whose callback is a
+// cross-site POST that browsers only send SameSite=None cookies on (which
+// needs Secure).
+func flowSameSite(c *Client, secure bool) http.SameSite {
+	if c.formPost() && secure {
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
+}
+
+// callbackParams returns the callback parameters: the query for a GET
+// callback, the form body for a form_post POST. Only the method that matches
+// the provider's response mode is accepted, so a form_post provider's code
+// cannot arrive in a URL.
+func callbackParams(w http.ResponseWriter, r *http.Request, formPost bool) (url.Values, bool) {
+	want := http.MethodGet
+	if formPost {
+		want = http.MethodPost
+	}
+	if r.Method != want {
+		w.Header().Set("Allow", want)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return nil, false
+	}
+	if !formPost {
+		return r.URL.Query(), true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		return url.Values{}, true
+	}
+	return r.PostForm, true
+}
+
 func safeLocalPath(s string) bool {
 	if s == "" || s[0] != '/' || strings.HasPrefix(s, "//") || strings.ContainsAny(s, "\\\r\n\t") {
 		return false
@@ -210,6 +249,14 @@ func (l *Login) LoginHandler() http.Handler {
 			return
 		}
 		f := flowState{State: state, Verifier: verifier, ReturnTo: "/", Expires: l.client.cfg.Now().Add(l.cfg.flowTTL).Unix()}
+		var extra url.Values
+		if l.client.cfg.IDTokenProfile != nil {
+			if f.Nonce, err = randomToken(); err != nil {
+				l.fail(w, r, err)
+				return
+			}
+			extra = url.Values{"nonce": {f.Nonce}}
+		}
 		if rt := r.URL.Query().Get("return_to"); safeLocalPath(rt) {
 			f.ReturnTo = rt
 		}
@@ -221,7 +268,7 @@ func (l *Login) LoginHandler() http.Handler {
 		payload := base64.RawURLEncoding.EncodeToString(b)
 		http.SetCookie(w, l.flowCookie(payload+"."+l.mac(payload), int(l.cfg.flowTTL/time.Second)))
 		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, l.client.AuthCodeURL(state, verifier), http.StatusSeeOther)
+		http.Redirect(w, r, l.client.AuthCodeURLWith(state, verifier, extra), http.StatusSeeOther)
 	})
 }
 
@@ -231,9 +278,8 @@ func (l *Login) LoginHandler() http.Handler {
 // cannot be replayed.
 func (l *Login) CallbackHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		q, ok := callbackParams(w, r, l.client.formPost())
+		if !ok {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -243,7 +289,6 @@ func (l *Login) CallbackHandler() http.Handler {
 			l.fail(w, r, err)
 			return
 		}
-		q := r.URL.Query()
 		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(f.State)) != 1 {
 			l.fail(w, r, fmt.Errorf("%w: state mismatch", ErrFlow))
 			return
@@ -262,11 +307,12 @@ func (l *Login) CallbackHandler() http.Handler {
 			l.fail(w, r, err)
 			return
 		}
-		p, err := l.client.FetchProfile(r.Context(), tok)
+		p, err := l.client.FetchProfileWithNonce(r.Context(), tok, f.Nonce)
 		if err != nil {
 			l.fail(w, r, err)
 			return
 		}
+		p = l.client.Augment(p, q)
 		u, err := l.cfg.mapper(r.Context(), p)
 		if err != nil {
 			l.fail(w, r, err)
@@ -308,7 +354,7 @@ func (l *Login) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, ErrFlow):
+	case errors.Is(err, ErrFlow), errors.Is(err, ErrIDToken):
 		status = http.StatusBadRequest
 	case errors.Is(err, auth.ErrForbidden):
 		status = http.StatusForbidden
