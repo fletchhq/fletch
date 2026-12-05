@@ -104,6 +104,7 @@ Moving tables into `modules/<name>/schema/` does not make them public to other m
 | `W0513` | Schema drift | Go `schema.TableDef` definitions differ from `database/migrations/snapshot.json` (run `fletch db generate`) |
 | `W0514` | Stale OpenAPI spec | Routes or input/output types changed without regenerating the OpenAPI document (run `fletch gen`) |
 | `W0515` | Invalid schema | A `schema.TableDef` fails validation (for example duplicate column names, broken foreign keys, or invalid defaults) |
+| `W0516` | Stale agent skills | A Fletch-managed `.agents/skills/*/SKILL.md` differs from, is missing from, or is no longer in the app's Fletch version (run `fletch ax sync`) |
 
 ## The `ui/` directory
 
