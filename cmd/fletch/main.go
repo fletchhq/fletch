@@ -86,12 +86,17 @@ const usage = `usage:
                                            browse and manage the configured storage disks (config/storage.yaml);
                                            fletch storage prints each subcommand's usage
   fletch ax inspect [section] [--json]     subsystems, assets, images, elements, config, storage, modules, schema, or openapi
-  fletch ax sync                           write AGENTS.md, skills, .mcp.json, and the docs index
+  fletch ax sync [--agents=claude,cursor,codex,gemini,vscode,opencode]
+                                           write AGENTS.md, skills, .mcp.json, the docs index, and each agent's MCP
+                                           and rule files; the agents are remembered in .fletch/ax.json
+  fletch ax init [--agents=...]            fletch ax sync that asks which agents to set up the first time
   fletch jobs list|stats|retry|cancel|pause|resume ...
                                            manage the job queue (an app command: run it in the app's root)
   fletch state plan [dir] [--baseline <file>] [--json] [--fail-on-remount] [--all] [--write-manifest[=<file>]]
                                            classify each Live component on deploy: resume, rerender, or remount
-  fletch mcp                               serve the agent tools over stdio MCP
+  fletch mcp                               serve the agent tools, docs (fletch-docs://), and skill prompts over stdio MCP
+  fletch mcp inspect <url> | -- <command>  list an MCP server's tools, resources, and prompts, or call one
+                                           (--call, --args, --read, --prompt, --json, --bearer-env)
   fletch lsp [--gopls path] [--no-gopls] [--compiler path] [--log file]
                                            Crest language server on stdio (wraps gopls)
   fletch island gen|build ...              generate island codecs or build a TinyGo island
@@ -189,6 +194,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return runAxInspect(ctx, args[2:], stdout, stderr)
 			case "sync":
 				return axSync(ctx, args[2:], stdout, stderr)
+			case "init":
+				return axSyncWith(ctx, args[2:], true, os.Stdin, stdout, stderr)
 			}
 		}
 	default:
