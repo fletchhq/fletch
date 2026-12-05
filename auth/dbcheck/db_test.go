@@ -66,3 +66,35 @@ func TestDBSessionPruner(t *testing.T) {
 		return auth.DBSessions(openDB(t), auth.WithClock(now))
 	})
 }
+
+func TestDBSessionManager(t *testing.T) {
+	authtest.RunSessionManager(t, func(t *testing.T, now func() time.Time) auth.SessionStore {
+		return auth.DBSessions(openDB(t), auth.WithClock(now))
+	})
+}
+
+// A table made before the session metadata columns keeps its rows and gains
+// the columns on first use.
+func TestDBSessionsAddsColumnsToOldTable(t *testing.T) {
+	db := openDB(t)
+	if _, err := db.Exec(`CREATE TABLE fletch_sessions (id TEXT PRIMARY KEY, subject TEXT NOT NULL, data BLOB, expires_at BIGINT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO fletch_sessions VALUES ('old', 'u', '{"k":"v"}', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		s := auth.DBSessions(db)
+		got, err := s.Load(t.Context(), "old")
+		if err != nil || got.Subject != "u" || got.Data["k"] != "v" || !got.CreatedAt.IsZero() || got.IP != "" {
+			t.Fatalf("run %d: old row = %+v, %v", i, got, err)
+		}
+		if err := s.Save(t.Context(), auth.Session{ID: "new", Subject: "u", IP: "192.0.2.1", CreatedAt: time.Unix(10, 0).UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = s.Load(t.Context(), "new")
+		if err != nil || got.IP != "192.0.2.1" || !got.CreatedAt.Equal(time.Unix(10, 0).UTC()) {
+			t.Fatalf("run %d: new row = %+v, %v", i, got, err)
+		}
+	}
+}

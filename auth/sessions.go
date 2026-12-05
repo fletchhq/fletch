@@ -22,6 +22,45 @@ type Session struct {
 	AuthTime time.Time `json:"auth_time,omitzero"`
 	// AMR lists the authentication methods used, such as "pwd" and "mfa".
 	AMR []string `json:"amr,omitempty"`
+	// CreatedAt is when the session was issued.
+	CreatedAt time.Time `json:"created_at,omitzero"`
+	// LastSeenAt is when the session last authenticated a request, kept to
+	// within a minute by stores that implement SessionManager.
+	LastSeenAt time.Time `json:"last_seen_at,omitzero"`
+	// IP is the client address of the last request that wrote the session.
+	IP string `json:"ip,omitempty"`
+	// UserAgent is the User-Agent of the login request, cut to 512 bytes.
+	UserAgent string `json:"user_agent,omitempty"`
+	// ImpersonatorID is the real user behind an impersonation session;
+	// Subject is the user being impersonated. See Impersonation.
+	ImpersonatorID string `json:"impersonator_id,omitempty"`
+	// ImpersonatorSessionID is the impersonator's own session, kept while
+	// they impersonate and restored by Impersonation.Stop. Revoking it ends
+	// the impersonation.
+	ImpersonatorSessionID string `json:"impersonator_session_id,omitempty"`
+}
+
+// SessionActivity is what SessionManager.TouchActivity writes.
+type SessionActivity struct {
+	LastSeenAt time.Time
+	// IP replaces the session's IP unless it is empty.
+	IP string
+	// ExpiresAt replaces the session's expiry unless it is zero.
+	ExpiresAt time.Time
+}
+
+// SessionManager is an optional extension of UserSessionStore for stores
+// that back a "your devices" page. MemorySessions and DBSessions implement
+// it; SessionCookie falls back to ListByUser and Delete for other
+// UserSessionStores, and then does not record LastSeenAt.
+type SessionManager interface {
+	UserSessionStore
+	// TouchActivity records activity on an existing, unexpired session
+	// without rewriting it. A missing or expired id is ErrNotFound.
+	TouchActivity(ctx context.Context, id string, a SessionActivity) error
+	// RevokeOthers deletes every session of userID except keepID and
+	// returns the ids it deleted.
+	RevokeOthers(ctx context.Context, userID, keepID string) ([]string, error)
 }
 
 // SessionStore persists sessions. Implementations must not do I/O in their
@@ -198,6 +237,48 @@ func (s *memorySessions) Touch(ctx context.Context, id string, exp time.Time) er
 	sess.ExpiresAt = exp
 	s.m[id] = sess
 	return nil
+}
+
+func (s *memorySessions) TouchActivity(ctx context.Context, id string, a SessionActivity) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if sess.expired(s.cfg.now()) {
+		delete(s.m, id)
+		return ErrNotFound
+	}
+	sess.LastSeenAt = a.LastSeenAt
+	if a.IP != "" {
+		sess.IP = a.IP
+	}
+	if !a.ExpiresAt.IsZero() {
+		sess.ExpiresAt = a.ExpiresAt
+	}
+	s.m[id] = sess
+	return nil
+}
+
+func (s *memorySessions) RevokeOthers(ctx context.Context, userID, keepID string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	for id, sess := range s.m {
+		if sess.Subject == userID && id != keepID {
+			delete(s.m, id)
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 func (s *memorySessions) Prune(ctx context.Context, before time.Time) (int64, error) {

@@ -205,7 +205,41 @@ r.Use(ratelimit.New(10, time.Minute,
 - Sessions default to an in-memory store, or `auth.DBSessions(db)` when the app has a database.
 - `auth.NewPasswordHasher()` hashes passwords with Argon2id.
 - `auth.UserSessionStore` is an optional extension of `auth.SessionStore` (`ListByUser`, `DeleteByUser`). `MemorySessions`, `DBSessions`, and `auth/redis` implement it; check with a type assertion. `SessionCookie.RevokeUser` uses it to sign a user out of every device.
+- Sessions record `CreatedAt`, `LastSeenAt` (written at most once a minute), `IP` (`auth.ClientIP(r)`: the host of `r.RemoteAddr`, so run `router.TrustedProxies` first behind a proxy), and `UserAgent` (first 512 bytes). `DBSessions` adds the columns to an existing `fletch_sessions` table on first use.
+- `auth.SessionManager` is an optional extension of `UserSessionStore` (`TouchActivity`, `RevokeOthers`); `MemorySessions` and `DBSessions` implement it. A "your devices" page uses `SessionCookie.ListSessions(ctx, userID)`, which returns `[]auth.SessionInfo` with the context's session marked `Current`, `SessionCookie.RevokeSession(ctx, userID, handle)`, and `SessionCookie.RevokeOthers(ctx, userID, keepSessionID)`. `SessionInfo.Handle` names a session without exposing its id, and only a session of `userID` can be revoked by it. With a plain `UserSessionStore` such as `auth/redis`, these still work but `LastSeenAt` is not updated.
 - `fletch.WithClock(now)` gives the same clock to the default session store, the session cookie (`SessionCookie`), and the default Quiver queue. A store or queue you build yourself needs the same clock (`auth.WithClock`, `auth.WithCookieClock`, `quiver.WithClock`).
+
+## Login throttling
+
+`auth.NewLoginThrottle(opts...)` limits failed logins per normalized email (trimmed, lowercased) and client IP, so an attacker cannot lock a user out from every network. `auth.WithIPLimit(n)` also caps failures from one IP across all emails, which catches credential stuffing; it is off by default because offices and carriers share IPs.
+
+```go
+throttle, _ := auth.NewLoginThrottle(auth.WithMaxAttempts(5), auth.WithWindow(15*time.Minute), auth.WithIPLimit(50))
+
+ip := auth.ClientIP(r)
+if wait, err := throttle.Allow(ctx, in.Email, ip); errors.Is(err, auth.ErrTooManyAttempts) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+	http.Error(w, "too many login attempts", http.StatusTooManyRequests)
+	return
+}
+if !ok { // unknown user or wrong password: count both the same way
+	_ = throttle.RecordFailure(ctx, in.Email, ip)
+	http.Error(w, "invalid email or password", http.StatusUnauthorized)
+	return
+}
+_ = throttle.Reset(ctx, in.Email, ip) // clears the email+IP count, not the per-IP count
+```
+
+After `WithMaxAttempts` failures (default 5) within `WithWindow` (default 15 minutes) the key is refused for `WithLockout` (default: the window) from the last failure. Counters live in a bounded in-process store (`auth.NewMemoryThrottleStore(100000)`); pass `auth.WithThrottleStore(s)` with a `ThrottleStore` over Redis or Postgres to share them across replicas. `auth.WithThrottleClock` sets the clock for tests.
+
+## Impersonation
+
+`auth.NewImpersonation(cookie, authorize, record)` lets support staff act as a user. `authorize(ctx, actor, target)` returns an error to refuse; `record(ctx, auth.ImpersonationEvent)` writes every start, stop, and denial (`admin.ImpersonationAudit(rec)` adapts an `audit.Recorder`). Both are required.
+
+- `im.Start(w, r, target, reason)` refuses a request without a session (`ErrUnauthenticated`), one that is already impersonating (`ErrAlreadyImpersonating`), the actor's own user (`ErrSelfImpersonation`), and whatever `authorize` refuses; each refusal is recorded as `impersonation.denied`. A start whose record fails is undone.
+- Starting issues a new session id for the impersonation (`Subject` the target, `ImpersonatorID` the actor) and moves the actor's session to another new id, kept server-side. `im.Stop(w, r)` restores it under a third id. The impersonation keeps the actor's `AuthTime` and `AMR`, never outlives the actor's session, and ends on its next request when the actor's session is revoked (`RevokeUser`, `RevokeOthers`). Logging out of an impersonation ends both sessions.
+- `auth.SessionMiddleware` sets `auth.Impersonator(ctx)` and `auth.IsImpersonating(ctx)`; `auth.User(ctx)` is the impersonated user. `auth.WithImpersonator(ctx, id)` sets it for other authenticators.
+- `SessionCookie.ListSessions` marks an impersonation session `Impersonated` and leaves out its IP and user agent.
 
 ## Sealed tokens
 
