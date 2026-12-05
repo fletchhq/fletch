@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/fletchhq/fletch/router"
 )
 
 // NonceSource is a CSP source value that New replaces with 'nonce-<value>'
@@ -139,8 +141,9 @@ func (c Config) hsts() string {
 
 // New returns middleware that sets the headers on every response and stores a
 // per-request nonce in the request context. HSTS is sent only for requests
-// that arrived over TLS or carry X-Forwarded-Proto: https, because browsers
-// ignore it on plain HTTP.
+// that arrived over TLS or that a trusted proxy marked https (see
+// router.ForwardedHeaders and router.WithForwarded), because browsers ignore
+// it on plain HTTP. A raw X-Forwarded-Proto header is never believed.
 func New(cfg Config) func(http.Handler) http.Handler {
 	hsts := cfg.hsts()
 	cspHeader := "Content-Security-Policy"
@@ -151,7 +154,7 @@ func New(cfg Config) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			nonce := newNonce()
 			h := w.Header()
-			if hsts != "" && (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+			if hsts != "" && (r.TLS != nil || trustedHTTPS(r)) {
 				h.Set("Strict-Transport-Security", hsts)
 			}
 			if cfg.ContentTypeNoSniff {
@@ -172,4 +175,9 @@ func New(cfg Config) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), nonceKey{}, nonce)))
 		})
 	}
+}
+
+func trustedHTTPS(r *http.Request) bool {
+	p, ok := router.TrustedProto(r)
+	return ok && p == "https"
 }

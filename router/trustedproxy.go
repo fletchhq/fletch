@@ -18,36 +18,11 @@ import (
 // no usable header, is passed through unchanged. TrustedProxies panics on a
 // value that is neither a CIDR nor an IP.
 func TrustedProxies(cidrs ...string) func(http.Handler) http.Handler {
-	nets := make([]netip.Prefix, 0, len(cidrs))
-	for _, c := range cidrs {
-		c = strings.TrimSpace(c)
-		if p, err := netip.ParsePrefix(c); err == nil {
-			nets = append(nets, p.Masked())
-			continue
-		}
-		a, err := netip.ParseAddr(c)
-		if err != nil {
-			panic("router: TrustedProxies: " + c + " is not a CIDR or IP address")
-		}
-		nets = append(nets, netip.PrefixFrom(a, a.BitLen()))
-	}
-	trusted := func(a netip.Addr) bool {
-		a = a.Unmap()
-		for _, p := range nets {
-			if p.Contains(a) {
-				return true
-			}
-		}
-		return false
-	}
+	trusted := parseTrusted("TrustedProxies", cidrs)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			host, _, err := net.SplitHostPort(r.RemoteAddr)
-			if err != nil {
-				host = r.RemoteAddr
-			}
-			peer, err := netip.ParseAddr(host)
-			if err != nil || !trusted(peer) {
+			peer, ok := peerAddr(r)
+			if !ok || !trusted(peer) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -81,4 +56,43 @@ func TrustedProxies(cidrs ...string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r2)
 		})
 	}
+}
+
+// parseTrusted compiles cidrs (CIDR prefixes or single IPs) into a matcher
+// that unmaps IPv4-mapped IPv6 addresses before comparing. It panics, naming
+// fn, on a value that is neither.
+func parseTrusted(fn string, cidrs []string) func(netip.Addr) bool {
+	nets := make([]netip.Prefix, 0, len(cidrs))
+	for _, c := range cidrs {
+		c = strings.TrimSpace(c)
+		if p, err := netip.ParsePrefix(c); err == nil {
+			nets = append(nets, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(c)
+		if err != nil {
+			panic("router: " + fn + ": " + c + " is not a CIDR or IP address")
+		}
+		nets = append(nets, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return func(a netip.Addr) bool {
+		a = a.Unmap()
+		for _, p := range nets {
+			if p.Contains(a) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// peerAddr returns the connection peer from r.RemoteAddr, which may be
+// ip:port or a bare ip.
+func peerAddr(r *http.Request) (netip.Addr, bool) {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	a, err := netip.ParseAddr(host)
+	return a, err == nil
 }

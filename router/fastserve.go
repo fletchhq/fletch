@@ -75,7 +75,7 @@ func onlyBypassed(sc *scope) bool {
 func (rt *Router) ServeFast(x FastExchange, scope FastScope) (served bool) {
 	s := rt.st
 	s.freeze()
-	if s.observer != nil {
+	if s.observer != nil || s.forwarded != nil {
 		return false
 	}
 	var c *Ctx

@@ -1,0 +1,149 @@
+package router
+
+import (
+	"context"
+	"net/http"
+	"strings"
+)
+
+// PrivateRanges lists loopback, RFC 1918 and IPv6 unique-local networks, a
+// convenient trusted-peer set for a proxy on the same host or private network.
+var PrivateRanges = []string{
+	"10.0.0.0/8",
+	"172.16.0.0/12",
+	"192.168.0.0/16",
+	"127.0.0.0/8",
+	"::1/128",
+	"fc00::/7",
+}
+
+type forwardedConfig struct {
+	proto, host bool
+}
+
+// ForwardedOption selects which forwarded headers ForwardedHeaders and
+// WithForwarded honor.
+type ForwardedOption func(*forwardedConfig)
+
+// WithForwardedProto trusts X-Forwarded-Proto: it sets r.URL.Scheme and the
+// value TrustedProto reports.
+func WithForwardedProto() ForwardedOption {
+	return func(c *forwardedConfig) { c.proto = true }
+}
+
+// WithForwardedHost trusts X-Forwarded-Host and rewrites r.Host from it. It
+// is off by default because proxies such as Caddy preserve Host.
+func WithForwardedHost() ForwardedOption {
+	return func(c *forwardedConfig) { c.host = true }
+}
+
+type trustedProtoKey struct{}
+
+// TrustedProto returns the request scheme, "http" or "https", that a trusted
+// proxy reported through X-Forwarded-Proto. ok is false when the header was
+// absent, invalid, or sent by an untrusted peer, so callers such as HSTS must
+// not fall back to the raw header.
+func TrustedProto(r *http.Request) (string, bool) {
+	v, ok := r.Context().Value(trustedProtoKey{}).(string)
+	return v, ok
+}
+
+// forwarded returns the function that applies the headers to a request, or
+// r unchanged. A request is copied only when something changes.
+func forwarded(fn string, cidrs []string, opts []ForwardedOption) func(*http.Request) *http.Request {
+	var cfg forwardedConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	trusted := parseTrusted(fn, cidrs)
+	return func(r *http.Request) *http.Request {
+		if !cfg.proto && !cfg.host {
+			return r
+		}
+		peer, ok := peerAddr(r)
+		if !ok || !trusted(peer) {
+			return r
+		}
+		var proto, host string
+		if cfg.proto {
+			proto = forwardedProto(r)
+		}
+		if cfg.host {
+			host = forwardedHost(r)
+		}
+		if proto == "" && host == "" {
+			return r
+		}
+		r2 := new(http.Request)
+		*r2 = *r
+		if proto != "" {
+			u := *r.URL
+			u.Scheme = proto
+			r2.URL = &u
+			r2.TLS = r.TLS
+			r2 = r2.WithContext(context.WithValue(r.Context(), trustedProtoKey{}, proto))
+		}
+		if host != "" {
+			r2.Host = host
+		}
+		return r2
+	}
+}
+
+// firstValue returns the leftmost element of a comma-separated header, the
+// value nearest the client. Every hop that appends must be trusted for this
+// to be safe; a lone proxy that overwrites the header is the common case.
+func firstValue(r *http.Request, name string) string {
+	v := r.Header.Values(name)
+	if len(v) == 0 {
+		return ""
+	}
+	first, _, _ := strings.Cut(v[0], ",")
+	return strings.TrimSpace(first)
+}
+
+func forwardedProto(r *http.Request) string {
+	switch p := strings.ToLower(firstValue(r, "X-Forwarded-Proto")); p {
+	case "http", "https":
+		return p
+	}
+	return ""
+}
+
+func forwardedHost(r *http.Request) string {
+	h := firstValue(r, "X-Forwarded-Host")
+	if h == "" {
+		return ""
+	}
+	if _, ok := NormalizeHost(h); !ok {
+		return ""
+	}
+	return h
+}
+
+// ForwardedHeaders returns middleware that applies X-Forwarded-Proto and
+// X-Forwarded-Host, as enabled by opts, but only when the connection's peer
+// is inside one of cidrs (CIDR prefixes or single IPs, as TrustedProxies
+// takes them). With no option it changes nothing. For a comma-separated
+// header the leftmost value is used, so every proxy in the chain must be
+// trusted. A scheme other than http or https, or a host NormalizeHost
+// rejects, is ignored. It panics on an invalid cidr.
+//
+// Router.Host groups match before middleware runs; to rewrite the host
+// first, use WithForwarded.
+func ForwardedHeaders(cidrs []string, opts ...ForwardedOption) func(http.Handler) http.Handler {
+	apply := forwarded("ForwardedHeaders", cidrs, opts)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, apply(r))
+		})
+	}
+}
+
+// WithForwarded applies ForwardedHeaders inside ServeHTTP before host
+// matching, so WithForwardedHost affects Host groups. ServeFast defers to
+// ServeHTTP on a router that has it.
+func WithForwarded(cidrs []string, opts ...ForwardedOption) Option {
+	apply := forwarded("WithForwarded", cidrs, opts)
+	return func(s *state) { s.forwarded = apply }
+}
