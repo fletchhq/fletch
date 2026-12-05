@@ -17,16 +17,16 @@ import (
 type EventKind string
 
 const (
-	// EventPublish: a message was published, or stored in the outbox when
+	// EventPublish means a message was published, or stored in the outbox when
 	// Tx is set. Err is the broker's error.
 	EventPublish EventKind = "publish"
-	// EventDeliver: a subscription's handler ran. Err is its error.
+	// EventDeliver means a subscription's handler ran. Err is its error.
 	EventDeliver EventKind = "deliver"
-	// EventDecodeError: a typed subscription could not decode a message.
+	// EventDecodeError means a typed subscription could not decode a message.
 	EventDecodeError EventKind = "decode_error"
-	// EventSubscribe and EventUnsubscribe: a subscription started or
-	// ended.
-	EventSubscribe   EventKind = "subscribe"
+	// EventSubscribe means a subscription started.
+	EventSubscribe EventKind = "subscribe"
+	// EventUnsubscribe means a subscription ended.
 	EventUnsubscribe EventKind = "unsubscribe"
 )
 

@@ -28,7 +28,7 @@ func TestRejectionBeforeAcceptanceIsNotSent(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
-			w.Write([]byte(`{"name":"validation_error","message":"bad"}`))
+			_, _ = w.Write([]byte(`{"name":"validation_error","message":"bad"}`))
 		}))
 		err := New(APIKey(testKey), Endpoint(srv.URL)).Send(context.Background(), deliveryMsg())
 		srv.Close()
@@ -91,7 +91,7 @@ func TestServerErrorAndTimeoutAreUncertain(t *testing.T) {
 	for _, status := range []int{http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
-			w.Write([]byte(`{"name":"x","message":"x"}`))
+			_, _ = w.Write([]byte(`{"name":"x","message":"x"}`))
 		}))
 		err := New(APIKey(testKey), Endpoint(srv.URL)).Send(context.Background(), deliveryMsg())
 		srv.Close()

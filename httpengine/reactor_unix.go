@@ -82,7 +82,7 @@ func (l *loop) checkClient(rc *reactorConn, w *reqContext) {
 	n, _, err := unix.Recvfrom(rc.fd, b[:], unix.MSG_PEEK)
 	switch {
 	case err == unix.EAGAIN || err == unix.EINTR:
-		l.p.rearm(rc.fd, true)
+		_ = l.p.rearm(rc.fd, true)
 	case n > 0:
 		rc.watch.CompareAndSwap(w, nil)
 	default:
@@ -105,7 +105,7 @@ func (s *Server) serveReactor(ln *net.TCPListener) error {
 		return errReactorUnavailable
 	}
 	unix.CloseOnExec(baseFD)
-	unix.SetNonblock(baseFD, true)
+	_ = unix.SetNonblock(baseFD, true)
 	fds := []int{baseFD}
 	if reusePortBalances {
 		if v, err := unix.GetsockoptInt(baseFD, unix.SOL_SOCKET, unix.SO_REUSEPORT); err == nil && v == 1 {
@@ -192,7 +192,7 @@ func reusePortSibling(addr *net.TCPAddr) (int, error) {
 		unix.Close(fd)
 		return -1, err
 	}
-	unix.SetNonblock(fd, true)
+	_ = unix.SetNonblock(fd, true)
 	return fd, nil
 }
 
@@ -208,7 +208,7 @@ func (s *Server) newLoop(lfd int, own bool) (*loop, error) {
 	}
 	for _, fd := range pipe {
 		unix.CloseOnExec(fd)
-		unix.SetNonblock(fd, true)
+		_ = unix.SetNonblock(fd, true)
 	}
 	l := &loop{srv: s, p: p, lfd: lfd, ownLFD: own, wakeR: pipe[0], wakeW: pipe[1], conns: map[int]*conn{}}
 	if err := p.addListener(lfd); err != nil {
@@ -229,7 +229,7 @@ func (l *loop) closeResources() {
 }
 
 func (l *loop) wake() {
-	unix.Write(l.wakeW, []byte{0})
+	_, _ = unix.Write(l.wakeW, []byte{0})
 }
 
 func (s *Server) loopsIdleLocked() bool {
@@ -312,7 +312,7 @@ func (l *loop) accept(now time.Time) {
 			}
 			return
 		}
-		unix.SetsockoptInt(fd, unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
+		_ = unix.SetsockoptInt(fd, unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
 		c := newConn(l.srv, nil)
 		c.rc = &reactorConn{loop: l, fd: fd, sa: sa}
 		c.rc.lastActive.Store(now.UnixNano())
@@ -354,7 +354,7 @@ func (l *loop) onReadable(c *conn, now time.Time) {
 	if n <= 0 {
 		if err == unix.EAGAIN || err == unix.EINTR {
 			c.state.Store(stateIdle)
-			l.p.rearm(rc.fd, true)
+			_ = l.p.rearm(rc.fd, true)
 			return
 		}
 		l.closeConn(c)

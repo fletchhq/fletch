@@ -71,6 +71,8 @@ func rsaKey(t *testing.T, i int) *rsa.PrivateKey {
 }
 
 func newRSAKey(t *testing.T, kid string, i int) testKey {
+	t.Helper()
+
 	return testKey{kid: kid, alg: "RS256", rsa: rsaKey(t, i)}
 }
 
@@ -142,7 +144,7 @@ type authRequest struct {
 	used                                 bool
 }
 
-type fakeIdP struct {
+type fakeIDP struct {
 	t     *testing.T
 	srv   *httptest.Server
 	clock *testClock
@@ -163,9 +165,9 @@ type fakeIdP struct {
 	tokenHits     atomic.Int32
 }
 
-func newFakeIdP(t *testing.T, clock *testClock, signer testKey) *fakeIdP {
+func newFakeIDP(t *testing.T, clock *testClock, signer testKey) *fakeIDP {
 	t.Helper()
-	idp := &fakeIdP{t: t, clock: clock, signer: signer, published: []testKey{signer}, codes: map[string]*authRequest{}}
+	idp := &fakeIDP{t: t, clock: clock, signer: signer, published: []testKey{signer}, codes: map[string]*authRequest{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", idp.discovery)
 	mux.HandleFunc("GET /jwks", idp.jwks)
@@ -186,7 +188,7 @@ func newFakeIdP(t *testing.T, clock *testClock, signer testKey) *fakeIdP {
 	return idp
 }
 
-func (idp *fakeIdP) setSigner(k testKey, published ...testKey) {
+func (idp *fakeIDP) setSigner(k testKey, published ...testKey) {
 	idp.mu.Lock()
 	idp.signer, idp.published = k, published
 	idp.mu.Unlock()
@@ -197,7 +199,7 @@ type redirectTo struct {
 	status int
 }
 
-func (idp *fakeIdP) redirect(path, to string, status int) {
+func (idp *fakeIDP) redirect(path, to string, status int) {
 	idp.mu.Lock()
 	if idp.redirects == nil {
 		idp.redirects = map[string]redirectTo{}
@@ -206,7 +208,7 @@ func (idp *fakeIdP) redirect(path, to string, status int) {
 	idp.mu.Unlock()
 }
 
-func (idp *fakeIdP) discovery(w http.ResponseWriter, _ *http.Request) {
+func (idp *fakeIDP) discovery(w http.ResponseWriter, _ *http.Request) {
 	idp.discoveryHits.Add(1)
 	idp.mu.Lock()
 	iss := idp.issuer
@@ -221,7 +223,7 @@ func (idp *fakeIdP) discovery(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (idp *fakeIdP) jwks(w http.ResponseWriter, _ *http.Request) {
+func (idp *fakeIDP) jwks(w http.ResponseWriter, _ *http.Request) {
 	idp.jwksHits.Add(1)
 	idp.mu.Lock()
 	keys := make([]map[string]string, 0, len(idp.published))
@@ -232,7 +234,7 @@ func (idp *fakeIdP) jwks(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
 
-func (idp *fakeIdP) authorize(w http.ResponseWriter, r *http.Request) {
+func (idp *fakeIDP) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" ||
 		q.Get("code_challenge") == "" || q.Get("client_id") != testClientID || q.Get("redirect_uri") != testRedirect {
@@ -249,7 +251,7 @@ func (idp *fakeIdP) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, cb.String(), http.StatusFound)
 }
 
-func (idp *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
+func (idp *fakeIDP) token(w http.ResponseWriter, r *http.Request) {
 	idp.tokenHits.Add(1)
 	if err := r.ParseForm(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})

@@ -43,6 +43,8 @@ type env struct {
 }
 
 func backends(t *testing.T, fn func(t *testing.T, e *env)) {
+	t.Helper()
+
 	t.Run("sqlite", func(t *testing.T) {
 		db := sqlite.Memory(t)
 		fn(t, newEnv(t, db, db.StdDB(), nock.SQLite))
@@ -134,6 +136,8 @@ func (e *env) audits(action, outcome string) int {
 
 func TestProductsCRUDOnNock(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		max := e.c.As("max")
 
 		l := max.Live("/admin/products/new")
@@ -218,6 +222,8 @@ func TestProductsCRUDOnNock(t *testing.T) {
 
 func TestOrdersOnCustomRepository(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		max := e.c.As("max")
 		res := max.Get("/admin/orders?sort=-total&per=10&page=2")
 		wantStatus(t, res, http.StatusOK)
@@ -246,6 +252,8 @@ func TestOrdersOnCustomRepository(t *testing.T) {
 
 func TestSixRBACLayers(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		t.Run("unauthenticated", func(t *testing.T) {
 			res := e.c.Get("/admin/products")
 			wantStatus(t, res, http.StatusFound)
@@ -345,6 +353,8 @@ func TestSixRBACLayers(t *testing.T) {
 
 func TestCSRFOnMutations(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		max := e.c.As("max")
 		max.Get("/admin/products/1")
 		wantStatus(t, max.PostRaw("/admin/products/1/delete", url.Values{"_csrf": {"forged"}}), http.StatusForbidden)
@@ -359,6 +369,8 @@ func TestCSRFOnMutations(t *testing.T) {
 
 func TestOptimisticLocking(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		l := e.c.As("max").Live("/admin/products/1/edit")
 		e.exec(`UPDATE products SET name = 'Theirs', updated_at = ? WHERE id = 1`, "2026-12-03 10:00:00+00:00")
 		f := l.Push("form.save", map[string]any{"name": "Mine", "sku": "ANC-1", "status": "active", "category": "fasteners", "price_cents": "12.50", "stock": "120", "active": "true"})
@@ -376,6 +388,8 @@ func TestOptimisticLocking(t *testing.T) {
 
 func TestAuditRollsBackInTheTransaction(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		save := map[string]any{"name": "Anchor bolt v2", "sku": "ANC-1", "status": "active", "category": "fasteners", "price_cents": "12.50", "stock": "120", "active": "true"}
 		e.exec(`ALTER TABLE fletch_audit_log RENAME TO fletch_audit_log_away`)
 		l := e.c.As("max").Live("/admin/products/1/edit")

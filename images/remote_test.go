@@ -20,7 +20,7 @@ func TestRemoteSourceFetchAndRedirects(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/a.png":
-			w.Write([]byte("image"))
+			_, _ = w.Write([]byte("image"))
 		case "/away":
 			http.Redirect(w, r, other.URL+"/a.png", http.StatusFound)
 		case "/plain":
@@ -30,7 +30,7 @@ func TestRemoteSourceFetchAndRedirects(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	other = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("other")) }))
+	other = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("other")) }))
 	defer other.Close()
 
 	src := newRemoteSource([]string{srv.URL}, func(net.IP) bool { return true })
@@ -142,7 +142,7 @@ func TestRemoteRedirectEveryHopChecked(t *testing.T) {
 	hA := func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ok":
-			w.Write([]byte("A"))
+			_, _ = w.Write([]byte("A"))
 		case "/self":
 			http.Redirect(w, r, "/ok", http.StatusFound)
 		case "/via-b":
@@ -181,7 +181,7 @@ func TestRemoteRedirectLimit(t *testing.T) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
 		if n == 0 {
-			w.Write([]byte("done"))
+			_, _ = w.Write([]byte("done"))
 			return
 		}
 		http.Redirect(w, r, "/"+strconv.Itoa(n-1), http.StatusFound)
@@ -203,7 +203,7 @@ func TestRemoteDialTimeAddressCheck(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		w.Write([]byte("internal"))
+		_, _ = w.Write([]byte("internal"))
 	}))
 	defer srv.Close()
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "https://"))
@@ -235,13 +235,13 @@ func TestRemoteByteCap(t *testing.T) {
 		switch r.URL.Path {
 		case "/declared":
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-			io.WriteString(w, body)
+			_, _ = io.WriteString(w, body)
 		case "/chunked":
-			io.WriteString(w, body[:512])
+			_, _ = io.WriteString(w, body[:512])
 			w.(http.Flusher).Flush()
-			io.WriteString(w, body[512:])
+			_, _ = io.WriteString(w, body[512:])
 		case "/small":
-			io.WriteString(w, body[:1024])
+			_, _ = io.WriteString(w, body[:1024])
 		}
 	}
 	src, a, _ := tlsPair(t, h, h, false)

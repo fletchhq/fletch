@@ -1,6 +1,7 @@
 package images
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,7 +25,7 @@ func FuzzVerifySignedURL(f *testing.F) {
 		{Stored("é/日本.png"), Op{Width: 1, Height: 1, Quality: 100}},
 	}
 	for _, v := range valids {
-		u, err := svc.URL(nil, v.ref, v.op)
+		u, err := svc.URL(context.Background(), v.ref, v.op)
 		if err != nil {
 			f.Fatal(err)
 		}
@@ -73,7 +74,7 @@ func FuzzVerifySignedURL(f *testing.F) {
 		if q, err := url.ParseQuery(rawQuery); err == nil {
 			ref, op, err := svc.parseSigned(rest, q)
 			if err == nil {
-				want, uerr := svc.URL(nil, ref, op)
+				want, uerr := svc.URL(context.Background(), ref, op)
 				if uerr != nil {
 					t.Fatalf("accepted %q?%q but cannot re-sign it: %v", rest, rawQuery, uerr)
 				}
@@ -94,7 +95,7 @@ func FuzzVerifySignedURL(f *testing.F) {
 		}
 
 		for _, v := range valids {
-			u, err := svc.URL(nil, v.ref, v.op)
+			u, err := svc.URL(context.Background(), v.ref, v.op)
 			if err != nil {
 				t.Fatal(err)
 			}

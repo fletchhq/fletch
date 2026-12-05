@@ -258,7 +258,7 @@ func (d *dashboard) storageRaw(w http.ResponseWriter, r *http.Request, s storage
 	}
 	h.Set("Content-Length", strconv.FormatInt(meta.Size, 10))
 	w.WriteHeader(http.StatusOK)
-	io.Copy(w, rc)
+	_, _ = io.Copy(w, rc)
 }
 
 func parseVisibility(v string) (storage.Visibility, bool) {

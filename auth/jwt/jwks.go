@@ -207,8 +207,8 @@ func (k jwk) key() (Key, bool) {
 		if err1 != nil || err2 != nil || len(x) != 32 || len(y) != 32 {
 			return Key{}, false
 		}
-		pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}
-		if !pub.Curve.IsOnCurve(pub.X, pub.Y) {
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+		if err != nil {
 			return Key{}, false
 		}
 		key, err := ECDSAPublicKey(k.Kid, pub)

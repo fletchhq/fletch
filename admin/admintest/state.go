@@ -15,6 +15,8 @@ import (
 // StateStoreSuite checks a StateStore against the contract admin relies on.
 // newStore returns an empty store for each subtest.
 func StateStoreSuite(t *testing.T, newStore func(t *testing.T) admin.StateStore) {
+	t.Helper()
+
 	ctx := context.Background()
 
 	t.Run("saved views", func(t *testing.T) {

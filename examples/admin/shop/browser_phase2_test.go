@@ -240,7 +240,7 @@ func TestPhase2UIInBrowser(t *testing.T) {
 				t.Fatal("the dropped image was not saved")
 			}
 			p.waitFor("detail thumbnail", `(() => { const i = document.querySelector('img[src$="/files/image?thumb=1"]'); return String(!!i && i.complete && i.naturalWidth > 0) })()`, "true")
-			db.StdDB().Exec(`UPDATE products SET image = '' WHERE id = 2`)
+			_, _ = db.StdDB().Exec(`UPDATE products SET image = '' WHERE id = 2`)
 		})
 	}
 

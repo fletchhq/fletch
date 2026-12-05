@@ -24,11 +24,13 @@ type fake struct {
 }
 
 func newFake(t *testing.T) *fake {
+	t.Helper()
+
 	f := &fake{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("X-Postmark-Server-Token") != testToken {
 			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"ErrorCode":10,"Message":"Bad or missing Server API token."}`))
+			_, _ = w.Write([]byte(`{"ErrorCode":10,"Message":"Bad or missing Server API token."}`))
 			return
 		}
 		var body map[string]any
@@ -38,7 +40,7 @@ func newFake(t *testing.T) *fake {
 		f.mu.Lock()
 		f.last = body
 		f.mu.Unlock()
-		w.Write([]byte(`{"ErrorCode":0,"Message":"OK"}`))
+		_, _ = w.Write([]byte(`{"ErrorCode":0,"Message":"OK"}`))
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -46,6 +48,8 @@ func newFake(t *testing.T) *fake {
 
 func TestConformance(t *testing.T) {
 	mailtest.Run(t, func(t *testing.T) mail.Mailer {
+		t.Helper()
+
 		f := newFake(t)
 		return New(Token(testToken), Endpoint(f.srv.URL), HTTPClient(f.srv.Client()))
 	})
@@ -66,7 +70,9 @@ func TestPayload(t *testing.T) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	enc.Encode(f.last)
+	if err := enc.Encode(f.last); err != nil {
+		t.Fatalf("enc.Encode: %v", err)
+	}
 	b := bytes.TrimSpace(buf.Bytes())
 	want := `{"Bcc":"e@example.com","Cc":"d@example.com","From":"A <a@example.com>","Headers":[{"Name":"X-One","Value":"1"}],"HtmlBody":"<p>h</p>","MessageStream":"outbound","ReplyTo":"r@example.com","Subject":"S","TextBody":"t","To":"b@example.com, c@example.com"}`
 	if string(b) != want {

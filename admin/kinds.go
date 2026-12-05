@@ -357,7 +357,7 @@ var jsonCodec = codec[[]byte]{
 			return nil, false, errors.New("must be valid JSON")
 		}
 		var buf bytes.Buffer
-		json.Compact(&buf, []byte(s))
+		_ = json.Compact(&buf, []byte(s))
 		return buf.Bytes(), false, nil
 	},
 	form: func(_ *renderEnv, v []byte) []string {

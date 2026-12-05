@@ -143,7 +143,7 @@ func stageTemp(root *os.Root, name string, r io.Reader) (string, error) {
 	}
 	fail := func(err error) (string, error) {
 		tmp.Close()
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return "", err
 	}
 	if _, err := io.Copy(tmp, r); err != nil {
@@ -153,11 +153,11 @@ func stageTemp(root *os.Root, name string, r io.Reader) (string, error) {
 		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return "", err
 	}
 	if err := root.Chmod(tmpName, 0o644); err != nil {
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return "", err
 	}
 	return tmpName, nil
@@ -170,7 +170,7 @@ func writeAtomic(root *os.Root, name string, r io.Reader) error {
 		return err
 	}
 	if err := root.Rename(tmpName, name); err != nil {
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return err
 	}
 	return nil
@@ -236,7 +236,7 @@ func (d *diskStore) PutWithOptions(ctx context.Context, key string, r io.Reader,
 	}
 	st, err := root.Stat(tmpName)
 	if err != nil {
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return ObjectMeta{}, err
 	}
 	ct := opts.ContentType
@@ -255,19 +255,19 @@ func (d *diskStore) PutWithOptions(ctx context.Context, key string, r io.Reader,
 	}
 	b, err := json.Marshal(sc)
 	if err != nil {
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return ObjectMeta{}, err
 	}
 	// The sidecar goes first so that a committed object always has its
 	// metadata; it matches the object by size and modification time, which
 	// the rename keeps.
 	if err := writeAtomic(root, sidecarPath(key), bytes.NewReader(b)); err != nil {
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return ObjectMeta{}, err
 	}
 	if err := root.Rename(tmpName, key); err != nil {
-		root.Remove(tmpName)
-		root.Remove(sidecarPath(key))
+		_ = root.Remove(tmpName)
+		_ = root.Remove(sidecarPath(key))
 		return ObjectMeta{}, mapErr(err)
 	}
 	return sc.meta(key, st), nil
@@ -408,7 +408,7 @@ func (d *diskStore) backfillSidecar(root *os.Root, key string, sc sidecar) {
 	if err != nil {
 		return
 	}
-	f.Write(b)
+	_, _ = f.Write(b)
 	f.Close()
 }
 

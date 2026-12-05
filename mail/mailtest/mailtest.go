@@ -27,6 +27,8 @@ func valid() mail.Message {
 // Run exercises a mailer from newMailer. Mailers that deliver over a network
 // must be wired to a local test server by newMailer.
 func Run(t *testing.T, newMailer func(*testing.T) mail.Mailer) {
+	t.Helper()
+
 	ctx := context.Background()
 
 	t.Run("Send", func(t *testing.T) {

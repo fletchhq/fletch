@@ -280,6 +280,8 @@ func upFilter(in []string, v string) []string {
 }
 
 func conflictingApp(t *testing.T) {
+	t.Helper()
+
 	upgradeApp(t)
 	upPut(t, ".", "conflict.txt", "alpha\nmine\ngamma\n")
 	v2 := v1Templates()

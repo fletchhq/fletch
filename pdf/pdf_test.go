@@ -42,7 +42,7 @@ func parse(t *testing.T, raw []byte) parsed {
 	}
 	lines := strings.Split(string(raw[xrefOff:]), "\n")
 	var count int
-	fmt.Sscanf(lines[1], "0 %d", &count)
+	_, _ = fmt.Sscanf(lines[1], "0 %d", &count)
 	if lines[2] != "0000000000 65535 f " {
 		t.Fatalf("xref free entry %q", lines[2])
 	}

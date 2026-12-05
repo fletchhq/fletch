@@ -174,7 +174,7 @@ func (pw *pendingWriter) start() {
 	h.Set("Content-Disposition", `attachment; filename="`+pw.name+`"`)
 	h.Set("Cache-Control", "no-store")
 	pw.w.WriteHeader(http.StatusOK)
-	pw.w.Write(pw.buf)
+	_, _ = pw.w.Write(pw.buf)
 	pw.buf = nil
 }
 

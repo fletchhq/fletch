@@ -183,7 +183,7 @@ func (b *Broker) serveWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := b.checkFresh(n.Timestamp); err != nil {
-		slog.Default().Warn("pubsub/sns: rejected webhook request", "type", n.Type, "topic_arn", n.TopicArn, "message_id", n.MessageId, "error", err)
+		slog.Default().Warn("pubsub/sns: rejected webhook request", "type", n.Type, "topic_arn", n.TopicArn, "message_id", n.MessageID, "error", err)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -206,10 +206,10 @@ func (b *Broker) serveWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b.hook.mu.Lock()
-		fresh := b.hook.seen.add(n.TopicArn + "\x00" + n.MessageId)
+		fresh := b.hook.seen.add(n.TopicArn + "\x00" + n.MessageID)
 		b.hook.mu.Unlock()
 		if !fresh {
-			slog.Default().Info("pubsub/sns: dropped repeated notification", "topic_arn", n.TopicArn, "message_id", n.MessageId)
+			slog.Default().Info("pubsub/sns: dropped repeated notification", "topic_arn", n.TopicArn, "message_id", n.MessageID)
 			return
 		}
 		msg.Topic = topic
@@ -227,10 +227,10 @@ func (b *Broker) checkFresh(ts string) error {
 	}
 	now := time.Now()
 	if now.Sub(at) > b.hook.maxAge {
-		return fmt.Errorf("Timestamp %s is older than %s", ts, b.hook.maxAge)
+		return fmt.Errorf("timestamp %s is older than %s", ts, b.hook.maxAge)
 	}
 	if at.Sub(now) > webhookClockSkew {
-		return fmt.Errorf("Timestamp %s is in the future", ts)
+		return fmt.Errorf("timestamp %s is in the future", ts)
 	}
 	return nil
 }
@@ -247,7 +247,7 @@ func stringToSign(n *snsNotification) ([]byte, error) {
 		return nil, fmt.Errorf("unknown message type %q", n.Type)
 	}
 	vals := map[string]string{
-		"Message": n.Message, "MessageId": n.MessageId, "SubscribeURL": n.SubscribeURL,
+		"Message": n.Message, "MessageId": n.MessageID, "SubscribeURL": n.SubscribeURL,
 		"Timestamp": n.Timestamp, "Token": n.Token, "TopicArn": n.TopicArn, "Type": n.Type,
 	}
 	var sb strings.Builder
@@ -491,7 +491,7 @@ func attrsDigest(attrs map[string]string) string {
 func (b *Broker) decodeWebhook(n *snsNotification) (*pubsub.RawMessage, error) {
 	attrs := n.stringAttrs()
 	if n.Subject != nil && len(n.MessageAttributes) == len(attrs) && subtle.ConstantTimeCompare([]byte(*n.Subject), []byte(attrsDigest(attrs))) == 1 {
-		return b.decodeMessage(n.Message, attrs, n.MessageId, n.TopicArn, n.Timestamp)
+		return b.decodeMessage(n.Message, attrs, n.MessageID, n.TopicArn, n.Timestamp)
 	}
-	return b.decodeMessage(n.Message, nil, n.MessageId, n.TopicArn, n.Timestamp)
+	return b.decodeMessage(n.Message, nil, n.MessageID, n.TopicArn, n.Timestamp)
 }

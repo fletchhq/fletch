@@ -115,6 +115,8 @@ type env struct {
 }
 
 func (s *suite) setup(t *testing.T, opts ...quiver.Option) *env {
+	t.Helper()
+
 	clk := NewVirtualClock(Start)
 	d := s.newDriver(t, clk.Now)
 	var shared []quiver.Option
@@ -177,6 +179,8 @@ func (e *env) caps() map[string]bool {
 // subtest gets a fresh driver and a VirtualClock at Start. Subtests of an
 // optional capability run when the queue reports it.
 func RunDriverSuite(t *testing.T, newDriver Factory, opts ...Option) {
+	t.Helper()
+
 	s := &suite{newDriver: newDriver, jump: 2 * time.Hour}
 	for _, o := range opts {
 		o(s)

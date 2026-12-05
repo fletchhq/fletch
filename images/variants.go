@@ -187,7 +187,7 @@ func (d *diskVariants) Put(ctx context.Context, key VariantKey, r io.Reader, inf
 		werr = root.Rename(tmp, name)
 	}
 	if werr != nil {
-		root.Remove(tmp)
+		_ = root.Remove(tmp)
 	}
 	return werr
 }

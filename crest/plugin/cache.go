@@ -34,6 +34,8 @@ func (c *DiskCache) path(key Key) string {
 	return filepath.Join(c.dir, k[:2], k)
 }
 
+// Do returns the output cached on disk for key, or runs fn and caches its
+// output. Concurrent calls for the same key share one run.
 func (c *DiskCache) Do(ctx context.Context, key Key, fn func(context.Context) ([]byte, error)) ([]byte, error) {
 	c.mu.Lock()
 	if call, ok := c.inflight[key]; ok {

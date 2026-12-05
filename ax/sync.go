@@ -543,7 +543,7 @@ func yamlString(s string) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	enc.Encode(s)
+	_ = enc.Encode(s)
 	return strings.TrimSuffix(b.String(), "\n")
 }
 

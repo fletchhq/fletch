@@ -157,7 +157,7 @@ func GetHTML[In any, P interface {
 			c.Error(http.StatusInternalServerError, "internal server error")
 			return
 		}
-		c.send(http.StatusOK, "text/html; charset=utf-8", b.Bytes())
+		_ = c.send(http.StatusOK, "text/html; charset=utf-8", b.Bytes())
 	})
 }
 
@@ -188,7 +188,7 @@ func addText[In any, P interface {
 			writeErr(c, err, http.StatusInternalServerError, "internal server error")
 			return
 		}
-		c.Text(http.StatusOK, out)
+		_ = c.Text(http.StatusOK, out)
 	})
 }
 

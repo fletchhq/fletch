@@ -27,7 +27,9 @@ func TestGenerateWithoutGOROOT(t *testing.T) {
 			"type Create struct {\n\trouter.Public\n\tmixin.Fields\n\tQ string `query:\"q\"`\n}\n",
 	} {
 		p := filepath.Join(root, name)
-		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("os.MkdirAll: %v", err)
+		}
 		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}

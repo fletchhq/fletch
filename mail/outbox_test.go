@@ -65,7 +65,7 @@ func TestOutboxEntries(t *testing.T) {
 		t.Errorf("Date = %v, want the send time %v", d, e.SentAt)
 	}
 	o.Reset()
-	o.Send(ctx, fmail.Message{From: "app@example.com", To: []string{"a@example.com"}, Text: "x"})
+	_ = o.Send(ctx, fmail.Message{From: "app@example.com", To: []string{"a@example.com"}, Text: "x"})
 	if got := o.Entries(); len(got) != 1 || got[0].ID != "4" {
 		t.Errorf("after Reset = %+v, want ID 4: IDs are never reused", got)
 	}

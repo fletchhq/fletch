@@ -243,7 +243,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 == 2 {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		return nil
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -324,7 +324,7 @@ func buildRaw(msg mail.Message, extra map[string]string, date time.Time) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	pw.Write(bodyBytes)
+	_, _ = pw.Write(bodyBytes)
 	for _, a := range msg.Attachments {
 		mt, params, err := mime.ParseMediaType(a.MediaType())
 		if err != nil {
@@ -340,10 +340,10 @@ func buildRaw(msg mail.Message, extra map[string]string, date time.Time) ([]byte
 		}
 		enc := base64.StdEncoding.EncodeToString(a.Data)
 		for len(enc) > 76 {
-			pw.Write([]byte(enc[:76] + "\r\n"))
+			_, _ = pw.Write([]byte(enc[:76] + "\r\n"))
 			enc = enc[76:]
 		}
-		pw.Write([]byte(enc + "\r\n"))
+		_, _ = pw.Write([]byte(enc + "\r\n"))
 	}
 	if err := mw.Close(); err != nil {
 		return nil, err
@@ -364,7 +364,7 @@ func buildBody(msg mail.Message) (ctype, cte string, out []byte, err error) {
 	var b bytes.Buffer
 	qp := func(w io.Writer, s string) {
 		q := quotedprintable.NewWriter(w)
-		q.Write([]byte(s))
+		_, _ = q.Write([]byte(s))
 		q.Close()
 	}
 	if msg.Text != "" && msg.HTML != "" {

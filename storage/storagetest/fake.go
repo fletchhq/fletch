@@ -28,48 +28,60 @@ var (
 // Fake returns an empty FakeStore.
 func Fake() *FakeStore { return &FakeStore{mem: storage.Memory()} }
 
+// Put stores r at key.
 func (f *FakeStore) Put(ctx context.Context, key string, r io.Reader) error {
 	return f.mem.Put(ctx, key, r)
 }
 
+// Open opens key.
 func (f *FakeStore) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	return f.mem.Open(ctx, key)
 }
 
+// Stat returns the size and modification time of key.
 func (f *FakeStore) Stat(ctx context.Context, key string) (storage.ObjectInfo, error) {
 	return f.mem.Stat(ctx, key)
 }
 
+// Delete removes key.
 func (f *FakeStore) Delete(ctx context.Context, key string) error { return f.mem.Delete(ctx, key) }
 
+// SignedURL returns the in-memory store's URL for key.
 func (f *FakeStore) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	return f.mem.SignedURL(ctx, key, ttl)
 }
 
+// Describe reports the provider storage.fake.
 func (f *FakeStore) Describe() storage.Description {
 	return storage.Description{Provider: "storage.fake"}
 }
 
+// List lists the keys under prefix.
 func (f *FakeStore) List(ctx context.Context, prefix string, opts storage.ListOptions) (storage.ListPage, error) {
 	return storage.List(ctx, f.mem, prefix, opts)
 }
 
+// Copy copies src to dst.
 func (f *FakeStore) Copy(ctx context.Context, src, dst string) error {
 	return storage.Copy(ctx, f.mem, src, dst)
 }
 
+// DeleteMany removes keys.
 func (f *FakeStore) DeleteMany(ctx context.Context, keys []string) error {
 	return storage.DeleteMany(ctx, f.mem, keys)
 }
 
+// OpenRange opens length bytes of key from offset.
 func (f *FakeStore) OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, storage.ObjectMeta, error) {
 	return storage.OpenRange(ctx, f.mem, key, offset, length)
 }
 
+// PutWithOptions stores r at key with opts.
 func (f *FakeStore) PutWithOptions(ctx context.Context, key string, r io.Reader, opts storage.PutOptions) (storage.ObjectMeta, error) {
 	return storage.PutWithOptions(ctx, f.mem, key, r, opts)
 }
 
+// StatMeta returns the full metadata of key.
 func (f *FakeStore) StatMeta(ctx context.Context, key string) (storage.ObjectMeta, error) {
 	return storage.StatMeta(ctx, f.mem, key)
 }

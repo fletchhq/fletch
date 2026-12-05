@@ -14,6 +14,8 @@ func TestFailedFallbackEnqueueLeavesNoRefund(t *testing.T) {
 		return p2opts{panel: []admin.PanelOption{admin.WithQueue(q)}}
 	}
 	p2backendsWith(t, opts, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		l := e.c.As("max").Live("/admin/orders/ord_100")
 		run := openAction(t, l, map[string]any{"key": "refund"})
 		f := runAction(l, run, map[string]any{"amount": "4.00", "reason": "Damaged"})
@@ -34,6 +36,8 @@ func TestFailedFallbackEnqueueLeavesNoRefund(t *testing.T) {
 
 func TestRelationEditRefusedOnceTheChildLeavesTheParent(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		lot := e.scalar(`SELECT id FROM coa_lots WHERE lot = 'ANC-2612'`)
 		lab := e.scalar(`SELECT lab FROM coa_lots WHERE id = ?`, lot)
 		l := e.c.As("max").Live("/admin/products/1?tab=coa_lots")

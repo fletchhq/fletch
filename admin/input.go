@@ -164,9 +164,14 @@ func InBelongsTo[In any, R any, RID comparable](name string, ptr func(*In) *RID,
 	return in
 }
 
+// Label sets the input's display label.
 func (in *Input[In]) Label(s string) *Input[In] { in.label = s; return in }
-func (in *Input[In]) Help(s string) *Input[In]  { in.help = s; return in }
-func (in *Input[In]) Required() *Input[In]      { in.required = true; return in }
+
+// Help sets the hint shown under the input.
+func (in *Input[In]) Help(s string) *Input[In] { in.help = s; return in }
+
+// Required rejects an empty value.
+func (in *Input[In]) Required() *Input[In] { in.required = true; return in }
 
 // Min is the smallest allowed number: minor units for InMoney.
 func (in *Input[In]) Min(v float64) *Input[In] { in.min = &v; return in }
@@ -174,6 +179,7 @@ func (in *Input[In]) Min(v float64) *Input[In] { in.min = &v; return in }
 // Max is the largest allowed number: minor units for InMoney.
 func (in *Input[In]) Max(v float64) *Input[In] { in.max = &v; return in }
 
+// MaxLen sets the longest allowed text length.
 func (in *Input[In]) MaxLen(n int) *Input[In] { in.maxLen = n; return in }
 
 // Default is the input's initial value, as it would be typed.

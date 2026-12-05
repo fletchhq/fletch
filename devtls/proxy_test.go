@@ -23,8 +23,8 @@ func TestRegistry(t *testing.T) {
 	if err != nil || s.Host != "shop.test" {
 		t.Fatalf("Link = %+v, %v", s, err)
 	}
-	r.Link(Site{Name: "blog", AppAddr: "localhost:3001"})
-	r.Link(Site{Name: "shop", AppAddr: "127.0.0.1:3005"})
+	_, _ = r.Link(Site{Name: "blog", AppAddr: "localhost:3001"})
+	_, _ = r.Link(Site{Name: "shop", AppAddr: "127.0.0.1:3005"})
 	sites, _ := NewRegistry(r.Path[:len(r.Path)-len("/sites.json")], "test").List()
 	if len(sites) != 2 || sites[0].Name != "blog" || sites[1].AppAddr != "127.0.0.1:3005" {
 		t.Errorf("sites = %+v", sites)
@@ -51,6 +51,8 @@ func TestRegistry(t *testing.T) {
 // backend is an app or dashboard behind the proxy: it echoes what it saw,
 // streams /events, and upgrades /ws to an echo protocol.
 func backend(t *testing.T, name string) *httptest.Server {
+	t.Helper()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/events":
@@ -62,7 +64,7 @@ func backend(t *testing.T, name string) *httptest.Server {
 			}
 		case "/ws":
 			if r.Header.Get("Upgrade") != "websocket" {
-				http.Error(w, "upgrade required", 426)
+				http.Error(w, "upgrade required", http.StatusUpgradeRequired)
 				return
 			}
 			conn, rw, err := http.NewResponseController(w).Hijack()
@@ -70,10 +72,10 @@ func backend(t *testing.T, name string) *httptest.Server {
 				return
 			}
 			defer conn.Close()
-			rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 			rw.Flush()
 			line, _ := rw.ReadString('\n')
-			rw.WriteString(name + " echo " + line)
+			_, _ = rw.WriteString(name + " echo " + line)
 			rw.Flush()
 		default:
 			fmt.Fprintf(w, "%s host=%s xfh=%s xfp=%s path=%s", name, r.Host, r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Forwarded-Proto"), r.URL.RequestURI())
@@ -88,8 +90,8 @@ func TestProxy(t *testing.T) {
 	store := NewStore(dir)
 	reg := NewRegistry(dir, "test")
 	app, dash := backend(t, "app"), backend(t, "dash")
-	reg.Link(Site{Name: "shop", AppAddr: app.Listener.Addr().String(), DashAddr: dash.Listener.Addr().String(), TLS: true})
-	reg.Link(Site{Name: "down", AppAddr: "127.0.0.1:1"})
+	_, _ = reg.Link(Site{Name: "shop", AppAddr: app.Listener.Addr().String(), DashAddr: dash.Listener.Addr().String(), TLS: true})
+	_, _ = reg.Link(Site{Name: "down", AppAddr: "127.0.0.1:1"})
 
 	p := &ProxyServer{Store: store, Sites: reg, HTTPAddr: "127.0.0.1:0", HTTPSAddr: "127.0.0.1:0", DNSAddr: "127.0.0.1:0"}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -197,7 +199,7 @@ func TestProxy(t *testing.T) {
 func TestProxyDashboardLoopbackPeersOnly(t *testing.T) {
 	reg := NewRegistry(t.TempDir(), "test")
 	app, dash := backend(t, "app"), backend(t, "dash")
-	reg.Link(Site{Name: "shop", AppAddr: app.Listener.Addr().String(), DashAddr: dash.Listener.Addr().String()})
+	_, _ = reg.Link(Site{Name: "shop", AppAddr: app.Listener.Addr().String(), DashAddr: dash.Listener.Addr().String()})
 	h := (&ProxyServer{Sites: reg}).Handler()
 	for _, tc := range []struct {
 		host, remote string

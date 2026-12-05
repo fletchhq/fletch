@@ -130,6 +130,8 @@ func (h *harness) postEvt(c string, m map[string]any, hdr http.Header) (int, str
 
 // newPageHarness is newHarness that also returns the Live handler.
 func newPageHarness(t *testing.T, opts ...live.Option) (*harness, *live.Handler) {
+	t.Helper()
+
 	h := &harness{t: t}
 	lh := live.New(func() live.Component { return &page{mounts: &h.mounts} }, opts...)
 	mux := http.NewServeMux()
@@ -141,6 +143,8 @@ func newPageHarness(t *testing.T, opts ...live.Option) (*harness, *live.Handler)
 
 // newBoardPage is newBoardHarness that also returns the Live handler.
 func newBoardPage(t *testing.T, opts ...live.Option) (*boardHarness, *live.Handler) {
+	t.Helper()
+
 	bh := &boardHarness{harness: &harness{t: t}, topic: &topic{}}
 	lh := live.New(func() live.Component { return &board{topic: bh.topic, mounts: &bh.mounts} }, opts...)
 	mux := http.NewServeMux()
@@ -235,7 +239,9 @@ func TestSSERemountRecoversAfterEviction(t *testing.T) {
 		Seq      int
 		D        map[string]json.RawMessage
 	}
-	json.Unmarshal([]byte(s.next().data), &f)
+	if err := json.Unmarshal([]byte(s.next().data), &f); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if f.Rec != "remount" || f.Sid == "" || f.Sid == sid || string(f.D["1"]) != `"Ship@/page?x=1"` || string(f.D["sig"]) != `{"0":"draft","1":true}` {
 		t.Fatalf("remount = %+v", f)
 	}

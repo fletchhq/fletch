@@ -224,7 +224,7 @@ func (c *Client) Live(path string) *Live {
 		}
 	}()
 	open := l.await(func(f map[string]json.RawMessage) bool { return string(f["t"]) == `"open"` })
-	json.Unmarshal(open["c"], &l.stream)
+	_ = json.Unmarshal(open["c"], &l.stream)
 	l.await(func(f map[string]json.RawMessage) bool { return string(f["t"]) == `"mount"` })
 	return l
 }
@@ -350,7 +350,7 @@ func (l *Live) answer(ref int) Frame {
 		out.Err = errd
 	}
 	if string(f["t"]) == `"err"` {
-		json.Unmarshal(f["d"], &out.Err)
+		_ = json.Unmarshal(f["d"], &out.Err)
 	}
 	var evs [][]json.RawMessage
 	if json.Unmarshal(f["e"], &evs) == nil {

@@ -111,6 +111,7 @@ type Column[T any] struct {
 // Bucket is the width of one trend point.
 type Bucket string
 
+// The trend bucket widths.
 const (
 	Day   Bucket = "day"
 	Week  Bucket = "week"

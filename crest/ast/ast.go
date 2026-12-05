@@ -16,6 +16,7 @@ type Pos struct {
 	Col    int
 }
 
+// String formats p as file:line:col, or line:col when File is empty.
 func (p Pos) String() string {
 	if p.File == "" {
 		return fmt.Sprintf("%d:%d", p.Line, p.Col)
@@ -59,6 +60,7 @@ type Element struct {
 // AttrKind says how an attribute's value was written.
 type AttrKind uint8
 
+// The ways an attribute value can be written.
 const (
 	AttrStatic AttrKind = iota // name="value", name='value', name=value
 	AttrExpr                   // name={expr}
@@ -105,12 +107,23 @@ type ForNode struct {
 	Body      []Node
 }
 
-func (n *TextNode) Position() Pos  { return n.Pos }
-func (n *ExprNode) Position() Pos  { return n.Pos }
-func (n *Element) Position() Pos   { return n.Pos }
-func (n *Attribute) Position() Pos { return n.Pos }
-func (n *IfNode) Position() Pos    { return n.Pos }
-func (n *ForNode) Position() Pos   { return n.Pos }
+// Position returns where the text starts.
+func (n *TextNode) Position() Pos { return n.Pos }
+
+// Position returns where the expression starts.
+func (n *ExprNode) Position() Pos { return n.Pos }
+
+// Position returns where the element's start tag begins.
+func (e *Element) Position() Pos { return e.Pos }
+
+// Position returns where the attribute starts.
+func (a *Attribute) Position() Pos { return a.Pos }
+
+// Position returns where the if block starts.
+func (n *IfNode) Position() Pos { return n.Pos }
+
+// Position returns where the for block starts.
+func (n *ForNode) Position() Pos { return n.Pos }
 
 func (*TextNode) node()  {}
 func (*ExprNode) node()  {}

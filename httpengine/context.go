@@ -236,12 +236,12 @@ func (x *Context) Write(b []byte) (int, error) {
 }
 
 // WriteBytes appends b to the response body.
-func (x *Context) WriteBytes(b []byte) { x.Write(b) }
+func (x *Context) WriteBytes(b []byte) { _, _ = x.Write(b) }
 
 // WriteString appends s to the response body.
 func (x *Context) WriteString(s string) {
 	if x.useMap {
-		x.rw.Write(unsafe.Slice(unsafe.StringData(s), len(s)))
+		_, _ = x.rw.Write(unsafe.Slice(unsafe.StringData(s), len(s)))
 		return
 	}
 	x.body = append(x.body, s...)

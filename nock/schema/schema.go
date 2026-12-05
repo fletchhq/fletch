@@ -25,6 +25,7 @@ import (
 // Kind is a portable column type.
 type Kind string
 
+// The portable column types.
 const (
 	KindUUID        Kind = "uuid"
 	KindText        Kind = "text"
@@ -58,6 +59,7 @@ func (t Type) IsInteger() bool {
 // Action is a foreign key's ON DELETE action.
 type Action string
 
+// The ON DELETE actions. NoAction emits no clause.
 const (
 	NoAction Action = ""
 	Cascade  Action = "CASCADE"
@@ -138,19 +140,44 @@ func (d *ColumnDef) Spec() ColumnSpec {
 
 func (d *ColumnDef) typ(t Type) *ColumnDef { d.c.Type = t; return d }
 
-func (d *ColumnDef) UUID() *ColumnDef         { return d.typ(Type{Kind: KindUUID}) }
-func (d *ColumnDef) Text() *ColumnDef         { return d.typ(Type{Kind: KindText}) }
+// UUID makes the column a UUID.
+func (d *ColumnDef) UUID() *ColumnDef { return d.typ(Type{Kind: KindUUID}) }
+
+// Text makes the column unbounded text.
+func (d *ColumnDef) Text() *ColumnDef { return d.typ(Type{Kind: KindText}) }
+
+// VarChar makes the column VARCHAR(n).
 func (d *ColumnDef) VarChar(n int) *ColumnDef { return d.typ(Type{Kind: KindVarChar, Length: n}) }
-func (d *ColumnDef) Int() *ColumnDef          { return d.typ(Type{Kind: KindInt}) }
-func (d *ColumnDef) BigInt() *ColumnDef       { return d.typ(Type{Kind: KindBigInt}) }
-func (d *ColumnDef) SmallInt() *ColumnDef     { return d.typ(Type{Kind: KindSmallInt}) }
-func (d *ColumnDef) Bool() *ColumnDef         { return d.typ(Type{Kind: KindBool}) }
-func (d *ColumnDef) Float() *ColumnDef        { return d.typ(Type{Kind: KindFloat}) }
-func (d *ColumnDef) Timestamp() *ColumnDef    { return d.typ(Type{Kind: KindTimestamp}) }
-func (d *ColumnDef) Timestamptz() *ColumnDef  { return d.typ(Type{Kind: KindTimestamptz}) }
-func (d *ColumnDef) Date() *ColumnDef         { return d.typ(Type{Kind: KindDate}) }
-func (d *ColumnDef) JSONB() *ColumnDef        { return d.typ(Type{Kind: KindJSONB}) }
-func (d *ColumnDef) Bytes() *ColumnDef        { return d.typ(Type{Kind: KindBytes}) }
+
+// Int makes the column a 32-bit integer.
+func (d *ColumnDef) Int() *ColumnDef { return d.typ(Type{Kind: KindInt}) }
+
+// BigInt makes the column a 64-bit integer.
+func (d *ColumnDef) BigInt() *ColumnDef { return d.typ(Type{Kind: KindBigInt}) }
+
+// SmallInt makes the column a 16-bit integer.
+func (d *ColumnDef) SmallInt() *ColumnDef { return d.typ(Type{Kind: KindSmallInt}) }
+
+// Bool makes the column a boolean.
+func (d *ColumnDef) Bool() *ColumnDef { return d.typ(Type{Kind: KindBool}) }
+
+// Float makes the column a double-precision float.
+func (d *ColumnDef) Float() *ColumnDef { return d.typ(Type{Kind: KindFloat}) }
+
+// Timestamp makes the column a timestamp without time zone.
+func (d *ColumnDef) Timestamp() *ColumnDef { return d.typ(Type{Kind: KindTimestamp}) }
+
+// Timestamptz makes the column a timestamp with time zone.
+func (d *ColumnDef) Timestamptz() *ColumnDef { return d.typ(Type{Kind: KindTimestamptz}) }
+
+// Date makes the column a date.
+func (d *ColumnDef) Date() *ColumnDef { return d.typ(Type{Kind: KindDate}) }
+
+// JSONB makes the column JSON, stored as JSONB on Postgres.
+func (d *ColumnDef) JSONB() *ColumnDef { return d.typ(Type{Kind: KindJSONB}) }
+
+// Bytes makes the column binary, BYTEA on Postgres.
+func (d *ColumnDef) Bytes() *ColumnDef { return d.typ(Type{Kind: KindBytes}) }
 
 // Numeric is NUMERIC(precision, scale).
 func (d *ColumnDef) Numeric(precision, scale int) *ColumnDef {

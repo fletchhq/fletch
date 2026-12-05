@@ -36,6 +36,7 @@ func (e *Encoder) u32(v uint32) {
 	e.b = append(e.b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
 }
 
+// Bool writes v as one byte, 0 or 1.
 func (e *Encoder) Bool(v bool) {
 	if v {
 		e.b = append(e.b, 1)
@@ -44,8 +45,10 @@ func (e *Encoder) Bool(v bool) {
 	}
 }
 
+// Int32 writes v as 4 little-endian bytes.
 func (e *Encoder) Int32(v int32) { e.u32(uint32(v)) }
 
+// Float64 writes v as 8 little-endian IEEE 754 bytes.
 func (e *Encoder) Float64(v float64) {
 	u := math.Float64bits(v)
 	e.u32(uint32(u))
@@ -57,6 +60,7 @@ func (e *Encoder) String(v string) {
 	e.b = append(e.b, v...)
 }
 
+// Strings writes a uint32 count, then each string.
 func (e *Encoder) Strings(v []string) {
 	e.u32(uint32(len(v)))
 	for _, s := range v {
@@ -99,13 +103,16 @@ func (d *Decoder) u32() uint32 {
 	return uint32(p[0]) | uint32(p[1])<<8 | uint32(p[2])<<16 | uint32(p[3])<<24
 }
 
+// Bool reads a value written by Encoder.Bool.
 func (d *Decoder) Bool() bool {
 	p := d.take(1)
 	return p != nil && p[0] != 0
 }
 
+// Int32 reads a value written by Encoder.Int32.
 func (d *Decoder) Int32() int32 { return int32(d.u32()) }
 
+// Float64 reads a value written by Encoder.Float64.
 func (d *Decoder) Float64() float64 {
 	lo := uint64(d.u32())
 	hi := uint64(d.u32())
@@ -122,6 +129,7 @@ func (d *Decoder) String() string {
 	return string(d.take(int(n)))
 }
 
+// Strings reads a value written by Encoder.Strings.
 func (d *Decoder) Strings() []string {
 	n := d.u32()
 	// Each string takes at least 4 bytes, so a count beyond that is corrupt.

@@ -19,7 +19,8 @@ func TestDelegatesToSQLite(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Close() })
 
-	var d *sqlite.Driver = goqite.NewDriver(db)
+	d := goqite.NewDriver(db)
+	var _ *sqlite.Driver = d
 	if p := d.Describe().Provider; p != "quiver.sqlite" {
 		t.Fatalf("provider = %q, want quiver.sqlite", p)
 	}

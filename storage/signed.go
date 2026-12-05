@@ -126,42 +126,52 @@ var errBadBaseURL = errors.New("storage: signed disk base URL must be an absolut
 // Inner returns the wrapped store.
 func (s *SignedDisk) Inner() Store { return s.inner }
 
+// Put writes r to key in the inner store.
 func (s *SignedDisk) Put(ctx context.Context, key string, r io.Reader) error {
 	return s.inner.Put(ctx, key, r)
 }
 
+// Open opens key in the inner store.
 func (s *SignedDisk) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	return s.inner.Open(ctx, key)
 }
 
+// Stat returns the size and modification time of key in the inner store.
 func (s *SignedDisk) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	return s.inner.Stat(ctx, key)
 }
 
+// Delete removes key from the inner store.
 func (s *SignedDisk) Delete(ctx context.Context, key string) error {
 	return s.inner.Delete(ctx, key)
 }
 
+// List lists the inner store's objects under prefix.
 func (s *SignedDisk) List(ctx context.Context, prefix string, opts ListOptions) (ListPage, error) {
 	return List(ctx, s.inner, prefix, opts)
 }
 
+// Copy copies srcKey to dstKey in the inner store.
 func (s *SignedDisk) Copy(ctx context.Context, srcKey, dstKey string) error {
 	return Copy(ctx, s.inner, srcKey, dstKey)
 }
 
+// DeleteMany removes keys from the inner store.
 func (s *SignedDisk) DeleteMany(ctx context.Context, keys []string) error {
 	return DeleteMany(ctx, s.inner, keys)
 }
 
+// OpenRange opens length bytes of key from offset in the inner store.
 func (s *SignedDisk) OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, ObjectMeta, error) {
 	return OpenRange(ctx, s.inner, key, offset, length)
 }
 
+// PutWithOptions writes r to key in the inner store with opts.
 func (s *SignedDisk) PutWithOptions(ctx context.Context, key string, r io.Reader, opts PutOptions) (ObjectMeta, error) {
 	return PutWithOptions(ctx, s.inner, key, r, opts)
 }
 
+// StatMeta returns the full metadata of key in the inner store.
 func (s *SignedDisk) StatMeta(ctx context.Context, key string) (ObjectMeta, error) {
 	return StatMeta(ctx, s.inner, key)
 }
@@ -533,5 +543,5 @@ func (s *SignedDisk) store(w http.ResponseWriter, r *http.Request, p uploadPolic
 		w.Header().Set("ETag", meta.ETag)
 	}
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(meta)
+	_ = json.NewEncoder(w).Encode(meta)
 }

@@ -324,7 +324,7 @@ func (m *Migrator) apply(ctx context.Context, conn *sql.Conn, mg Migration, up b
 				}
 			}
 			if _, err := conn.ExecContext(ctx, body); err != nil {
-				conn.Raw(func(any) error { return driver.ErrBadConn })
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 				return false, err
 			}
 			if err := restoreSQLiteIndexes(ctx, conn, kept, body); err != nil {
@@ -373,7 +373,7 @@ func (m *Migrator) apply(ctx context.Context, conn *sql.Conn, mg Migration, up b
 func sqliteRollback(ctx context.Context, conn *sql.Conn) error {
 	_, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 	if err != nil {
-		conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	}
 	return err
 }
@@ -734,7 +734,7 @@ func (m *Migrator) dropAll(ctx context.Context, conn *sql.Conn) error {
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
 		return err
 	}
-	defer conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = ON")
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = ON") }()
 	for _, v := range views {
 		if _, err := conn.ExecContext(ctx, "DROP VIEW IF EXISTS "+nock.QuoteIdent(v)); err != nil {
 			return err

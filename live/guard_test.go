@@ -89,7 +89,7 @@ func get(t *testing.T, h *harness, hdr map[string]string) (int, string) {
 	}
 	defer res.Body.Close()
 	var b bytes.Buffer
-	b.ReadFrom(res.Body)
+	_, _ = b.ReadFrom(res.Body)
 	return res.StatusCode, b.String()
 }
 
@@ -157,7 +157,7 @@ func TestDevErrorsExposeMountError(t *testing.T) {
 	}
 	defer res.Body.Close()
 	var b bytes.Buffer
-	b.ReadFrom(res.Body)
+	_, _ = b.ReadFrom(res.Body)
 	if res.StatusCode != 500 || res.Header.Get(live.DevErrorHeader) == "" || !strings.Contains(b.String(), "PathValue(id) is empty") {
 		t.Fatalf("%d %v %q", res.StatusCode, res.Header, b.String())
 	}
@@ -171,7 +171,9 @@ func TestWebSocketJoinMountStatusError(t *testing.T) {
 		T string
 		D struct{ Code, Msg string }
 	}
-	json.Unmarshal([]byte(h.recv(c)), &f)
+	if err := json.Unmarshal([]byte(h.recv(c)), &f); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if f.T != "err" || f.D.Code != "W0404" || f.D.Msg != "Not Found" {
 		t.Fatalf("frame = %+v", f)
 	}

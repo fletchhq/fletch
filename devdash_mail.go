@@ -125,11 +125,11 @@ func (d *dashboard) mailHTML(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", mailPreviewCSP)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	if e.HTML == "" {
-		io.WriteString(w, "<!doctype html><meta charset=utf-8><pre style=\"white-space:pre-wrap;font:14px/1.5 system-ui\">")
-		io.WriteString(w, html.EscapeString(e.Text))
+		_, _ = io.WriteString(w, "<!doctype html><meta charset=utf-8><pre style=\"white-space:pre-wrap;font:14px/1.5 system-ui\">")
+		_, _ = io.WriteString(w, html.EscapeString(e.Text))
 		return
 	}
-	io.WriteString(w, e.HTML)
+	_, _ = io.WriteString(w, e.HTML)
 }
 
 func (d *dashboard) mailDelete(w http.ResponseWriter, r *http.Request) {

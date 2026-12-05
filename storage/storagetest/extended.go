@@ -19,6 +19,8 @@ import (
 // BatchDeleter, RangeReader, OptionPutter, MetaStatter), which a store
 // must implement natively. Each subtest gets a fresh store from newStore.
 func RunExtendedSuite(t *testing.T, newStore func(*testing.T) storage.Store) {
+	t.Helper()
+
 	ctx := context.Background()
 	put := func(t *testing.T, s storage.Store, key, body string) {
 		t.Helper()

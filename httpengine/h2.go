@@ -111,7 +111,7 @@ func (c *conn) serveH2(upgrade *http.Request, settings []byte) {
 		return
 	}
 	defer c.srv.untrackH2(hc)
-	c.nc.SetDeadline(time.Time{})
+	_ = c.nc.SetDeadline(time.Time{})
 	if err := hc.writeSettings(); err != nil {
 		return
 	}
@@ -199,7 +199,7 @@ func (hc *h2Conn) goAway() {
 	hc.mu.Unlock()
 	hc.writeGoAway(errCodeNo)
 	if n == 0 {
-		hc.nc.SetReadDeadline(aLongTimeAgo)
+		_ = hc.nc.SetReadDeadline(aLongTimeAgo)
 	}
 }
 
@@ -214,11 +214,11 @@ func (hc *h2Conn) readLoop() error {
 			return nil
 		}
 		if d := hc.srv.cfg.idleTimeout; idle && d > 0 {
-			hc.nc.SetReadDeadline(time.Now().Add(d))
+			_ = hc.nc.SetReadDeadline(time.Now().Add(d))
 		} else if idle && hc.srv.cfg.readTimeout > 0 {
-			hc.nc.SetReadDeadline(time.Now().Add(hc.srv.cfg.readTimeout))
+			_ = hc.nc.SetReadDeadline(time.Now().Add(hc.srv.cfg.readTimeout))
 		} else {
-			hc.nc.SetReadDeadline(time.Time{})
+			_ = hc.nc.SetReadDeadline(time.Time{})
 		}
 		fh, err := readFrameHeader(hc.br, hdr)
 		if err != nil {
@@ -460,7 +460,7 @@ func (hc *h2Conn) resetStream(id uint32, code h2ErrCode) {
 	if st != nil {
 		hc.abortStream(st, errors.New("http2: stream reset"))
 	}
-	hc.writeControl(frameRSTStream, 0, id, binary.BigEndian.AppendUint32(nil, uint32(code)))
+	_ = hc.writeControl(frameRSTStream, 0, id, binary.BigEndian.AppendUint32(nil, uint32(code)))
 }
 
 func (hc *h2Conn) onData(fh frameHeader, p []byte) error {
@@ -534,7 +534,7 @@ func (hc *h2Conn) returnConnWindow(n int) {
 	defer hc.wmu.Unlock()
 	hc.wbuf = appendFrameHeader(hc.wbuf[:0], 4, frameWindowUpdate, 0, 0)
 	hc.wbuf = binary.BigEndian.AppendUint32(hc.wbuf, uint32(n))
-	hc.writeLocked(hc.wbuf)
+	_ = hc.writeLocked(hc.wbuf)
 }
 
 func (hc *h2Conn) onHeaders(fh frameHeader, p []byte) error {
@@ -809,10 +809,10 @@ func (hc *h2Conn) endStream(st *h2Stream) {
 	hc.mu.Unlock()
 	hc.returnConnWindow(unread)
 	if open {
-		hc.writeControl(frameRSTStream, 0, st.id, binary.BigEndian.AppendUint32(nil, uint32(errCodeNo)))
+		_ = hc.writeControl(frameRSTStream, 0, st.id, binary.BigEndian.AppendUint32(nil, uint32(errCodeNo)))
 	}
 	if left == 0 && away {
-		hc.nc.SetReadDeadline(aLongTimeAgo)
+		_ = hc.nc.SetReadDeadline(aLongTimeAgo)
 	}
 }
 
@@ -830,12 +830,12 @@ func (hc *h2Conn) writeGoAway(code h2ErrCode) {
 	hc.mu.Unlock()
 	p := binary.BigEndian.AppendUint32(nil, last)
 	p = binary.BigEndian.AppendUint32(p, uint32(code))
-	hc.writeControl(frameGoAway, 0, 0, p)
+	_ = hc.writeControl(frameGoAway, 0, 0, p)
 }
 
 func (hc *h2Conn) writeLocked(b []byte) error {
 	if d := hc.srv.cfg.writeTimeout; d > 0 {
-		hc.nc.SetWriteDeadline(time.Now().Add(d))
+		_ = hc.nc.SetWriteDeadline(time.Now().Add(d))
 	}
 	if _, err := hc.bw.Write(b); err != nil {
 		return err
@@ -850,7 +850,7 @@ func (hc *h2Conn) writeHeaders(id uint32, fields []hpack.HeaderField, endStream 
 	defer hc.wmu.Unlock()
 	hc.hbuf.Reset()
 	for _, f := range fields {
-		hc.henc.WriteField(f)
+		_ = hc.henc.WriteField(f)
 	}
 	block := hc.hbuf.Bytes()
 	hc.flowMu.Lock()
@@ -1017,7 +1017,7 @@ func (hc *h2Conn) windowUpdate(st *h2Stream, n int) {
 		b = binary.BigEndian.AppendUint32(b, uint32(n))
 	}
 	hc.wbuf = b
-	hc.writeLocked(b)
+	_ = hc.writeLocked(b)
 }
 
 // h2Writer is the http.ResponseWriter of a stream.
@@ -1046,7 +1046,7 @@ func (w *h2Writer) WriteHeader(code int) {
 	if code >= 100 && code < 200 {
 		fields := []hpack.HeaderField{{Name: ":status", Value: strconv.Itoa(code)}}
 		fields = appendFields(fields, w.header)
-		w.st.hc.writeHeaders(w.st.id, fields, false)
+		_ = w.st.hc.writeHeaders(w.st.id, fields, false)
 		return
 	}
 	w.wroteHeader, w.status, w.declared = true, code, -1
@@ -1083,7 +1083,7 @@ func (w *h2Writer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (w *h2Writer) Flush() { w.FlushError() }
+func (w *h2Writer) Flush() { _ = w.FlushError() }
 
 func (w *h2Writer) FlushError() error {
 	if !w.wroteHeader {
@@ -1166,14 +1166,14 @@ func (w *h2Writer) finish() {
 	}
 	if !w.sentHeader {
 		if len(body) == 0 {
-			w.sendHeader(true, true)
+			_ = w.sendHeader(true, true)
 			return
 		}
 		if w.sendHeader(true, false) != nil {
 			return
 		}
 	}
-	w.st.hc.writeData(w.st, body, true)
+	_ = w.st.hc.writeData(w.st, body, true)
 }
 
 // tryH2CUpgrade answers an HTTP/1.1 "Upgrade: h2c" request without a body

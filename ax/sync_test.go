@@ -11,10 +11,16 @@ func TestSyncModularAppGetsCurrentGuidance(t *testing.T) {
 	dir := t.TempDir()
 	for _, f := range []string{"modules/billing/module.go", "modules/users/module.go", "bootstrap/app.go"} {
 		p := filepath.Join(dir, filepath.FromSlash(f))
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte("package x\n"), 0o644)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("os.MkdirAll: %v", err)
+		}
+		if err := os.WriteFile(p, []byte("package x\n"), 0o644); err != nil {
+			t.Fatalf("os.WriteFile: %v", err)
+		}
 	}
-	os.MkdirAll(filepath.Join(dir, "modules", "notamodule"), 0o755)
+	if err := os.MkdirAll(filepath.Join(dir, "modules", "notamodule"), 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
 
 	rep := sampleReport()
 	rep.Config = &ConfigInspect{Env: "development", LoadedFiles: []string{"config/app.yaml"}}

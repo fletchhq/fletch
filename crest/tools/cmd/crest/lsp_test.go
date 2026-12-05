@@ -56,9 +56,9 @@ func TestCLILSPReadsPluginSpecs(t *testing.T) {
 		}
 		n, _ := strconv.Atoi(hdr.Get("Content-Length"))
 		body := make([]byte, n)
-		io.ReadFull(r, body)
+		_, _ = io.ReadFull(r, body)
 		var m map[string]any
-		json.Unmarshal(body, &m)
+		_ = json.Unmarshal(body, &m)
 		return m
 	}
 	reply := func(id int) map[string]any {
@@ -98,7 +98,7 @@ func TestCLILSPReadsPluginSpecs(t *testing.T) {
 			t.Fatalf("%v\n%s", err, stderr.String())
 		}
 	case <-time.After(10 * time.Second):
-		cmd.Process.Kill()
+		_ = cmd.Process.Kill()
 		t.Fatal("crest lsp did not exit")
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".crest", "bin", "compiler")); err != nil {

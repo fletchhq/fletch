@@ -24,7 +24,7 @@ var testSecret = []byte("0123456789abcdef0123456789abcdef-signing")
 type harness struct {
 	t       *testing.T
 	clock   *testClock
-	idp     *fakeIdP
+	idp     *fakeIDP
 	store   auth.SessionStore
 	p       *Provider
 	lastErr error
@@ -33,7 +33,7 @@ type harness struct {
 func newHarness(t *testing.T, signer testKey, opts ...Option) *harness {
 	t.Helper()
 	h := &harness{t: t, clock: &testClock{t: time.Unix(1_800_000_000, 0)}}
-	h.idp = newFakeIdP(t, h.clock, signer)
+	h.idp = newFakeIDP(t, h.clock, signer)
 	h.store = auth.MemorySessions(auth.WithClock(h.clock.Now))
 	base := []Option{
 		Issuer(h.idp.srv.URL), ClientID(testClientID), ClientSecret(testClientSecret),

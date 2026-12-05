@@ -51,13 +51,27 @@ func (s Secret) masked() string {
 	return redacted
 }
 
-func (s Secret) String() string                    { return s.masked() }
-func (s Secret) GoString() string                  { return strconv.Quote(s.masked()) }
-func (s Secret) LogValue() slog.Value              { return slog.StringValue(s.masked()) }
-func (s Secret) MarshalText() ([]byte, error)      { return []byte(s.masked()), nil }
-func (s Secret) MarshalJSON() ([]byte, error)      { return []byte(strconv.Quote(s.masked())), nil }
-func (s Secret) MarshalYAML() (any, error)         { return s.masked(), nil }
-func (s *Secret) UnmarshalText(b []byte) error     { *s = NewSecret(string(b)); return nil }
+func (s Secret) String() string { return s.masked() }
+
+// GoString returns the masked value, quoted.
+func (s Secret) GoString() string { return strconv.Quote(s.masked()) }
+
+// LogValue logs the masked value.
+func (s Secret) LogValue() slog.Value { return slog.StringValue(s.masked()) }
+
+// MarshalText encodes the masked value.
+func (s Secret) MarshalText() ([]byte, error) { return []byte(s.masked()), nil }
+
+// MarshalJSON encodes the masked value as a JSON string.
+func (s Secret) MarshalJSON() ([]byte, error) { return []byte(strconv.Quote(s.masked())), nil }
+
+// MarshalYAML encodes the masked value.
+func (s Secret) MarshalYAML() (any, error) { return s.masked(), nil }
+
+// UnmarshalText sets s to the text.
+func (s *Secret) UnmarshalText(b []byte) error { *s = NewSecret(string(b)); return nil }
+
+// UnmarshalYAML sets s to a YAML scalar.
 func (s *Secret) UnmarshalYAML(n *yaml.Node) error { return unmarshalScalar(n, s) }
 
 // Duration is a time.Duration that also accepts d (24h) and w (7d) units,
@@ -69,8 +83,10 @@ func (d Duration) Duration() time.Duration { return time.Duration(d) }
 
 func (d Duration) String() string { return time.Duration(d).String() }
 
+// MarshalText encodes d in time.Duration form.
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
+// UnmarshalText parses d with ParseDuration.
 func (d *Duration) UnmarshalText(b []byte) error {
 	v, err := ParseDuration(string(b))
 	if err != nil {
@@ -80,6 +96,7 @@ func (d *Duration) UnmarshalText(b []byte) error {
 	return nil
 }
 
+// UnmarshalYAML parses a YAML scalar with ParseDuration.
 func (d *Duration) UnmarshalYAML(n *yaml.Node) error { return unmarshalScalar(n, d) }
 
 // ParseDuration parses a Go duration that may also use d and w units.
@@ -186,8 +203,10 @@ func (b Bytes) String() string {
 	return strconv.FormatInt(int64(b), 10) + "B"
 }
 
+// MarshalText encodes b in its String form.
 func (b Bytes) MarshalText() ([]byte, error) { return []byte(b.String()), nil }
 
+// UnmarshalText parses b with ParseBytes.
 func (b *Bytes) UnmarshalText(t []byte) error {
 	v, err := ParseBytes(string(t))
 	if err != nil {
@@ -197,6 +216,7 @@ func (b *Bytes) UnmarshalText(t []byte) error {
 	return nil
 }
 
+// UnmarshalYAML parses a YAML scalar with ParseBytes.
 func (b *Bytes) UnmarshalYAML(n *yaml.Node) error { return unmarshalScalar(n, b) }
 
 // URL is an absolute URL. Unmarshaling fails when the text does not parse
@@ -237,6 +257,7 @@ func (u URL) Expose() string {
 // String is Redacted, so fmt never prints the password.
 func (u URL) String() string { return u.Redacted() }
 
+// GoString returns the redacted URL, quoted.
 func (u URL) GoString() string { return strconv.Quote(u.Redacted()) }
 
 // Redacted is the URL with any password replaced by "xxxxx".
@@ -247,10 +268,13 @@ func (u URL) Redacted() string {
 	return u.URL.Redacted()
 }
 
+// LogValue logs the redacted URL.
 func (u URL) LogValue() slog.Value { return slog.StringValue(u.Redacted()) }
 
+// MarshalText encodes the redacted URL.
 func (u URL) MarshalText() ([]byte, error) { return []byte(u.Redacted()), nil }
 
+// UnmarshalText parses u with ParseURL.
 func (u *URL) UnmarshalText(b []byte) error {
 	v, err := ParseURL(string(b))
 	if err != nil {
@@ -260,6 +284,7 @@ func (u *URL) UnmarshalText(b []byte) error {
 	return nil
 }
 
+// UnmarshalYAML parses a YAML scalar with ParseURL.
 func (u *URL) UnmarshalYAML(n *yaml.Node) error { return unmarshalScalar(n, u) }
 
 func unmarshalScalar(n *yaml.Node, into interface{ UnmarshalText([]byte) error }) error {

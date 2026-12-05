@@ -234,6 +234,8 @@ func Img(ctx context.Context, src string, size int) crest.Component {
 `
 
 func newTestCompiler(t *testing.T, builds *atomic.Int32, cacheDir string) *Compiler {
+	t.Helper()
+
 	return New(
 		WithPlugins(codeShot{builds: builds}, avatar{}),
 		WithSink(plugin.DirSink(filepath.Join(filepath.Dir(cacheDir), "assets"), "/assets")),
@@ -389,7 +391,9 @@ func TestPluginDiagnostics(t *testing.T) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	enc.Encode(missing)
+	if err := enc.Encode(missing); err != nil {
+		t.Fatalf("enc.Encode: %v", err)
+	}
 	b := bytes.TrimSpace(buf.Bytes())
 	want := `{"code":"W0331","severity":"error","file":"` + file + `","line":3,"col":3,"message":"<CodeShot> is missing required attribute \"lang\"","fix":{"kind":"edit","file":"` + file + `","line":3,"col":12,"insert":" lang=\"\""}}`
 	if string(b) != want {

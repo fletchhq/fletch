@@ -114,6 +114,8 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, opts ...live.Option) *harness {
+	t.Helper()
+
 	h := &harness{t: t}
 	mux := http.NewServeMux()
 	mux.Handle("/page", live.New(func() live.Component { return &page{mounts: &h.mounts} }, opts...))
@@ -155,7 +157,7 @@ func (h *harness) join(m map[string]any) *websocket.Conn {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	h.t.Cleanup(func() { c.CloseNow() })
+	h.t.Cleanup(func() { _ = c.CloseNow() })
 	m["t"] = "join"
 	h.send(c, m)
 	return c
@@ -281,7 +283,9 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("rerender mount = %+v", mount)
 	}
 	var p map[string]json.RawMessage
-	json.Unmarshal(mount.D["p"], &p)
+	if err := json.Unmarshal(mount.D["p"], &p); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if len(p) != 3 || string(p[fp]) != templateJSON(rootTpl) {
 		t.Fatalf("rerender templates = %v", p)
 	}
@@ -291,7 +295,9 @@ func TestEndToEnd(t *testing.T) {
 
 	// A forged sid is a new session: Mount runs and the reply is a full remount.
 	c2 := h.join(map[string]any{"sid": strings.Split(sid, ".")[0] + ".forged", "fp": fp})
-	json.Unmarshal([]byte(h.recv(c2)), &mount)
+	if err := json.Unmarshal([]byte(h.recv(c2)), &mount); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if mount.Rec != "remount" || string(mount.D["0"]) != `"0"` || h.mounts.Load() != 2 {
 		t.Fatalf("remount = %+v, mounts = %d", mount, h.mounts.Load())
 	}
@@ -359,7 +365,7 @@ func TestSessionBinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { c.CloseNow() })
+		t.Cleanup(func() { _ = c.CloseNow() })
 		h.send(c, map[string]any{"t": "join", "sid": sid, "fp": fp})
 		return c
 	}

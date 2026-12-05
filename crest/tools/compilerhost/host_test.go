@@ -68,7 +68,9 @@ func fixture(t *testing.T) string {
 	}
 	for name, src := range files {
 		p := filepath.Join(dir, name)
-		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("os.MkdirAll: %v", err)
+		}
 		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -136,9 +138,7 @@ func TestRunInProcess(t *testing.T) {
 
 	dir := fixture(t)
 	out.Reset()
-	cwd, _ := os.Getwd()
-	defer os.Chdir(cwd)
-	os.Chdir(dir)
+	t.Chdir(dir)
 	code := Run(context.Background(), []string{"check", "--json", "./views"}, &out, &errOut)
 	if code != 1 || !strings.Contains(out.String(), `"code": "W0300"`) && !strings.Contains(out.String(), `"code": "W0301"`) {
 		t.Fatalf("check without the plugin should fail on the unparsed body: exit %d\n%s", code, out.String())

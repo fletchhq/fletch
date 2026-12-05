@@ -9,7 +9,9 @@ type CellView struct {
 
 // Prose renders trusted HTML from the panel's Markdown renderer.
 type Prose struct {
-	Html crest.Component
+	// Crest binds the template prop html to this field by capitalizing its
+	// first letter, so it cannot be spelled HTML.
+	Html crest.Component //nolint:staticcheck // ST1003: see above
 }
 
 // FieldInput renders one form input.

@@ -29,7 +29,7 @@ type cartView struct {
 
 func (v *cartView) Mount(c *live.Ctx) error {
 	if v.pushOnMount {
-		c.PushEvent("chart:init", map[string]int{"n": 1})
+		_ = c.PushEvent("chart:init", map[string]int{"n": 1})
 	}
 	if v.redirectMount != "" {
 		return c.Redirect(v.redirectMount)
@@ -227,7 +227,7 @@ func TestEvictBinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { c.CloseNow() })
+		t.Cleanup(func() { _ = c.CloseNow() })
 		h.send(c, map[string]any{"t": "join", "sid": sid, "fp": fp})
 		h.recv(c)
 		return c

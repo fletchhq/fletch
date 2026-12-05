@@ -60,7 +60,7 @@ func TestMemoryGroupKeepsMessagesUntilAMemberJoins(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel()
-	pubsub.PublishRaw(ctx, b, "t", []byte("while-away"))
+	_ = pubsub.PublishRaw(ctx, b, "t", []byte("while-away"))
 	later := make(chan string, 4)
 	c2, err := pubsub.SubscribeRaw(ctx, b, "t", payloadsTo(later), pubsub.WithGroup("g"))
 	if err != nil {
@@ -94,7 +94,7 @@ func TestMemoryGroupMemberLeavingHandsBackItsQueue(t *testing.T) {
 	c2, _ := pubsub.SubscribeRaw(ctx, b, "t", payloadsTo(fast), pubsub.WithGroup("g"))
 	defer c2()
 	for _, p := range []string{"1", "2", "3", "4"} {
-		pubsub.PublishRaw(ctx, b, "t", []byte(p))
+		_ = pubsub.PublishRaw(ctx, b, "t", []byte(p))
 	}
 	got := []string{recv(t, fast), recv(t, fast)}
 	slow()
@@ -151,7 +151,7 @@ func TestMemoryGroupRetryGivesUp(t *testing.T) {
 		return errors.New("no")
 	}, pubsub.WithGroup("g"))
 	defer cancel()
-	pubsub.PublishRaw(ctx, b, "t", []byte("x"))
+	_ = pubsub.PublishRaw(ctx, b, "t", []byte("x"))
 	time.Sleep(100 * time.Millisecond)
 	if n.Load() != 3 {
 		t.Fatalf("attempts = %d, want 3", n.Load())
@@ -221,7 +221,7 @@ func TestBusMiddlewareAndTraceHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cancel()
-	pubsub.PublishRaw(ctx, bus, "t", []byte("x"))
+	_ = pubsub.PublishRaw(ctx, bus, "t", []byte("x"))
 	if g := recv(t, got); g != "span:injected|injected" {
 		t.Fatalf("handler saw %q", g)
 	}
@@ -252,12 +252,12 @@ func TestBusObserverSeesDecodeErrorsAndSubscriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pubsub.PublishRaw(ctx, bus, "n", []byte("nope"))
+	_ = pubsub.PublishRaw(ctx, bus, "n", []byte("nope"))
 	recv(t, done)
 	time.Sleep(10 * time.Millisecond)
 	cancel()
 	remove()
-	pubsub.PublishRaw(ctx, bus, "n", []byte("1"))
+	_ = pubsub.PublishRaw(ctx, bus, "n", []byte("1"))
 	mu.Lock()
 	defer mu.Unlock()
 	want := []pubsub.EventKind{pubsub.EventSubscribe, pubsub.EventPublish, pubsub.EventDecodeError, pubsub.EventUnsubscribe}

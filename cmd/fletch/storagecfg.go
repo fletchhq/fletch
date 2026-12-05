@@ -62,23 +62,6 @@ type storageSet struct {
 	Errors  map[string]string
 }
 
-func (s *storageSet) manager() (*storage.Manager, error) {
-	m := storage.NewManager("", nil)
-	for _, n := range s.Names {
-		st, ok := s.Stores[n]
-		if !ok {
-			continue
-		}
-		if err := m.Register(n, st); err != nil {
-			return nil, err
-		}
-	}
-	if err := m.SetDefault(s.Default); err != nil {
-		return nil, fmt.Errorf("default disk %q: %w", s.Default, err)
-	}
-	return m, nil
-}
-
 // disk returns the named disk, or the default one for "".
 func (s *storageSet) disk(name string) (storage.Store, string, error) {
 	if name == "" {

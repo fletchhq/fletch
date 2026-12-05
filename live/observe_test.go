@@ -207,7 +207,7 @@ func TestStatsCountEvictions(t *testing.T) {
 	_, sid, fp := h.deadRender()
 	c := h.join(map[string]any{"sid": sid, "fp": fp})
 	h.recv(c)
-	c.CloseNow()
+	_ = c.CloseNow()
 	eventually(t, "the session to detach", func() bool { return lh.Stats().Detached == 1 })
 	h.deadRender()
 	if st := lh.Stats(); st.Evictions != 1 || st.Active != 1 || st.Detached != 0 {

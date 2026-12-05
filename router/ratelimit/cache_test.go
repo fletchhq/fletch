@@ -88,7 +88,7 @@ func TestCacheStoreIgnoresStaleEntryTheCacheKept(t *testing.T) {
 	c := newTTLCache(func() time.Time { return time.Unix(0, 0) })
 	s := NewCacheStore(c, WithCacheClock(clock.now))
 	ctx := context.Background()
-	s.Allow(ctx, "k", 1, time.Second)
+	_, _ = s.Allow(ctx, "k", 1, time.Second)
 	clock.add(2 * time.Second)
 	if res, _ := s.Allow(ctx, "k", 1, time.Second); !res.Allowed {
 		t.Fatalf("a window past its reset must start over even if the cache still holds it: %+v", res)

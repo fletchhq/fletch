@@ -68,7 +68,7 @@ func (s *DNSServer) serve(conn net.PacketConn) {
 			continue
 		}
 		if resp := Answer(buf[:n], tld, ttl); resp != nil {
-			conn.WriteTo(resp, addr)
+			_, _ = conn.WriteTo(resp, addr)
 		}
 	}
 }

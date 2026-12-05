@@ -164,7 +164,7 @@ func (p *Panel) RunMiddleware() quiver.Middleware {
 					case <-hctx.Done():
 						return
 					case <-t.C:
-						p.stateStore().UpdateRun(hctx, id, RunUpdate{})
+						_ = p.stateStore().UpdateRun(hctx, id, RunUpdate{})
 					}
 				}
 			}()

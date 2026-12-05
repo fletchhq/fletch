@@ -765,7 +765,7 @@ func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *
 	if err != nil {
 		p.recordFailure(ctx, *ev)
 		if fallbackFailed {
-			p.state.BeginRun(ctx, rec)
+			_, _, _ = p.state.BeginRun(ctx, rec)
 		}
 		if _, rerr := p.state.Run(ctx, rec.ID); rerr == nil {
 			p.updateRun(ctx, rec.ID, RunUpdate{State: RunFailed, Error: "could not queue the action"})

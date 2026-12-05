@@ -53,6 +53,8 @@ func jpegOf(t *testing.T, w, h int) []byte {
 
 // bombPNG is a small PNG whose header claims w x h pixels.
 func bombPNG(t *testing.T, w, h uint32) []byte {
+	t.Helper()
+
 	b := pngOf(t, 1, 1)
 	binary.BigEndian.PutUint32(b[16:], w)
 	binary.BigEndian.PutUint32(b[20:], h)

@@ -82,7 +82,7 @@ func TestFastServerRequestTrailers(t *testing.T) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			io.WriteString(w, string(b)+"|"+r.Trailer.Get("X-Checksum"))
+			_, _ = io.WriteString(w, string(b)+"|"+r.Trailer.Get("X-Checksum"))
 		}))
 	}))
 	base, _, _ := serveFastApp(t, a, serveConfig{})
@@ -92,7 +92,7 @@ func TestFastServerRequestTrailers(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodPost, base+"/sum", pr)
 		req.Trailer = http.Header{"X-Checksum": nil}
 		go func() {
-			io.WriteString(pw, "payload")
+			_, _ = io.WriteString(pw, "payload")
 			req.Trailer.Set("X-Checksum", "demo")
 			pw.Close()
 		}()

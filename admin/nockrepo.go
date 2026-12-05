@@ -129,6 +129,7 @@ func (r *NockRepository[T, ID]) base(ctx context.Context) *nock.SelectQuery {
 	return nock.Select().From(r.table)
 }
 
+// List returns the page of rows that q selects.
 func (r *NockRepository[T, ID]) List(ctx context.Context, q ListQuery) (Page[T], error) {
 	ex, err := r.exec(ctx)
 	if err != nil {
@@ -159,6 +160,8 @@ func (r *NockRepository[T, ID]) List(ctx context.Context, q ListQuery) (Page[T],
 	return Page[T]{Items: res.Items, PageMeta: res.PageMeta}, nil
 }
 
+// Find returns the row with id, or ErrNotFound when it is missing or out of
+// scope.
 func (r *NockRepository[T, ID]) Find(ctx context.Context, id ID) (T, error) {
 	var zero T
 	ex, err := r.exec(ctx)
@@ -274,6 +277,7 @@ func (s tapScanner) Scan(dest ...any) error {
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
 
+// Create inserts a row from ch and returns its ID.
 func (r *NockRepository[T, ID]) Create(ctx context.Context, ch Changes) (ID, error) {
 	var zero ID
 	ex, err := r.exec(ctx)
@@ -302,6 +306,7 @@ func (r *NockRepository[T, ID]) Create(ctx context.Context, ch Changes) (ID, err
 	return id, nil
 }
 
+// Update applies ch to the row with id.
 func (r *NockRepository[T, ID]) Update(ctx context.Context, id ID, ch Changes) error {
 	ex, err := r.exec(ctx)
 	if err != nil {
@@ -346,6 +351,7 @@ func (r *NockRepository[T, ID]) Update(ctx context.Context, id ID, ch Changes) e
 	return nil
 }
 
+// Delete deletes the row with id.
 func (r *NockRepository[T, ID]) Delete(ctx context.Context, id ID) error {
 	ex, err := r.exec(ctx)
 	if err != nil {

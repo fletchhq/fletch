@@ -605,7 +605,7 @@ func inferAppName(module string) string {
 
 func hashGenerated() map[string]string {
 	out := map[string]string{}
-	filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

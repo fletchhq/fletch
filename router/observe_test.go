@@ -67,7 +67,7 @@ func TestObserverSeesEveryRequest(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	r.Mount("/files", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		w.Write([]byte(seen(req.Context())))
+		_, _ = w.Write([]byte(seen(req.Context())))
 	}))
 	r.Handle("GET", "/panic", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
 
@@ -128,7 +128,7 @@ func TestObserverKeepsHijackAndFlush(t *testing.T) {
 		if _, ok := w.(http.Flusher); !ok {
 			t.Error("observed writer lost http.Flusher")
 		}
-		http.NewResponseController(w).Hijack()
+		_, _, _ = http.NewResponseController(w).Hijack()
 	}))
 	w := &hijackWriter{ResponseRecorder: httptest.NewRecorder()}
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/ws", nil))

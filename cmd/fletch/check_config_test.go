@@ -12,9 +12,15 @@ import (
 
 func TestCheckReportsInvalidConfigYAML(t *testing.T) {
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "config"), 0o755)
-	os.WriteFile(filepath.Join(dir, "config", "app.yaml"), []byte("app:\n  name: shop\n  port: [1, 2\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "config", "mail.yaml"), []byte("mail:\n  from: ${MAIL_FROM:?set MAIL_FROM}\n"), 0o644)
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config", "app.yaml"), []byte("app:\n  name: shop\n  port: [1, 2\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config", "mail.yaml"), []byte("mail:\n  from: ${MAIL_FROM:?set MAIL_FROM}\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	t.Setenv("MAIL_FROM", "")
 	os.Unsetenv("MAIL_FROM")
 	diags := checkConfig(dir)
@@ -43,8 +49,12 @@ func TestCheckSaysOKAndRefusesNonApps(t *testing.T) {
 	if out, errOut, code := runCLI(t, "check", "--go=false"); code != 0 || out != "ok: 0 diagnostics\n" {
 		t.Fatalf("exit %d %q %s", code, out, errOut)
 	}
-	os.MkdirAll("config", 0o755)
-	os.WriteFile(filepath.Join("config", "app.yaml"), []byte("app: [\n"), 0o644)
+	if err := os.MkdirAll("config", 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join("config", "app.yaml"), []byte("app: [\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	out, _, _ := runCLI(t, "check", "--json", "--go=false")
 	var diags []ax.Diagnostic
 	if json.Unmarshal([]byte(out), &diags) != nil || len(diags) != 1 || diags[0].Code != codeConfigYAML {

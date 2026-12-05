@@ -30,7 +30,7 @@ func (c *fakeClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-var ok = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+var ok = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
 
 func send(h http.Handler, method, ip string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/login", nil)
@@ -93,11 +93,15 @@ func TestOptions(t *testing.T) {
 	if req("POST", "a@x") != 200 || req("POST", "a@x") != http.StatusTeapot || limited.Load() != 1 {
 		t.Fatal("POST not limited by email")
 	}
-	if req("GET", "a@x") != 200 || req("GET", "a@x") != 200 {
-		t.Fatal("GET should not be counted")
+	for range 2 {
+		if req("GET", "a@x") != 200 {
+			t.Fatal("GET should not be counted")
+		}
 	}
-	if req("POST", "") != 200 || req("POST", "") != 200 {
-		t.Fatal("an empty key should not be limited")
+	for range 2 {
+		if req("POST", "") != 200 {
+			t.Fatal("an empty key should not be limited")
+		}
 	}
 	if req("POST", "b@x") != 200 {
 		t.Fatal("keys are independent")
@@ -122,15 +126,15 @@ func TestSweepDropsExpiredWindows(t *testing.T) {
 	s := NewMemoryStore(WithClock(clock.now))
 	ctx := context.Background()
 	for i := range 100 {
-		s.Allow(ctx, fmt.Sprint("k", i), 5, 10*time.Second)
+		_, _ = s.Allow(ctx, fmt.Sprint("k", i), 5, 10*time.Second)
 	}
 	clock.add(30 * time.Second)
-	s.Allow(ctx, "k0", 5, 10*time.Second)
+	_, _ = s.Allow(ctx, "k0", 5, 10*time.Second)
 	if n := len(s.entries); n != 100 {
 		t.Fatalf("swept before a minute passed: %d entries", n)
 	}
 	clock.add(time.Minute)
-	s.Allow(ctx, "fresh", 5, 10*time.Second)
+	_, _ = s.Allow(ctx, "fresh", 5, 10*time.Second)
 	if n := len(s.entries); n != 1 {
 		t.Fatalf("entries after sweep = %d, want 1", n)
 	}
@@ -217,11 +221,11 @@ func TestMaxKeysPrefersExpiredEntries(t *testing.T) {
 	now := time.Unix(0, 0)
 	s := NewMemoryStore(WithClock(func() time.Time { return now }), WithMaxKeys(3))
 	ctx := context.Background()
-	s.Allow(ctx, "long", 1, time.Hour)
-	s.Allow(ctx, "short1", 1, time.Second)
-	s.Allow(ctx, "short2", 1, time.Second)
+	_, _ = s.Allow(ctx, "long", 1, time.Hour)
+	_, _ = s.Allow(ctx, "short1", 1, time.Second)
+	_, _ = s.Allow(ctx, "short2", 1, time.Second)
 	now = now.Add(2 * time.Second)
-	s.Allow(ctx, "new", 1, time.Hour)
+	_, _ = s.Allow(ctx, "new", 1, time.Hour)
 	if res, _ := s.Allow(ctx, "long", 1, time.Hour); res.Allowed {
 		t.Fatal("a live window was evicted while expired ones remained")
 	}

@@ -49,7 +49,7 @@ func TestAllowCountsAndLimits(t *testing.T) {
 func TestWindowExpiresAndKeysAreIndependent(t *testing.T) {
 	s, mr := newStore(t, Prefix("p:"))
 	ctx := context.Background()
-	s.Allow(ctx, "a", 1, time.Second)
+	_, _ = s.Allow(ctx, "a", 1, time.Second)
 	if r, _ := s.Allow(ctx, "a", 1, time.Second); r.Allowed {
 		t.Fatal("second request in window allowed")
 	}
@@ -67,7 +67,7 @@ func TestWindowExpiresAndKeysAreIndependent(t *testing.T) {
 
 func TestSelfHealsKeyWithoutTTL(t *testing.T) {
 	s, mr := newStore(t)
-	mr.Set("fletch:ratelimit:stuck", "5")
+	_ = mr.Set("fletch:ratelimit:stuck", "5")
 	r, err := s.Allow(context.Background(), "stuck", 5, time.Minute)
 	if err != nil || r.Allowed || r.RetryAfter != time.Minute {
 		t.Fatalf("%+v %v", r, err)

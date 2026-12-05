@@ -19,6 +19,8 @@ import (
 var suiteQueues = []string{"default", "bulk", "mail", "critical", "other", "reports", "billing"}
 
 func newDriver(t *testing.T, f *fakeSQS, names []string, opts ...sqs.Option) *sqs.Driver {
+	t.Helper()
+
 	urls := map[string]string{}
 	for _, n := range names {
 		urls[strings.TrimSuffix(n, ".fifo")] = f.url(n)
@@ -31,6 +33,8 @@ func newDriver(t *testing.T, f *fakeSQS, names []string, opts ...sqs.Option) *sq
 }
 
 func openSQLite(t *testing.T) *sql.DB {
+	t.Helper()
+
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "outbox.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +48,8 @@ func openSQLite(t *testing.T) *sql.DB {
 func TestDriverContract(t *testing.T) {
 	db := openSQLite(t)
 	quivertest.RunDriverSuite(t, func(t *testing.T, clock func() time.Time) quiver.Driver {
+		t.Helper()
+
 		return newDriver(t, newFakeSQS(t, clock, suiteQueues...), suiteQueues)
 	},
 		quivertest.WithoutOrdering(),
@@ -51,6 +57,8 @@ func TestDriverContract(t *testing.T) {
 			return []quiver.Option{quiver.WithScheduleDriver(quiver.NewMemoryDriver()), quiver.WithOutbox(db)}
 		}),
 		quivertest.WithTx(func(t *testing.T, _ quiver.Driver) (any, func() error, func() error) {
+			t.Helper()
+
 			tx, err := db.BeginTx(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
@@ -66,6 +74,8 @@ type pingJob struct {
 func (pingJob) Kind() string { return "ping" }
 
 func setup(t *testing.T, names []string, opts ...sqs.Option) (*fakeSQS, quiver.Queue, *quivertest.VirtualClock) {
+	t.Helper()
+
 	clk := quivertest.NewVirtualClock(quivertest.Start)
 	f := newFakeSQS(t, clk.Now, append(names, "dead")...)
 	return f, quiver.New(newDriver(t, f, names, opts...), quiver.WithClock(clk.Now)), clk
@@ -154,7 +164,7 @@ func TestRetryBeyondTwelveHoursIsCapped(t *testing.T) {
 	if err := quiver.Backoff[pingJob](q, func(int) time.Duration { return 48 * time.Hour }); err != nil {
 		t.Fatal(err)
 	}
-	quiver.Enqueue(ctx, q, pingJob{})
+	_, _ = quiver.Enqueue(ctx, q, pingJob{})
 	if _, err := q.RunDue(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -191,14 +201,14 @@ func TestFIFOUniqueAndSnooze(t *testing.T) {
 	if n := len(f.bodies("default.fifo")); n != 2 {
 		t.Fatalf("queue holds %d messages, want the deduplicated 2", n)
 	}
-	q.RunDue(ctx)
+	_, _ = q.RunDue(ctx)
 	clk.Advance(9 * time.Minute)
-	q.RunDue(ctx)
+	_, _ = q.RunDue(ctx)
 	if len(runs) != 1 || runs[0] != 2 {
 		t.Fatalf("runs before the snooze ended = %v", runs)
 	}
 	clk.Advance(time.Minute)
-	q.RunDue(ctx)
+	_, _ = q.RunDue(ctx)
 	if len(runs) != 2 || runs[1] != 1 {
 		t.Fatalf("runs = %v", runs)
 	}

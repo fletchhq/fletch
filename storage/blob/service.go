@@ -155,7 +155,7 @@ func (s *Service) Upload(ctx context.Context, disk, filename, contentType string
 	}
 	b.ByteSize, b.Checksum = hr.n, hex.EncodeToString(hr.h.Sum(nil))
 	if err := s.repo.CreateBlob(ctx, b); err != nil {
-		st.Delete(context.WithoutCancel(ctx), b.Key)
+		_ = st.Delete(context.WithoutCancel(ctx), b.Key)
 		return Blob{}, err
 	}
 	return b, nil

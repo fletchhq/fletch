@@ -80,7 +80,7 @@ func (p *ProxyServer) Start(ctx context.Context) (ProxyAddrs, error) {
 	p.addrs.HTTPS = tlsLn.Addr()
 	httpsSrv := &http.Server{Handler: p.Handler(), TLSConfig: p.tlsConfig(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: p.ErrorLog}
 	p.servers = append(p.servers, httpsSrv)
-	serve := []func(){func() { httpsSrv.Serve(tls.NewListener(tlsLn, httpsSrv.TLSConfig)) }}
+	serve := []func(){func() { _ = httpsSrv.Serve(tls.NewListener(tlsLn, httpsSrv.TLSConfig)) }}
 	if p.HTTPAddr != "" {
 		ln, err := net.Listen("tcp", p.HTTPAddr)
 		if err != nil {
@@ -90,7 +90,7 @@ func (p *ProxyServer) Start(ctx context.Context) (ProxyAddrs, error) {
 		p.addrs.HTTP = ln.Addr()
 		srv := &http.Server{Handler: p.RedirectHandler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: p.ErrorLog}
 		p.servers = append(p.servers, srv)
-		serve = append(serve, func() { srv.Serve(ln) })
+		serve = append(serve, func() { _ = srv.Serve(ln) })
 	}
 	if p.DNSAddr != "" {
 		p.dns = &DNSServer{Addr: p.DNSAddr, TLD: p.tld()}

@@ -34,8 +34,12 @@ func (c *clock) Advance(d time.Duration) {
 // Run exercises a cache from newCache, which must use the given clock for
 // expiry. Each subtest gets a fresh cache and a fresh virtual clock.
 func Run(t *testing.T, newCache func(*testing.T, func() time.Time) cache.Cache) {
+	t.Helper()
+
 	ctx := context.Background()
 	setup := func(t *testing.T) (cache.Cache, *clock) {
+		t.Helper()
+
 		clk := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 		return newCache(t, clk.Now), clk
 	}

@@ -55,7 +55,7 @@ func (ts *testServer) dial(t *testing.T) (net.Conn, *bufio.Reader) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	c.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	return c, bufio.NewReader(c)
 }
 
@@ -78,14 +78,14 @@ func testFast(x *Context) bool {
 		x.SetHeader("X-Query", string(x.QueryBytes("q")))
 		x.WriteString("fast " + x.Method() + " " + x.Path() + " " + x.RawQuery())
 	case "/fast/json":
-		x.WriteJSON(map[string]string{"message": "Hello, World!"})
+		_ = x.WriteJSON(map[string]string{"message": "Hello, World!"})
 	case "/fast/body":
 		b, err := x.Body()
 		if err != nil {
 			x.SetStatus(http.StatusRequestEntityTooLarge)
 			return true
 		}
-		x.Write(b)
+		_, _ = x.Write(b)
 	case "/fast/status":
 		x.SetStatus(http.StatusNoContent)
 	case "/fast/stream":
@@ -114,10 +114,10 @@ func testMux() *http.ServeMux {
 		w.Header().Set("X-Method", r.Method)
 		w.Header().Set("X-Proto", r.Proto)
 		w.Header().Set("X-Content-Length", strconv.FormatInt(r.ContentLength, 10))
-		w.Write(b)
+		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("/hello", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "hello "+r.URL.Query().Get("n"))
+		_, _ = io.WriteString(w, "hello "+r.URL.Query().Get("n"))
 	})
 	mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) {
 		for i := range 3 {
@@ -127,7 +127,7 @@ func testMux() *http.ServeMux {
 	})
 	mux.HandleFunc("/big", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
-		w.Write([]byte(strings.Repeat("x", n)))
+		_, _ = w.Write([]byte(strings.Repeat("x", n)))
 	})
 	mux.HandleFunc("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
 	mux.HandleFunc("/hijack", func(w http.ResponseWriter, r *http.Request) {
@@ -137,10 +137,10 @@ func testMux() *http.ServeMux {
 			return
 		}
 		defer nc.Close()
-		brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n")
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n")
 		brw.Flush()
 		line, _ := brw.ReadString('\n')
-		brw.WriteString("echo:" + line)
+		_, _ = brw.WriteString("echo:" + line)
 		brw.Flush()
 	})
 	return mux
@@ -151,6 +151,8 @@ func allHandlers(opts ...Option) []Option {
 }
 
 func forDrivers(t *testing.T, fn func(t *testing.T, d driver)) {
+	t.Helper()
+
 	for _, d := range drivers {
 		t.Run(d.name, func(t *testing.T) { fn(t, d) })
 	}
@@ -171,6 +173,8 @@ func readResp(t *testing.T, br *bufio.Reader, method string) (*http.Response, st
 
 func TestPipelining(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		for _, depth := range []int{16, 64} {
 			c, br := ts.dial(t)
@@ -246,16 +250,18 @@ func TestPipelineOneWrite(t *testing.T) {
 
 func TestKeepAliveAndClose(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
 		for _, path := range []string{"/fast", "/hello"} {
-			io.WriteString(c, "GET "+path+" HTTP/1.1\r\nHost: x\r\n\r\n")
+			_, _ = io.WriteString(c, "GET "+path+" HTTP/1.1\r\nHost: x\r\n\r\n")
 			resp, _ := readResp(t, br, "GET")
 			if resp.Close {
 				t.Fatalf("%s: keep-alive response marked close", path)
 			}
 		}
-		io.WriteString(c, "GET /fast HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /fast HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
 		resp, _ := readResp(t, br, "GET")
 		if !resp.Close {
 			t.Fatalf("Connection: close not echoed: %v", resp.Header)
@@ -268,14 +274,16 @@ func TestKeepAliveAndClose(t *testing.T) {
 
 func TestHTTP10(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "GET /fast HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /fast HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
 		resp, body := readResp(t, br, "GET")
 		if resp.Proto != "HTTP/1.0" || resp.Header.Get("Connection") != "keep-alive" || body != "fast GET /fast " {
 			t.Fatalf("1.0 keep-alive: %s %v %q", resp.Proto, resp.Header, body)
 		}
-		io.WriteString(c, "GET /stream HTTP/1.0\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /stream HTTP/1.0\r\n\r\n")
 		resp, body = readResp(t, br, "GET")
 		if len(resp.TransferEncoding) != 0 || body != "chunk0\nchunk1\nchunk2\n" {
 			t.Fatalf("1.0 streaming: %v %q", resp.TransferEncoding, body)
@@ -288,9 +296,11 @@ func TestHTTP10(t *testing.T) {
 
 func TestHEAD(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "HEAD /hello?n=1 HTTP/1.1\r\nHost: x\r\n\r\nHEAD /fast HTTP/1.1\r\nHost: x\r\n\r\nGET /hello?n=2 HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "HEAD /hello?n=1 HTTP/1.1\r\nHost: x\r\n\r\nHEAD /fast HTTP/1.1\r\nHost: x\r\n\r\nGET /hello?n=2 HTTP/1.1\r\nHost: x\r\n\r\n")
 		resp, body := readResp(t, br, "HEAD")
 		if body != "" || resp.ContentLength != int64(len("hello 1")) {
 			t.Fatalf("HEAD adapter: %d %q", resp.ContentLength, body)
@@ -307,9 +317,11 @@ func TestHEAD(t *testing.T) {
 
 func TestChunked(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: t\r\n\r\n"+
+		_, _ = io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: t\r\n\r\n"+
 			"POST /fast/body HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"+
 			"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n")
 		resp, body := readResp(t, br, "POST")
@@ -328,6 +340,8 @@ func TestChunked(t *testing.T) {
 
 func TestLargeBodies(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
 		big := strings.Repeat("abcdefgh", 300<<10/8)
@@ -343,9 +357,11 @@ func TestLargeBodies(t *testing.T) {
 
 func TestExpectContinue(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n")
+		_, _ = io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n")
 		line, err := br.ReadString('\n')
 		if err != nil || line != "HTTP/1.1 100 Continue\r\n" {
 			t.Fatalf("interim response: %q %v", line, err)
@@ -353,12 +369,12 @@ func TestExpectContinue(t *testing.T) {
 		if blank, _ := br.ReadString('\n'); blank != "\r\n" {
 			t.Fatalf("interim response not terminated: %q", blank)
 		}
-		io.WriteString(c, "hello")
+		_, _ = io.WriteString(c, "hello")
 		if _, body := readResp(t, br, "POST"); body != "hello" {
 			t.Fatalf("body after 100-continue: %q", body)
 		}
 
-		io.WriteString(c, "POST /hello HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n")
+		_, _ = io.WriteString(c, "POST /hello HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n")
 		resp, _ := readResp(t, br, "POST")
 		if !resp.Close {
 			t.Fatal("handler ignored the body without 100 Continue; connection must close")
@@ -394,11 +410,13 @@ func TestRejectsMalformedRequests(t *testing.T) {
 		{"huge body", "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n", 413},
 	}
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(append(d.opts, WithMaxHeaderBytes(2048), WithMaxBodyBytes(1024))...)...)
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				c, br := ts.dial(t)
-				io.WriteString(c, tc.req+"GET /hello?n=smuggled HTTP/1.1\r\nHost: x\r\n\r\n")
+				_, _ = io.WriteString(c, tc.req+"GET /hello?n=smuggled HTTP/1.1\r\nHost: x\r\n\r\n")
 				resp, _ := readResp(t, br, "GET")
 				if resp.StatusCode != tc.status {
 					t.Fatalf("status %d, want %d", resp.StatusCode, tc.status)
@@ -423,9 +441,11 @@ func TestMalformedChunks(t *testing.T) {
 		"3\r\nabc\r\n0\r\nbad trailer\r\n\r\n",
 	} {
 		forDrivers(t, func(t *testing.T, d driver) {
+			t.Helper()
+
 			ts := startServer(t, allHandlers(d.opts...)...)
 			c, br := ts.dial(t)
-			io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"+body+"GET /hello?n=smuggled HTTP/1.1\r\nHost: x\r\n\r\n")
+			_, _ = io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"+body+"GET /hello?n=smuggled HTTP/1.1\r\nHost: x\r\n\r\n")
 			resp, _ := readResp(t, br, "POST")
 			if resp.StatusCode != http.StatusBadRequest {
 				t.Fatalf("%q: status %d, want 400 from the handler's body error", body, resp.StatusCode)
@@ -445,7 +465,7 @@ func TestResponseHeaderInjection(t *testing.T) {
 	})
 	ts := startServer(t, WithHandler(mux))
 	c, br := ts.dial(t)
-	io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
 	resp, _ := readResp(t, br, "GET")
 	if resp.Header.Get("Set-Cookie") != "" || resp.Header.Get("X-Evil") != "a  Set-Cookie: pwned=1" {
 		t.Fatalf("header injection: %v", resp.Header)
@@ -454,9 +474,11 @@ func TestResponseHeaderInjection(t *testing.T) {
 
 func TestDateAndServerHeaders(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "GET /fast/json HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /fast/json HTTP/1.1\r\nHost: x\r\n\r\n")
 		resp, body := readResp(t, br, "GET")
 		date, err := http.ParseTime(resp.Header.Get("Date"))
 		if err != nil || time.Since(date).Abs() > 3*time.Second {
@@ -470,9 +492,11 @@ func TestDateAndServerHeaders(t *testing.T) {
 
 func TestFastFallsThroughAndStreams(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "GET /fast/stream HTTP/1.1\r\nHost: x\r\n\r\nGET /fast/status HTTP/1.1\r\nHost: x\r\n\r\nGET /fast HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /fast/stream HTTP/1.1\r\nHost: x\r\n\r\nGET /fast/status HTTP/1.1\r\nHost: x\r\n\r\nGET /fast HTTP/1.1\r\nHost: x\r\n\r\n")
 		resp, body := readResp(t, br, "GET")
 		if body != "part0;part1;part2;" || resp.TransferEncoding[0] != "chunked" {
 			t.Fatalf("stream through ResponseWriter: %q", body)
@@ -488,9 +512,11 @@ func TestFastFallsThroughAndStreams(t *testing.T) {
 
 func TestHijack(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "GET /hijack HTTP/1.1\r\nHost: x\r\n\r\nping\n")
+		_, _ = io.WriteString(c, "GET /hijack HTTP/1.1\r\nHost: x\r\n\r\nping\n")
 		resp, err := http.ReadResponse(br, nil)
 		if err != nil || resp.StatusCode != 101 {
 			t.Fatalf("hijack: %v %v", resp, err)
@@ -504,10 +530,12 @@ func TestHijack(t *testing.T) {
 
 func TestPanicClosesConnection(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(d.opts...)...)
 		for _, path := range []string{"/panic", "/fast/panic"} {
 			c, br := ts.dial(t)
-			io.WriteString(c, "GET /hello?n=1 HTTP/1.1\r\nHost: x\r\n\r\nGET "+path+" HTTP/1.1\r\nHost: x\r\n\r\n")
+			_, _ = io.WriteString(c, "GET /hello?n=1 HTTP/1.1\r\nHost: x\r\n\r\nGET "+path+" HTTP/1.1\r\nHost: x\r\n\r\n")
 			if _, body := readResp(t, br, "GET"); body != "hello 1" {
 				t.Fatalf("response before the panic: %q", body)
 			}
@@ -516,7 +544,7 @@ func TestPanicClosesConnection(t *testing.T) {
 			}
 		}
 		c, br := ts.dial(t)
-		io.WriteString(c, "GET /fast HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /fast HTTP/1.1\r\nHost: x\r\n\r\n")
 		if _, body := readResp(t, br, "GET"); body != "fast GET /fast " {
 			t.Fatalf("server after a panic: %q", body)
 		}
@@ -525,9 +553,11 @@ func TestPanicClosesConnection(t *testing.T) {
 
 func TestTimeouts(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(append(d.opts, WithReadTimeout(300*time.Millisecond), WithIdleTimeout(300*time.Millisecond))...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "GET /fast HTTP/1.1\r\nHo")
+		_, _ = io.WriteString(c, "GET /fast HTTP/1.1\r\nHo")
 		start := time.Now()
 		if _, err := br.ReadByte(); err == nil {
 			t.Fatal("partial request got a response")
@@ -536,7 +566,7 @@ func TestTimeouts(t *testing.T) {
 			t.Fatalf("read timeout took %v", el)
 		}
 		c, br = ts.dial(t)
-		io.WriteString(c, "GET /fast HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /fast HTTP/1.1\r\nHost: x\r\n\r\n")
 		readResp(t, br, "GET")
 		start = time.Now()
 		if _, err := br.ReadByte(); err == nil {
@@ -560,7 +590,7 @@ func TestRequestContextCanceledOnDisconnect(t *testing.T) {
 	})
 	ts := startServer(t, WithHandler(mux))
 	c, _ := ts.dial(t)
-	io.WriteString(c, "GET /wait HTTP/1.1\r\nHost: x\r\n\r\n")
+	_, _ = io.WriteString(c, "GET /wait HTTP/1.1\r\nHost: x\r\n\r\n")
 	time.Sleep(100 * time.Millisecond)
 	c.Close()
 	select {
@@ -572,6 +602,8 @@ func TestRequestContextCanceledOnDisconnect(t *testing.T) {
 
 func TestGracefulShutdown(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		started := make(chan struct{})
 		release := make(chan struct{})
 		fast := FastHandlerFunc(func(x *Context) bool {
@@ -604,7 +636,7 @@ func TestGracefulShutdown(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		io.WriteString(c, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n")
 		<-started
 		shut := make(chan error, 1)
 		go func() { shut <- srv.Shutdown(context.Background()) }()
@@ -615,7 +647,7 @@ func TestGracefulShutdown(t *testing.T) {
 		default:
 		}
 		close(release)
-		c.SetDeadline(time.Now().Add(5 * time.Second))
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 		resp, body := readResp(t, bufio.NewReader(c), "GET")
 		if body != "done" || !resp.Close {
 			t.Fatalf("in-flight response: %q close=%v", body, resp.Close)
@@ -626,7 +658,7 @@ func TestGracefulShutdown(t *testing.T) {
 		if err := <-served; !errors.Is(err, ErrServerClosed) {
 			t.Fatalf("Serve: %v", err)
 		}
-		idle.SetDeadline(time.Now().Add(time.Second))
+		_ = idle.SetDeadline(time.Now().Add(time.Second))
 		if _, err := idle.Read(make([]byte, 1)); err == nil {
 			t.Fatal("idle connection survived Shutdown")
 		}
@@ -651,7 +683,7 @@ func TestConcurrentConnections(t *testing.T) {
 			})
 			ts := startServer(t, append([]Option{WithFastHandler(fast), WithWorkers(1)}, d.opts...)...)
 			c1, _ := ts.dial(t)
-			io.WriteString(c1, "GET /block HTTP/1.1\r\nHost: x\r\n\r\n")
+			_, _ = io.WriteString(c1, "GET /block HTTP/1.1\r\nHost: x\r\n\r\n")
 			time.Sleep(50 * time.Millisecond)
 			var wg sync.WaitGroup
 			for range 8 {
@@ -659,7 +691,7 @@ func TestConcurrentConnections(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					c, br := ts.dial(t)
-					io.WriteString(c, "GET /x HTTP/1.1\r\nHost: x\r\n\r\n")
+					_, _ = io.WriteString(c, "GET /x HTTP/1.1\r\nHost: x\r\n\r\n")
 					readResp(t, br, "GET")
 				}()
 			}
@@ -671,6 +703,8 @@ func TestConcurrentConnections(t *testing.T) {
 
 func TestHeaderTimeoutResistsTrickle(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, allHandlers(append(d.opts, WithReadHeaderTimeout(400*time.Millisecond))...)...)
 		c, _ := ts.dial(t)
 		start := time.Now()
@@ -693,9 +727,9 @@ func TestHeaderTimeoutResistsTrickle(t *testing.T) {
 func TestHeaderTimeoutSparesSlowBody(t *testing.T) {
 	ts := startServer(t, allHandlers(WithReactor(false), WithReadHeaderTimeout(200*time.Millisecond))...)
 	c, br := ts.dial(t)
-	io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab")
+	_, _ = io.WriteString(c, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab")
 	time.Sleep(500 * time.Millisecond)
-	io.WriteString(c, "cd")
+	_, _ = io.WriteString(c, "cd")
 	if _, body := readResp(t, br, "POST"); body != "abcd" {
 		t.Fatalf("slow body: %q", body)
 	}
@@ -716,18 +750,20 @@ func TestHijackFlushesPendingHeader(t *testing.T) {
 		}
 		defer nc.Close()
 		line, _ := brw.ReadString('\n')
-		brw.WriteString("echo:" + line)
+		_, _ = brw.WriteString("echo:" + line)
 		brw.Flush()
 	})
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, append([]Option{WithHandler(mux), WithFastHandler(FastHandlerFunc(testFast))}, d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 		resp, err := http.ReadResponse(br, nil)
 		if err != nil || resp.StatusCode != 101 || resp.Header.Get("Connection") != "Upgrade" || resp.Header.Get("Upgrade") != "websocket" {
 			t.Fatalf("101: %v %v", resp, err)
 		}
-		io.WriteString(c, "ping\n")
+		_, _ = io.WriteString(c, "ping\n")
 		if line, _ := br.ReadString('\n'); line != "echo:ping\n" {
 			t.Fatalf("after 101: %q", line)
 		}

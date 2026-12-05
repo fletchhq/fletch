@@ -32,6 +32,7 @@ type Site struct {
 // Target is what a host routes to.
 type Target string
 
+// The targets a linked host can route to.
 const (
 	TargetApp       Target = "app"
 	TargetDashboard Target = "dashboard"

@@ -96,7 +96,7 @@ func TestMCPProtocol(t *testing.T) {
 	expect := func(i int, field, want string) {
 		t.Helper()
 		var got, w any
-		json.Unmarshal(resps[i][field], &got)
+		_ = json.Unmarshal(resps[i][field], &got)
 		if err := json.Unmarshal([]byte(want), &w); err != nil {
 			t.Fatal(err)
 		}
@@ -294,9 +294,15 @@ func TestSyncPreservesUserText(t *testing.T) {
 	user := "# My app\n\r\nHand-written notes \xe2\x9c\x93 with  odd   spacing\n"
 	tail := "\n## After\n\ttabbed text, no trailing newline"
 	stale := "<!-- fletch:begin v0.0.9 -->\nold generated text\n<!-- fletch:end -->\n"
-	os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(user+stale+tail), 0o644)
-	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("my own claude notes\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":{"other":{"command":"x"}},"extra":1}`), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(user+stale+tail), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("my own claude notes\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":{"other":{"command":"x"}},"extra":1}`), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 
 	in := SyncInput{Version: "0.1.0"}
 	if _, err := Sync(dir, in); err != nil {
@@ -311,7 +317,9 @@ func TestSyncPreservesUserText(t *testing.T) {
 		t.Fatalf("CLAUDE.md overwritten: %q", files["CLAUDE.md"])
 	}
 	var mcp map[string]any
-	json.Unmarshal([]byte(files[".mcp.json"]), &mcp)
+	if err := json.Unmarshal([]byte(files[".mcp.json"]), &mcp); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	servers := mcp["mcpServers"].(map[string]any)
 	if servers["other"] == nil || servers["fletch"] == nil || mcp["extra"] != float64(1) {
 		t.Fatalf(".mcp.json lost keys: %s", files[".mcp.json"])
@@ -423,7 +431,11 @@ func TestMCPRejectsNonRequestsAndBadIDs(t *testing.T) {
 		var e struct {
 			Code int `json:"code"`
 		}
-		json.Unmarshal(resps[i]["error"], &e)
+		if raw, ok := resps[i]["error"]; ok {
+			if err := json.Unmarshal(raw, &e); err != nil {
+				t.Fatalf("response %d: decode error: %v", i, err)
+			}
+		}
 		if e.Code != code {
 			t.Errorf("response %d: error code %d, want %d (%s)", i, e.Code, code, resps[i]["error"])
 		}

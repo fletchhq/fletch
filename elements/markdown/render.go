@@ -479,11 +479,11 @@ func closingRun(s string, i int, c byte, n int) int {
 			return -1
 		}
 		j += i
-		if m := run(s, j, c); m == n {
+		m := run(s, j, c)
+		if m == n {
 			return j
-		} else {
-			i = j + m
 		}
+		i = j + m
 	}
 	return -1
 }

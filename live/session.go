@@ -261,7 +261,7 @@ func (s *session) handle(m any) (alive bool) {
 				code, msg = "W6012", "render bound too many handler refs"
 			}
 			if s.conn != nil {
-				writeErr(s.ctx, s.conn, 0, code, msg)
+				_ = writeErr(s.ctx, s.conn, 0, code, msg)
 				s.conn.close(websocket.StatusInternalError, "session crashed")
 			}
 			s.h.end(s, SessionEvict)
@@ -299,7 +299,7 @@ func (s *session) drain() bool {
 	s.subMu.Unlock()
 	if over {
 		if s.conn != nil {
-			writeErr(s.ctx, s.conn, 0, "W6002", "subscription backlog overflowed")
+			_ = writeErr(s.ctx, s.conn, 0, "W6002", "subscription backlog overflowed")
 		}
 		s.h.end(s, SessionEvict)
 		if s.conn != nil {
@@ -311,7 +311,7 @@ func (s *session) drain() bool {
 		return true
 	}
 	var failed map[string]string
-	s.observeEvent("subscribe", func() error {
+	_ = s.observeEvent("subscribe", func() error {
 		for _, fn := range q {
 			if err := s.call(fn); err != nil && failed == nil {
 				failed = map[string]string{"code": "W6008", "msg": "subscription handler failed"}
@@ -342,7 +342,7 @@ func (s *session) attach(m attachMsg) {
 	case m.remount:
 		s.sendMount("remount", s.h.sign(s.id, s.h.bindingKey(m.req)))
 		if s.recoverErr != nil {
-			writeErr(s.ctx, s.conn, 0, "W6009", "recover failed")
+			_ = writeErr(s.ctx, s.conn, 0, "W6009", "recover failed")
 		}
 	case j.FP != s.cur.Fingerprint:
 		s.sendMount("rerender", "")
@@ -396,7 +396,7 @@ func (s *session) sendMount(rec, sid string) {
 // ran for that ref.
 func (s *session) dispatch(m evtMsg) {
 	if refused := s.admit(m); refused != nil {
-		s.conn.write(s.ctx, 0, errFrame(m.ref, refused))
+		_ = s.conn.write(s.ctx, 0, errFrame(m.ref, refused))
 		return
 	}
 	h, ok := s.cur.Handlers[m.h]
@@ -406,7 +406,7 @@ func (s *session) dispatch(m evtMsg) {
 		h = func(context.Context) error { return eh.HandleEvent(s.vctx, m.push, m.payload) }
 	}
 	if !ok {
-		writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h+m.push)
+		_ = writeErr(s.ctx, s.conn, m.ref, "W6004", "unknown handler "+m.h+m.push)
 		return
 	}
 	if sig := s.clientSignals(m); len(sig) > 0 {

@@ -19,7 +19,9 @@ func dashOverview(t *testing.T, base string) (int, map[string]string) {
 	}
 	defer resp.Body.Close()
 	var v map[string]string
-	json.NewDecoder(resp.Body).Decode(&v)
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	return resp.StatusCode, v
 }
 
@@ -213,7 +215,9 @@ func TestDevServesTheRealDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	json.NewDecoder(resp.Body).Decode(&routes)
+	if err := json.NewDecoder(resp.Body).Decode(&routes); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	resp.Body.Close()
 	found := false
 	for _, r := range routes {
@@ -230,7 +234,9 @@ func TestDevServesTheRealDashboard(t *testing.T) {
 		Path   string
 		Status int
 	}
-	json.NewDecoder(resp.Body).Decode(&reqs)
+	if err := json.NewDecoder(resp.Body).Decode(&reqs); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	resp.Body.Close()
 	if len(reqs) == 0 || reqs[0].Path != "/hello" || reqs[0].Status != 200 {
 		t.Errorf("requests through fletch dev: %+v", reqs)
@@ -276,7 +282,7 @@ func TestDevDashboardMutationsThroughTheProxy(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		var b bytes.Buffer
-		b.ReadFrom(resp.Body)
+		_, _ = b.ReadFrom(resp.Body)
 		return resp.StatusCode, b.String(), resp.Header
 	}
 	_, _, h := send(http.MethodGet, "localhost:"+port, nil)

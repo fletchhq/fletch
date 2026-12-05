@@ -115,7 +115,7 @@ func payloads(ch chan string) pubsub.Handler {
 	}
 }
 
-func subscribe(t *testing.T, b pubsub.Broker, ctx context.Context, topic string, fn pubsub.Handler, opts ...pubsub.SubscribeOption) func() {
+func subscribe(t *testing.T, ctx context.Context, b pubsub.Broker, topic string, fn pubsub.Handler, opts ...pubsub.SubscribeOption) func() {
 	t.Helper()
 	cancel, err := pubsub.SubscribeRaw(ctx, b, topic, fn, opts...)
 	if err != nil {
@@ -133,11 +133,13 @@ func publish(t *testing.T, b pubsub.Broker, topic, payload string, opts ...pubsu
 }
 
 func fanOut(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	chs := make([]chan string, 3)
 	for i := range chs {
 		chs[i] = make(chan string, 16)
-		subscribe(t, b, ctx, "fan", payloads(chs[i]))
+		subscribe(t, ctx, b, "fan", payloads(chs[i]))
 	}
 	publish(t, b, "fan", "hello")
 	for i, ch := range chs {
@@ -148,10 +150,12 @@ func fanOut(t *testing.T, b pubsub.Broker) {
 }
 
 func topicIsolation(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	a, other := make(chan string, 16), make(chan string, 16)
-	subscribe(t, b, ctx, "iso.a", payloads(a))
-	subscribe(t, b, ctx, "iso.b", payloads(other))
+	subscribe(t, ctx, b, "iso.a", payloads(a))
+	subscribe(t, ctx, b, "iso.b", payloads(other))
 	publish(t, b, "iso.b", "for-b")
 	publish(t, b, "iso.a", "for-a")
 	if got := recv(t, a); got != "for-a" {
@@ -165,11 +169,13 @@ func topicIsolation(t *testing.T, b pubsub.Broker) {
 }
 
 func perSubscriberOrder(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	const n = 50
 	chs := [2]chan string{make(chan string, n), make(chan string, n)}
 	for _, ch := range chs {
-		subscribe(t, b, ctx, "order", payloads(ch))
+		subscribe(t, ctx, b, "order", payloads(ch))
 	}
 	for i := range n {
 		publish(t, b, "order", fmt.Sprint(i))
@@ -184,13 +190,15 @@ func perSubscriberOrder(t *testing.T, b pubsub.Broker) {
 }
 
 func cancelIdempotent(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	var n atomic.Int32
-	cancel := subscribe(t, b, ctx, "cancel", func(context.Context, *pubsub.RawMessage) error { n.Add(1); return nil })
+	cancel := subscribe(t, ctx, b, "cancel", func(context.Context, *pubsub.RawMessage) error { n.Add(1); return nil })
 	cancel()
 	cancel()
 	sentinel := make(chan string, 16)
-	subscribe(t, b, ctx, "cancel", payloads(sentinel))
+	subscribe(t, ctx, b, "cancel", payloads(sentinel))
 	for range 5 {
 		publish(t, b, "cancel", "x")
 	}
@@ -204,6 +212,8 @@ func cancelIdempotent(t *testing.T, b pubsub.Broker) {
 }
 
 func cancelFromCallback(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	var cancel func()
 	var mu sync.Mutex
@@ -224,7 +234,7 @@ func cancelFromCallback(t *testing.T, b pubsub.Broker) {
 	mu.Unlock()
 	t.Cleanup(c)
 	sentinel := make(chan string, 16)
-	subscribe(t, b, ctx, "selfcancel", payloads(sentinel))
+	subscribe(t, ctx, b, "selfcancel", payloads(sentinel))
 	publish(t, b, "selfcancel", "a")
 	publish(t, b, "selfcancel", "b")
 	recv(t, got)
@@ -233,6 +243,8 @@ func cancelFromCallback(t *testing.T, b pubsub.Broker) {
 }
 
 func contextCancel(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	var n atomic.Int32
@@ -242,7 +254,7 @@ func contextCancel(t *testing.T, b pubsub.Broker) {
 	stop()
 	time.Sleep(100 * time.Millisecond)
 	sentinel := make(chan string, 16)
-	subscribe(t, b, context.Background(), "ctx", payloads(sentinel))
+	subscribe(t, context.Background(), b, "ctx", payloads(sentinel))
 	publish(t, b, "ctx", "x")
 	recv(t, sentinel)
 	time.Sleep(50 * time.Millisecond)
@@ -258,9 +270,11 @@ func contextCancel(t *testing.T, b pubsub.Broker) {
 }
 
 func envelope(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	ch := make(chan *pubsub.RawMessage, 4)
-	subscribe(t, b, ctx, "env.topic", func(_ context.Context, m *pubsub.RawMessage) error { ch <- m.Clone(); return nil })
+	subscribe(t, ctx, b, "env.topic", func(_ context.Context, m *pubsub.RawMessage) error { ch <- m.Clone(); return nil })
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	want := &pubsub.RawMessage{
 		ID: "msg-42", Topic: "env.topic", Payload: []byte(`{"a":1}`), PublishedAt: at,
@@ -284,7 +298,7 @@ func envelope(t *testing.T, b pubsub.Broker) {
 	}
 
 	traced := make(chan string, 1)
-	subscribe(t, b, ctx, "env.trace", func(ctx context.Context, m *pubsub.RawMessage) error {
+	subscribe(t, ctx, b, "env.trace", func(ctx context.Context, m *pubsub.RawMessage) error {
 		traced <- pubsub.TraceFromContext(ctx)
 		return nil
 	})
@@ -302,6 +316,8 @@ type message struct {
 }
 
 func typedTopic(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	topic := pubsub.NewTopic[message]("typed")
 	bound := pubsub.Bind(b, topic)
@@ -336,6 +352,8 @@ func typedTopic(t *testing.T, b pubsub.Broker) {
 }
 
 func decodeErrorHook(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	topic := pubsub.NewTopic[message]("decode")
 	bad := make(chan *pubsub.RawMessage, 2)
@@ -369,9 +387,11 @@ func decodeErrorHook(t *testing.T, b pubsub.Broker) {
 }
 
 func recoverMiddleware(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	ch := make(chan string, 4)
-	subscribe(t, b, ctx, "panics", func(_ context.Context, m *pubsub.RawMessage) error {
+	subscribe(t, ctx, b, "panics", func(_ context.Context, m *pubsub.RawMessage) error {
 		if string(m.Payload) == "boom" {
 			panic("boom")
 		}
@@ -386,6 +406,8 @@ func recoverMiddleware(t *testing.T, b pubsub.Broker) {
 }
 
 func busObserver(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	var mu sync.Mutex
 	var recs []pubsub.EventRecord
@@ -396,7 +418,7 @@ func busObserver(t *testing.T, b pubsub.Broker) {
 	}))
 	failed := errors.New("handler failed")
 	ch := make(chan string, 4)
-	subscribe(t, bus, ctx, "observed", func(_ context.Context, m *pubsub.RawMessage) error {
+	subscribe(t, ctx, bus, "observed", func(_ context.Context, m *pubsub.RawMessage) error {
 		ch <- string(m.Payload)
 		return failed
 	})
@@ -438,6 +460,8 @@ func busObserver(t *testing.T, b pubsub.Broker) {
 }
 
 func describe(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	d := b.Describe()
 	if d.Provider == "" {
 		t.Fatal("empty provider")
@@ -478,11 +502,13 @@ func (c *collector) snapshot() map[string][]string {
 }
 
 func competingConsumers(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	c := &collector{seen: map[string][]string{}}
-	subscribe(t, b, ctx, "jobs.created", c.handler("g1", "billing"), pubsub.WithGroup("billing"))
-	subscribe(t, b, ctx, "jobs.created", c.handler("g2", "billing"), pubsub.WithGroup("billing"))
-	subscribe(t, b, ctx, "jobs.created", c.handler("h1", "audit"), pubsub.WithGroup("audit"))
+	subscribe(t, ctx, b, "jobs.created", c.handler("g1", "billing"), pubsub.WithGroup("billing"))
+	subscribe(t, ctx, b, "jobs.created", c.handler("g2", "billing"), pubsub.WithGroup("billing"))
+	subscribe(t, ctx, b, "jobs.created", c.handler("h1", "audit"), pubsub.WithGroup("audit"))
 	const n = 20
 	for i := range n {
 		publish(t, b, "jobs.created", fmt.Sprint(i))
@@ -520,11 +546,13 @@ func competingConsumers(t *testing.T, b pubsub.Broker) {
 }
 
 func groupRedelivery(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	var mu sync.Mutex
 	attempts := map[string]int{}
 	done := make(chan string, 4)
-	subscribe(t, b, ctx, "retry.me", func(_ context.Context, m *pubsub.RawMessage) error {
+	subscribe(t, ctx, b, "retry.me", func(_ context.Context, m *pubsub.RawMessage) error {
 		mu.Lock()
 		attempts[m.ID]++
 		n := attempts[m.ID]
@@ -548,6 +576,8 @@ func groupRedelivery(t *testing.T, b pubsub.Broker) {
 }
 
 func patterns(t *testing.T, b pubsub.Broker) {
+	t.Helper()
+
 	ctx := context.Background()
 	one, many := make(chan string, 8), make(chan string, 8)
 	for _, s := range []struct {
@@ -596,6 +626,8 @@ func patterns(t *testing.T, b pubsub.Broker) {
 }
 
 func txCommitRollback(t *testing.T, b pubsub.Broker, begin TxFunc) {
+	t.Helper()
+
 	ctx := context.Background()
 	topic := pubsub.NewTopic[message]("tx.events")
 	ch := make(chan int, 4)

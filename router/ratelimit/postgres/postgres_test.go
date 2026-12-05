@@ -148,8 +148,8 @@ func TestLiveSweep(t *testing.T) {
 	pool := livePool(t)
 	s := New(pool)
 	ctx := context.Background()
-	s.Allow(ctx, "short", 1, 50*time.Millisecond)
-	s.Allow(ctx, "long", 1, time.Hour)
+	_, _ = s.Allow(ctx, "short", 1, 50*time.Millisecond)
+	_, _ = s.Allow(ctx, "long", 1, time.Hour)
 	time.Sleep(120 * time.Millisecond)
 	n, err := s.Sweep(ctx)
 	if err != nil || n != 1 {

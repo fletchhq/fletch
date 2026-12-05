@@ -23,14 +23,24 @@ import (
 func TestDefaultStaticSourceStaysInsideAssets(t *testing.T) {
 	photo := imagestest.Photo(t, "png", 40, 40)
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "assets", "img"), 0o755)
-	os.MkdirAll(filepath.Join(dir, "private"), 0o755)
-	os.WriteFile(filepath.Join(dir, "assets", "img", "ok.png"), photo, 0o644)
-	os.WriteFile(filepath.Join(dir, "private", "secret.png"), photo, 0o644)
+	if err := os.MkdirAll(filepath.Join(dir, "assets", "img"), 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "private"), 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "img", "ok.png"), photo, 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "private", "secret.png"), photo, 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if err := os.Symlink(filepath.Join(dir, "private", "secret.png"), filepath.Join(dir, "assets", "img", "escape.png")); err != nil {
 		t.Skip("symlinks unavailable:", err)
 	}
-	os.Symlink(filepath.Join(dir, "private"), filepath.Join(dir, "assets", "img", "dirlink"))
+	if err := os.Symlink(filepath.Join(dir, "private"), filepath.Join(dir, "assets", "img", "dirlink")); err != nil {
+		t.Fatalf("os.Symlink: %v", err)
+	}
 	t.Chdir(dir)
 
 	svc := images.New(

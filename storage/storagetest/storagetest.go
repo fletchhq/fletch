@@ -19,6 +19,8 @@ var sensitive = regexp.MustCompile(`(?i)secret|password|passwd|token|credential|
 
 // Run exercises a store from newStore. Each subtest gets a fresh store.
 func Run(t *testing.T, newStore func(*testing.T) storage.Store) {
+	t.Helper()
+
 	ctx := context.Background()
 	read := func(t *testing.T, s storage.Store, key string) []byte {
 		t.Helper()

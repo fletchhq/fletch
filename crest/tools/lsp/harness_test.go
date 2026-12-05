@@ -32,7 +32,7 @@ const fakeDescribeEnv = "CREST_LSP_FAKE_DESCRIBE"
 
 func init() {
 	if os.Getenv(fakeDescribeEnv) == "1" && len(os.Args) > 1 && os.Args[len(os.Args)-2] == "describe" {
-		json.NewEncoder(os.Stdout).Encode([]plugin.ElementSpec{codeShotSpec})
+		_ = json.NewEncoder(os.Stdout).Encode([]plugin.ElementSpec{codeShotSpec})
 		os.Exit(0)
 	}
 }
@@ -102,7 +102,7 @@ func (c *testClient) readLoop() {
 			c.cond.Broadcast()
 			c.mu.Unlock()
 		case m.ID != nil:
-			go c.s.write(&message{ID: m.ID, Result: answerServerRequest(m)})
+			go func() { _ = c.s.write(&message{ID: m.ID, Result: answerServerRequest(m)}) }()
 		default:
 			c.mu.Lock()
 			c.notes = append(c.notes, m)
@@ -118,7 +118,7 @@ func answerServerRequest(m *message) json.RawMessage {
 		var p struct {
 			Items []any `json:"items"`
 		}
-		json.Unmarshal(m.Params, &p)
+		_ = json.Unmarshal(m.Params, &p)
 		out := make([]any, len(p.Items))
 		for i := range out {
 			out[i] = map[string]any{}
@@ -190,7 +190,7 @@ func (c *testClient) diagnostics(uri string, ok func([]Diagnostic) bool) []Diagn
 				continue
 			}
 			var p publishDiagnostics
-			json.Unmarshal(n.Params, &p)
+			_ = json.Unmarshal(n.Params, &p)
 			if p.URI != uri {
 				continue
 			}

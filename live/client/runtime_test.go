@@ -54,6 +54,8 @@ console.log("ok");
 
 // nodeForTests returns the node binary, skipping t unless the run opted in.
 func nodeForTests(t *testing.T) string {
+	t.Helper()
+
 	if os.Getenv("FLETCH_TEST_NODE_RUNTIME") == "" {
 		t.Skip("set FLETCH_TEST_NODE_RUNTIME=1 to run JS runtime checks")
 	}

@@ -36,7 +36,8 @@ func TestRef(t *testing.T) {
 	if !(Ref{}).IsZero() {
 		t.Error("zero Ref must report IsZero")
 	}
-	if Static("a") != Static("a") || Static("a") == Stored("a") {
+	a1, a2 := Static("a"), Static("a")
+	if a1 != a2 || a1 == Stored("a") {
 		t.Error("Ref equality is by kind and key")
 	}
 }

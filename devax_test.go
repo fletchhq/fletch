@@ -22,6 +22,8 @@ func (pingJob) Kind() string { return "ping" }
 
 // withDevAX builds apps as a fletchdev build does for the test.
 func withDevAX(t *testing.T) {
+	t.Helper()
+
 	prevAX, prevLive := devAX, devLive
 	devAX, devLive = mountDevAX, &liveSessions{}
 	t.Cleanup(func() { devAX, devLive = prevAX, prevLive })
@@ -51,7 +53,7 @@ func TestDevAXTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 250 {
-		db.Exec(`INSERT INTO n VALUES (?)`, i)
+		_, _ = db.Exec(`INSERT INTO n VALUES (?)`, i)
 	}
 	app := New(WithDB(db.DB), WithRoutes(func(r *router.Router) {
 		MountLive(r, "page", "/page", func() live.Component { return &dbView{} })
@@ -73,7 +75,7 @@ func TestDevAXTools(t *testing.T) {
 		t.Fatalf("a write through query: %d %s", code, body)
 	}
 	var n int
-	db.QueryRow(`SELECT count(*) FROM n`).Scan(&n)
+	_ = db.QueryRow(`SELECT count(*) FROM n`).Scan(&n)
 	if n != 250 {
 		t.Fatalf("query wrote: %d rows", n)
 	}

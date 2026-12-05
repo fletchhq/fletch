@@ -11,7 +11,7 @@ func capture(got *string, names ...string) http.Handler {
 		for _, n := range names {
 			*got += n + "=" + req.PathValue(n) + ";"
 		}
-		w.Write([]byte(req.Pattern))
+		_, _ = w.Write([]byte(req.Pattern))
 	})
 }
 

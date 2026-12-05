@@ -93,7 +93,7 @@ func (s *smtpMailer) Send(ctx context.Context, m Message) error {
 		return NotSent(fmt.Errorf("mail: dial %s: %w", addr, err))
 	}
 	if dl, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(dl)
+		_ = conn.SetDeadline(dl)
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -162,7 +162,7 @@ func (s *smtpMailer) Send(ctx context.Context, m Message) error {
 	}
 	// The server has accepted the message; a failed QUIT must not turn that
 	// into an error a caller would retry.
-	c.Quit()
+	_ = c.Quit()
 	return nil
 }
 
@@ -214,7 +214,7 @@ func buildAt(m Message, date time.Time) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	pw.Write(body)
+	_, _ = pw.Write(body)
 	for _, a := range m.Attachments {
 		mt, params, err := mime.ParseMediaType(a.MediaType())
 		if err != nil {
@@ -265,15 +265,15 @@ func buildBody(m Message) (ctype, cte string, body []byte, err error) {
 func writeBase64(w interface{ Write([]byte) (int, error) }, data []byte) {
 	enc := base64.StdEncoding.EncodeToString(data)
 	for len(enc) > 76 {
-		w.Write([]byte(enc[:76] + "\r\n"))
+		_, _ = w.Write([]byte(enc[:76] + "\r\n"))
 		enc = enc[76:]
 	}
-	w.Write([]byte(enc + "\r\n"))
+	_, _ = w.Write([]byte(enc + "\r\n"))
 }
 
 func writeQP(w interface{ Write([]byte) (int, error) }, s string) {
 	q := quotedprintable.NewWriter(w)
-	q.Write([]byte(s))
+	_, _ = q.Write([]byte(s))
 	q.Close()
 }
 

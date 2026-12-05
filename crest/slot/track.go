@@ -28,12 +28,14 @@ func (t *Track) Context() context.Context {
 	return t.ctx
 }
 
+// Mark marks fields dirty, so slots that read them render again.
 func (t *Track) Mark(fields ...string) {
 	for _, f := range fields {
 		t.dirty[f] = struct{}{}
 	}
 }
 
+// MarkAll marks every field dirty.
 func (t *Track) MarkAll() { t.all = true }
 
 // Marked reports whether anything was marked.
@@ -56,13 +58,19 @@ func (t *Track) Dirty(fields ...string) bool {
 // and whenever server code changes it.
 type Local[T any] struct{ v T }
 
-func (s Local[T]) Get() T   { return s.v }
+// Get returns the signal's value.
+func (s Local[T]) Get() T { return s.v }
+
+// Set sets the signal's value.
 func (s *Local[T]) Set(v T) { s.v = v }
 
 // Shared is a signal both sides may set.
 type Shared[T any] struct{ v T }
 
-func (s Shared[T]) Get() T   { return s.v }
+// Get returns the signal's value.
+func (s Shared[T]) Get() T { return s.v }
+
+// Set sets the signal's value.
 func (s *Shared[T]) Set(v T) { s.v = v }
 func (s *Shared[T]) shared() {}
 
@@ -72,9 +80,16 @@ func IsShared(ptr any) bool {
 	return ok
 }
 
-func (s Local[T]) MarshalJSON() ([]byte, error)   { return json.Marshal(s.v) }
-func (s *Local[T]) UnmarshalJSON(b []byte) error  { return json.Unmarshal(b, &s.v) }
-func (s Shared[T]) MarshalJSON() ([]byte, error)  { return json.Marshal(s.v) }
+// MarshalJSON encodes the signal's value.
+func (s Local[T]) MarshalJSON() ([]byte, error) { return json.Marshal(s.v) }
+
+// UnmarshalJSON decodes the signal's value.
+func (s *Local[T]) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &s.v) }
+
+// MarshalJSON encodes the signal's value.
+func (s Shared[T]) MarshalJSON() ([]byte, error) { return json.Marshal(s.v) }
+
+// UnmarshalJSON decodes the signal's value.
 func (s *Shared[T]) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &s.v) }
 
 // Prefix is prepended to every handler ref rendered with this track. It is

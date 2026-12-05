@@ -97,13 +97,13 @@ func TestLivePushedFramesAndReconnect(t *testing.T) {
 	tk := newBoardKit(t, live.WithGrace(time.Minute), live.WithReplay(8))
 	s := tk.Live("/board")
 
-	pubsub.Publish(context.Background(), tk.PubSub, messages, "hello")
+	_ = pubsub.Publish(context.Background(), tk.PubSub, messages, "hello")
 	s.Expect().Text("hello")
 
 	// Frames pushed while the socket is down wait in the replay ring.
 	s.Click("h0")
 	s.Disconnect()
-	pubsub.Publish(context.Background(), tk.PubSub, messages, "while away")
+	_ = pubsub.Publish(context.Background(), tk.PubSub, messages, "while away")
 	time.Sleep(50 * time.Millisecond)
 	before := s.Seq()
 	s.Rejoin()
@@ -149,8 +149,7 @@ func TestLiveRemountAfterGrace(t *testing.T) {
 }
 
 func TestOpenLiveDrivesABareHandler(t *testing.T) {
-	var tk *testkit.TK
-	tk = testkit.New(t)
+	tk := testkit.New(t)
 	h := live.New(func() live.Component { return &board{topic: pubsub.Bind(tk.PubSub, messages)} })
 	s := testkit.OpenLive(t, h, "/")
 	s.Expect().Text("Count: 0")
@@ -213,7 +212,7 @@ func TestClockRetriesFailedJobsAfterBackoff(t *testing.T) {
 		}
 		return nil
 	})
-	quiver.Enqueue(ctx, tk.Quiver, welcome{To: "x"})
+	_, _ = quiver.Enqueue(ctx, tk.Quiver, welcome{To: "x"})
 	tk.Jobs.RunDue(ctx)
 	if attempts != 1 {
 		t.Fatalf("attempts = %d", attempts)
@@ -237,7 +236,7 @@ func TestClockMovesCacheAndSessionExpiry(t *testing.T) {
 	tk := testkit.New(t)
 	ctx := context.Background()
 
-	tk.Cache.Set(ctx, "k", []byte("v"), 10*time.Second)
+	_ = tk.Cache.Set(ctx, "k", []byte("v"), 10*time.Second)
 	if _, ok, _ := tk.Cache.Get(ctx, "k"); !ok {
 		t.Fatal("fresh key missing")
 	}
@@ -296,7 +295,7 @@ func TestTemplateDatabasesAreIsolated(t *testing.T) {
 	}
 	c := testkit.New(t, testkit.WithTemplate(tpl))
 	d := testkit.New(t, testkit.WithTemplate(tpl))
-	c.DB.ExecContext(ctx, `INSERT INTO notes (body) VALUES ('c')`)
+	_, _ = c.DB.ExecContext(ctx, `INSERT INTO notes (body) VALUES ('c')`)
 	if count(c) != 1 || count(d) != 0 {
 		t.Errorf("c has %d rows, d has %d", count(c), count(d))
 	}
@@ -321,14 +320,14 @@ func TestHandlersReachTheDatabaseAndFakes(t *testing.T) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			tk.App.Storage().Put(req.Context(), "notes/"+in.Body+".txt", strings.NewReader(in.Body))
+			_ = tk.App.Storage().Put(req.Context(), "notes/"+in.Body+".txt", strings.NewReader(in.Body))
 			w.WriteHeader(http.StatusCreated)
-			json.NewEncoder(w).Encode(map[string]string{"saved": in.Body})
+			_ = json.NewEncoder(w).Encode(map[string]string{"saved": in.Body})
 		}))
 		r.Handle(http.MethodGet, "/notes", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			var n int
-			fletch.DB(req.Context()).QueryRowContext(req.Context(), `SELECT count(*) FROM notes`).Scan(&n)
-			json.NewEncoder(w).Encode(map[string]int{"count": n})
+			_ = fletch.DB(req.Context()).QueryRowContext(req.Context(), `SELECT count(*) FROM notes`).Scan(&n)
+			_ = json.NewEncoder(w).Encode(map[string]int{"count": n})
 		}))
 	}))
 
@@ -408,7 +407,7 @@ func TestServerIsSafeForConcurrentFirstCalls(t *testing.T) {
 
 func TestServerIsInMemoryAndBindsNoPort(t *testing.T) {
 	tk := testkit.New(t, testkit.WithRoutes(func(r *router.Router) {
-		r.Handle(http.MethodGet, "/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "pong") }))
+		r.Handle(http.MethodGet, "/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "pong") }))
 	}))
 	srv := tk.Server()
 	if strings.Contains(srv.URL, "127.0.0.1") || strings.Contains(srv.URL, "localhost") || strings.Contains(srv.URL, "[::1]") {

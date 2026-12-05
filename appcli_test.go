@@ -25,7 +25,7 @@ import (
 func cliApp(opts ...Option) *App {
 	return New(append([]Option{WithRoutes(func(r *router.Router) {
 		r.Handle(http.MethodGet, "/hello", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Write([]byte("hello"))
+			_, _ = w.Write([]byte("hello"))
 		}), router.WithName("hello"))
 	})}, opts...)...)
 }
@@ -47,7 +47,7 @@ func TestRunCLIDefaultsToServe(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- a.runCLI(ctx, args, strings.NewReader(""), pw, io.Discard); pw.Close() }()
 			appURL := bannerURL(t, bufio.NewReader(pr), "App:")
-			go io.Copy(io.Discard, pr)
+			go func() { _, _ = io.Copy(io.Discard, pr) }()
 			resp, err := http.Get(appURL + "/hello")
 			if err != nil {
 				t.Fatal(err)

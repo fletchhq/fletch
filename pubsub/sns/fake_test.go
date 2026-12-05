@@ -106,6 +106,8 @@ func mustKey() *rsa.PrivateKey {
 // signingCert returns a certificate standing in for AWS's, issued by a
 // test root CA that rootPool trusts.
 func signingCert(t *testing.T) (*rsa.PrivateKey, []byte) {
+	t.Helper()
+
 	keyOnce.Do(func() {
 		caKey = mustKey()
 		caCert = newCert("Test Root CA", true, caKey, nil, nil)
@@ -118,6 +120,8 @@ func signingCert(t *testing.T) (*rsa.PrivateKey, []byte) {
 }
 
 func rootPool(t *testing.T) *x509.CertPool {
+	t.Helper()
+
 	signingCert(t)
 	return caPool
 }
@@ -128,11 +132,15 @@ type notification map[string]any
 // sign signs n as SNS does: "Key\nValue\n" over the type's fields in
 // order, RSA PKCS#1 v1.5 with SHA1 (version 1) or SHA256 (version 2).
 func sign(t *testing.T, n notification, version string) {
+	t.Helper()
+
 	key, _ := signingCert(t)
 	signWith(t, key, n, version)
 }
 
 func signWith(t *testing.T, key *rsa.PrivateKey, n notification, version string) {
+	t.Helper()
+
 	fields := []string{"Message", "MessageId", "Subject", "Timestamp", "TopicArn", "Type"}
 	if n["Type"] != "Notification" {
 		fields = []string{"Message", "MessageId", "SubscribeURL", "Timestamp", "Token", "TopicArn", "Type"}
@@ -170,6 +178,8 @@ type awsHosts struct {
 }
 
 func (a *awsHosts) client(t *testing.T) *http.Client {
+	t.Helper()
+
 	_, certPEM := signingCert(t)
 	return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		a.mu.Lock()
@@ -218,6 +228,8 @@ type fakeSNS struct {
 }
 
 func newFakeSNS(t *testing.T, sqs *fakeSQS) *fakeSNS {
+	t.Helper()
+
 	f := &fakeSNS{t: t, sqs: sqs, queueSubs: map[string][]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
@@ -339,6 +351,8 @@ type fakeMsg struct {
 }
 
 func newFakeSQS(t *testing.T) *fakeSQS {
+	t.Helper()
+
 	f := &fakeSQS{t: t, queues: map[string]*fakeQueue{}, receipts: map[string]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
@@ -353,12 +367,6 @@ func (f *fakeSQS) ensure(name string) string {
 		f.queues[u] = &fakeQueue{}
 	}
 	return u
-}
-
-func (f *fakeSQS) depth(u string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.queues[u].msgs)
 }
 
 func (f *fakeSQS) client() *awssqs.Client {
@@ -385,12 +393,12 @@ func (f *fakeSQS) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	str := func(k string) string {
 		var s string
-		json.Unmarshal(in[k], &s)
+		_ = json.Unmarshal(in[k], &s)
 		return s
 	}
 	num := func(k string) int {
 		var n int
-		json.Unmarshal(in[k], &n)
+		_ = json.Unmarshal(in[k], &n)
 		return n
 	}
 	var out any
@@ -414,10 +422,10 @@ func (f *fakeSQS) serve(w http.ResponseWriter, r *http.Request) {
 			e = apiError{"InternalError", err.Error()}
 		}
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"__type": e.code, "message": e.msg})
+		_ = json.NewEncoder(w).Encode(map[string]string{"__type": e.code, "message": e.msg})
 		return
 	}
-	json.NewEncoder(w).Encode(out)
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (f *fakeSQS) queue(u string) (*fakeQueue, error) {

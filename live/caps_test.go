@@ -36,6 +36,8 @@ type capHarness struct {
 }
 
 func newCapHarness(t *testing.T, opts ...Option) *capHarness {
+	t.Helper()
+
 	h := New(func() Component { return capView{} }, append([]Option{WithSecret([]byte("k"))}, opts...)...)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -65,7 +67,7 @@ func (c *capHarness) join(sid string, last int) (*websocket.Conn, string) {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	c.t.Cleanup(func() { conn.CloseNow() })
+	c.t.Cleanup(func() { _ = conn.CloseNow() })
 	join := `{"t":"join","sid":"` + sid + `","fp":"` + capTpl.Fingerprint + `"`
 	if last > 0 {
 		join += `,"last":1`
@@ -140,8 +142,8 @@ func (panicView) RenderSlots(*slot.Track) slot.Rendered { return slot.Rendered{T
 func TestMountPanicDoesNotLeakSession(t *testing.T) {
 	h := New(func() Component { return panicView{} }, WithMaxSessions(1))
 	func() {
-		defer func() { recover() }()
-		h.mount(httptest.NewRequest("GET", "/", nil), nil)
+		defer func() { _ = recover() }()
+		_, _, _ = h.mount(httptest.NewRequest("GET", "/", nil), nil)
 	}()
 	if s, _ := h.counts(); s != 0 {
 		t.Fatalf("sessions after a Mount panic = %d", s)

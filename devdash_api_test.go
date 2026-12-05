@@ -204,9 +204,9 @@ func TestDashboardJobs(t *testing.T) {
 		return nil
 	})
 	ctx := context.Background()
-	quiver.Enqueue(ctx, a.Quiver(), failingJob{N: 7}, quiver.MaxAttempts(1))
-	quiver.Enqueue(ctx, a.Quiver(), welcomeEmail{To: "ada"})
-	a.Quiver().RunDue(ctx)
+	_, _ = quiver.Enqueue(ctx, a.Quiver(), failingJob{N: 7}, quiver.MaxAttempts(1))
+	_, _ = quiver.Enqueue(ctx, a.Quiver(), welcomeEmail{To: "ada"})
+	_, _ = a.Quiver().RunDue(ctx)
 	s := newDashServer(t, a)
 
 	var jobs struct {
@@ -358,7 +358,9 @@ func TestDashboardMailAttachments(t *testing.T) {
 		t.Fatalf("the list must describe attachments without their data: %s", list.Messages)
 	}
 	var head struct{ ID string }
-	json.Unmarshal(list.Messages[0], &head)
+	if err := json.Unmarshal(list.Messages[0], &head); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	var detail dashMailDetail
 	s.json(http.MethodGet, "/api/mail/"+head.ID, nil, 200, &detail)
 	want := []dashAttachment{{"invoice.pdf", "application/pdf", len(pdf)}, {"notes.bin", "application/octet-stream", 3}}
@@ -373,7 +375,7 @@ func TestDashboardMailAttachments(t *testing.T) {
 func TestDashboardMail(t *testing.T) {
 	clearDevEnv(t)
 	a := dashApp(t)
-	a.Mailer().Send(context.Background(), mail.Message{From: "app@example.com", To: []string{"grace@example.com"}, BCC: []string{"audit@example.com"}, Subject: "Invoice", Text: "Total: <$5>"})
+	_ = a.Mailer().Send(context.Background(), mail.Message{From: "app@example.com", To: []string{"grace@example.com"}, BCC: []string{"audit@example.com"}, Subject: "Invoice", Text: "Total: <$5>"})
 	s := newDashServer(t, a)
 
 	resp, err := http.Get(s.url + "/api/events")
@@ -382,7 +384,7 @@ func TestDashboardMail(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	sse := bufio.NewReader(resp.Body)
-	sse.ReadString('\n')
+	_, _ = sse.ReadString('\n')
 
 	var list struct {
 		Total    int
@@ -468,7 +470,7 @@ func sqliteApp(t *testing.T, opts ...Option) *App {
 		}
 	}
 	for i := 1; i <= 7; i++ {
-		db.Exec(`INSERT INTO users (email, name, avatar) VALUES (?, ?, ?)`, "u"+strconv.Itoa(i)+"@example.com", "User "+strconv.Itoa(i), []byte{0xff, byte(i)})
+		_, _ = db.Exec(`INSERT INTO users (email, name, avatar) VALUES (?, ?, ?)`, "u"+strconv.Itoa(i)+"@example.com", "User "+strconv.Itoa(i), []byte{0xff, byte(i)})
 	}
 	return cliApp(append([]Option{WithDB(db.DB), WithoutQueueWorker()}, opts...)...)
 }
@@ -476,8 +478,12 @@ func sqliteApp(t *testing.T, opts ...Option) *App {
 func TestDashboardDatabase(t *testing.T) {
 	clearDevEnv(t)
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "db", "migrations"), 0o755)
-	os.WriteFile(filepath.Join(dir, "db", "migrations", "001_posts.sql"), []byte(`CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT);`), 0o644)
+	if err := os.MkdirAll(filepath.Join(dir, "db", "migrations"), 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "db", "migrations", "001_posts.sql"), []byte(`CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT);`), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	t.Chdir(dir)
 	s := newDashServer(t, sqliteApp(t))
 
@@ -614,8 +620,8 @@ func TestDashboardRunsCommands(t *testing.T) {
 		Name: "greet", Summary: "Print a greeting",
 		Flags: func(fs *flag.FlagSet) { fs.String("name", "world", "who") },
 		Run: func(ctx context.Context, c *cli.Context) error {
-			io.WriteString(c.Stdout, "hello "+c.String("name")+"\n")
-			io.WriteString(c.Stderr, "warned\n")
+			_, _ = io.WriteString(c.Stdout, "hello "+c.String("name")+"\n")
+			_, _ = io.WriteString(c.Stderr, "warned\n")
 			return cli.Exit(3)
 		},
 	}))
@@ -677,7 +683,9 @@ func TestDashboardLogsAndDumps(t *testing.T) {
 	slog.With("user", 7).WithGroup("req").Warn("slow query", "ms", 950, "err", errors.New("timeout"))
 	slog.Debug("noise")
 	var ev devLog
-	json.Unmarshal([]byte(readEventData(t, sse, "log")), &ev)
+	if err := json.Unmarshal([]byte(readEventData(t, sse, "log")), &ev); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if ev.Message != "slow query" || ev.Level != "WARN" || ev.Attrs["user"] != float64(7) || ev.Attrs["req.ms"] != float64(950) || ev.Attrs["req.err"] != "timeout" {
 		t.Errorf("log event = %+v", ev)
 	}
@@ -699,7 +707,9 @@ func TestDashboardLogsAndDumps(t *testing.T) {
 	_, file, line, _ := runtime.Caller(0)
 	DumpCtx(ctx, order{ID: 9, Items: []string{"tea"}}, make(chan int))
 	var dump devDump
-	json.Unmarshal([]byte(readEventData(t, sse, "dump")), &dump)
+	if err := json.Unmarshal([]byte(readEventData(t, sse, "dump")), &dump); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if dump.File != file || dump.Line != line+1 || dump.RequestID != "req-42" || len(dump.Values) != 2 {
 		t.Fatalf("dump = %+v, want %s:%d", dump, file, line+1)
 	}

@@ -143,7 +143,10 @@ func WithPath(prefix string) PanelOption {
 	}
 }
 
+// WithBrand sets the panel's name, logo, favicon, and home link.
 func WithBrand(b Brand) PanelOption { return func(p *Panel) { p.brand = b } }
+
+// WithTheme overrides the panel's design tokens and color scheme.
 func WithTheme(t Theme) PanelOption { return func(p *Panel) { p.theme = t } }
 
 // WithAuth identifies callers. Under fletch.MountAdmin it defaults to the

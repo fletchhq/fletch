@@ -203,7 +203,7 @@ func writePage(c *Ctx, p *PageResult) {
 		h.Set("Cache-Control", "no-store")
 	}
 	c.rw().WriteHeader(status)
-	c.rw().Write(b.Bytes())
+	_, _ = c.rw().Write(b.Bytes())
 }
 
 // writePageErr answers err with the error page, or as text/plain. Only a

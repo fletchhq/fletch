@@ -69,7 +69,7 @@ func (w *watcher) scan() []string {
 func (w *watcher) walk(prev map[string]fileStamp) (map[string]fileStamp, []string) {
 	next := map[string]fileStamp{}
 	var changed []string
-	filepath.WalkDir(w.root, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(w.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

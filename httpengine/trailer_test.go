@@ -17,7 +17,7 @@ func trailerHandlers(opts ...Option) []Option {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		io.WriteString(w, string(b)+"|"+r.Trailer.Get("X-Checksum")+"|"+r.Trailer.Get("X-Other"))
+		_, _ = io.WriteString(w, string(b)+"|"+r.Trailer.Get("X-Checksum")+"|"+r.Trailer.Get("X-Other"))
 	})
 	fast := func(x *Context) bool {
 		if x.Path() != "/fast/trailer" {
@@ -36,9 +36,11 @@ func trailerHandlers(opts ...Option) []Option {
 
 func TestRequestTrailersHTTP1(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, trailerHandlers(d.opts...)...)
 		c, br := ts.dial(t)
-		io.WriteString(c, "POST /trailer HTTP/1.1\r\nHost: x\r\nTrailer: X-Checksum\r\nTransfer-Encoding: chunked\r\n\r\n"+
+		_, _ = io.WriteString(c, "POST /trailer HTTP/1.1\r\nHost: x\r\nTrailer: X-Checksum\r\nTransfer-Encoding: chunked\r\n\r\n"+
 			"4\r\ndata\r\n0\r\nX-Checksum: demo\r\nx-other:  two \r\n\r\n"+
 			"POST /fast/trailer HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nfast\r\n0\r\nX-Checksum: f1\r\n\r\n"+
 			"POST /trailer HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nno\r\n0\r\n\r\n")
@@ -60,7 +62,7 @@ func TestRequestTrailersHTTP1Client(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, "http://"+ts.addr+"/trailer", pr)
 	req.Trailer = http.Header{"X-Checksum": nil}
 	go func() {
-		io.WriteString(pw, "streamed")
+		_, _ = io.WriteString(pw, "streamed")
 		req.Trailer.Set("X-Checksum", "demo")
 		pw.Close()
 	}()
@@ -80,7 +82,7 @@ func TestRequestTrailersHTTP2(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, "http://"+ts.addr+"/trailer", pr)
 	req.Trailer = http.Header{"X-Checksum": nil, "X-Other": nil}
 	go func() {
-		io.WriteString(pw, "h2body")
+		_, _ = io.WriteString(pw, "h2body")
 		req.Trailer.Set("X-Checksum", "demo")
 		req.Trailer.Set("X-Other", "two")
 		pw.Close()
@@ -98,10 +100,12 @@ func TestRequestTrailersHTTP2(t *testing.T) {
 func TestRejectsInvalidTrailerNames(t *testing.T) {
 	for _, trailer := range []string{"Bad Name: val", "Bad@Name: val", "Bad\x01Name: val", "Bad(Name): val", "Bad\"Name: val"} {
 		forDrivers(t, func(t *testing.T, d driver) {
+			t.Helper()
+
 			ts := startServer(t, trailerHandlers(d.opts...)...)
 			for _, path := range []string{"/trailer", "/fast/trailer"} {
 				c, br := ts.dial(t)
-				io.WriteString(c, "POST "+path+" HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n"+trailer+"\r\n\r\n"+
+				_, _ = io.WriteString(c, "POST "+path+" HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n"+trailer+"\r\n\r\n"+
 					"GET /trailer?smuggled HTTP/1.1\r\nHost: x\r\n\r\n")
 				resp, _ := readResp(t, br, "POST")
 				if resp.StatusCode != http.StatusBadRequest {
@@ -122,6 +126,8 @@ func TestRejectsInvalidTrailerNames(t *testing.T) {
 // context is woken when the client closes the connection, on every driver.
 func TestFastHandlerSeesClientCancel(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		started := make(chan struct{}, 1)
 		got := make(chan error, 1)
 		fast := func(x *Context) bool {
@@ -137,7 +143,7 @@ func TestFastHandlerSeesClientCancel(t *testing.T) {
 		}
 		ts := startServer(t, append([]Option{WithFastHandler(FastHandlerFunc(fast)), WithHandler(http.NotFoundHandler())}, d.opts...)...)
 		c, _ := ts.dial(t)
-		io.WriteString(c, "GET /wait HTTP/1.1\r\nHost: x\r\n\r\n")
+		_, _ = io.WriteString(c, "GET /wait HTTP/1.1\r\nHost: x\r\n\r\n")
 		<-started
 		c.Close()
 		select {

@@ -308,7 +308,6 @@ func interspersed(args []string, boolFlags ...string) []string {
 	return append(flags, rest...)
 }
 
-
 func writeValue(stdout, stderr io.Writer, v any) int {
 	return write(stdout, stderr, func() ([]byte, error) {
 		b, err := json.MarshalIndent(v, "", "  ")
@@ -325,7 +324,6 @@ func write(stdout, stderr io.Writer, render func() ([]byte, error)) int {
 	stdout.Write(b)
 	return 0
 }
-
 
 func orNone(s []string) string {
 	if len(s) == 0 {

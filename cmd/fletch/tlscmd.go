@@ -49,7 +49,7 @@ func localStoreDir(flagValue string) (string, error) {
 func writeJSON(w io.Writer, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	_ = enc.Encode(v)
 }
 
 func isHelp(args []string) bool {

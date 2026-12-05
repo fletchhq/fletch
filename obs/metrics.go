@@ -107,12 +107,6 @@ func (f *family) add(v float64, values ...string) {
 	f.mu.Unlock()
 }
 
-func (f *family) set(v float64, values ...string) {
-	f.mu.Lock()
-	f.get(values).value = v
-	f.mu.Unlock()
-}
-
 func (f *family) observe(v float64, values ...string) {
 	f.mu.Lock()
 	s := f.get(values)
@@ -127,8 +121,8 @@ func (f *family) observe(v float64, values ...string) {
 func (f *family) write(w *bufio.Writer) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	w.WriteString("# HELP " + f.name + " " + f.help + "\n")
-	w.WriteString("# TYPE " + f.name + " " + f.typ + "\n")
+	_, _ = w.WriteString("# HELP " + f.name + " " + f.help + "\n")
+	_, _ = w.WriteString("# TYPE " + f.name + " " + f.typ + "\n")
 	keys := make([]string, 0, len(f.series))
 	for k := range f.series {
 		keys = append(keys, k)
@@ -152,26 +146,26 @@ func (f *family) write(w *bufio.Writer) {
 }
 
 func writeSample(w *bufio.Writer, name string, labels, values []string, extraName, extraValue string, v float64) {
-	w.WriteString(name)
+	_, _ = w.WriteString(name)
 	if len(labels) > 0 || extraName != "" {
-		w.WriteByte('{')
+		_ = w.WriteByte('{')
 		for i, l := range labels {
 			if i > 0 {
-				w.WriteByte(',')
+				_ = w.WriteByte(',')
 			}
-			w.WriteString(l + `="` + escapeLabel(values[i]) + `"`)
+			_, _ = w.WriteString(l + `="` + escapeLabel(values[i]) + `"`)
 		}
 		if extraName != "" {
 			if len(labels) > 0 {
-				w.WriteByte(',')
+				_ = w.WriteByte(',')
 			}
-			w.WriteString(extraName + `="` + extraValue + `"`)
+			_, _ = w.WriteString(extraName + `="` + extraValue + `"`)
 		}
-		w.WriteByte('}')
+		_ = w.WriteByte('}')
 	}
-	w.WriteByte(' ')
-	w.WriteString(formatFloat(v))
-	w.WriteByte('\n')
+	_ = w.WriteByte(' ')
+	_, _ = w.WriteString(formatFloat(v))
+	_ = w.WriteByte('\n')
 }
 
 var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)

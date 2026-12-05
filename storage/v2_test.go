@@ -54,11 +54,17 @@ func TestMemoryExtended(t *testing.T) {
 }
 
 func TestDiskExtended(t *testing.T) {
-	storagetest.RunExtendedSuite(t, func(t *testing.T) storage.Store { return storage.Disk(t.TempDir()) })
+	storagetest.RunExtendedSuite(t, func(t *testing.T) storage.Store {
+		t.Helper()
+		return storage.Disk(t.TempDir())
+	})
 }
 
 func TestSignedDiskConformance(t *testing.T) {
-	newStore := func(t *testing.T) storage.Store { return newSigned(t, storage.Disk(t.TempDir()), nil) }
+	newStore := func(t *testing.T) storage.Store {
+		t.Helper()
+		return newSigned(t, storage.Disk(t.TempDir()), nil)
+	}
 	storagetest.Run(t, newStore)
 	storagetest.RunExtendedSuite(t, newStore)
 }
@@ -527,7 +533,7 @@ func TestSignedDiskPut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		return resp.StatusCode
 	}
@@ -587,11 +593,11 @@ func postForm(t *testing.T, target string, fields map[string]string, fileBody io
 	go func() {
 		for _, k := range []string{"key", "expires", "Content-Type", "min-size", "max-size", "signature"} {
 			if v, ok := fields[k]; ok {
-				mw.WriteField(k, v)
+				_ = mw.WriteField(k, v)
 			}
 		}
 		fw, _ := mw.CreateFormFile("file", "f.bin")
-		io.Copy(fw, fileBody)
+		_, _ = io.Copy(fw, fileBody)
 		mw.Close()
 		pw.Close()
 	}()
@@ -599,7 +605,7 @@ func postForm(t *testing.T, target string, fields map[string]string, fileBody io
 	if err != nil {
 		return 0
 	}
-	io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	return resp.StatusCode
 }
@@ -651,7 +657,7 @@ func TestSignedDiskPost(t *testing.T) {
 	mw := multipart.NewWriter(pw)
 	go func() {
 		for i := range 40 {
-			mw.WriteField(fmt.Sprintf("f%d", i), "v")
+			_ = mw.WriteField(fmt.Sprintf("f%d", i), "v")
 		}
 		mw.Close()
 		pw.Close()

@@ -29,6 +29,8 @@ func openDB(t *testing.T) *sql.DB {
 
 func beginSQL(db func() *sql.DB) quivertest.TxFunc {
 	return func(t *testing.T, _ quiver.Driver) (any, func() error, func() error) {
+		t.Helper()
+
 		tx, err := db().BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -40,6 +42,8 @@ func beginSQL(db func() *sql.DB) quivertest.TxFunc {
 func TestDriverContract(t *testing.T) {
 	var db *sql.DB
 	quivertest.RunDriverSuite(t, func(t *testing.T, _ func() time.Time) quiver.Driver {
+		t.Helper()
+
 		db = openDB(t)
 		d := sqlite.NewDriver(db)
 		if err := d.Migrate(t.Context()); err != nil {

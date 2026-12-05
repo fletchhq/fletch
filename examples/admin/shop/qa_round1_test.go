@@ -25,6 +25,8 @@ import (
 )
 
 func p2backendsWith(t *testing.T, o func() p2opts, fn func(t *testing.T, e *p2env)) {
+	t.Helper()
+
 	t.Run("sqlite", func(t *testing.T) {
 		db := sqlite.Memory(t)
 		fn(t, newP2Env(t, db, db.StdDB(), nock.SQLite, o()))
@@ -37,6 +39,8 @@ func p2backendsWith(t *testing.T, o func() p2opts, fn func(t *testing.T, e *p2en
 
 func TestSelectAllMatchingFollowsNoFilterChange(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		l := e.c.As("max").Live("/admin/products")
 		l.Push("index.filter", map[string]any{"key": "status", "value": "active"})
 		l.Push("index.selectAll", map[string]any{})
@@ -54,6 +58,8 @@ func TestSelectAllMatchingFollowsNoFilterChange(t *testing.T) {
 
 func TestConfirmedSelectAllRunsOnTheConfirmedQuery(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		l := e.c.As("max").Live("/admin/products")
 		l.Push("index.filter", map[string]any{"key": "status", "value": "active"})
 		l.Push("index.selectAll", map[string]any{})
@@ -87,6 +93,8 @@ func relPolicy(t *testing.T) []admin.PanelOption {
 
 func TestRelationMutationsEnforceScopePermissionAndMembership(t *testing.T) {
 	p2backendsWith(t, func() p2opts { return p2opts{panel: relPolicy(t)} }, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		links := func() string {
 			return e.scalar(`SELECT count(*) FROM product_categories WHERE product_id = 3 AND category = 'supplies'`) + "," +
 				e.scalar(`SELECT count(*) FROM product_categories WHERE product_id = 3 AND category = 'tools'`)
@@ -144,6 +152,8 @@ func TestRelationMutationsEnforceScopePermissionAndMembership(t *testing.T) {
 
 func TestMixedScopeBulkIsRefusedWhole(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		l := e.c.As("nora").Live("/admin/products")
 		l.Push("index.select", map[string]any{"id": "1", "on": true})
 		l.Push("index.select", map[string]any{"id": "3", "on": true})
@@ -256,6 +266,8 @@ func TestSweepBeforeSaveRefusesTheUpload(t *testing.T) {
 
 func TestSaveRacingSweepNeverLeavesAMissingObject(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		ctx := context.Background()
 		png := []byte(tinyPNG(t))
 		max := e.c.As("max")
@@ -349,6 +361,8 @@ func (q *txQueue) EnqueueRaw(ctx context.Context, items ...quiver.EnqueueItem) (
 
 func TestQueuedRunIsAtomicWithItsRecord(t *testing.T) {
 	refund := func(t *testing.T, q *txQueue) (*p2env, string, admintest.Frame) {
+		t.Helper()
+
 		db := sqlite.Memory(t)
 		e := newP2Env(t, db, db.StdDB(), nock.SQLite, p2opts{panel: []admin.PanelOption{admin.WithQueue(q)}})
 		l := e.c.As("max").Live("/admin/orders/ord_100")
@@ -416,6 +430,8 @@ func TestRealS3PresignAndCSPSources(t *testing.T) {
 
 func TestRelationManagerChildFormsAndDeletes(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		max := e.c.As("max")
 		own := e.scalar(`SELECT id FROM coa_lots WHERE lot = 'ANC-2612'`)
 		other := e.scalar(`SELECT id FROM coa_lots WHERE lot = 'TQW-2610'`)

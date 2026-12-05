@@ -132,7 +132,7 @@ func TestDedent(t *testing.T) {
 
 func TestImageSize(t *testing.T) {
 	var b bytes.Buffer
-	png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 7, 3)))
+	_ = png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 7, 3)))
 	if w, h, err := ImageSize("png", b.Bytes()); err != nil || w != 7 || h != 3 {
 		t.Fatalf("png = %d x %d, %v", w, h, err)
 	}

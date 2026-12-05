@@ -9,6 +9,7 @@ import (
 // TokenKind is the kind of a lexer token.
 type TokenKind uint8
 
+// The token kinds. EOF ends the stream.
 const (
 	EOF       TokenKind = iota
 	TextTok             // literal markup, including comments and doctypes

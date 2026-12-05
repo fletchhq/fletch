@@ -73,7 +73,7 @@ type Product struct {
 
 func (p *Product) tagList() []string {
 	var out []string
-	json.Unmarshal(p.Tags, &out)
+	_ = json.Unmarshal(p.Tags, &out)
 	return out
 }
 

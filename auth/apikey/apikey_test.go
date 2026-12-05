@@ -56,7 +56,7 @@ func TestVerifyRejectsBadKeysUniformly(t *testing.T) {
 	ctx := context.Background()
 	key, rec, _ := m.Create(ctx, CreateParams{ExpiresAt: t0.Add(time.Hour)})
 	revoked, rrec, _ := m.Create(ctx, CreateParams{})
-	m.Revoke(ctx, rrec.ID)
+	_ = m.Revoke(ctx, rrec.ID)
 	other := &Manager{Store: m.Store, Prefix: "fl_test_"}
 	for name, k := range map[string]string{
 		"empty": "", "no prefix": strings.TrimPrefix(key, "fl_live_"), "wrong prefix": "fl_test_" + key[8:],
@@ -212,7 +212,7 @@ func TestMemoryStoreCopiesAndConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			k, _, _ := m.Create(ctx, CreateParams{})
-			m.Verify(ctx, k)
+			_, _ = m.Verify(ctx, k)
 		}()
 	}
 	wg.Wait()

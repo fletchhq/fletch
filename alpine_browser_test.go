@@ -33,6 +33,8 @@ import (
 // findChrome returns a Chrome or Chromium binary. Without one the test
 // skips, except under CI, where ubuntu runners ship google-chrome.
 func findChrome(t *testing.T) string {
+	t.Helper()
+
 	if p := os.Getenv("FLETCH_CHROME"); p != "" {
 		return p
 	}
@@ -65,6 +67,8 @@ type cdp struct {
 }
 
 func launchChrome(t *testing.T) *cdp {
+	t.Helper()
+
 	bin := findChrome(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
@@ -102,7 +106,9 @@ func launchChrome(t *testing.T) *cdp {
 			continue
 		}
 		var targets []struct{ Type, WebSocketDebuggerURL string }
-		json.NewDecoder(res.Body).Decode(&targets)
+		if err := json.NewDecoder(res.Body).Decode(&targets); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
 		res.Body.Close()
 		for _, tg := range targets {
 			if tg.Type == "page" {
@@ -120,7 +126,7 @@ func launchChrome(t *testing.T) *cdp {
 		t.Fatalf("dial DevTools: %v", err)
 	}
 	c.SetReadLimit(16 << 20)
-	t.Cleanup(func() { c.CloseNow() })
+	t.Cleanup(func() { _ = c.CloseNow() })
 	return &cdp{t: t, c: c}
 }
 
@@ -144,7 +150,7 @@ func (p *cdp) call(method string, params map[string]any) json.RawMessage {
 			Result json.RawMessage
 			Error  *struct{ Message string }
 		}
-		json.Unmarshal(data, &m)
+		_ = json.Unmarshal(data, &m)
 		if m.ID != id {
 			continue
 		}
@@ -160,7 +166,7 @@ func (p *cdp) eval(expr string) string {
 	var r struct {
 		Result struct{ Value any }
 	}
-	json.Unmarshal(p.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}), &r)
+	_ = json.Unmarshal(p.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}), &r)
 	return fmt.Sprint(r.Result.Value)
 }
 
@@ -260,7 +266,7 @@ func (v *bridgeView) HandleEvent(c *live.Ctx, name string, payload json.RawMessa
 	switch name {
 	case "echo":
 		var x any
-		json.Unmarshal(payload, &x)
+		_ = json.Unmarshal(payload, &x)
 		return c.PushEvent("echo", x)
 	case "fail":
 		return errors.New("boom")
@@ -277,7 +283,7 @@ func (v *bridgeView) HandleEvent(c *live.Ctx, name string, payload json.RawMessa
 		v.variantB = !v.variantB
 	case "rows":
 		v.rows = nil
-		json.Unmarshal(payload, &v.rows)
+		_ = json.Unmarshal(payload, &v.rows)
 	}
 	return c.PushEvent("ping", v.n)
 }
@@ -339,12 +345,12 @@ func serveAlpineApp(t *testing.T, csp map[string][]string, mode, head string, vi
 
 func alpineHandler(csp map[string][]string, mode, head string, view func() live.Component, lopts []live.Option, opts ...alpine.Option) http.Handler {
 	layout := func(w io.Writer, r *http.Request, root []byte) error {
-		io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><script nonce="`+secure.Nonce(r.Context())+`">`+head+`</script>`)
+		_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><script nonce="`+secure.Nonce(r.Context())+`">`+head+`</script>`)
 		if err := alpinert.Tags(mode).Render(r.Context(), w); err != nil {
 			return err
 		}
-		io.WriteString(w, `</head><body>`)
-		w.Write(root)
+		_, _ = io.WriteString(w, `</head><body>`)
+		_, _ = w.Write(root)
 		_, err := io.WriteString(w, `</body></html>`)
 		return err
 	}
@@ -426,10 +432,18 @@ func TestBrowserAlpineCSPBridge(t *testing.T) {
 		Rows      map[string]int
 	}
 	var raw []json.RawMessage
-	json.Unmarshal([]byte(before), &raw)
-	json.Unmarshal(raw[0], &b.UI)
-	json.Unmarshal(raw[1], &b.Panel)
-	json.Unmarshal(raw[2], &b.Rows)
+	if err := json.Unmarshal([]byte(before), &raw); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if err := json.Unmarshal(raw[0], &b.UI); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if err := json.Unmarshal(raw[1], &b.Panel); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if err := json.Unmarshal(raw[2], &b.Rows); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	page.waitFor("tick handled", `String(t.uiPings)`, strconv.Itoa(b.UI+1))
 	page.waitFor("no leaked listeners", `JSON.stringify([t.pings, t.rowPings])`,
 		fmt.Sprintf(`[%d,{"a":%d,"b":%d,"c":%d}]`, b.Panel+1, b.Rows["a"]+1, b.Rows["b"], b.Rows["c"]+1))

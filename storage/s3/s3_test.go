@@ -55,6 +55,8 @@ type fakeS3 struct {
 }
 
 func newFake(t *testing.T, bucket string, vhost bool, region string) *fakeS3 {
+	t.Helper()
+
 	f := &fakeS3{t: t, bucket: bucket, vhost: vhost, objects: map[string]object{}, region: region}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
@@ -245,12 +247,12 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
 			w.Header().Set("Content-Length", fmt.Sprint(end-start+1))
 			w.WriteHeader(206)
-			w.Write(data[start : end+1])
+			_, _ = w.Write(data[start : end+1])
 			return
 		}
 		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 		if r.Method == http.MethodGet {
-			w.Write(data)
+			_, _ = w.Write(data)
 		}
 	case r.Method == http.MethodDelete:
 		delete(f.objects, key)
@@ -321,7 +323,7 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 	after := q.Get("continuation-token")
 	page := 2
 	if mk := q.Get("max-keys"); mk != "" {
-		fmt.Sscan(mk, &page)
+		_, _ = fmt.Sscan(mk, &page)
 		page = min(page, 2)
 	}
 	var keys []string
@@ -373,7 +375,7 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 		last = entry
 		n++
 	}
-	xml.NewEncoder(w).Encode(res)
+	_ = xml.NewEncoder(w).Encode(res)
 }
 
 func writeErr(w http.ResponseWriter, status int, code, msg string) {
@@ -392,6 +394,8 @@ func (f *fakeS3) client() *http.Client {
 
 func TestPathStyleConformance(t *testing.T) {
 	storagetest.Run(t, func(t *testing.T) storage.Store {
+		t.Helper()
+
 		f := newFake(t, "bkt", false, "us-east-1")
 		return New(Bucket("bkt"), Endpoint(f.srv.URL), Credentials(testAccess, testSecret), HTTPClient(f.srv.Client()))
 	})
@@ -399,6 +403,8 @@ func TestPathStyleConformance(t *testing.T) {
 
 func TestVirtualHostConformance(t *testing.T) {
 	storagetest.Run(t, func(t *testing.T) storage.Store {
+		t.Helper()
+
 		f := newFake(t, "bkt", true, "us-east-1")
 		return New(Bucket("bkt"), Endpoint("http://s3.test:80"), PathStyle(false), Credentials(testAccess, testSecret), HTTPClient(f.client()))
 	})
@@ -406,6 +412,8 @@ func TestVirtualHostConformance(t *testing.T) {
 
 func TestR2Config(t *testing.T) {
 	storagetest.Run(t, func(t *testing.T) storage.Store {
+		t.Helper()
+
 		f := newFake(t, "bkt", false, "auto")
 		s := New(Bucket("bkt"), Endpoint(f.srv.URL), Region("auto"), Credentials(testAccess, testSecret), Prefix("/app/"), HTTPClient(f.srv.Client()))
 		return s
@@ -498,6 +506,8 @@ func TestDescribeRedactsEndpointURL(t *testing.T) {
 func TestEndpointBasePath(t *testing.T) {
 	var f *fakeS3
 	storagetest.Run(t, func(t *testing.T) storage.Store {
+		t.Helper()
+
 		f = newFake(t, "bkt", false, "us-east-1")
 		f.base = "/gateway"
 		return New(Bucket("bkt"), Endpoint(f.srv.URL+"/gateway/"), Credentials(testAccess, testSecret), HTTPClient(f.srv.Client()))

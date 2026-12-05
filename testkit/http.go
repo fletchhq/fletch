@@ -122,7 +122,7 @@ func multipartBody(tb testing.TB, fields map[string]string, files []FilePart) (c
 		if err != nil {
 			tb.Fatalf("testkit: multipart file %q: %v", f.Filename, err)
 		}
-		part.Write(f.Body)
+		_, _ = part.Write(f.Body)
 	}
 	if err := w.Close(); err != nil {
 		tb.Fatalf("testkit: multipart: %v", err)

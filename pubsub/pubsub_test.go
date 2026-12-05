@@ -61,11 +61,11 @@ func TestTopicsAreIsolated(t *testing.T) {
 	var n atomic.Int32
 	cancel, _ := b.Subscribe(ctx, "a", raw(func([]byte) { n.Add(1) }))
 	defer cancel()
-	pubsub.PublishRaw(ctx, b, "b", []byte("x"))
+	_ = pubsub.PublishRaw(ctx, b, "b", []byte("x"))
 	done := make(chan struct{})
 	c2, _ := b.Subscribe(ctx, "a", raw(func([]byte) { close(done) }))
 	defer c2()
-	pubsub.PublishRaw(ctx, b, "a", []byte("y"))
+	_ = pubsub.PublishRaw(ctx, b, "a", []byte("y"))
 	recv(t, done)
 	if n.Load() > 1 {
 		t.Fatal("received message from another topic")
@@ -80,7 +80,7 @@ func TestCancelStopsDeliveryAndIsIdempotent(t *testing.T) {
 	cancel()
 	cancel()
 	for range 10 {
-		pubsub.PublishRaw(ctx, b, "t", []byte("x"))
+		_ = pubsub.PublishRaw(ctx, b, "t", []byte("x"))
 	}
 	time.Sleep(20 * time.Millisecond)
 	if n.Load() != 0 {
@@ -111,7 +111,7 @@ func TestCancelFromInsideHandlerAndSlowSubscriber(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		for range 100 {
-			pubsub.PublishRaw(ctx, b, "t", []byte("m"))
+			_ = pubsub.PublishRaw(ctx, b, "t", []byte("m"))
 		}
 		close(done)
 	}()
@@ -130,7 +130,7 @@ func TestContextCancelUnsubscribes(t *testing.T) {
 	}
 	stop()
 	time.Sleep(20 * time.Millisecond)
-	pubsub.PublishRaw(context.Background(), b, "t", []byte("x"))
+	_ = pubsub.PublishRaw(context.Background(), b, "t", []byte("x"))
 	time.Sleep(20 * time.Millisecond)
 	if n.Load() != 0 {
 		t.Fatal("delivered after context cancel")
@@ -152,7 +152,7 @@ func TestPayloadIsCopiedPerSubscriber(t *testing.T) {
 		defer c()
 	}
 	in := []byte("abc")
-	pubsub.PublishRaw(ctx, b, "t", in)
+	_ = pubsub.PublishRaw(ctx, b, "t", in)
 	recv(t, ch)
 	recv(t, ch)
 	if string(in) != "abc" {
@@ -188,7 +188,7 @@ func TestTypedTopic(t *testing.T) {
 	if err := pubsub.Publish(ctx, b, topic, order{ID: 2}); err != nil {
 		t.Fatal(err)
 	}
-	pubsub.PublishRaw(ctx, b, "orders", []byte("not json"))
+	_ = pubsub.PublishRaw(ctx, b, "orders", []byte("not json"))
 	if got := recv(t, ch); got.ID != 1 || got.Email != "a@example.com" {
 		t.Fatalf("got %+v", got)
 	}
@@ -214,7 +214,7 @@ func TestConcurrentUse(t *testing.T) {
 			defer wg.Done()
 			for range 20 {
 				c, _ := b.Subscribe(ctx, "t", raw(func([]byte) { got.Add(1) }))
-				pubsub.PublishRaw(ctx, b, "t", []byte("x"))
+				_ = pubsub.PublishRaw(ctx, b, "t", []byte("x"))
 				c()
 			}
 		}()

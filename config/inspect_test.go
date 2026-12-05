@@ -55,7 +55,9 @@ func TestInspectUntypedRedacts(t *testing.T) {
 
 func TestInspectReportsProblems(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("a: ${NOPE_UNSET_VAR:?needed}\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("a: ${NOPE_UNSET_VAR:?needed}\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	_, err := Inspect(WithDir(dir), WithDotEnvDir(dir))
 	if err == nil || !strings.Contains(err.Error(), "needed") {
 		t.Fatalf("err = %v", err)

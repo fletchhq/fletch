@@ -23,9 +23,9 @@ import (
 func KeyOf(spec ElementSpec, el *ast.Element, extra ...[]byte) Key {
 	h := sha256.New()
 	field := func(s string) {
-		io.WriteString(h, strconv.Itoa(len(s)))
-		io.WriteString(h, ":")
-		io.WriteString(h, s)
+		_, _ = io.WriteString(h, strconv.Itoa(len(s)))
+		_, _ = io.WriteString(h, ":")
+		_, _ = io.WriteString(h, s)
 	}
 	field(spec.Tag)
 	field(spec.Version)

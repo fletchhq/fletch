@@ -117,13 +117,13 @@ func TestHelpIsPlainWithoutATerminal(t *testing.T) {
 	}
 	out.Reset()
 	t.Setenv("CLICOLOR_FORCE", "1")
-	r.Run(context.Background(), []string{"help"})
+	_ = r.Run(context.Background(), []string{"help"})
 	if !strings.Contains(out.String(), "\x1b[36mserve\x1b[0m") {
 		t.Errorf("forced color help lacks a styled command name: %q", out.String())
 	}
 	t.Setenv("NO_COLOR", "1")
 	out.Reset()
-	r.Run(context.Background(), []string{"help"})
+	_ = r.Run(context.Background(), []string{"help"})
 	if strings.Contains(out.String(), "\x1b[") {
 		t.Errorf("NO_COLOR help has ANSI escapes: %q", out.String())
 	}

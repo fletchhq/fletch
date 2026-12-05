@@ -84,7 +84,7 @@ func TestMemoryRecorderConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); m.Record(context.Background(), Event{Action: "a"}) }()
+		go func() { defer wg.Done(); _ = m.Record(context.Background(), Event{Action: "a"}) }()
 	}
 	wg.Wait()
 	if len(m.Events()) != 50 {

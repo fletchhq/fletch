@@ -35,6 +35,8 @@ type fake struct {
 }
 
 func newFake(t *testing.T) *fake {
+	t.Helper()
+
 	f := &fake{status: 200}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -48,7 +50,7 @@ func newFake(t *testing.T) *fake {
 		if f.status != 200 {
 			w.Header().Set("X-Amzn-ErrorType", "BadRequestException:http://internal.amazon.com/coral/")
 			w.WriteHeader(f.status)
-			w.Write([]byte(`{"message":"Email address is not verified."}`))
+			_, _ = w.Write([]byte(`{"message":"Email address is not verified."}`))
 			return
 		}
 		f.hdr = r.Header.Clone()
@@ -59,7 +61,7 @@ func newFake(t *testing.T) *fake {
 		if err := json.Unmarshal(b, &f.last); err != nil {
 			t.Errorf("bad JSON: %v", err)
 		}
-		w.Write([]byte(`{"MessageId":"abc"}`))
+		_, _ = w.Write([]byte(`{"MessageId":"abc"}`))
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -112,7 +114,10 @@ func (f *fake) mailer(opts ...Option) *Mailer {
 }
 
 func TestConformance(t *testing.T) {
-	mailtest.Run(t, func(t *testing.T) mail.Mailer { return newFake(t).mailer() })
+	mailtest.Run(t, func(t *testing.T) mail.Mailer {
+		t.Helper()
+		return newFake(t).mailer()
+	})
 }
 
 func TestSimplePayload(t *testing.T) {
@@ -265,6 +270,8 @@ func Test4xxIsNotSent(t *testing.T) {
 }
 
 func clearAWSEnv(t *testing.T) {
+	t.Helper()
+
 	for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN",
 		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "AWS_EC2_METADATA_DISABLED", "AWS_REGION", "AWS_DEFAULT_REGION"} {
 		t.Setenv(k, "")

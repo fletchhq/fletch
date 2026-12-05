@@ -128,7 +128,9 @@ func TestGenerate(t *testing.T) {
 		"api/stale_bind.go": header + "\n\npackage api\n",
 	} {
 		p := filepath.Join(mod, name)
-		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("os.MkdirAll: %v", err)
+		}
 		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +168,9 @@ func TestGenerate(t *testing.T) {
 
 func TestGenerateRejectsUnsupportedTypes(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\ntype X struct {\n\tPublic\n\tM map[string]int `query:\"m\"`\n}\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\ntype X struct {\n\tPublic\n\tM map[string]int `query:\"m\"`\n}\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if _, err := Files(dir); err == nil || !strings.Contains(err.Error(), "unsupported query type map[string]int") {
 		t.Fatalf("err = %v", err)
 	}
@@ -250,7 +254,9 @@ func TestGeneratedFormBindingMatchesBindStruct(t *testing.T) {
 		"forms/forms_test.go": formTest,
 	} {
 		p := filepath.Join(mod, name)
-		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("os.MkdirAll: %v", err)
+		}
 		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +280,9 @@ func TestGenerateRejectsBadTagOptions(t *testing.T) {
 		"package a\n\ntype X struct {\n\tPublic\n\tS string `query:\"s,lower\"`\n}\n": `unknown query tag option "lower"`,
 	} {
 		dir := t.TempDir()
-		os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o644)
+		if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o644); err != nil {
+			t.Fatalf("os.WriteFile: %v", err)
+		}
 		if _, err := Files(dir); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want %q", err, want)
 		}

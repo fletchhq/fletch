@@ -118,7 +118,7 @@ func newSSEClient(tb testing.TB) *sseClient {
 		tb.Fatal(err)
 	}
 	var buf bytes.Buffer
-	buf.ReadFrom(res.Body)
+	_, _ = buf.ReadFrom(res.Body)
 	res.Body.Close()
 	sid, fp := attr(buf.String(), `data-f-sid="`), attr(buf.String(), `data-f-fp="`)
 	if sid == "" || fp == "" {

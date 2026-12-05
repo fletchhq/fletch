@@ -286,7 +286,9 @@ func TestGenerateEmbedded(t *testing.T) {
 		"contacts/contacts_test.go": contactsTest,
 	} {
 		p := filepath.Join(mod, name)
-		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("os.MkdirAll: %v", err)
+		}
 		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -340,7 +342,9 @@ func TestGenerateRejectsBadEmbeddedAndFileFields(t *testing.T) {
 		"package a\n\nimport \"mime/multipart\"\n\ntype X struct {\n\tPublic\n\tF []*multipart.FileHeader `form:\"f,trim\"`\n}\n":             "trim needs a string field",
 	} {
 		dir := t.TempDir()
-		os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o644)
+		if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o644); err != nil {
+			t.Fatalf("os.WriteFile: %v", err)
+		}
 		if _, err := Files(dir); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want %q", err, want)
 		}

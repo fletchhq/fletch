@@ -241,9 +241,11 @@ func jwkRSA(kid string, pub *rsa.PublicKey) map[string]any {
 }
 
 func jwkEC(kid string, pub *ecdsa.PublicKey) map[string]any {
-	x, y := make([]byte, 32), make([]byte, 32)
-	pub.X.FillBytes(x)
-	pub.Y.FillBytes(y)
+	b, err := pub.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	x, y := b[1:33], b[33:65]
 	return map[string]any{"kty": "EC", "crv": "P-256", "kid": kid, "x": base64.RawURLEncoding.EncodeToString(x), "y": base64.RawURLEncoding.EncodeToString(y)}
 }
 
@@ -259,6 +261,8 @@ type jwksServer struct {
 }
 
 func newJWKSServer(t *testing.T, keys ...map[string]any) *jwksServer {
+	t.Helper()
+
 	s := &jwksServer{}
 	s.keys.Store(keys)
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +271,7 @@ func newJWKSServer(t *testing.T, keys ...map[string]any) *jwksServer {
 			w.WriteHeader(500)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"keys": s.keys.Load()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": s.keys.Load()})
 	}))
 	t.Cleanup(s.srv.Close)
 	return s
@@ -314,14 +318,14 @@ func TestJWKSVerifiesAndRotates(t *testing.T) {
 	junkKey, _ := RSAKey("nope", rot)
 	junk, _ := Sign(goodClaims(), junkKey)
 	for i := 0; i < 5; i++ {
-		v.Verify(ctx, junk)
+		_, _ = v.Verify(ctx, junk)
 	}
 	if srv.hits.Load() != 2 {
 		t.Fatalf("unknown kids inside MinRefresh must not refetch, hits=%d", srv.hits.Load())
 	}
 	cur = cur.Add(2 * time.Minute)
 	for i := 0; i < 5; i++ {
-		v.Verify(ctx, junk)
+		_, _ = v.Verify(ctx, junk)
 	}
 	if srv.hits.Load() != 3 {
 		t.Fatalf("unknown kids must cost one refetch per MinRefresh, hits=%d", srv.hits.Load())

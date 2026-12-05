@@ -134,7 +134,7 @@ func (m *relManager) relQueryFor(tab string) indexQuery {
 }
 
 // event handles a rel.* event.
-func (m *relManager) event(c *live.Ctx, ctx context.Context, name string, in eventIn) error {
+func (m *relManager) event(ctx context.Context, c *live.Ctx, name string, in eventIn) error {
 	rel := m.active()
 	if name != "rel.tab" && rel == nil {
 		return ErrNotFound
@@ -171,19 +171,19 @@ func (m *relManager) event(c *live.Ctx, ctx context.Context, name string, in eve
 			fn, verb = rel.detach, "Detached"
 		}
 		if err := fn(ctx, m.id, in.ID); err != nil {
-			m.refuse(c, ctx, rel, err)
+			m.refuse(ctx, c, rel, err)
 			return nil
 		}
 		m.attach, m.recount = views.Combo{}, true
 		toast(c, Success, verb+".")
 	case "rel.create":
-		return m.create(c, ctx, rel)
+		return m.create(ctx, c, rel)
 	case "rel.edit":
-		return m.editRow(c, ctx, rel, in.ID)
+		return m.editRow(ctx, c, rel, in.ID)
 	case "rel.delete":
-		return m.askDelete(c, ctx, rel, in.ID)
+		return m.askDelete(ctx, c, rel, in.ID)
 	case "rel.deleteConfirm":
-		return m.deleteRow(c, ctx, rel)
+		return m.deleteRow(ctx, c, rel)
 	case "rel.close":
 		m.child, m.childData, m.del = nil, nil, ""
 	default:
@@ -192,7 +192,7 @@ func (m *relManager) event(c *live.Ctx, ctx context.Context, name string, in eve
 	return nil
 }
 
-func (m *relManager) refuse(c *live.Ctx, ctx context.Context, rel relationRT, err error) {
+func (m *relManager) refuse(ctx context.Context, c *live.Ctx, rel relationRT, err error) {
 	if errors.Is(err, rbac.ErrForbidden) || isNotFound(err) {
 		toast(c, Danger, "You cannot change "+strings.ToLower(rel.label())+" here.")
 		return
@@ -203,7 +203,7 @@ func (m *relManager) refuse(c *live.Ctx, ctx context.Context, rel relationRT, er
 
 // create opens the child form with the parent locked: in a modal on the
 // detail view, as its own page from the edit view.
-func (m *relManager) create(c *live.Ctx, ctx context.Context, rel relationRT) error {
+func (m *relManager) create(ctx context.Context, c *live.Ctx, rel relationRT) error {
 	to := rel.createURL(ctx, m.id)
 	if to == "" {
 		toast(c, Danger, "You cannot add "+strings.ToLower(rel.label())+" here.")
@@ -218,12 +218,12 @@ func (m *relManager) create(c *live.Ctx, ctx context.Context, rel relationRT) er
 	}
 	fp, err := m.p.parseFormParent(ctx, trt, m.res.info().slug+"."+rel.key()+"."+m.id)
 	if err != nil {
-		m.refuse(c, ctx, rel, err)
+		m.refuse(ctx, c, rel, err)
 		return nil
 	}
 	h, err := trt.openForm(ctx, "", fp)
 	if err != nil {
-		m.refuse(c, ctx, rel, err)
+		m.refuse(ctx, c, rel, err)
 		return nil
 	}
 	m.child, m.childData, m.childCreate, m.childSing, m.childRel, m.childID = h, nil, true, trt.info().singular, rel.key(), ""
@@ -231,7 +231,7 @@ func (m *relManager) create(c *live.Ctx, ctx context.Context, rel relationRT) er
 }
 
 // member checks that id is a child of the parent and records a refusal.
-func (m *relManager) member(c *live.Ctx, ctx context.Context, rel relationRT, verb, id string) (resourceRT, bool) {
+func (m *relManager) member(ctx context.Context, c *live.Ctx, rel relationRT, verb, id string) (resourceRT, bool) {
 	trt, err := rel.target()
 	if err != nil || !rel.children() {
 		return nil, false
@@ -239,14 +239,14 @@ func (m *relManager) member(c *live.Ctx, ctx context.Context, rel relationRT, ve
 	if err := rel.member(ctx, m.id, id); err != nil {
 		k := trt.info().kind
 		m.p.recordDenied(ctx, auditEvent("admin."+k+"."+verb, k+"/"+id, m.p.id))
-		m.refuse(c, ctx, rel, err)
+		m.refuse(ctx, c, rel, err)
 		return nil, false
 	}
 	return trt, true
 }
 
-func (m *relManager) editRow(c *live.Ctx, ctx context.Context, rel relationRT, id string) error {
-	trt, ok := m.member(c, ctx, rel, "update", id)
+func (m *relManager) editRow(ctx context.Context, c *live.Ctx, rel relationRT, id string) error {
+	trt, ok := m.member(ctx, c, rel, "update", id)
 	if !ok {
 		return nil
 	}
@@ -255,22 +255,22 @@ func (m *relManager) editRow(c *live.Ctx, ctx context.Context, rel relationRT, i
 	}
 	h, err := trt.openForm(ctx, id, nil)
 	if err != nil {
-		m.refuse(c, ctx, rel, err)
+		m.refuse(ctx, c, rel, err)
 		return nil
 	}
 	m.child, m.childData, m.childCreate, m.childSing, m.childRel, m.childID = h, nil, false, trt.info().singular, rel.key(), id
 	return nil
 }
 
-func (m *relManager) askDelete(c *live.Ctx, ctx context.Context, rel relationRT, id string) error {
-	trt, ok := m.member(c, ctx, rel, "delete", id)
+func (m *relManager) askDelete(ctx context.Context, c *live.Ctx, rel relationRT, id string) error {
+	trt, ok := m.member(ctx, c, rel, "delete", id)
 	if !ok {
 		return nil
 	}
 	if err := trt.authorizeRow(ctx, id, rbac.Permission(trt.info().kind+":delete")); err != nil {
 		k := trt.info().kind
 		m.p.recordDenied(ctx, auditEvent("admin."+k+".delete", k+"/"+id, m.p.id))
-		m.refuse(c, ctx, rel, err)
+		m.refuse(ctx, c, rel, err)
 		return nil
 	}
 	title, _, _ := trt.titleOf(ctx, id)
@@ -278,13 +278,13 @@ func (m *relManager) askDelete(c *live.Ctx, ctx context.Context, rel relationRT,
 	return nil
 }
 
-func (m *relManager) deleteRow(c *live.Ctx, ctx context.Context, rel relationRT) error {
+func (m *relManager) deleteRow(ctx context.Context, c *live.Ctx, rel relationRT) error {
 	id := m.del
 	m.del = ""
 	if id == "" {
 		return nil
 	}
-	trt, ok := m.member(c, ctx, rel, "delete", id)
+	trt, ok := m.member(ctx, c, rel, "delete", id)
 	if !ok {
 		return nil
 	}
@@ -292,7 +292,7 @@ func (m *relManager) deleteRow(c *live.Ctx, ctx context.Context, rel relationRT)
 	case errors.Is(err, errStillReferenced):
 		toast(c, Danger, "This "+strings.ToLower(trt.info().singular)+" is still referenced and was not deleted.")
 	case err != nil:
-		m.refuse(c, ctx, rel, err)
+		m.refuse(ctx, c, rel, err)
 	default:
 		m.recount = true
 		toast(c, Success, trt.info().singular+" deleted.")
@@ -303,7 +303,7 @@ func (m *relManager) deleteRow(c *live.Ctx, ctx context.Context, rel relationRT)
 // childEvent runs a form event on the open child form; a save that
 // succeeds closes it. Saving an edit checks again that the child belongs to
 // the parent, as a confirmed delete does.
-func (m *relManager) childEvent(c *live.Ctx, ctx context.Context, name string, payload json.RawMessage) error {
+func (m *relManager) childEvent(ctx context.Context, c *live.Ctx, name string, payload json.RawMessage) error {
 	if m.child == nil {
 		return ErrNotFound
 	}
@@ -312,12 +312,12 @@ func (m *relManager) childEvent(c *live.Ctx, ctx context.Context, name string, p
 		if rel == nil {
 			return ErrNotFound
 		}
-		if _, ok := m.member(c, ctx, rel, "update", m.childID); !ok {
+		if _, ok := m.member(ctx, c, rel, "update", m.childID); !ok {
 			m.child, m.childData, m.recount = nil, nil, true
 			return nil
 		}
 	}
-	data, to, err := m.p.formEvent(c, ctx, m.child, name, payload)
+	data, to, err := m.p.formEvent(ctx, c, m.child, name, payload)
 	if data != nil {
 		m.childData = data
 	}

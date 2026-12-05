@@ -114,7 +114,9 @@ func TestScaffoldCommandsGenIsWhatGenWrites(t *testing.T) {
 	for _, f := range scaffoldTemplates {
 		if strings.HasPrefix(f.path, "commands/") {
 			p := filepath.Join(root, filepath.FromSlash(f.path))
-			os.MkdirAll(filepath.Dir(p), 0o755)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatalf("os.MkdirAll: %v", err)
+			}
 			if err := os.WriteFile(p, []byte(f.content), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -208,7 +210,9 @@ func TestFletchProxiesAppCommands(t *testing.T) {
 	}
 	cached.Manifest.Commands[5].Summary = "FROM THE CACHE"
 	b, _ := json.Marshal(cached)
-	os.WriteFile(cacheFile, b, 0o644)
+	if err := os.WriteFile(cacheFile, b, 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	out, errOut, _ = runCLI(t, "help")
 	if strings.Contains(errOut, "building") || !strings.Contains(out, "FROM THE CACHE") {
 		t.Fatalf("help with an unchanged binary did not use the cached manifest:\n%s\n%s", out, errOut)
@@ -242,7 +246,7 @@ func TestFletchProxiesAppCommands(t *testing.T) {
 			t.Fatalf("fletch %s dev: exit %d %q %q", hatch, code, out, errOut)
 		}
 	}
-	if out, _, code = runCLI(t, "app", "fail"); code != 3 {
+	if _, _, code = runCLI(t, "app", "fail"); code != 3 {
 		t.Fatalf("fletch app fail: exit %d", code)
 	}
 	_, errOut, code = runCLI(t, "nope")
@@ -272,7 +276,9 @@ func TestFletchProxiesAppCommands(t *testing.T) {
 		t.Fatalf("ax inspect text: exit %d %q", code, out)
 	}
 
-	os.WriteFile("extra.go", []byte("package main\n\nconst extra = 1\n"), 0o644)
+	if err := os.WriteFile("extra.go", []byte("package main\n\nconst extra = 1\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	out, errOut, _ = runCLI(t, "help")
 	if !strings.Contains(errOut, "building") || strings.Contains(out, "FROM THE CACHE") {
 		t.Fatalf("a source change did not refresh the manifest:\n%s\n%s", out, errOut)

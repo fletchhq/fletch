@@ -84,7 +84,7 @@ func TestExplicitDropIndexWithCommentIsNotRestored(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"20261202090000_init.sql": "-- +fletch up\nCREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT);\nCREATE INDEX notes_body_manual ON notes(body);\n\n-- +fletch down\nDROP TABLE notes;\n",
+		"20261202090000_init.sql":     "-- +fletch up\nCREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT);\nCREATE INDEX notes_body_manual ON notes(body);\n\n-- +fletch down\nDROP TABLE notes;\n",
 		"20261202090100_drop_idx.sql": "-- +fletch up\nDROP /* obsolete index */ INDEX notes_body_manual;\n\n-- +fletch down\nCREATE INDEX notes_body_manual ON notes(body);\n",
 	}
 	for name, content := range files {
@@ -121,9 +121,9 @@ func TestRebuildSchemaQualifiedDropTableKeepsManualIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"20261202090000_init.sql": "-- +fletch up\nCREATE TABLE listings (id TEXT PRIMARY KEY, title TEXT NOT NULL, price INTEGER NOT NULL);\n\n-- +fletch down\nDROP TABLE listings;\n",
+		"20261202090000_init.sql":       "-- +fletch up\nCREATE TABLE listings (id TEXT PRIMARY KEY, title TEXT NOT NULL, price INTEGER NOT NULL);\n\n-- +fletch down\nDROP TABLE listings;\n",
 		"20261202090100_manual_idx.sql": "-- +fletch up\nCREATE INDEX listings_price_manual ON listings(price);\n\n-- +fletch down\nDROP INDEX [main].[listings_price_manual];\n",
-		"20261202090200_rebuild.sql": "-- +fletch no-transaction\n-- +fletch up\nPRAGMA foreign_keys = OFF;\nBEGIN;\nCREATE TABLE __new_listings (id TEXT PRIMARY KEY, title TEXT, price INTEGER NOT NULL);\nINSERT INTO __new_listings SELECT id, title, price FROM listings;\nDROP TABLE [main].[listings];\nALTER TABLE __new_listings RENAME TO listings;\nCOMMIT;\nPRAGMA foreign_keys = ON;\n\n-- +fletch down\nPRAGMA foreign_keys = OFF;\nBEGIN;\nCREATE TABLE __new_listings (id TEXT PRIMARY KEY, title TEXT NOT NULL, price INTEGER NOT NULL);\nINSERT INTO __new_listings SELECT id, title, price FROM listings;\nDROP TABLE [main].[listings];\nALTER TABLE __new_listings RENAME TO listings;\nCOMMIT;\nPRAGMA foreign_keys = ON;\n",
+		"20261202090200_rebuild.sql":    "-- +fletch no-transaction\n-- +fletch up\nPRAGMA foreign_keys = OFF;\nBEGIN;\nCREATE TABLE __new_listings (id TEXT PRIMARY KEY, title TEXT, price INTEGER NOT NULL);\nINSERT INTO __new_listings SELECT id, title, price FROM listings;\nDROP TABLE [main].[listings];\nALTER TABLE __new_listings RENAME TO listings;\nCOMMIT;\nPRAGMA foreign_keys = ON;\n\n-- +fletch down\nPRAGMA foreign_keys = OFF;\nBEGIN;\nCREATE TABLE __new_listings (id TEXT PRIMARY KEY, title TEXT NOT NULL, price INTEGER NOT NULL);\nINSERT INTO __new_listings SELECT id, title, price FROM listings;\nDROP TABLE [main].[listings];\nALTER TABLE __new_listings RENAME TO listings;\nCOMMIT;\nPRAGMA foreign_keys = ON;\n",
 	}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {

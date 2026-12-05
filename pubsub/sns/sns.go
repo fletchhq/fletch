@@ -541,7 +541,7 @@ func (b *Broker) handle(ctx context.Context, m sqstypes.Message, url, topic, gro
 // SQS queues without raw message delivery.
 type snsNotification struct {
 	Type              string
-	MessageId         string
+	MessageID         string `json:"MessageId"`
 	Token             string
 	TopicArn          string
 	Subject           *string
@@ -571,7 +571,7 @@ func (b *Broker) decodeSQS(m sqstypes.Message) (*pubsub.RawMessage, error) {
 	body := aws.ToString(m.Body)
 	var n snsNotification
 	if json.Unmarshal([]byte(body), &n) == nil && n.Type == "Notification" && n.TopicArn != "" {
-		return b.decodeMessage(n.Message, n.stringAttrs(), n.MessageId, n.TopicArn, n.Timestamp)
+		return b.decodeMessage(n.Message, n.stringAttrs(), n.MessageID, n.TopicArn, n.Timestamp)
 	}
 	attrs := map[string]string{}
 	for k, v := range m.MessageAttributes {

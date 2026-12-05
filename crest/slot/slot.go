@@ -16,6 +16,7 @@ import (
 // SlotKind is the compile-time kind of a dynamic slot.
 type SlotKind uint8
 
+// The slot kinds.
 const (
 	Text SlotKind = iota
 	Attr
@@ -33,6 +34,7 @@ func (k SlotKind) String() string {
 	return "unknown"
 }
 
+// MarshalText encodes k as its String form.
 func (k SlotKind) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
 
 // Template is the static half of a rendered scope. Statics has one more
@@ -86,9 +88,9 @@ func Fingerprint(statics []string, kinds []SlotKind, names []string, nested ...s
 	h := sha256.New()
 	for _, part := range [][]string{statics, names, nested} {
 		for _, s := range part {
-			io.WriteString(h, strconv.Itoa(len(s)))
-			io.WriteString(h, ":")
-			io.WriteString(h, s)
+			_, _ = io.WriteString(h, strconv.Itoa(len(s)))
+			_, _ = io.WriteString(h, ":")
+			_, _ = io.WriteString(h, s)
 		}
 		h.Write([]byte{0})
 	}
@@ -98,11 +100,14 @@ func Fingerprint(statics []string, kinds []SlotKind, names []string, nested ...s
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// Anchor comments that delimit text, block, and list slots and list rows
-// in rendered HTML. The client finds slots by these markers.
-func OpenAnchor(i int) string  { return "<!--f" + strconv.Itoa(i) + "-->" }
+// OpenAnchor returns the comment that opens slot i in rendered HTML. The
+// client finds text, block, and list slots and list rows by these markers.
+func OpenAnchor(i int) string { return "<!--f" + strconv.Itoa(i) + "-->" }
+
+// CloseAnchor returns the comment that closes slot i in rendered HTML.
 func CloseAnchor(i int) string { return "<!--/f" + strconv.Itoa(i) + "-->" }
 
+// Comments that delimit list rows in rendered HTML.
 const (
 	RowOpen  = "<!--fr-->"
 	RowClose = "<!--/fr-->"
@@ -196,8 +201,10 @@ type Fragment struct {
 	Live  func(t *Track) Rendered
 }
 
+// Render writes the fragment's plain HTML.
 func (f Fragment) Render(ctx context.Context, w io.Writer) error { return f.Plain(ctx, w) }
 
+// RenderSlots renders the fragment for Live with t.
 func (f Fragment) RenderSlots(t *Track) Rendered { return f.Live(t) }
 
 // SignalSource lists pointers to a view's signal fields in signal-id order.

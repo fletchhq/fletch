@@ -37,6 +37,8 @@ type idp struct {
 }
 
 func newIDP(t *testing.T) *idp {
+	t.Helper()
+
 	p := &idp{t: t, challenges: map[string]string{}, tokenStatus: 200, profileCode: 200,
 		userinfo: map[string]any{"sub": "g-42", "email": "ada@example.com", "email_verified": true, "name": "Ada", "picture": "http://pic"}}
 	mux := http.NewServeMux()
@@ -57,7 +59,7 @@ func newIDP(t *testing.T) *idp {
 		http.Redirect(w, r, back.String(), http.StatusFound)
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
+		_ = r.ParseForm()
 		p.mu.Lock()
 		p.tokenForms = append(p.tokenForms, r.PostForm)
 		p.tokenAuth = append(p.tokenAuth, r.Header.Get("Authorization"))
@@ -66,15 +68,15 @@ func newIDP(t *testing.T) *idp {
 		p.mu.Unlock()
 		if Challenge(r.PostForm.Get("code_verifier")) != want || want == "" {
 			w.WriteHeader(400)
-			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
 			return
 		}
 		if status != 200 {
 			w.WriteHeader(status)
-			json.NewEncoder(w).Encode(map[string]string{"error": "server_error"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "server_error"})
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"access_token": "at-1", "token_type": "Bearer", "expires_in": 3600, "id_token": "ignored"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at-1", "token_type": "Bearer", "expires_in": 3600, "id_token": "ignored"})
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer at-1" {
@@ -85,16 +87,16 @@ func newIDP(t *testing.T) *idp {
 			w.WriteHeader(p.profileCode)
 			return
 		}
-		json.NewEncoder(w).Encode(p.userinfo)
+		_ = json.NewEncoder(w).Encode(p.userinfo)
 	})
 	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"id": 583231, "login": "octocat", "name": "", "avatar_url": "http://a"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 583231, "login": "octocat", "name": "", "avatar_url": "http://a"})
 	})
 	mux.HandleFunc("/user/emails", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(p.emails)
+		_ = json.NewEncoder(w).Encode(p.emails)
 	})
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer": p.srv.URL, "authorization_endpoint": p.srv.URL + "/authorize", "token_endpoint": p.srv.URL + "/token",
 			"userinfo_endpoint": p.srv.URL + "/userinfo", "token_endpoint_auth_methods_supported": []string{"client_secret_basic"},
 			"code_challenge_methods_supported": []string{"S256"},
@@ -112,6 +114,8 @@ func (p *idp) preset() Preset {
 }
 
 func (p *idp) client(t *testing.T, mutate func(*Config)) *Client {
+	t.Helper()
+
 	cfg := Config{Preset: p.preset(), ClientID: clientID, ClientSecret: clientSecret, RedirectURL: "http://localhost/callback"}
 	if mutate != nil {
 		mutate(&cfg)
@@ -323,6 +327,8 @@ type browser struct {
 }
 
 func newBrowser(t *testing.T, app *httptest.Server) *browser {
+	t.Helper()
+
 	jar, _ := cookiejar.New(nil)
 	return &browser{t: t, app: app, client: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
@@ -356,6 +362,8 @@ type appHarness struct {
 }
 
 func newApp(t *testing.T, p *idp, mutate func(*Config), opts ...LoginOption) *appHarness {
+	t.Helper()
+
 	h := &appHarness{store: auth.MemorySessions()}
 	mux := http.NewServeMux()
 	h.srv = httptest.NewServer(mux)
@@ -379,7 +387,7 @@ func newApp(t *testing.T, p *idp, mutate func(*Config), opts ...LoginOption) *ap
 			fmt.Fprint(w, u)
 			return
 		}
-		http.Error(w, "anon", 401)
+		http.Error(w, "anon", http.StatusUnauthorized)
 	})))
 	return h
 }

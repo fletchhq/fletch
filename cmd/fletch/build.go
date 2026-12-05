@@ -171,7 +171,7 @@ func hasCodegenInputs() bool {
 		}
 	}
 	found := false
-	filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || found {
 			return filepath.SkipAll
 		}

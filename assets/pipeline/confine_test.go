@@ -67,7 +67,7 @@ func TestBuildDoesNotFollowSymlinksOutOfDst(t *testing.T) {
 
 func assertNoPayloadOutside(t *testing.T, base, dst string) {
 	t.Helper()
-	filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+	if err := filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || strings.HasPrefix(p, dst+string(filepath.Separator)) {
 			return nil
 		}
@@ -75,7 +75,9 @@ func assertNoPayloadOutside(t *testing.T, base, dst string) {
 			t.Errorf("Build wrote %s outside dst", p)
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("filepath.WalkDir: %v", err)
+	}
 }
 
 func TestDevBuildDoesNotReadThroughEscapingSymlink(t *testing.T) {

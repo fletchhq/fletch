@@ -35,13 +35,13 @@ const (
 )
 
 var (
-	// ErrBadKey: the key is not 64 hex characters (32 bytes).
+	// ErrBadKey means the key is not 64 hex characters (32 bytes).
 	ErrBadKey = errors.New("config: master key must be 64 hex characters (32 bytes)")
-	// ErrBadEnvelope: the data is not a FLETCHENC1 envelope.
+	// ErrBadEnvelope means the data is not a FLETCHENC1 envelope.
 	ErrBadEnvelope = errors.New("config: not a FLETCHENC1 encrypted envelope")
-	// ErrDecrypt: the key is wrong or the ciphertext was changed.
+	// ErrDecrypt means the key is wrong or the ciphertext was changed.
 	ErrDecrypt = errors.New("config: decryption failed: wrong key or corrupted file")
-	// ErrNoKey: no master key was found.
+	// ErrNoKey means no master key was found.
 	ErrNoKey = errors.New("config: no master key found")
 )
 

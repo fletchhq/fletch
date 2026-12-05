@@ -24,7 +24,7 @@ const fakeDescribeEnv = "FLETCH_LSP_FAKE_DESCRIBE"
 // GoShot's <CodeShot>.
 func init() {
 	if os.Getenv(fakeDescribeEnv) == "1" && len(os.Args) > 2 && os.Args[1] == "describe" {
-		json.NewEncoder(os.Stdout).Encode([]plugin.ElementSpec{{
+		_ = json.NewEncoder(os.Stdout).Encode([]plugin.ElementSpec{{
 			Tag: "CodeShot", Description: "Renders a code snippet to a syntax-highlighted PNG at build time with GoShot.",
 			RawBody: true, Mode: plugin.StaticOnly, Version: "1",
 			Attrs: []plugin.AttrSpec{
@@ -60,7 +60,7 @@ func (c *lspClient) readAll(r *bufio.Reader) {
 			return
 		}
 		var m map[string]any
-		json.Unmarshal(body, &m)
+		_ = json.Unmarshal(body, &m)
 		c.msgs <- m
 	}
 }

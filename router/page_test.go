@@ -300,12 +300,14 @@ func multipartBody(t *testing.T, size int) (*bytes.Buffer, string) {
 	t.Helper()
 	var b bytes.Buffer
 	mw := multipart.NewWriter(&b)
-	mw.WriteField("title", "house")
+	if err := mw.WriteField("title", "house"); err != nil {
+		t.Fatalf("mw.WriteField: %v", err)
+	}
 	fw, err := mw.CreateFormFile("file", "x.jpg")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fw.Write(bytes.Repeat([]byte("a"), size))
+	_, _ = fw.Write(bytes.Repeat([]byte("a"), size))
 	mw.Close()
 	return &b, mw.FormDataContentType()
 }

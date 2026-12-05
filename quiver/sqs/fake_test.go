@@ -56,6 +56,8 @@ type fakeMsg struct {
 }
 
 func newFakeSQS(t *testing.T, clock func() time.Time, names ...string) *fakeSQS {
+	t.Helper()
+
 	f := &fakeSQS{t: t, clock: clock, queues: map[string]*fakeQueue{}, receipts: map[string]bool{}, calls: map[string]int{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
@@ -112,12 +114,12 @@ func (f *fakeSQS) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	str := func(k string) string {
 		var s string
-		json.Unmarshal(in[k], &s)
+		_ = json.Unmarshal(in[k], &s)
 		return s
 	}
 	num := func(k string) int {
 		var n int
-		json.Unmarshal(in[k], &n)
+		_ = json.Unmarshal(in[k], &n)
 		return n
 	}
 	f.mu.Lock()
@@ -130,22 +132,25 @@ func (f *fakeSQS) serve(w http.ResponseWriter, r *http.Request) {
 		out, err = f.send(str("QueueUrl"), str("MessageBody"), num("DelaySeconds"), str("MessageGroupId"), str("MessageDeduplicationId"))
 	case "SendMessageBatch":
 		var entries []struct {
-			Id, MessageBody, MessageGroupId, MessageDeduplicationId string
-			DelaySeconds                                            int
+			ID                     string `json:"Id"`
+			MessageBody            string
+			MessageGroupID         string `json:"MessageGroupId"`
+			MessageDeduplicationID string `json:"MessageDeduplicationId"`
+			DelaySeconds           int
 		}
-		json.Unmarshal(in["Entries"], &entries)
+		_ = json.Unmarshal(in["Entries"], &entries)
 		if len(entries) == 0 || len(entries) > 10 {
 			err = apiError{"TooManyEntriesInBatchRequest", strconv.Itoa(len(entries))}
 			break
 		}
 		var ok []map[string]string
 		for _, e := range entries {
-			res, serr := f.send(str("QueueUrl"), e.MessageBody, e.DelaySeconds, e.MessageGroupId, e.MessageDeduplicationId)
+			res, serr := f.send(str("QueueUrl"), e.MessageBody, e.DelaySeconds, e.MessageGroupID, e.MessageDeduplicationID)
 			if serr != nil {
 				err = serr
 				break
 			}
-			res["Id"] = e.Id
+			res["Id"] = e.ID
 			ok = append(ok, res)
 		}
 		out = map[string]any{"Successful": ok, "Failed": []any{}}
@@ -167,10 +172,10 @@ func (f *fakeSQS) serve(w http.ResponseWriter, r *http.Request) {
 			e = apiError{"InternalError", err.Error()}
 		}
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"__type": e.code, "message": e.msg})
+		_ = json.NewEncoder(w).Encode(map[string]string{"__type": e.code, "message": e.msg})
 		return
 	}
-	json.NewEncoder(w).Encode(out)
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (f *fakeSQS) queue(url string) (*fakeQueue, error) {

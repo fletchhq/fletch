@@ -33,11 +33,19 @@ func (e emitter) Build(ctx context.Context, bc *plugin.BuildContext, el *ast.Ele
 }
 
 func coldFixture(t *testing.T) (views, assets, cache string) {
+	t.Helper()
+
 	dir := t.TempDir()
 	views = filepath.Join(dir, "views")
-	os.MkdirAll(views, 0o755)
-	os.WriteFile(filepath.Join(views, "page.go"), []byte("package views\n\ntype Page struct{}\n"), 0o644)
-	os.WriteFile(filepath.Join(views, "page.crest"), []byte("<p>\n  <Shot />\n</p>\n"), 0o644)
+	if err := os.MkdirAll(views, 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(views, "page.go"), []byte("package views\n\ntype Page struct{}\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(views, "page.crest"), []byte("<p>\n  <Shot />\n</p>\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	return views, filepath.Join(dir, "assets"), filepath.Join(dir, "cache")
 }
 
@@ -75,7 +83,9 @@ func TestColdPlugins(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatalf("committed artifacts = %v", files)
 	}
-	os.WriteFile(files[0], []byte("edited"), 0o644)
+	if err := os.WriteFile(files[0], []byte("edited"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if _, diags := runHost(t, emitter{}, check...); len(diags) != 1 || !strings.Contains(diags[0].Message, "differs from a cold build") {
 		t.Fatalf("edited artifact: %+v", diags)
 	}
