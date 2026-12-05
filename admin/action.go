@@ -753,7 +753,7 @@ func (rt *resRT[T, ID]) queueRun(ctx context.Context, def ActionDef[T, ID], st *
 				return nil
 			}
 			if p.txRec != nil {
-				return audit.Record(audit.WithRecorder(ctx, p.txRec(tx)), *ev)
+				return record(ctx, p.txRec(tx), *ev)
 			}
 			return nil
 		})

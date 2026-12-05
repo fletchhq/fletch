@@ -79,3 +79,25 @@ func SessionFromContext(ctx context.Context) (Session, bool) {
 	s, ok := ctx.Value(sessionKey{}).(Session)
 	return s, ok
 }
+
+type impersonatorKey struct{}
+
+// WithImpersonator returns a context that records that the request's user
+// is being impersonated by impersonatorID. SessionMiddleware sets it from
+// Session.ImpersonatorID.
+func WithImpersonator(ctx context.Context, impersonatorID string) context.Context {
+	return context.WithValue(ctx, impersonatorKey{}, impersonatorID)
+}
+
+// Impersonator returns the real user behind an impersonated request: the
+// value WithImpersonator stored. User is the impersonated user.
+func Impersonator(ctx context.Context) (string, bool) {
+	id, ok := ctx.Value(impersonatorKey{}).(string)
+	return id, ok && id != ""
+}
+
+// IsImpersonating reports whether ctx carries an impersonator.
+func IsImpersonating(ctx context.Context) bool {
+	_, ok := Impersonator(ctx)
+	return ok
+}

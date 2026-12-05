@@ -112,6 +112,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar-end { display: flex; align-items: center; gap: 8px; }
 .nav-toggle { display: none; }
 .content { padding: 24px 22px 40px; display: grid; gap: 20px; align-content: start; }
+.impersonation { display: flex; align-items: center; gap: 10px; padding: 8px 22px; background: var(--admin-danger); color: light-dark(#ffffff, #09090b); font-weight: 500; }
+.impersonation-text { margin: 0; flex: 1; min-width: 0; }
+.impersonation form { margin: 0; }
+.impersonation-exit { background: transparent; border-color: currentColor; color: inherit; }
+.impersonation-exit:hover { background: color-mix(in oklab, currentColor 14%, transparent); }
 .notice { margin: 16px 22px 0; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid color-mix(in oklab, var(--admin-success) 35%, var(--admin-hairline)); background: color-mix(in oklab, var(--admin-success) 8%, var(--admin-raised)); color: var(--admin-ink); border-radius: var(--admin-radius); }
 .notice .icon { color: var(--admin-success); }
 

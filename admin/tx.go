@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/fletchhq/fletch/audit"
+	"github.com/fletchhq/fletch/auth"
 	"github.com/fletchhq/fletch/nock"
 )
 
@@ -106,7 +108,7 @@ func (p *Panel) mutate(ctx context.Context, ev *audit.Event, fn func(ctx context
 			return err
 		}
 		if p.txRec != nil {
-			return audit.Record(audit.WithRecorder(ctx, p.txRec(tx)), *ev)
+			return record(ctx, p.txRec(tx), *ev)
 		}
 		return nil
 	})
@@ -130,6 +132,20 @@ func (p *Panel) mutateNoTx(ctx context.Context, ev *audit.Event, fn func(ctx con
 	return nil
 }
 
+// record records ev with rec. An event of an impersonated request carries
+// the real user, the impersonator, as metadata impersonator_id; Actor stays
+// the impersonated user.
+func record(ctx context.Context, rec audit.Recorder, ev audit.Event) error {
+	if imp, ok := auth.Impersonator(ctx); ok {
+		ev.Metadata = maps.Clone(ev.Metadata)
+		if ev.Metadata == nil {
+			ev.Metadata = map[string]any{}
+		}
+		ev.Metadata["impersonator_id"] = imp
+	}
+	return audit.Record(audit.WithRecorder(ctx, rec), ev)
+}
+
 func (p *Panel) postRecorder(ctx context.Context) audit.Recorder {
 	if p.rec != nil {
 		return p.rec
@@ -142,7 +158,7 @@ func (p *Panel) recordAfter(ctx context.Context, ev audit.Event) {
 	if rec == nil {
 		return
 	}
-	if err := audit.Record(audit.WithRecorder(ctx, rec), ev); err != nil {
+	if err := record(ctx, rec, ev); err != nil {
 		slog.ErrorContext(ctx, "admin: audit record failed after commit", "action", ev.Action, "resource", ev.Resource, "err", err)
 	}
 }
@@ -152,7 +168,7 @@ func (p *Panel) recordAfter(ctx context.Context, ev audit.Event) {
 func (p *Panel) recordOutside(ctx context.Context, ev audit.Event) {
 	if p.postRecorder(ctx) == nil && p.txRec != nil && p.hasTx() {
 		err := p.runTx(ctx, func(ctx context.Context, tx any) error {
-			return audit.Record(audit.WithRecorder(ctx, p.txRec(tx)), ev)
+			return record(ctx, p.txRec(tx), ev)
 		})
 		if err != nil {
 			slog.ErrorContext(ctx, "admin: audit record failed", "action", ev.Action, "err", err)
@@ -182,13 +198,13 @@ func Audit(ctx context.Context, action, resource string, meta map[string]any) er
 	}
 	ev := audit.Event{Action: action, Resource: resource, Outcome: audit.Success, Metadata: meta}
 	if tx := CurrentTx(ctx); tx != nil && p.txRec != nil {
-		return audit.Record(audit.WithRecorder(ctx, p.txRec(tx)), ev)
+		return record(ctx, p.txRec(tx), ev)
 	}
 	rec := p.postRecorder(ctx)
 	if rec == nil {
 		return audit.ErrNoRecorder
 	}
-	return audit.Record(audit.WithRecorder(ctx, rec), ev)
+	return record(ctx, rec, ev)
 }
 
 var auditTable = nock.T("fletch_audit_log")

@@ -30,6 +30,9 @@ func SessionMiddleware(a Authenticator) func(http.Handler) http.Handler {
 				ctx := WithUser(r.Context(), subject)
 				if withSession {
 					ctx = WithSession(ctx, sess)
+					if sess.ImpersonatorID != "" {
+						ctx = WithImpersonator(ctx, sess.ImpersonatorID)
+					}
 				}
 				r = r.WithContext(ctx)
 			case errors.Is(err, ErrUnauthenticated):

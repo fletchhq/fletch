@@ -159,6 +159,29 @@ var crestTplShell13 = slot.Template{
 }
 
 var crestTplShell14 = slot.Template{
+	Fingerprint: "f6df0e80637a3f16",
+	Statics: []string{
+		"<form method=\"post\" data-fa=\"0:action\"",
+		"><input type=\"hidden\" name=\"_csrf\" data-fa=\"1:value\"",
+		"><button class=\"btn impersonation-exit\" type=\"submit\">Exit impersonation</button></form>",
+	},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Attr},
+	Names: []string{"action", "value"},
+}
+
+var crestTplShell15 = slot.Template{
+	Fingerprint: "a1ffb6316847a192",
+	Statics: []string{
+		"\n    <div class=\"impersonation\" role=\"region\" aria-label=\"Impersonation\">\n      <svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-circle-alert\"></use></svg>\n      <p class=\"impersonation-text\">You are acting as <strong><!--f0-->",
+		"<!--/f0--></strong>. Signed in as <strong><!--f1-->",
+		"<!--/f1--></strong>; your actions are recorded under both.</p>\n      <!--f2-->",
+		"<!--/f2-->\n    </div>\n    ",
+	},
+	Kinds: []slot.SlotKind{slot.Text, slot.Text, slot.Block},
+	Names: []string{"", "", ""},
+}
+
+var crestTplShell16 = slot.Template{
 	Fingerprint: "ef08c315efa717fa",
 	Statics: []string{
 		"<a data-fa=\"0:href\"",
@@ -169,7 +192,7 @@ var crestTplShell14 = slot.Template{
 	Names: []string{"href", ""},
 }
 
-var crestTplShell15 = slot.Template{
+var crestTplShell17 = slot.Template{
 	Fingerprint: "22f3ba6acfc083c5",
 	Statics: []string{
 		"<span class=\"crumb-current\"><!--f0-->",
@@ -179,7 +202,7 @@ var crestTplShell15 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplShell16 = slot.Template{
+var crestTplShell18 = slot.Template{
 	Fingerprint: "a83d3e0bfa1aadfa",
 	Statics: []string{
 		"\n          <li><!--f0-->",
@@ -189,7 +212,7 @@ var crestTplShell16 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplShell17 = slot.Template{
+var crestTplShell19 = slot.Template{
 	Fingerprint: "7fd3f02169aceb12",
 	Statics: []string{
 		"<button class=\"search-trigger\" type=\"button\" x-data=\"adminPaletteButton\" x-on:click=\"open\" aria-haspopup=\"dialog\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-search\"></use></svg><span class=\"search-trigger-text\">Search…</span><kbd class=\"kbd\">⌘K</kbd></button>",
@@ -198,7 +221,7 @@ var crestTplShell17 = slot.Template{
 	Names: []string{},
 }
 
-var crestTplShell18 = slot.Template{
+var crestTplShell20 = slot.Template{
 	Fingerprint: "a946ec4dbd1da1ab",
 	Statics: []string{
 		"<div class=\"notice\" role=\"status\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-check\"></use></svg><!--f0-->",
@@ -208,7 +231,7 @@ var crestTplShell18 = slot.Template{
 	Names: []string{""},
 }
 
-var crestTplShell19 = slot.Template{
+var crestTplShell21 = slot.Template{
 	Fingerprint: "5fc7fbd127cf4c6a",
 	Statics: []string{
 		"",
@@ -217,7 +240,7 @@ var crestTplShell19 = slot.Template{
 	Names: []string{},
 }
 
-var crestTplShell20 = slot.Template{
+var crestTplShell22 = slot.Template{
 	Fingerprint: "d3259f673dac9e8f",
 	Statics: []string{
 		"<div data-f-live data-f-transport=\"sse\" data-fa=\"0:data-f-endpoint 1:data-f-csrf\"",
@@ -228,8 +251,8 @@ var crestTplShell20 = slot.Template{
 	Names: []string{"data-f-endpoint", "data-f-csrf"},
 }
 
-var crestTplShell21 = slot.Template{
-	Fingerprint: "7dd36ef6473a09b8",
+var crestTplShell23 = slot.Template{
+	Fingerprint: "a7b031e7c5fe0367",
 	Statics: []string{
 		"<!doctype html>\n<html lang=\"en\" data-fa=\"0:data-admin-panel 1:data-theme 2:data-density\"",
 		"",
@@ -247,15 +270,16 @@ var crestTplShell21 = slot.Template{
 		"<!--/f12--></span><span class=\"brand-sub\"><!--f13-->",
 		"<!--/f13--></span></span>\n    </a>\n    <nav class=\"nav\" aria-label=\"Main\">\n      <!--f14-->",
 		"<!--/f14-->\n    </nav>\n    <!--f15-->",
-		"<!--/f15-->\n  </aside>\n  <div class=\"main\">\n    <header class=\"topbar\">\n      <button class=\"icon-btn nav-toggle\" type=\"button\" x-on:click=\"toggleNav\" aria-controls=\"admin-sidebar\" aria-label=\"Toggle navigation\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-panel-left\"></use></svg></button>\n      <nav class=\"crumbs\" aria-label=\"Breadcrumb\">\n        <ol>\n          <!--f16-->",
-		"<!--/f16-->\n        </ol>\n      </nav>\n      <div class=\"topbar-end\">\n        <!--f17-->",
-		"<!--/f17-->\n        <button class=\"icon-btn\" type=\"button\" x-data=\"adminTheme\" x-on:click=\"cycle\" x-bind:title=\"label\" aria-label=\"Color theme\">\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isSystem\"><use href=\"#i-monitor\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isLight\" x-cloak><use href=\"#i-sun\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isDark\" x-cloak><use href=\"#i-moon\"></use></svg>\n        </button>\n      </div>\n    </header>\n    <!--f18-->",
-		"<!--/f18-->\n    <main class=\"content\" id=\"main\">\n      <!--f19-->",
-		"<!--/f19-->\n    </main>\n    <!--f20-->",
-		"<!--/f20-->\n    <div class=\"toasts\" role=\"status\" aria-live=\"polite\" x-data=\"adminToasts\">\n      <template x-for=\"t in items\" x-bind:key=\"t.id\"><div class=\"admin-toast\" x-bind:class=\"t.cls\"><span class=\"toast-dot\" aria-hidden=\"true\"></span><span class=\"toast-msg\" x-text=\"t.msg\"></span><button class=\"icon-btn\" type=\"button\" aria-label=\"Dismiss\" x-on:click=\"dismiss\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-x\"></use></svg></button></div></template>\n    </div>\n  </div>\n</div>\n</body>\n</html>\n",
+		"<!--/f15-->\n  </aside>\n  <div class=\"main\">\n    <!--f16-->",
+		"<!--/f16-->\n    <header class=\"topbar\">\n      <button class=\"icon-btn nav-toggle\" type=\"button\" x-on:click=\"toggleNav\" aria-controls=\"admin-sidebar\" aria-label=\"Toggle navigation\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-panel-left\"></use></svg></button>\n      <nav class=\"crumbs\" aria-label=\"Breadcrumb\">\n        <ol>\n          <!--f17-->",
+		"<!--/f17-->\n        </ol>\n      </nav>\n      <div class=\"topbar-end\">\n        <!--f18-->",
+		"<!--/f18-->\n        <button class=\"icon-btn\" type=\"button\" x-data=\"adminTheme\" x-on:click=\"cycle\" x-bind:title=\"label\" aria-label=\"Color theme\">\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isSystem\"><use href=\"#i-monitor\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isLight\" x-cloak><use href=\"#i-sun\"></use></svg>\n          <svg class=\"icon\" aria-hidden=\"true\" x-show=\"isDark\" x-cloak><use href=\"#i-moon\"></use></svg>\n        </button>\n      </div>\n    </header>\n    <!--f19-->",
+		"<!--/f19-->\n    <main class=\"content\" id=\"main\">\n      <!--f20-->",
+		"<!--/f20-->\n    </main>\n    <!--f21-->",
+		"<!--/f21-->\n    <div class=\"toasts\" role=\"status\" aria-live=\"polite\" x-data=\"adminToasts\">\n      <template x-for=\"t in items\" x-bind:key=\"t.id\"><div class=\"admin-toast\" x-bind:class=\"t.cls\"><span class=\"toast-dot\" aria-hidden=\"true\"></span><span class=\"toast-msg\" x-text=\"t.msg\"></span><button class=\"icon-btn\" type=\"button\" aria-label=\"Dismiss\" x-on:click=\"dismiss\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-x\"></use></svg></button></div></template>\n    </div>\n  </div>\n</div>\n</body>\n</html>\n",
 	},
-	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Text, slot.Block, slot.List, slot.Attr, slot.Attr, slot.Component, slot.Component, slot.Attr, slot.Block, slot.Text, slot.Text, slot.List, slot.Block, slot.List, slot.Block, slot.Block, slot.Component, slot.Block},
-	Names: []string{"data-admin-panel", "data-theme", "data-density", "", "", "", "src", "nonce", "", "", "href", "", "", "", "", "", "", "", "", "", ""},
+	Kinds: []slot.SlotKind{slot.Attr, slot.Attr, slot.Attr, slot.Text, slot.Block, slot.List, slot.Attr, slot.Attr, slot.Component, slot.Component, slot.Attr, slot.Block, slot.Text, slot.Text, slot.List, slot.Block, slot.Block, slot.List, slot.Block, slot.Block, slot.Component, slot.Block},
+	Names: []string{"data-admin-panel", "data-theme", "data-density", "", "", "", "src", "nonce", "", "", "href", "", "", "", "", "", "", "", "", "", "", ""},
 }
 
 func (s Shell) Render(ctx context.Context, crestW io.Writer) error {
@@ -357,7 +381,23 @@ func (s Shell) Render(ctx context.Context, crestW io.Writer) error {
 		}
 		crestCW.Raw("</span>\n    </div>\n    ")
 	}
-	crestCW.Raw("\n  </aside>\n  <div class=\"main\">\n    <header class=\"topbar\">\n      <button class=\"icon-btn nav-toggle\" type=\"button\" x-on:click=\"toggleNav\" aria-controls=\"admin-sidebar\" aria-label=\"Toggle navigation\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-panel-left\"></use></svg></button>\n      <nav class=\"crumbs\" aria-label=\"Breadcrumb\">\n        <ol>\n          ")
+	crestCW.Raw("\n  </aside>\n  <div class=\"main\">\n    ")
+	if s.Impersonator != "" {
+		crestCW.Raw("\n    <div class=\"impersonation\" role=\"region\" aria-label=\"Impersonation\">\n      <svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-circle-alert\"></use></svg>\n      <p class=\"impersonation-text\">You are acting as <strong>")
+		crestCW.TextString(s.Impersonated)
+		crestCW.Raw("</strong>. Signed in as <strong>")
+		crestCW.TextString(s.Impersonator)
+		crestCW.Raw("</strong>; your actions are recorded under both.</p>\n      ")
+		if s.ImpersonationExitURL != "" {
+			crestCW.Raw("<form method=\"post\"")
+			crestCW.Attr("action", s.ImpersonationExitURL)
+			crestCW.Raw("><input type=\"hidden\" name=\"_csrf\"")
+			crestCW.Attr("value", s.ImpersonationExitCSRF)
+			crestCW.Raw("><button class=\"btn impersonation-exit\" type=\"submit\">Exit impersonation</button></form>")
+		}
+		crestCW.Raw("\n    </div>\n    ")
+	}
+	crestCW.Raw("\n    <header class=\"topbar\">\n      <button class=\"icon-btn nav-toggle\" type=\"button\" x-on:click=\"toggleNav\" aria-controls=\"admin-sidebar\" aria-label=\"Toggle navigation\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-panel-left\"></use></svg></button>\n      <nav class=\"crumbs\" aria-label=\"Breadcrumb\">\n        <ol>\n          ")
 	for i, c := range s.Crumbs {
 		_ = i
 		crestCW.Raw("\n          <li>")
@@ -588,12 +628,32 @@ func (s Shell) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 			crestD0[15] = &slot.Rendered{Template: crestTplShell13, Dynamic: crestD1}
 		}
 	}
+	if crestTrack.Dirty("Impersonated", "ImpersonationExitCSRF", "ImpersonationExitURL", "Impersonator") {
+		crestD0[16] = nil
+		if s.Impersonator != "" {
+			crestD1 := map[int]any{}
+			crestP1 := crestP0 + "16."
+			_ = crestP1
+			crestD1[0] = s.Impersonated
+			crestD1[1] = s.Impersonator
+			crestD1[2] = nil
+			if s.ImpersonationExitURL != "" {
+				crestD2 := map[int]any{}
+				crestP2 := crestP1 + "2."
+				_ = crestP2
+				crestD2[0] = crest.AttrValue(s.ImpersonationExitURL)
+				crestD2[1] = crest.AttrValue(s.ImpersonationExitCSRF)
+				crestD1[2] = &slot.Rendered{Template: crestTplShell14, Dynamic: crestD2}
+			}
+			crestD0[16] = &slot.Rendered{Template: crestTplShell15, Dynamic: crestD1}
+		}
+	}
 	if crestTrack.Dirty("Crumbs") {
 		{
-			crestL1 := &slot.Keyed{Template: crestTplShell16}
+			crestL1 := &slot.Keyed{Template: crestTplShell18}
 			for i, c := range s.Crumbs {
 				crestK1 := crest.Stringify(i)
-				crestP1 := crestP0 + "16.k" + crestK1 + "."
+				crestP1 := crestP0 + "17.k" + crestK1 + "."
 				_ = crestP1
 				crestD1 := map[int]any{}
 				crestD1[0] = nil
@@ -603,61 +663,61 @@ func (s Shell) RenderSlots(crestTrack *slot.Track) slot.Rendered {
 					_ = crestP2
 					crestD2[0] = crest.AttrValue(c.Href)
 					crestD2[1] = crest.Stringify(c.Label)
-					crestD1[0] = &slot.Rendered{Template: crestTplShell14, Dynamic: crestD2}
+					crestD1[0] = &slot.Rendered{Template: crestTplShell16, Dynamic: crestD2}
 				} else {
 					crestD2 := map[int]any{}
 					crestP2 := crestP1 + "0."
 					_ = crestP2
 					crestD2[0] = crest.Stringify(c.Label)
-					crestD1[0] = &slot.Rendered{Template: crestTplShell15, Dynamic: crestD2}
+					crestD1[0] = &slot.Rendered{Template: crestTplShell17, Dynamic: crestD2}
 				}
 				crestL1.Items = append(crestL1.Items, slot.Item{Key: crestK1, Dynamic: crestD1})
 			}
-			crestD0[16] = crestL1
+			crestD0[17] = crestL1
 		}
 	}
 	if crestTrack.Dirty("PaletteURL") {
-		crestD0[17] = nil
+		crestD0[18] = nil
 		if s.PaletteURL != "" {
-			crestD0[17] = &slot.Rendered{Template: crestTplShell17}
+			crestD0[18] = &slot.Rendered{Template: crestTplShell19}
 		}
 	}
 	if crestTrack.Dirty("Notice") {
-		crestD0[18] = nil
+		crestD0[19] = nil
 		if s.Notice != "" {
 			crestD1 := map[int]any{}
-			crestP1 := crestP0 + "18."
+			crestP1 := crestP0 + "19."
 			_ = crestP1
 			crestD1[0] = s.Notice
-			crestD0[18] = &slot.Rendered{Template: crestTplShell18, Dynamic: crestD1}
+			crestD0[19] = &slot.Rendered{Template: crestTplShell20, Dynamic: crestD1}
 		}
 	}
 	if crestTrack.Dirty("Children") {
 		if s.Children != nil {
 			{
-				crestC := slot.RenderComponent(crestTrack, crestP0+"19.", s.Children)
+				crestC := slot.RenderComponent(crestTrack, crestP0+"20.", s.Children)
 				if crestC != nil {
 					for k, v := range crestC.Handlers {
 						crestH[k] = v
 					}
 					crestC.Handlers = nil
 				}
-				crestD0[19] = crestC
+				crestD0[20] = crestC
 			}
 		} else {
-			crestD0[19] = &slot.Rendered{Template: crestTplShell19}
+			crestD0[20] = &slot.Rendered{Template: crestTplShell21}
 		}
 	}
 	if crestTrack.Dirty("CSRF", "PaletteURL") {
-		crestD0[20] = nil
+		crestD0[21] = nil
 		if s.PaletteURL != "" {
 			crestD1 := map[int]any{}
-			crestP1 := crestP0 + "20."
+			crestP1 := crestP0 + "21."
 			_ = crestP1
 			crestD1[0] = crest.AttrValue(s.PaletteURL)
 			crestD1[1] = crest.AttrValue(s.CSRF)
-			crestD0[20] = &slot.Rendered{Template: crestTplShell20, Dynamic: crestD1}
+			crestD0[21] = &slot.Rendered{Template: crestTplShell22, Dynamic: crestD1}
 		}
 	}
-	return slot.Rendered{Template: crestTplShell21, Dynamic: crestD0, Signals: nil, Handlers: crestH}
+	return slot.Rendered{Template: crestTplShell23, Dynamic: crestD0, Signals: nil, Handlers: crestH}
 }

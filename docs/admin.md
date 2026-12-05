@@ -50,6 +50,7 @@ if err := fletch.MountAdmin(app, panel); err != nil { // serves /admin
 | `WithPubSub(...)` | PubSub backend for live action progress across nodes |
 | `WithStorage(...)` | `storage.Store` for `File` and `Image` fields |
 | `WithImages(...)` | `images.Service` for `Image` fields |
+| `WithImpersonation(im)` | Serves `POST <path>/_impersonation/exit` and its button in the impersonation banner |
 
 Other panel methods: `panel.Register(resources...) error`, `panel.Permissions() []string` (every permission the panel checks), and `panel.InspectJSON() ([]byte, error)` (panel metadata for `fletch ax inspect admin`).
 
@@ -223,6 +224,12 @@ Creates, updates, deletes, exports, and actions write an `audit.Record` with act
 Denied attempts are recorded as `denied`, covering missing panel access (`admin.access`), resource or row denials (`admin.<kind>.<view>`), refused form events or fields, denied actions, and denied deletes.
 
 With `WithTxAudit(admin.SQLAudit)`, the audit row writes inside the mutation's database transaction; if audit fails, the write rolls back. `admin.SQLAudit` targets the `fletch_audit_log` table from `audit/postgres` (SQLite works with the same columns). Marking a panel or action with `RequireTxAudit` without configuring `WithTxAudit` is caught at check time by `W0707`.
+
+Events of an impersonated request keep the impersonated user as `Actor` and add `impersonator_id`, the real user, to `Metadata`, whether or not the panel has `WithImpersonation`.
+
+### Impersonation
+
+While an admin impersonates a user (see [routing-and-auth.md](routing-and-auth.md#impersonation)), every panel page shows a high-contrast banner naming both users. With `admin.WithImpersonation(im)` the banner has an "Exit impersonation" button that posts, with the CSRF token, to `<path>/_impersonation/exit` (`/_impersonation/exit` on a root panel); it ends the impersonation and redirects to the panel. The exit does not need the panel permission. An impersonated user without panel access gets a `403` page with the banner instead of a bare error. `panel.ImpersonationExitPath()` gives the URL for an app layout's own exit button. Start impersonations from your own action or handler with `im.Start`.
 
 ## Panel state
 

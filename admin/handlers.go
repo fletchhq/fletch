@@ -155,12 +155,16 @@ func (p *Panel) build() (http.Handler, error) {
 	p.useQueue()
 
 	p.authed = http.HandlerFunc(p.serveAuthed)
+	p.impExit = http.HandlerFunc(p.serveImpersonationExit)
+	p.impDenied = http.HandlerFunc(p.impersonationForbidden)
 	if p.csrfSecret != nil {
 		mw, err := auth.CSRF(p.csrfSecret, auth.WithCSRFPath(p.path))
 		if err != nil {
 			return nil, err
 		}
 		p.authed = mw(p.authed)
+		p.impExit = mw(p.impExit)
+		p.impDenied = mw(p.impDenied)
 	}
 	var h http.Handler = http.HandlerFunc(p.serve)
 	if p.secure && !p.hosted {
@@ -236,6 +240,10 @@ func (p *Panel) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if rest, ok := strings.CutPrefix(rel, "/_assets/"); ok && !strings.Contains(rest, "/") {
 		p.files.ServeHTTP(w, r)
+		return
+	}
+	if rel == impersonationExit && p.imp != nil {
+		p.impExit.ServeHTTP(w, r)
 		return
 	}
 	r, ok = p.gate(w, r)
@@ -467,6 +475,12 @@ func (p *Panel) shell(r *http.Request, title string, crumbs []views.Crumb, body 
 	sh.Nav = p.nav(ctx, r.URL.Path)
 	if rt, _ := ctx.Value(routeKey).(route); rt.view != "search" {
 		sh.PaletteURL, sh.CSRF = p.prefix+"/_search", p.csrfToken(r)
+	}
+	if imp, ok := auth.Impersonator(ctx); ok {
+		sh.Impersonator, sh.Impersonated = imp, sh.UserName
+		if p.imp != nil {
+			sh.ImpersonationExitURL, sh.ImpersonationExitCSRF = p.prefix+impersonationExit, p.csrfToken(r)
+		}
 	}
 	return sh
 }

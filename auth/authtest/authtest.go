@@ -361,3 +361,125 @@ func RunSessionPruner(t *testing.T, newStore func(*testing.T, func() time.Time) 
 		t.Fatalf("second Prune = %d, %v", n, err)
 	}
 }
+
+// RunSessionManager exercises the SessionManager methods, and the session
+// metadata fields, of a store from newStore, which must use the given clock
+// for expiry.
+func RunSessionManager(t *testing.T, newStore func(*testing.T, func() time.Time) auth.SessionStore) {
+	t.Helper()
+
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T) (auth.SessionManager, *clock) {
+		t.Helper()
+
+		clk := &clock{t: start}
+		s := newStore(t, clk.Now)
+		sm, ok := s.(auth.SessionManager)
+		if !ok {
+			t.Fatalf("%T does not implement auth.SessionManager", s)
+		}
+		return sm, clk
+	}
+
+	t.Run("Metadata", func(t *testing.T) {
+		s, _ := setup(t)
+		in := auth.Session{
+			ID: "a", Subject: "u", ExpiresAt: start.Add(time.Hour), CreatedAt: start.Add(-time.Minute),
+			LastSeenAt: start, IP: "203.0.113.7", UserAgent: "Mozilla/5.0 (X11)",
+			ImpersonatorID: "admin", ImpersonatorSessionID: "parked",
+		}
+		if err := s.Save(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		for _, load := range []func() (auth.Session, error){
+			func() (auth.Session, error) { return s.Load(ctx, "a") },
+			func() (auth.Session, error) {
+				list, err := s.ListByUser(ctx, "u")
+				if err != nil || len(list) != 1 {
+					return auth.Session{}, fmt.Errorf("list = %v, %v", list, err)
+				}
+				return list[0], nil
+			},
+		} {
+			got, err := load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.CreatedAt.Equal(in.CreatedAt) || !got.LastSeenAt.Equal(in.LastSeenAt) || got.IP != in.IP ||
+				got.UserAgent != in.UserAgent || got.ImpersonatorID != "admin" || got.ImpersonatorSessionID != "parked" {
+				t.Fatalf("got %+v, want the metadata of %+v", got, in)
+			}
+		}
+	})
+
+	t.Run("TouchActivity", func(t *testing.T) {
+		s, clk := setup(t)
+		in := auth.Session{ID: "a", Subject: "u", Data: map[string]string{"k": "v"}, ExpiresAt: start.Add(time.Hour), IP: "198.51.100.1", UserAgent: "ua"}
+		if err := s.Save(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(5 * time.Minute)
+		if err := s.TouchActivity(ctx, "a", auth.SessionActivity{LastSeenAt: clk.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Load(ctx, "a")
+		if err != nil || !got.LastSeenAt.Equal(clk.Now()) || got.IP != "198.51.100.1" || !got.ExpiresAt.Equal(in.ExpiresAt) || got.Data["k"] != "v" || got.UserAgent != "ua" {
+			t.Fatalf("seen only: got %+v, %v", got, err)
+		}
+		if err := s.TouchActivity(ctx, "a", auth.SessionActivity{LastSeenAt: clk.Now(), IP: "198.51.100.2", ExpiresAt: start.Add(2 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = s.Load(ctx, "a")
+		if err != nil || got.IP != "198.51.100.2" || !got.ExpiresAt.Equal(start.Add(2*time.Hour)) {
+			t.Fatalf("ip and expiry: got %+v, %v", got, err)
+		}
+		if err := s.Delete(ctx, "a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.TouchActivity(ctx, "a", auth.SessionActivity{LastSeenAt: clk.Now()}); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("TouchActivity after Delete err = %v, want ErrNotFound", err)
+		}
+		if _, err := s.Load(ctx, "a"); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("deleted session came back: %v", err)
+		}
+		if err := s.Save(ctx, auth.Session{ID: "e", Subject: "u", ExpiresAt: clk.Now().Add(time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Second)
+		if err := s.TouchActivity(ctx, "e", auth.SessionActivity{LastSeenAt: clk.Now(), ExpiresAt: clk.Now().Add(time.Hour)}); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("TouchActivity of expired err = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("RevokeOthers", func(t *testing.T) {
+		s, _ := setup(t)
+		for _, x := range []auth.Session{
+			{ID: "keep", Subject: "u1"}, {ID: "b", Subject: "u1"}, {ID: "a", Subject: "u1"},
+			{ID: "other", Subject: "u2"},
+		} {
+			if err := s.Save(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ids, err := s.RevokeOthers(ctx, "u1", "keep")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(ids) != "[a b]" {
+			t.Fatalf("revoked = %v, want [a b]", ids)
+		}
+		for id, want := range map[string]bool{"keep": true, "a": false, "b": false, "other": true} {
+			_, err := s.Load(ctx, id)
+			if got := err == nil; got != want {
+				t.Fatalf("%s present = %v, want %v (err %v)", id, got, want, err)
+			}
+		}
+		if ids, err := s.RevokeOthers(ctx, "u1", "keep"); err != nil || len(ids) != 0 {
+			t.Fatalf("second RevokeOthers = %v, %v", ids, err)
+		}
+		if ids, err := s.RevokeOthers(ctx, "u2", ""); err != nil || fmt.Sprint(ids) != "[other]" {
+			t.Fatalf("RevokeOthers without a kept session = %v, %v", ids, err)
+		}
+	})
+}

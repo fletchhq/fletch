@@ -52,10 +52,16 @@ type Shell struct {
 	Notice       string
 	PaletteURL   string
 	CSRF         string
-	Logo         crest.Component
-	Alpine       crest.Component
-	Sprite       crest.Component
-	Children     crest.Component
+	// Impersonator, when set, is the real user behind this impersonated
+	// request; Impersonated is the user they act as. ExitURL posts to end it.
+	Impersonator          string
+	Impersonated          string
+	ImpersonationExitURL  string
+	ImpersonationExitCSRF string
+	Logo                  crest.Component
+	Alpine                crest.Component
+	Sprite                crest.Component
+	Children              crest.Component
 }
 
 // NavGroup is a labeled section of the sidebar.

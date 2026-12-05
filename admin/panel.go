@@ -80,6 +80,7 @@ type Panel struct {
 	uploadKey  []byte
 	exportMax  int
 	bulkMax    int
+	imp        *auth.Impersonation
 	defErrs    []error
 
 	mu         sync.Mutex
@@ -106,6 +107,8 @@ type Panel struct {
 	dashLive    *live.Handler
 	searchLive  *live.Handler
 	searchRate  rateLimiter
+	impExit     http.Handler
+	impDenied   http.Handler
 }
 
 // PanelOption configures a Panel.
@@ -280,6 +283,26 @@ func WithExportLimit(n int) PanelOption { return func(p *Panel) { p.exportMax = 
 // need a queued action. Default 500.
 func WithBulkLimit(n int) PanelOption { return func(p *Panel) { p.bulkMax = n } }
 
+// WithImpersonation serves POST <Path>/_impersonation/exit, which ends
+// the caller's impersonation with im.Stop, and puts its button in the
+// banner every panel page shows while an admin impersonates a user. The
+// exit needs the CSRF token but not the panel permission, since the
+// impersonated user often lacks it. Start impersonations from your own
+// action or handler with im.Start; ImpersonationAudit records them.
+func WithImpersonation(im *auth.Impersonation) PanelOption {
+	return func(p *Panel) { p.imp = im }
+}
+
+// ImpersonationExitPath is where WithImpersonation serves the exit, such
+// as /admin/_impersonation/exit, for an app layout's own exit button. It
+// is "" without WithImpersonation.
+func (p *Panel) ImpersonationExitPath() string {
+	if p.imp == nil {
+		return ""
+	}
+	return p.prefix + impersonationExit
+}
+
 // State returns the panel's StateStore; nil until Handler, Mount, or
 // fletch.MountAdmin has built the panel.
 func (p *Panel) State() StateStore {
@@ -307,6 +330,9 @@ func (p *Panel) MountPrefixes() []string {
 		return []string{p.path}
 	}
 	out := []string{"/", "/_assets", "/_search", "/_upload", "/pages"}
+	if p.imp != nil {
+		out = append(out, "/_impersonation")
+	}
 	for _, rt := range p.resources {
 		out = append(out, "/"+rt.info().slug)
 	}

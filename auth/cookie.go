@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -152,28 +153,90 @@ func (c *SessionCookie) Login(w http.ResponseWriter, r *http.Request, subject st
 
 // LoginSession is Login for a session with AuthTime and AMR, such as one
 // from an OIDC login. ID and ExpiresAt are set here; a zero AuthTime is now.
+// CreatedAt, IP, and UserAgent default to now and the request's
+// (see ClientIP).
 func (c *SessionCookie) LoginSession(w http.ResponseWriter, r *http.Request, sess Session) error {
-	if ck, err := r.Cookie(c.name); err == nil {
-		if old, ok := c.unsign(ck.Value); ok {
-			if err := c.store.Delete(r.Context(), old); err != nil {
-				return err
-			}
-			c.revoked(old)
+	if id, ok := c.requestSessionID(r); ok {
+		if err := c.end(r.Context(), id); err != nil {
+			return err
 		}
 	}
-	id, err := NewSessionID()
+	return c.issue(w, r, sess)
+}
+
+func (c *SessionCookie) requestSessionID(r *http.Request) (string, bool) {
+	ck, err := r.Cookie(c.name)
+	if err != nil {
+		return "", false
+	}
+	return c.unsign(ck.Value)
+}
+
+// end deletes session id and, when it is an impersonation, the
+// impersonator's session it keeps, and reports both as revoked.
+func (c *SessionCookie) end(ctx context.Context, id string) error {
+	sess, err := c.store.Load(ctx, id)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if err := c.store.Delete(ctx, id); err != nil {
+		return err
+	}
+	c.revoked(id)
+	if sess.ImpersonatorSessionID != "" {
+		if err := c.store.Delete(ctx, sess.ImpersonatorSessionID); err != nil {
+			return err
+		}
+		c.revoked(sess.ImpersonatorSessionID)
+	}
+	return nil
+}
+
+// issue stores sess under a new id and sets its cookie on w.
+func (c *SessionCookie) issue(w http.ResponseWriter, r *http.Request, sess Session) error {
+	sess, err := c.saveNew(r, sess, time.Time{})
 	if err != nil {
 		return err
+	}
+	c.setCookie(w, r, sess)
+	return nil
+}
+
+// saveNew stores sess under a new id, its expiry capped at limit when limit
+// is not zero, and returns the stored session.
+func (c *SessionCookie) saveNew(r *http.Request, sess Session, limit time.Time) (Session, error) {
+	id, err := NewSessionID()
+	if err != nil {
+		return Session{}, err
 	}
 	now := c.now()
 	if sess.AuthTime.IsZero() {
 		sess.AuthTime = now
 	}
+	if sess.CreatedAt.IsZero() {
+		sess.CreatedAt = now
+	}
+	sess.LastSeenAt = now
+	if sess.IP == "" {
+		sess.IP = ClientIP(r)
+	}
+	if sess.UserAgent == "" {
+		sess.UserAgent = userAgent(r)
+	}
 	sess.ID = id
 	sess.ExpiresAt = c.expiry(sess, now)
-	if err := c.store.Save(r.Context(), sess); err != nil {
-		return err
+	if !limit.IsZero() && limit.Before(sess.ExpiresAt) {
+		sess.ExpiresAt = limit
 	}
+	if err := c.store.Save(r.Context(), sess); err != nil {
+		return Session{}, err
+	}
+	return sess, nil
+}
+
+// setCookie sets the cookie of sess, which saveNew just stored.
+func (c *SessionCookie) setCookie(w http.ResponseWriter, r *http.Request, sess Session) {
+	now := sess.LastSeenAt
 	cookieExp := now.Add(c.ttl)
 	if limit, ok := c.absoluteExpiry(sess); ok && limit.Before(cookieExp) {
 		cookieExp = limit
@@ -181,8 +244,27 @@ func (c *SessionCookie) LoginSession(w http.ResponseWriter, r *http.Request, ses
 	if sess.ExpiresAt.After(cookieExp) {
 		cookieExp = sess.ExpiresAt
 	}
-	http.SetCookie(w, c.cookie(r, c.sign(id), cookieExp, int(cookieExp.Sub(now)/time.Second)))
-	return nil
+	http.SetCookie(w, c.cookie(r, c.sign(sess.ID), cookieExp, int(cookieExp.Sub(now)/time.Second)))
+}
+
+// ClientIP returns the host part of r.RemoteAddr: the client address once
+// router.TrustedProxies has rewritten it behind a proxy.
+func ClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+const maxUserAgent = 512
+
+func userAgent(r *http.Request) string {
+	ua := r.UserAgent()
+	if len(ua) > maxUserAgent {
+		ua = strings.ToValidUTF8(ua[:maxUserAgent], "")
+	}
+	return ua
 }
 
 // absoluteExpiry is the absolute expiry of sess, when WithAbsoluteTimeout is set.
@@ -211,14 +293,12 @@ func (c *SessionCookie) revoked(id string) {
 	}
 }
 
-// Logout deletes the request's session and clears the cookie.
+// Logout deletes the request's session and clears the cookie. Logging out
+// of an impersonation also ends the impersonator's session.
 func (c *SessionCookie) Logout(w http.ResponseWriter, r *http.Request) error {
-	if ck, err := r.Cookie(c.name); err == nil {
-		if id, ok := c.unsign(ck.Value); ok {
-			if err := c.store.Delete(r.Context(), id); err != nil {
-				return err
-			}
-			c.revoked(id)
+	if id, ok := c.requestSessionID(r); ok {
+		if err := c.end(r.Context(), id); err != nil {
+			return err
 		}
 	}
 	http.SetCookie(w, c.cookie(r, "", time.Unix(0, 0), -1))
@@ -293,17 +373,71 @@ func (c *SessionCookie) AuthenticateSession(r *http.Request) (Session, error) {
 		c.revoked(id)
 		return Session{}, ErrUnauthenticated
 	}
-	if c.idle > 0 {
-		if next := c.expiry(sess, now); next.Sub(sess.ExpiresAt) >= c.idle/10 {
-			sess.ExpiresAt = next
-			if err := c.slide(r.Context(), sess); errors.Is(err, ErrNotFound) {
-				return Session{}, ErrUnauthenticated
-			} else if err != nil {
+	var parked Session
+	if sess.ImpersonatorID != "" {
+		parked, err = c.impersonatorSession(r.Context(), sess)
+		if errors.Is(err, ErrNotFound) {
+			if err := c.store.Delete(r.Context(), id); err != nil {
 				return Session{}, err
 			}
+			c.revoked(id)
+			return Session{}, ErrUnauthenticated
+		}
+		if err != nil {
+			return Session{}, err
 		}
 	}
+	if err := c.refresh(r, &sess, parked, now); errors.Is(err, ErrNotFound) {
+		return Session{}, ErrUnauthenticated
+	} else if err != nil {
+		return Session{}, err
+	}
 	return sess, nil
+}
+
+// lastSeenInterval is how stale Session.LastSeenAt may get before an
+// authenticated request writes it.
+const lastSeenInterval = time.Minute
+
+// refresh slides the expiry of sess, and of parked, the impersonator's
+// session behind it, when WithIdleTimeout is due, and records LastSeenAt
+// and a changed IP on a SessionManager.
+func (c *SessionCookie) refresh(r *http.Request, sess *Session, parked Session, now time.Time) error {
+	ctx := r.Context()
+	var exp time.Time
+	if c.idle > 0 {
+		if next := c.expiry(*sess, now); next.Sub(sess.ExpiresAt) >= c.idle/10 {
+			exp = next
+		}
+	}
+	ip := ClientIP(r)
+	sm, managed := c.store.(SessionManager)
+	seenDue := now.Sub(sess.LastSeenAt) >= lastSeenInterval || ip != "" && ip != sess.IP
+	switch {
+	case managed && (seenDue || !exp.IsZero()):
+		if err := sm.TouchActivity(ctx, sess.ID, SessionActivity{LastSeenAt: now, IP: ip, ExpiresAt: exp}); err != nil {
+			return err
+		}
+		sess.LastSeenAt = now
+		if ip != "" {
+			sess.IP = ip
+		}
+	case !exp.IsZero():
+		next := *sess
+		next.ExpiresAt = exp
+		if err := c.slide(ctx, next); err != nil {
+			return err
+		}
+	}
+	if exp.IsZero() {
+		return nil
+	}
+	sess.ExpiresAt = exp
+	if parked.ID != "" {
+		parked.ExpiresAt = c.expiry(parked, now)
+		return c.slide(ctx, parked)
+	}
+	return nil
 }
 
 // slide stores the new expiry of sess. A plain Save would write the whole

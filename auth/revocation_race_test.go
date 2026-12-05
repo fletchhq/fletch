@@ -77,3 +77,9 @@ func TestMemorySessionsSweepExpiredOnSave(t *testing.T) {
 		t.Fatalf("expired sessions left after a Save sweep: Prune = %d, %v", n, err)
 	}
 }
+
+func TestMemorySessionManager(t *testing.T) {
+	authtest.RunSessionManager(t, func(_ *testing.T, now func() time.Time) auth.SessionStore {
+		return auth.MemorySessions(auth.WithClock(now))
+	})
+}
