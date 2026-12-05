@@ -58,6 +58,18 @@ Other panel methods: `panel.Register(resources...) error`, `panel.Permissions() 
 
 Without Fletch, call `admin.Mount(mux, panels...)` on an `http.ServeMux`. It mounts each panel under its path and serves the shared Live and Alpine scripts once across all panels. For other routers, use `panel.Routes()` or `panel.Mount(r)` on a `router.Router`. A standalone panel must set `WithAuth` and a CSRF source (`WithCSRFSecret` or `WithCSRFToken`), and applies `admin.StrictCSP()`.
 
+### Root Path on a Dedicated Host
+
+To serve the admin panel at `/` on its own hostname, pass `admin.WithPath("/")` and mount it with `fletch.MountAdminHost`:
+
+```go
+fletch.MountAdminHost(app, "admin.example.com", panel)
+```
+
+Root-mounted panels emit clean single-slash URLs and scope the CSRF cookie to `/`. Reserved framework paths (`/healthz`, `/readyz`, `/metrics`, `/assets/`, and `/_fletch/*`) are preserved and never swallowed by the panel.
+
+`admin.WithPath("/")` is rejected if passed to `fletch.MountAdmin(app, panel)` on a shared router, preventing the panel from shadowing your application's routes.
+
 ### Live transport
 
 Panel pages talk to Live over SSE+POST only, never WebSocket. Every client write is a POST carrying the page's CSRF token. Live sessions bind to the authenticator's `BindingKey` (such as `auth.SessionCookie`), so logging out terminates active Live sessions.
@@ -202,6 +214,17 @@ Context helpers available in page handlers and Live callbacks:
 
 `admin/ui` exports the Crest components (with committed `*_crest.go` files) used by built-in views: `Card`, `Table`, `Button`, `Field`, `Badge`, `Dialog`, `Toast`, `Pagination`, `EmptyState`, `Stat`, `Widget`, `Chart`, `Sparkline`, and `Progress`.
 
+## Soft Deletes
+
+Soft-delete UI support is opt-in per resource with `admin.WithSoftDeletes()`. Enable it on any resource backed by a `SoftDeletable[T, ID]` repository, including `NockRepo` configured with `SoftDelete(col)`.
+
+When enabled:
+
+- The list view gains a **Trashed** filter (`Active` by default, plus `With trashed` and `Only trashed`).
+- The standard **Delete** action performs a soft delete instead of removing the row.
+- Search, relation pickers, detail views, edit forms, exports, and relation lookups remain active-only.
+- Row and bulk **Restore** and **Force delete** actions appear for trashed records. Both are gated by `<kind>:restore` and `<kind>:force_delete` permissions and recorded through `WithTxAudit`.
+
 ## Access control
 
 Every HTTP request and every Live event is checked across six layers:
@@ -229,7 +252,7 @@ Events of an impersonated request keep the impersonated user as `Actor` and add 
 
 ### Impersonation
 
-While an admin impersonates a user (see [routing-and-auth.md](routing-and-auth.md#impersonation)), every panel page shows a high-contrast banner naming both users. With `admin.WithImpersonation(im)` the banner has an "Exit impersonation" button that posts, with the CSRF token, to `<path>/_impersonation/exit` (`/_impersonation/exit` on a root panel); it ends the impersonation and redirects to the panel. The exit does not need the panel permission. An impersonated user without panel access gets a `403` page with the banner instead of a bare error. `panel.ImpersonationExitPath()` gives the URL for an app layout's own exit button. Start impersonations from your own action or handler with `im.Start`.
+While an admin impersonates a user (see [authentication.md](authentication.md#audited-impersonation)), every panel page shows a high-contrast banner naming both users. With `admin.WithImpersonation(im)` the banner has an "Exit impersonation" button that posts, with the CSRF token, to `<path>/_impersonation/exit` (`/_impersonation/exit` on a root panel); it ends the impersonation and redirects to the panel. The exit does not need the panel permission. An impersonated user without panel access gets a `403` page with the banner instead of a bare error. `panel.ImpersonationExitPath()` gives the URL for an app layout's own exit button. Start impersonations from your own action or handler with `im.Start`.
 
 ## Panel state
 

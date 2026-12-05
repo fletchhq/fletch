@@ -312,3 +312,50 @@ Database driver errors are normalized to package-level sentinels so calling code
 | `nock.ErrUniqueViolation` | Insert or update violated a `UNIQUE` or primary key constraint. |
 | `nock.ErrForeignKey` | Insert, update, or delete violated a foreign key constraint. |
 | `nock.ErrUnscopedMutation` | `Update` or `Delete` was executed without `Where` or `.AllowUnscoped()`. |
+
+## Soft Deletes
+
+Nock supports soft deletes through explicit schema columns and query helpers. There are no hidden global ORM scopes that silently rewrite your queries.
+
+### Schema Definition
+
+Add a nullable `deleted_at TIMESTAMPTZ` column in your `nock/schema` table definition with `schema.SoftDeletes()`, or pick a custom column name with `schema.SoftDeletesColumn("archived_at")`:
+
+```go
+var Users = schema.Table("users",
+	// ...other columns...
+	schema.SoftDeletes(),
+).UniquePartialIndex("users_email_active_uq", "deleted_at IS NULL", "email")
+```
+
+`nock/diff` and `fletch db generate` recognize both helpers automatically when generating migrations.
+
+Use `UniquePartialIndex(..., "deleted_at IS NULL", ...)` for columns like `email` or `slug` that should remain unique among active rows while allowing a soft-deleted value to be reused. This emits compatible partial unique indexes on both SQLite and Postgres.
+
+### Querying and Filtering
+
+Filter active or trashed rows explicitly with `nock.WhereNotDeleted(col)` and `nock.WhereTrashed(col)`, or pass a `nock.TrashScope` when a caller (such as an admin filter) controls visibility:
+
+```go
+// Scope values: nock.ActiveOnly, nock.WithTrashed, nock.OnlyTrashed
+cond := scope.Where(users.DeletedAt)
+```
+
+`scope.Where(col)` produces the appropriate `deleted_at IS NULL` / `deleted_at IS NOT NULL` / no-op condition for the chosen `nock.TrashScope`.
+
+### Soft-Delete, Restore, and Force-Delete Mutations
+
+Nock provides dedicated mutation builders for the soft-delete lifecycle:
+
+```go
+// Mark matching rows deleted at a given timestamp.
+nock.SoftDelete(users.Table, users.DeletedAt, time.Now().UTC()).Where(...)
+
+// Clear deleted_at on matching rows.
+nock.Restore(users.Table, users.DeletedAt).Where(...)
+
+// Permanently remove matching rows.
+nock.ForceDelete(users.Table).Where(...)
+```
+
+`nock.SoftDelete` enforces the same `ErrUnscopedMutation` safety guard as `Update` and `Delete`, rejecting calls that omit a `Where` clause.
