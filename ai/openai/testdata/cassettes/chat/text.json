@@ -1,0 +1,11 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"id\": \"chatcmpl-1\", \"object\": \"chat.completion\", \"created\": 1764900000, \"model\": \"llama3.2\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"Hello, Fletch.\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 33, \"completion_tokens\": 5, \"total_tokens\": 38}}"
+  }
+]

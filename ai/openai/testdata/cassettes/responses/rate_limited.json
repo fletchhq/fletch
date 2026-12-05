@@ -1,0 +1,12 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/responses",
+    "status": 429,
+    "headers": {
+      "Content-Type": "application/json",
+      "Retry-After": "2"
+    },
+    "body": "{\"error\": {\"message\": \"Rate limit reached for gpt-5.4-mini on tokens per min (TPM): Limit 200000, Used 199000, Requested 1600. Please try again in 2s.\", \"type\": \"tokens\", \"param\": null, \"code\": \"rate_limit_exceeded\"}}"
+  }
+]

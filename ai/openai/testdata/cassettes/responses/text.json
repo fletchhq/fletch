@@ -1,0 +1,11 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/responses",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"id\": \"resp_text\", \"object\": \"response\", \"created_at\": 1764900000, \"status\": \"completed\", \"model\": \"gpt-5.4-mini-2026-03-17\", \"output\": [{\"id\": \"rs_1\", \"type\": \"reasoning\", \"summary\": []}, {\"id\": \"msg_1\", \"type\": \"message\", \"status\": \"completed\", \"role\": \"assistant\", \"content\": [{\"type\": \"output_text\", \"text\": \"Hello, Fletch.\", \"annotations\": []}]}], \"usage\": {\"input_tokens\": 14, \"input_tokens_details\": {\"cached_tokens\": 0}, \"output_tokens\": 9, \"output_tokens_details\": {\"reasoning_tokens\": 0}, \"total_tokens\": 23}, \"error\": null, \"incomplete_details\": null}"
+  }
+]

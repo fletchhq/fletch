@@ -1,0 +1,12 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "status": 429,
+    "headers": {
+      "Content-Type": "application/json",
+      "Retry-After": "1"
+    },
+    "body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"requests\", \"code\": \"rate_limit_exceeded\"}}"
+  }
+]
