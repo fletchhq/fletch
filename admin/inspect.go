@@ -167,6 +167,9 @@ func (p *Panel) inspect() panelInspect {
 	for _, perm := range perms {
 		out.Permissions = append(out.Permissions, string(perm))
 	}
+	if p.imp != nil {
+		out.Routes = append(out.Routes, p.prefix+impersonationExit)
+	}
 	for _, m := range p.widgets {
 		out.Widgets = append(out.Widgets, m.inspect(""))
 	}

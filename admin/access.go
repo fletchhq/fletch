@@ -56,28 +56,45 @@ func (c *subjectCache) get(ctx context.Context, userID string, resolve func(cont
 
 var errUnauthenticated = errors.New("admin: not signed in")
 
-// identify authenticates r and resolves its subject.
-func (p *Panel) identify(r *http.Request) (string, rbac.Subject, error) {
-	user, err := p.auth.Authenticate(r)
-	if err != nil || user == "" {
-		return "", rbac.Subject{}, errUnauthenticated
+// caller is who sent a request: the user it acts as and, while an admin
+// impersonates that user, the admin.
+type caller struct{ user, impersonator string }
+
+func (p *Panel) authenticate(r *http.Request) (caller, error) {
+	if sa, ok := p.auth.(auth.SessionAuthenticator); ok {
+		sess, err := sa.AuthenticateSession(r)
+		return caller{sess.Subject, sess.ImpersonatorID}, err
 	}
-	s, err := p.subjects.get(r.Context(), user, p.subjectFn)
+	user, err := p.auth.Authenticate(r)
+	imp, _ := auth.Impersonator(r.Context())
+	return caller{user, imp}, err
+}
+
+// identify authenticates r and resolves its subject.
+func (p *Panel) identify(r *http.Request) (caller, rbac.Subject, error) {
+	who, err := p.authenticate(r)
+	if err != nil || who.user == "" {
+		return caller{}, rbac.Subject{}, errUnauthenticated
+	}
+	s, err := p.subjects.get(r.Context(), who.user, p.subjectFn)
 	if err != nil {
-		return user, rbac.Subject{}, err
+		return who, rbac.Subject{}, err
 	}
 	if s.ID == "" {
-		s.ID = user
+		s.ID = who.user
 	}
-	return user, s, nil
+	return who, s, nil
 }
 
 type userKey struct{}
 
-func (p *Panel) withSubject(ctx context.Context, user string, s rbac.Subject) context.Context {
+func (p *Panel) withSubject(ctx context.Context, who caller, s rbac.Subject) context.Context {
 	ctx = context.WithValue(ctx, panelKey, p)
-	ctx = context.WithValue(ctx, userKey{}, user)
+	ctx = context.WithValue(ctx, userKey{}, who.user)
 	ctx = rbac.WithSubject(ctx, s)
+	if who.impersonator != "" {
+		ctx = auth.WithImpersonator(ctx, who.impersonator)
+	}
 	return audit.WithActor(ctx, s.ID)
 }
 
@@ -149,7 +166,7 @@ func (p *Panel) csrfOK(r *http.Request) bool {
 // and returns the request with the subject in its context. It answers the
 // request itself when it fails.
 func (p *Panel) gate(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	user, s, err := p.identify(r)
+	who, s, err := p.identify(r)
 	if errors.Is(err, errUnauthenticated) {
 		if p.loginURL != "" && !isLiveTransport(r) {
 			http.Redirect(w, r, p.loginURL+"?next="+urlQueryEscape(r.URL.RequestURI()), http.StatusFound)
@@ -163,9 +180,13 @@ func (p *Panel) gate(w http.ResponseWriter, r *http.Request) (*http.Request, boo
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return nil, false
 	}
-	r = r.WithContext(p.withSubject(r.Context(), user, s))
+	r = r.WithContext(p.withSubject(r.Context(), who, s))
 	if !p.policy.Can(s.Roles, p.access) {
 		p.recordDenied(r.Context(), audit.Event{Action: "admin.access", Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "permission": string(p.access)}})
+		if who.impersonator != "" && p.imp != nil && !isLiveTransport(r) {
+			p.impersonationForbidden(w, r)
+			return nil, false
+		}
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return nil, false
 	}
@@ -176,11 +197,11 @@ func (p *Panel) gate(w http.ResponseWriter, r *http.Request) (*http.Request, boo
 // session or a role change applies after the subject TTL.
 func (p *Panel) eventContext(c *live.Ctx) (context.Context, error) {
 	r := c.Request()
-	user, s, err := p.identify(r)
+	who, s, err := p.identify(r)
 	if err != nil {
 		return nil, err
 	}
-	ctx := p.withSubject(c, user, s)
+	ctx := p.withSubject(c, who, s)
 	if rt, ok := r.Context().Value(routeKey).(route); ok {
 		ctx = context.WithValue(ctx, routeKey, rt)
 	}
@@ -192,13 +213,12 @@ func (p *Panel) eventContext(c *live.Ctx) (context.Context, error) {
 // the permission of the view.
 func (p *Panel) authorizeEvent(ctx context.Context, s *live.Session, ev live.Event) error {
 	r := s.Request()
-	_, subj, err := p.identify(r)
+	who, subj, err := p.identify(r)
 	if err != nil {
 		return &live.EventRejection{Code: live.CodeEventRejected, Message: "not signed in"}
 	}
 	rt, _ := r.Context().Value(routeKey).(route)
-	actx := rbac.WithSubject(context.WithValue(ctx, panelKey, p), subj)
-	actx = audit.WithActor(actx, subj.ID)
+	actx := p.withSubject(ctx, who, subj)
 	perms, ok := rt.perms()
 	for _, perm := range perms {
 		ok = ok && p.policy.Can(subj.Roles, perm)
