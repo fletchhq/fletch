@@ -627,6 +627,21 @@ func TestStreamObject(t *testing.T) {
 	}
 }
 
+func TestStreamObjectApprovalPause(t *testing.T) {
+	calls := 0
+	m := aitest.NewModel(aitest.CallTool("refund", `{"amount":5}`))
+	var last ai.Partial[city]
+	for p, err := range ai.StreamObject[city](ctx, m, ai.User("x"), ai.WithTools(refundTool(&calls, ai.RequireApproval())), ai.WithMaxSteps(3)) {
+		if err != nil {
+			t.Fatalf("approval pause must end cleanly: %v", err)
+		}
+		last = p
+	}
+	if !last.Done || last.Response == nil || last.Response.FinishReason != ai.FinishApproval || calls != 0 || len(m.Requests()) != 1 {
+		t.Fatalf("last = %+v, calls %d, requests %d", last, calls, len(m.Requests()))
+	}
+}
+
 type nativeSearch struct{ *aitest.Model }
 
 func (nativeSearch) NativeToolSearch() bool { return true }

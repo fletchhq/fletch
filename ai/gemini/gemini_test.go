@@ -160,3 +160,60 @@ func TestStreamFunctionCall(t *testing.T) {
 		t.Errorf("events %v res %+v", kinds, res)
 	}
 }
+
+func sseServer(body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, body)
+	}))
+}
+
+const overloadedEvent = "data: {\"error\":{\"code\":503,\"message\":\"The model is overloaded\",\"status\":\"UNAVAILABLE\"}}\n\n"
+
+func TestStreamInlineErrorBeforeContentFailsOver(t *testing.T) {
+	srv := sseServer(overloadedEvent)
+	defer srv.Close()
+	primary := gemini.New("k", gemini.WithBaseURL(srv.URL)).Model("gemini-2.5-pro")
+	for _, err := range primary.Stream(ctx, &ai.Request{Messages: []ai.Message{ai.User("x")}}) {
+		if !errors.Is(err, ai.ErrOverloaded) {
+			t.Fatalf("err = %v, want ErrOverloaded", err)
+		}
+		break
+	}
+	fb := aitest.NewModel(aitest.Text("from fallback"))
+	var text string
+	for e, err := range ai.Failover(primary, fb).Stream(ctx, &ai.Request{Messages: []ai.Message{ai.User("x")}}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f, ok := e.(ai.Finish); ok {
+			text = f.Response.Text()
+		}
+	}
+	if text != "from fallback" {
+		t.Errorf("text = %q, want fallback answer", text)
+	}
+}
+
+func TestStreamInlineErrorMidStreamIsYielded(t *testing.T) {
+	srv := sseServer("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"par\"}]}}]}\n\n" +
+		"data: {\"error\":{\"code\":429,\"message\":\"quota\",\"status\":\"RESOURCE_EXHAUSTED\"}}\n\n")
+	defer srv.Close()
+	m := gemini.New("k", gemini.WithBaseURL(srv.URL)).Model("gemini-2.5-flash")
+	var sawText, sawFinish bool
+	var got error
+	for e, err := range m.Stream(ctx, &ai.Request{Messages: []ai.Message{ai.User("x")}}) {
+		if err != nil {
+			got = err
+			break
+		}
+		switch e.(type) {
+		case ai.TextDelta:
+			sawText = true
+		case ai.Finish:
+			sawFinish = true
+		}
+	}
+	if !sawText || sawFinish || !errors.Is(got, ai.ErrRateLimited) {
+		t.Errorf("text %v finish %v err %v", sawText, sawFinish, got)
+	}
+}

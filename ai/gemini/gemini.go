@@ -344,6 +344,11 @@ type response struct {
 	PromptFeedback *struct {
 		BlockReason string `json:"blockReason"`
 	} `json:"promptFeedback"`
+	Error *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Status  string `json:"status"`
+	} `json:"error"`
 	UsageMetadata *struct {
 		PromptTokenCount        int `json:"promptTokenCount"`
 		CandidatesTokenCount    int `json:"candidatesTokenCount"`
@@ -461,17 +466,19 @@ func (m *Model) Stream(ctx context.Context, req *ai.Request) iter.Seq2[ai.Event,
 			}
 			var r response
 			if ev.Data == "" || json.Unmarshal([]byte(ev.Data), &r) != nil {
-				var e struct {
-					Error struct {
-						Message string `json:"message"`
-						Status  string `json:"status"`
-					} `json:"error"`
-				}
-				if json.Unmarshal([]byte(ev.Data), &e) == nil && e.Error.Message != "" {
-					yield(nil, wire.StreamError("gemini", m.id, e.Error.Status, e.Error.Message))
-					return
-				}
 				continue
+			}
+			if r.Error != nil && (r.Error.Message != "" || r.Error.Status != "") {
+				code := r.Error.Status
+				switch {
+				case code != "":
+				case r.Error.Code == 429:
+					code = "RESOURCE_EXHAUSTED"
+				case r.Error.Code >= 500:
+					code = "UNAVAILABLE"
+				}
+				yield(nil, wire.StreamError("gemini", m.id, code, r.Error.Message))
+				return
 			}
 			if err := m.blocked(&r); err != nil {
 				yield(nil, err)

@@ -110,3 +110,12 @@ func TestPHIRedactor(t *testing.T) {
 		t.Errorf("redacted too much: %q", got)
 	}
 }
+
+func TestAIContentRedactorNilDoesNotPanic(t *testing.T) {
+	p := obs.New()
+	o := p.AIObserver(obs.WithAIContentRedactor(nil))
+	m := aitest.NewModel(aitest.Text("ok"))
+	if _, err := ai.GenerateText(context.Background(), m, ai.User("hi"), ai.WithObserver(o), ai.WithContentCapture()); err != nil {
+		t.Fatal(err)
+	}
+}

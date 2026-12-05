@@ -20,7 +20,13 @@ type AIOption func(*aiObserver)
 // tool input and output before they become span attributes. Default
 // PHIRedactor. Content reaches the observer only from runs with
 // ai.WithContentCapture.
-func WithAIContentRedactor(r ai.Redactor) AIOption { return func(o *aiObserver) { o.redact = r } }
+func WithAIContentRedactor(r ai.Redactor) AIOption {
+	return func(o *aiObserver) {
+		if r != nil {
+			o.redact = r
+		}
+	}
+}
 
 // AIObserver traces AI runs with the OpenTelemetry GenAI semantic
 // conventions: a span per run, a "chat <model>" client span per model call,

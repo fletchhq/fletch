@@ -142,6 +142,11 @@ func StreamObject[T any](ctx context.Context, m Model, p Prompt, opts ...Option)
 				yield(Partial[T]{}, err)
 				return
 			}
+			if res.FinishReason == FinishApproval {
+				r.finish(res, nil)
+				yield(Partial[T]{Text: res.Text(), Done: true, Response: res}, nil)
+				return
+			}
 			v, verr := schema.Decode[T](s, res.Text())
 			if verr == nil {
 				r.finish(res, nil)
