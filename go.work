@@ -3,6 +3,10 @@ go 1.27
 use (
 	.
 	./admin
+	./ai
+	./ai/anthropic
+	./ai/gemini
+	./ai/openai
 	./alpine
 	./assets
 	./assets/pipeline
@@ -74,6 +78,10 @@ use (
 replace (
 	github.com/fletchhq/fletch v0.2.0 => ./
 	github.com/fletchhq/fletch/admin v0.2.0 => ./admin
+	github.com/fletchhq/fletch/ai v0.2.0 => ./ai
+	github.com/fletchhq/fletch/ai/anthropic v0.2.0 => ./ai/anthropic
+	github.com/fletchhq/fletch/ai/gemini v0.2.0 => ./ai/gemini
+	github.com/fletchhq/fletch/ai/openai v0.2.0 => ./ai/openai
 	github.com/fletchhq/fletch/alpine v0.2.0 => ./alpine
 	github.com/fletchhq/fletch/assets v0.2.0 => ./assets
 	github.com/fletchhq/fletch/assets/pipeline v0.2.0 => ./assets/pipeline

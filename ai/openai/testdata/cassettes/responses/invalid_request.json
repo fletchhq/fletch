@@ -1,0 +1,11 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/responses",
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"error\": {\"message\": \"Invalid value for 'max_output_tokens': integer below minimum value. Expected a value >= 16, but got 1 instead.\", \"type\": \"invalid_request_error\", \"param\": \"max_output_tokens\", \"code\": \"integer_below_min_value\"}}"
+  }
+]
