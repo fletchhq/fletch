@@ -164,3 +164,5 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+replace github.com/fletchhq/fletch/ai/mcp => ../../../../../tmp/fletch-ai-phase2/ai/mcp

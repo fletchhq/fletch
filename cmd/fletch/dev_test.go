@@ -34,6 +34,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("FLETCH_DEV_SIGTERM_HELPER") == "1" {
 		os.Exit(devCmd(context.Background(), []string{"--addr", "127.0.0.1:0", "--no-dashboard"}, os.Stdout, os.Stderr))
 	}
+	if os.Getenv("FLETCH_MCP_HELPER") == "1" {
+		os.Exit(serveTestMCP())
+	}
 	dir, err := os.MkdirTemp("", "fletch-stubapp-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

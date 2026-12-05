@@ -180,3 +180,5 @@ replace github.com/fletchhq/fletch/storage/s3 => ../../storage/s3
 replace github.com/fletchhq/fletch/storage/variants => ../../storage/variants
 
 replace github.com/fletchhq/fletch/testkit => ../../testkit
+
+replace github.com/fletchhq/fletch/ai/mcp => ../../../../../tmp/fletch-ai-phase2/ai/mcp

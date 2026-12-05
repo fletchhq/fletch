@@ -78,11 +78,11 @@ func requiredModules(t *testing.T, dir string) []string {
 }
 
 // TestStdlibOnlyLeaves: crest (all of crest, crest/ast, crest/plugin,
-// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, alpine, ai, and live/wasm need
+// crest/slot), router, assets, ax, cli, storage, cache, mail, pubsub, alpine, ai, ai/mcp, and live/wasm need
 // nothing outside the standard library and import no other Fletch module,
 // tests included.
 func TestStdlibOnlyLeaves(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "auth/totp", "auth/passkey", "billing/stripe", "pdf", "alpine", "ai"} {
+	for _, dir := range []string{"crest", "router", "assets", "ax", "cli", "storage", "cache", "mail", "pubsub", "live/wasm", "nock", "quiver", "audit", "auth/jwt", "auth/apikey", "auth/rbac", "auth/totp", "auth/passkey", "billing/stripe", "pdf", "alpine", "ai", "ai/mcp"} {
 		t.Run(dir, func(t *testing.T) {
 			self := modulePath(t, dir)
 			if mods := requiredModules(t, dir); !slices.Equal(mods, []string{self}) {
@@ -333,11 +333,12 @@ func TestRootDoesNotRequireAdmin(t *testing.T) {
 }
 
 // TestRootDoesNotRequireAI: the dev dashboard's AI panel takes its data
-// through DevPanel funcs, so neither the meta-module nor any package an app
-// binary links pulls in ai or its drivers.
+// through DevPanel funcs, so no package an app binary links pulls in ai or
+// its drivers. The meta-module may require ai/mcp, and only because the
+// fletch CLI (cmd/fletch) serves `fletch mcp` with it; ax stays pure data.
 func TestRootDoesNotRequireAI(t *testing.T) {
 	for _, m := range requiredModules(t, ".") {
-		if m == root+"/ai" || strings.HasPrefix(m, root+"/ai/") {
+		if (m == root+"/ai" || strings.HasPrefix(m, root+"/ai/")) && m != root+"/ai/mcp" {
 			t.Errorf("%s requires %s", root, m)
 		}
 	}
@@ -345,6 +346,23 @@ func TestRootDoesNotRequireAI(t *testing.T) {
 		if p.path == root+"/ai" || strings.HasPrefix(p.path, root+"/ai/") {
 			t.Errorf("%s imports %s", root, p.path)
 		}
+	}
+}
+
+// TestCLIImportsOnlyMCPFromAI: of the AI umbrella, the fletch CLI links
+// ai/mcp and nothing else.
+func TestCLIImportsOnlyMCPFromAI(t *testing.T) {
+	linked := false
+	for _, p := range deps(t, ".", false, "./cmd/fletch") {
+		switch {
+		case p.module == root+"/ai/mcp":
+			linked = true
+		case p.path == root+"/ai" || strings.HasPrefix(p.path, root+"/ai/"):
+			t.Errorf("cmd/fletch imports %s", p.path)
+		}
+	}
+	if !linked {
+		t.Error("cmd/fletch does not import ai/mcp; drop the requirement from go.mod")
 	}
 }
 
@@ -391,9 +409,9 @@ func TestStandaloneExamplesSkipMetaModule(t *testing.T) {
 }
 
 // TestNoOtelInLeavesOrRoot: OpenTelemetry stays isolated to obs and never
-// leaks into crest, router, live, quiver, data, ai, or the root meta-module.
+// leaks into crest, router, live, quiver, data, ai, ai/mcp, or the root meta-module.
 func TestNoOtelInLeavesOrRoot(t *testing.T) {
-	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "ai", "."} {
+	for _, dir := range []string{"crest", "router", "live", "quiver", "data", "ai", "ai/mcp", "."} {
 		t.Run(dir, func(t *testing.T) {
 			for _, m := range requiredModules(t, dir) {
 				if strings.HasPrefix(m, "go.opentelemetry.io/") {

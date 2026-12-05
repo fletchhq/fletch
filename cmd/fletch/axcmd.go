@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 
@@ -36,27 +35,6 @@ func axSync(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	for _, f := range res.Removed {
 		fmt.Fprintln(stdout, "removed", f)
-	}
-	return 0
-}
-
-func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		fmt.Fprintln(stderr, usage)
-		return 2
-	}
-	env := toolEnv{stderr: stderr}
-	srv := &ax.MCPServer{
-		Name:    ax.MCPServerName,
-		Version: fletch.Version,
-		Tools:   ax.Tools(),
-		Call: func(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
-			return env.callTool(ctx, tool, args)
-		},
-	}
-	if err := srv.Serve(ctx, stdin, stdout); err != nil {
-		fmt.Fprintln(stderr, "fletch mcp:", err)
-		return 1
 	}
 	return 0
 }
