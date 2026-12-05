@@ -164,10 +164,9 @@ func (c *Ctx) sendPage(page Renderer) error {
 	const ctype = "text/html; charset=utf-8"
 	if c.w == nil && c.fx != nil {
 		if ba, ok := c.fx.(bodyAppender); ok {
-			ctx := c.Context()
 			w := appendWriterPool.Get().(*appendWriter)
 			w.b = ba.StartBody(http.StatusOK, ctype)
-			err := page.Render(ctx, w)
+			err := c.render(page, w)
 			b := w.b
 			w.b = nil
 			appendWriterPool.Put(w)
@@ -181,7 +180,7 @@ func (c *Ctx) sendPage(page Renderer) error {
 	}
 	b := getBuffer()
 	defer putBuffer(b)
-	if err := page.Render(c.Context(), b); err != nil {
+	if err := c.render(page, b); err != nil {
 		return err
 	}
 	return c.send(http.StatusOK, ctype, b.Bytes())

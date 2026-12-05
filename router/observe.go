@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"time"
 )
 
 // Observer sees every request the router serves, for traces and metrics.
@@ -33,6 +35,27 @@ type Option func(*state)
 // it is recovered.
 func WithErrorReporter(fn func(ctx context.Context, err error)) Option {
 	return func(s *state) { s.errReporter = fn }
+}
+
+// WithRenderObserver sets a function that times every page a typed HTML
+// or page route renders: page is the Renderer's type, such as
+// "views.Board", d the time Render took, and err its error. fn runs on the
+// request goroutine after the render and must not block.
+func WithRenderObserver(fn func(ctx context.Context, page string, d time.Duration, err error)) Option {
+	return func(s *state) { s.renderHook = fn }
+}
+
+// render renders page into w with the request context, timed for the
+// render observer when there is one.
+func (c *Ctx) render(page Renderer, w io.Writer) error {
+	ctx := c.Context()
+	if c.st == nil || c.st.renderHook == nil {
+		return page.Render(ctx, w)
+	}
+	start := time.Now()
+	err := page.Render(ctx, w)
+	c.st.renderHook(ctx, fmt.Sprintf("%T", page), time.Since(start), err)
+	return err
 }
 
 // WithObserver sets the Observer that sees every request.

@@ -13,6 +13,8 @@ type OutboxMailer struct {
 	seq     uint64
 	sent    []outboxRecord
 	changed chan struct{}
+	hooks   map[uint64]func(context.Context, OutboxEntry)
+	hookSeq uint64
 }
 
 type outboxRecord struct {
@@ -43,10 +45,37 @@ func (o *OutboxMailer) Send(ctx context.Context, m Message) error {
 	}
 	o.mu.Lock()
 	o.seq++
-	o.sent = append(o.sent, outboxRecord{id: o.seq, at: time.Now(), m: m.clone()})
+	rec := outboxRecord{id: o.seq, at: time.Now(), m: m.clone()}
+	o.sent = append(o.sent, rec)
 	o.notifyLocked()
+	hooks := make([]func(context.Context, OutboxEntry), 0, len(o.hooks))
+	for _, f := range o.hooks {
+		hooks = append(hooks, f)
+	}
 	o.mu.Unlock()
+	for _, f := range hooks {
+		f(ctx, rec.entry())
+	}
 	return nil
+}
+
+// OnSend calls f after each message is recorded, with the Send context, so
+// a dev tool can tie the message to the request that sent it. f runs on the
+// sender's goroutine and must not block. remove stops the calls.
+func (o *OutboxMailer) OnSend(f func(ctx context.Context, e OutboxEntry)) (remove func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.hooks == nil {
+		o.hooks = map[uint64]func(context.Context, OutboxEntry){}
+	}
+	o.hookSeq++
+	id := o.hookSeq
+	o.hooks[id] = f
+	return func() {
+		o.mu.Lock()
+		delete(o.hooks, id)
+		o.mu.Unlock()
+	}
 }
 
 // Messages returns copies of the messages sent so far, oldest first.

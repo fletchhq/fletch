@@ -134,3 +134,26 @@ func TestAttachmentValidation(t *testing.T) {
 		}
 	}
 }
+
+type sendKey struct{}
+
+func TestOutboxOnSend(t *testing.T) {
+	o := fmail.Outbox()
+	var got []string
+	remove := o.OnSend(func(ctx context.Context, e fmail.OutboxEntry) {
+		got = append(got, ctx.Value(sendKey{}).(string)+":"+e.ID+":"+e.Subject)
+	})
+	ctx := context.WithValue(context.Background(), sendKey{}, "req-7")
+	msg := fmail.Message{From: "app@example.com", To: []string{"a@example.com"}, Subject: "Hi", Text: "x"}
+	if err := o.Send(ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Send(ctx, fmail.Message{}); err == nil {
+		t.Fatal("an invalid message was sent")
+	}
+	remove()
+	_ = o.Send(ctx, msg)
+	if len(got) != 1 || got[0] != "req-7:1:Hi" {
+		t.Fatalf("hooks saw %v", got)
+	}
+}

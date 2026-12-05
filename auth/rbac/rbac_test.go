@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -160,5 +161,42 @@ func TestMiddleware(t *testing.T) {
 	}
 	if c := call(&Subject{Roles: []string{"editor"}}); c != 204 {
 		t.Fatalf("%d", c)
+	}
+}
+
+type decisionLog []string
+
+func (l *decisionLog) ObserveDecision(_ context.Context, subject, action, resource string, allowed bool, reason string) {
+	*l = append(*l, fmt.Sprintf("%s|%s|%s|%v|%s", subject, action, resource, allowed, reason))
+}
+
+type invoice struct{ Owner string }
+
+func TestObserveDecisions(t *testing.T) {
+	p, err := NewPolicy(Role{Name: "editor", Permissions: []Permission{"invoice:edit"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.RegisterResource("invoice", func(_ context.Context, s Subject, _ Permission, r any) error {
+		if r.(*invoice).Owner != s.ID {
+			return errors.New("not the owner")
+		}
+		return nil
+	})
+	var log decisionLog
+	p.Observe(&log)
+	ctx := WithSubject(context.Background(), Subject{ID: "u1", Roles: []string{"editor"}})
+	_ = p.RequireOn(ctx, "invoice:edit", &invoice{Owner: "u1"})
+	_ = p.RequireOn(ctx, "invoice:edit", &invoice{Owner: "u2"})
+	_ = p.Require(ctx, "invoice:delete")
+	_ = p.Require(context.Background(), "invoice:edit")
+	want := []string{
+		"u1|invoice:edit|invoice *rbac.invoice|true|",
+		"u1|invoice:edit|invoice *rbac.invoice|false|rbac: forbidden: invoice:edit: not the owner",
+		"u1|invoice:delete||false|rbac: forbidden: invoice:delete",
+		"|invoice:edit||false|rbac: unauthenticated",
+	}
+	if strings.Join(log, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("decisions:\n%s\nwant:\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
 	}
 }

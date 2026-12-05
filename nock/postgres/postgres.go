@@ -212,7 +212,7 @@ func (t *tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 	if data.CommandTag.Select() || isQuery(s.sql) {
 		op = "query"
 	}
-	t.db.Observe(nock.QueryEvent{Op: op, SQL: s.sql, Args: s.args, Start: s.start, Duration: time.Since(s.start), Err: data.Err, Caller: s.caller})
+	t.db.Observe(nock.QueryEvent{Op: op, SQL: s.sql, Args: s.args, Start: s.start, Duration: time.Since(s.start), Err: data.Err, Caller: s.caller, Context: ctx})
 }
 
 func isQuery(sql string) bool {

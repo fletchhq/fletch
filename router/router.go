@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // RouteInfo is the compact description of a route that Routes returns.
@@ -116,6 +117,7 @@ type state struct {
 	forwarded     func(*http.Request) *http.Request
 	forwardedInfo ForwardedInfo
 	errReporter   func(context.Context, error)
+	renderHook    func(ctx context.Context, page string, d time.Duration, err error)
 	errMappers    []func(error) int
 	errorPage     func(*http.Request, int, error) Renderer
 
