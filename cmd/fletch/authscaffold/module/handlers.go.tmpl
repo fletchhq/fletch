@@ -1,0 +1,761 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	fauth "github.com/fletchhq/fletch/auth"
+	"github.com/fletchhq/fletch/auth/totp"
+	"github.com/fletchhq/fletch/crest"
+	"github.com/fletchhq/fletch/mail"
+	"github.com/fletchhq/fletch/nock"
+
+	"[[.Module]]/modules/auth/views"
+	"[[.Module]]/ui/emails"
+)
+
+const (
+	sessionCookie  = "fletch_session"
+	rememberCookie = "fletch_remember"
+	mfaCookie      = "fletch_mfa"
+	linkTTL        = time.Hour
+	magicTTL       = 15 * time.Minute
+	verifyTTL      = 72 * time.Hour
+	mfaTTL         = 5 * time.Minute
+)
+
+var notices = map[string]string{
+	"registered":        "Welcome. Check your email for a link that verifies your address.",
+	"signed_out":        "You are signed out.",
+	"password_reset":    "Your password is changed. Sign in with the new one.",
+	"verification_sent": "If your address is not verified yet, a new link is on its way.",
+	"mfa_disabled":      "Two-factor authentication is off.",
+	"sessions_revoked":  "Every other device is signed out.",
+}
+
+func (m *Module) common(r *http.Request) views.Common {
+	return views.Common{
+		AppName: m.cfg.appName,
+		CSRF:    fauth.CSRFToken(r.Context()),
+		Notice:  notices[r.URL.Query().Get("notice")],
+	}
+}
+
+func (m *Module) render(w http.ResponseWriter, r *http.Request, status int, c crest.Component) {
+	var b bytes.Buffer
+	if err := c.Render(r.Context(), &b); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(b.Bytes())
+}
+
+func (m *Module) fail(w http.ResponseWriter, r *http.Request, err error) {
+	slog.ErrorContext(r.Context(), "auth: request failed", "path", r.URL.Path, "error", err)
+	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func (m *Module) message(w http.ResponseWriter, r *http.Request, status int, heading, body, href, text string) {
+	m.render(w, r, status, views.Message{Common: m.common(r), Heading: heading, Body: body, Href: href, LinkText: text})
+}
+
+// UserID returns the signed-in user's id.
+func UserID(ctx context.Context) (int64, bool) {
+	sub, ok := fauth.User(ctx)
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(sub, 10, 64)
+	return id, err == nil
+}
+
+// RequireUser sends visitors who are not signed in to the login page, and
+// returns to the page they asked for afterwards.
+func (m *Module) RequireUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := UserID(r.Context()); !ok {
+			http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// loadSession puts the signed-in user and session in the request context for
+// every route of the app. A visitor with no valid session but a valid
+// remember-me cookie gets a new session, and the cookie's validator rotates.
+func (m *Module) loadSession(next http.Handler) http.Handler {
+	authed := fauth.SessionMiddleware(m.cookie)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := m.cookie.AuthenticateSession(r); err != nil {
+			if ck, cerr := r.Cookie(rememberCookie); cerr == nil {
+				r = m.restoreRemembered(w, r, ck.Value)
+			}
+		}
+		authed.ServeHTTP(w, r)
+	})
+}
+
+func (m *Module) restoreRemembered(w http.ResponseWriter, r *http.Request, value string) *http.Request {
+	id, next, exp, ok, err := m.svc.UseRemember(r.Context(), value)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "auth: remember-me failed", "error", err)
+		return r
+	}
+	if !ok {
+		m.clearCookie(w, rememberCookie, "/")
+		return r
+	}
+	user, err := m.svc.UserByID(r.Context(), id)
+	if err != nil {
+		m.clearCookie(w, rememberCookie, "/")
+		return r
+	}
+	if err := m.cookie.LoginSession(w, r, fauth.Session{Subject: user.Subject(), Data: map[string]string{"email": user.Email}, AMR: []string{"remember"}}); err != nil {
+		slog.ErrorContext(r.Context(), "auth: remember-me session failed", "error", err)
+		return r
+	}
+	m.setRemember(w, next, exp)
+	// The session cookie was just set on the response; hand it to this request
+	// too, so the handlers behind see the user.
+	fresh := (&http.Response{Header: http.Header{"Set-Cookie": w.Header().Values("Set-Cookie")}}).Cookies()
+	old := r.Cookies()
+	r = r.Clone(r.Context())
+	r.Header.Del("Cookie")
+	for _, c := range old {
+		if c.Name != sessionCookie {
+			r.AddCookie(c)
+		}
+	}
+	for _, c := range fresh {
+		if c.Name == sessionCookie {
+			r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+		}
+	}
+	return r
+}
+
+func (m *Module) setRemember(w http.ResponseWriter, value string, exp time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name: rememberCookie, Value: value, Path: "/", Expires: exp, MaxAge: int(time.Until(exp).Seconds()),
+		HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (m *Module) clearCookie(w http.ResponseWriter, name, path string) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: path, MaxAge: -1, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
+}
+
+// safeNext keeps a post-login redirect on this site.
+func safeNext(next, def string) string {
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n") {
+		return def
+	}
+	return next
+}
+
+// startSession signs the user in: a new session id, with the client's IP
+// and User-Agent recorded, and a remember-me cookie when asked for.
+func (m *Module) startSession(w http.ResponseWriter, r *http.Request, user User, amr []string, remember bool) error {
+	sess := fauth.Session{Subject: user.Subject(), Data: map[string]string{"email": user.Email}, AMR: amr}
+	if err := m.cookie.LoginSession(w, r, sess); err != nil {
+		return err
+	}
+	if !remember {
+		return nil
+	}
+	value, exp, err := m.svc.IssueRemember(r.Context(), user.ID)
+	if err != nil {
+		return err
+	}
+	m.setRemember(w, value, exp)
+	return nil
+}
+
+type mfaPending struct {
+	UserID   int64    `json:"u"`
+	AMR      []string `json:"a"`
+	Remember bool     `json:"r"`
+	Next     string   `json:"n"`
+}
+
+// completeLogin signs the user in, or, when they have two-factor on, parks
+// the first factor in a short-lived sealed cookie and sends them to the code
+// page. It writes the response.
+func (m *Module) completeLogin(w http.ResponseWriter, r *http.Request, row UsersRow, method string, remember bool, next string) {
+	user := toUser(row)
+	if row.TotpEnabled {
+		tok, err := m.sealer.Seal("mfa", mfaPending{UserID: row.ID, AMR: []string{method}, Remember: remember, Next: next}, mfaTTL)
+		if err != nil {
+			m.fail(w, r, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: mfaCookie, Value: tok, Path: "/auth", MaxAge: int(mfaTTL.Seconds()), HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
+		http.Redirect(w, r, "/auth/mfa/challenge", http.StatusSeeOther)
+		return
+	}
+	if err := m.startSession(w, r, user, []string{method}, remember); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// signedLink returns an absolute, signed URL for path and query.
+func (m *Module) signedLink(path string, q url.Values, ttl time.Duration) (string, error) {
+	return m.signer.Sign(m.cfg.baseURL+path+"?"+q.Encode(), ttl)
+}
+
+// deliver sends mail in the background, so that a response takes the same
+// time whether or not an address has an account.
+func (m *Module) deliver(msg func(ctx context.Context) (mail.Message, error)) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, err := msg(ctx)
+		if err == nil {
+			out.From = m.cfg.from
+			err = m.mailer.Send(ctx, out)
+		}
+		if err != nil {
+			slog.Error("auth: sending email failed", "error", err)
+		}
+	}()
+}
+
+func (m *Module) verifyMail(to string, userID int64) {
+	m.deliver(func(ctx context.Context) (mail.Message, error) {
+		link, err := m.signedLink("/auth/verify-email", url.Values{"uid": {strconv.FormatInt(userID, 10)}}, verifyTTL)
+		if err != nil {
+			return mail.Message{}, err
+		}
+		html, err := mail.RenderHTML(ctx, emails.VerifyEmail{Subject: "Verify your email", AppName: m.cfg.appName, URL: link})
+		return mail.Message{To: []string{to}, Subject: "Verify your email", HTML: html, Text: "Verify your email address for " + m.cfg.appName + ": " + link}, err
+	})
+}
+
+// throttled reports whether key from this client is over its limit and, when
+// it is, answers 429. Each call to hit counts one attempt.
+func (m *Module) throttled(w http.ResponseWriter, r *http.Request, key string) bool {
+	wait, err := m.throttle.Allow(r.Context(), key, fauth.ClientIP(r))
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, fauth.ErrTooManyAttempts) {
+		m.fail(w, r, err)
+		return true
+	}
+	secs := int(wait.Seconds()) + 1
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	m.message(w, r, http.StatusTooManyRequests, "Too many attempts", "Wait "+strconv.Itoa(secs/60+1)+" minute(s), then try again.", "", "")
+	return true
+}
+
+func (m *Module) hit(r *http.Request, key string) {
+	if err := m.throttle.RecordFailure(r.Context(), key, fauth.ClientIP(r)); err != nil {
+		slog.ErrorContext(r.Context(), "auth: throttle failed", "error", err)
+	}
+}
+
+func (m *Module) registerForm(w http.ResponseWriter, r *http.Request) {
+	m.render(w, r, http.StatusOK, views.Register{Common: m.common(r)})
+}
+
+func (m *Module) register(w http.ResponseWriter, r *http.Request) {
+	email := r.PostFormValue("email")
+	if m.throttled(w, r, "register") {
+		return
+	}
+	m.hit(r, "register")
+	user, err := m.svc.Register(r.Context(), email, r.PostFormValue("password"))
+	switch {
+	case errors.Is(err, ErrEmailTaken), errors.Is(err, ErrInvalidEmail), errors.Is(err, ErrWeakPassword):
+		c := m.common(r)
+		c.Error = err.Error()
+		m.render(w, r, http.StatusUnprocessableEntity, views.Register{Common: c, Email: email})
+		return
+	case err != nil:
+		m.fail(w, r, err)
+		return
+	}
+	m.verifyMail(user.Email, user.ID)
+	if err := m.startSession(w, r, user, []string{"pwd"}, false); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/auth/account?notice=registered", http.StatusSeeOther)
+}
+
+func (m *Module) loginForm(w http.ResponseWriter, r *http.Request) {
+	m.render(w, r, http.StatusOK, m.loginView(r, "", ""))
+}
+
+func (m *Module) login(w http.ResponseWriter, r *http.Request) {
+	email, password := r.PostFormValue("email"), r.PostFormValue("password")
+	next := safeNext(r.PostFormValue("next"), m.cfg.home)
+	if m.throttled(w, r, email) {
+		return
+	}
+	row, err := m.svc.Authenticate(r.Context(), email, password)
+	if errors.Is(err, ErrBadCredentials) {
+		m.hit(r, email)
+		v := m.loginView(r, email, err.Error())
+		m.render(w, r, http.StatusUnauthorized, v)
+		return
+	}
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if !row.TotpEnabled {
+		_ = m.throttle.Reset(r.Context(), email, fauth.ClientIP(r))
+	}
+	m.completeLogin(w, r, row, "pwd", r.PostFormValue("remember") == "on", next)
+}
+
+func (m *Module) logout(w http.ResponseWriter, r *http.Request) {
+	if ck, err := r.Cookie(rememberCookie); err == nil {
+		if err := m.svc.RevokeRemember(r.Context(), ck.Value); err != nil {
+			m.fail(w, r, err)
+			return
+		}
+	}
+	m.clearCookie(w, rememberCookie, "/")
+	if err := m.cookie.Logout(w, r); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/auth/login?notice=signed_out", http.StatusSeeOther)
+}
+
+func (m *Module) verifyEmail(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.URL.Query().Get("uid"), 10, 64)
+	if err != nil || m.signer.Verify(r) != nil {
+		m.message(w, r, http.StatusBadRequest, "Link not valid", ErrBadLink.Error(), "/auth/account", "Request a new one from your account")
+		return
+	}
+	if err := m.svc.MarkEmailVerified(r.Context(), id); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	m.message(w, r, http.StatusOK, "Email verified", "Thanks. Your address is confirmed.", "/auth/account", "Go to your account")
+}
+
+func (m *Module) resendVerification(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	key := "verify:" + strconv.FormatInt(id, 10)
+	if m.throttled(w, r, key) {
+		return
+	}
+	m.hit(r, key)
+	user, err := m.svc.UserByID(r.Context(), id)
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if !user.EmailVerified {
+		m.verifyMail(user.Email, user.ID)
+	}
+	http.Redirect(w, r, "/auth/account?notice=verification_sent", http.StatusSeeOther)
+}
+
+func (m *Module) forgotForm(w http.ResponseWriter, r *http.Request) {
+	m.render(w, r, http.StatusOK, views.ForgotPassword{Common: m.common(r)})
+}
+
+func (m *Module) forgot(w http.ResponseWriter, r *http.Request) {
+	email := strings.ToLower(strings.TrimSpace(r.PostFormValue("email")))
+	if m.throttled(w, r, "forgot:"+email) {
+		return
+	}
+	m.hit(r, "forgot:"+email)
+	if row, err := m.svc.userByEmail(r.Context(), email); err == nil {
+		m.deliver(func(ctx context.Context) (mail.Message, error) {
+			nonce, err := m.svc.issueLink(ctx, row.ID, purposeReset, linkTTL)
+			if err != nil {
+				return mail.Message{}, err
+			}
+			link, err := m.signedLink("/auth/reset-password", url.Values{"uid": {strconv.FormatInt(row.ID, 10)}, "n": {nonce}}, linkTTL)
+			if err != nil {
+				return mail.Message{}, err
+			}
+			html, err := mail.RenderHTML(ctx, emails.ResetPassword{Subject: "Reset your password", AppName: m.cfg.appName, URL: link})
+			return mail.Message{To: []string{row.Email}, Subject: "Reset your password", HTML: html, Text: "Reset your " + m.cfg.appName + " password (the link works once, for an hour): " + link}, err
+		})
+	} else if !errors.Is(err, nock.ErrNotFound) {
+		m.fail(w, r, err)
+		return
+	}
+	m.render(w, r, http.StatusOK, views.ForgotPassword{Common: m.common(r), Sent: true})
+}
+
+// resetLink checks a reset link's signature and returns its user and nonce.
+func (m *Module) resetLink(r *http.Request) (int64, string, bool) {
+	q := r.URL.Query()
+	id, err := strconv.ParseInt(q.Get("uid"), 10, 64)
+	if err != nil || q.Get("n") == "" || m.signer.Verify(r) != nil {
+		return 0, "", false
+	}
+	return id, q.Get("n"), true
+}
+
+func (m *Module) resetForm(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := m.resetLink(r); !ok {
+		m.message(w, r, http.StatusBadRequest, "Link not valid", ErrBadLink.Error(), "/auth/forgot-password", "Request a new link")
+		return
+	}
+	m.render(w, r, http.StatusOK, views.ResetPassword{Common: m.common(r), Action: "/auth/reset-password?" + r.URL.RawQuery})
+}
+
+func (m *Module) reset(w http.ResponseWriter, r *http.Request) {
+	id, nonce, ok := m.resetLink(r)
+	if !ok {
+		m.message(w, r, http.StatusBadRequest, "Link not valid", ErrBadLink.Error(), "/auth/forgot-password", "Request a new link")
+		return
+	}
+	password := r.PostFormValue("password")
+	if err := checkPassword(password); err != nil || password != r.PostFormValue("confirm") {
+		c := m.common(r)
+		c.Error = ErrWeakPassword.Error()
+		if err == nil {
+			c.Error = "The two passwords differ."
+		}
+		m.render(w, r, http.StatusUnprocessableEntity, views.ResetPassword{Common: c, Action: "/auth/reset-password?" + r.URL.RawQuery})
+		return
+	}
+	used, err := m.svc.consumeLink(r.Context(), id, purposeReset, nonce)
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if !used {
+		m.message(w, r, http.StatusBadRequest, "Link not valid", ErrBadLink.Error(), "/auth/forgot-password", "Request a new link")
+		return
+	}
+	if err := m.svc.SetPassword(r.Context(), id, password); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	user, _ := m.svc.UserByID(r.Context(), id)
+	if err := m.svc.MarkEmailVerified(r.Context(), id); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if err := m.cookie.RevokeUser(r.Context(), user.Subject()); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if err := m.svc.RevokeAllRemember(r.Context(), id); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/auth/login?notice=password_reset", http.StatusSeeOther)
+}
+
+func (m *Module) magicForm(w http.ResponseWriter, r *http.Request) {
+	m.render(w, r, http.StatusOK, views.MagicLink{Common: m.common(r)})
+}
+
+func (m *Module) magic(w http.ResponseWriter, r *http.Request) {
+	email := strings.ToLower(strings.TrimSpace(r.PostFormValue("email")))
+	if m.throttled(w, r, "magic:"+email) {
+		return
+	}
+	m.hit(r, "magic:"+email)
+	if row, err := m.svc.userByEmail(r.Context(), email); err == nil {
+		m.deliver(func(ctx context.Context) (mail.Message, error) {
+			nonce, err := m.svc.issueLink(ctx, row.ID, purposeMagic, magicTTL)
+			if err != nil {
+				return mail.Message{}, err
+			}
+			link, err := m.signedLink("/auth/magic-link/callback", url.Values{"uid": {strconv.FormatInt(row.ID, 10)}, "n": {nonce}}, magicTTL)
+			if err != nil {
+				return mail.Message{}, err
+			}
+			html, err := mail.RenderHTML(ctx, emails.MagicLink{Subject: "Your sign-in link", AppName: m.cfg.appName, URL: link})
+			return mail.Message{To: []string{row.Email}, Subject: "Your sign-in link", HTML: html, Text: "Sign in to " + m.cfg.appName + " (the link works once, for 15 minutes): " + link}, err
+		})
+	} else if !errors.Is(err, nock.ErrNotFound) {
+		m.fail(w, r, err)
+		return
+	}
+	m.render(w, r, http.StatusOK, views.MagicLink{Common: m.common(r), Sent: true})
+}
+
+func (m *Module) magicCallback(w http.ResponseWriter, r *http.Request) {
+	id, nonce, ok := m.resetLink(r)
+	bad := func() {
+		m.message(w, r, http.StatusBadRequest, "Link not valid", ErrBadLink.Error(), "/auth/magic-link", "Request a new link")
+	}
+	if !ok {
+		bad()
+		return
+	}
+	used, err := m.svc.consumeLink(r.Context(), id, purposeMagic, nonce)
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if !used {
+		bad()
+		return
+	}
+	row, err := m.svc.userRow(r.Context(), Users.ID.Eq(id))
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if err := m.svc.MarkEmailVerified(r.Context(), id); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	m.completeLogin(w, r, row, "email", false, m.cfg.home)
+}
+
+func (m *Module) mfaSetupForm(w http.ResponseWriter, r *http.Request) {
+	m.mfaSetupPage(w, r, http.StatusOK, "")
+}
+
+func (m *Module) mfaSetupPage(w http.ResponseWriter, r *http.Request, status int, errText string) {
+	id, _ := UserID(r.Context())
+	row, err := m.svc.userRow(r.Context(), Users.ID.Eq(id))
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	c := m.common(r)
+	if row.TotpEnabled {
+		m.message(w, r, http.StatusOK, "Two-factor is on", "Turn it off from your account page.", "/auth/account", "Back to your account")
+		return
+	}
+	secret := ""
+	if row.TotpSecret != nil {
+		secret = *row.TotpSecret
+	} else if secret, err = m.svc.BeginTOTP(r.Context(), id); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	svg, err := totp.QRCodeSVG(m.svc.totp.URI(m.cfg.appName, row.Email, secret))
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	c.Error = errText
+	m.render(w, r, status, views.MfaSetup{Common: c, QR: svg, Secret: secret})
+}
+
+func (m *Module) mfaSetup(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	key := "mfa-setup:" + strconv.FormatInt(id, 10)
+	if m.throttled(w, r, key) {
+		return
+	}
+	row, err := m.svc.userRow(r.Context(), Users.ID.Eq(id))
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	codes, err := m.svc.ConfirmTOTP(r.Context(), row, r.PostFormValue("code"))
+	if errors.Is(err, totp.ErrInvalidCode) || errors.Is(err, totp.ErrReplayed) {
+		m.hit(r, key)
+		m.mfaSetupPage(w, r, http.StatusUnprocessableEntity, "That code is not right. Try the next one.")
+		return
+	}
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	m.render(w, r, http.StatusOK, views.MfaCodes{Common: m.common(r), Codes: codes})
+}
+
+func (m *Module) mfaChallengeForm(w http.ResponseWriter, r *http.Request) {
+	if _, ok := m.pending(r); !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+		return
+	}
+	m.render(w, r, http.StatusOK, views.MfaChallenge{Common: m.common(r)})
+}
+
+func (m *Module) pending(r *http.Request) (mfaPending, bool) {
+	var p mfaPending
+	ck, err := r.Cookie(mfaCookie)
+	if err != nil || m.sealer.Open("mfa", ck.Value, &p) != nil {
+		return p, false
+	}
+	return p, true
+}
+
+func (m *Module) mfaChallenge(w http.ResponseWriter, r *http.Request) {
+	p, ok := m.pending(r)
+	if !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+		return
+	}
+	key := "mfa:" + strconv.FormatInt(p.UserID, 10)
+	if m.throttled(w, r, key) {
+		return
+	}
+	row, err := m.svc.userRow(r.Context(), Users.ID.Eq(p.UserID))
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	code := strings.TrimSpace(r.PostFormValue("code"))
+	amr := append(p.AMR, "otp")
+	good := false
+	if len(strings.ReplaceAll(code, " ", "")) == 6 {
+		switch err := m.svc.CheckTOTP(r.Context(), row, code); {
+		case err == nil:
+			good = true
+		case !errors.Is(err, totp.ErrInvalidCode) && !errors.Is(err, totp.ErrReplayed):
+			m.fail(w, r, err)
+			return
+		}
+	} else {
+		if good, err = m.svc.UseRecoveryCode(r.Context(), row.ID, code); err != nil {
+			m.fail(w, r, err)
+			return
+		}
+		amr = append(p.AMR, "recovery")
+	}
+	if !good {
+		m.hit(r, key)
+		c := m.common(r)
+		c.Error = "That code is not right."
+		m.render(w, r, http.StatusUnauthorized, views.MfaChallenge{Common: c})
+		return
+	}
+	_ = m.throttle.Reset(r.Context(), key, fauth.ClientIP(r))
+	m.clearCookie(w, mfaCookie, "/auth")
+	if err := m.startSession(w, r, toUser(row), amr, p.Remember); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, safeNext(p.Next, m.cfg.home), http.StatusSeeOther)
+}
+
+func (m *Module) mfaDisable(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	key := "mfa-disable:" + strconv.FormatInt(id, 10)
+	if m.throttled(w, r, key) {
+		return
+	}
+	row, err := m.svc.userRow(r.Context(), Users.ID.Eq(id))
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	proved := false
+	if row.PasswordHash != nil {
+		proved = m.svc.VerifyPassword(row, r.PostFormValue("password"))
+	} else {
+		proved = m.svc.CheckTOTP(r.Context(), row, r.PostFormValue("code")) == nil
+	}
+	if !proved {
+		m.hit(r, key)
+		m.message(w, r, http.StatusForbidden, "Not confirmed", "Enter your current password to turn two-factor off.", "/auth/account", "Back to your account")
+		return
+	}
+	if err := m.svc.DisableTOTP(r.Context(), id); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/auth/account?notice=mfa_disabled", http.StatusSeeOther)
+}
+
+func (m *Module) account(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	user, err := m.svc.UserByID(r.Context(), id)
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	left, err := m.svc.RecoveryCodesLeft(r.Context(), id)
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	v := views.Account{Common: m.common(r), Email: user.Email, Verified: user.EmailVerified, TOTP: user.TOTPEnabled, HasPassword: user.HasPassword, RecoveryLeft: left}
+[[- if .Social]]
+	if err := m.accountSocial(r, id, &v); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+[[- end]]
+[[- if .Passkeys]]
+	if err := m.accountPasskeys(r, id, &v); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+[[- end]]
+	m.render(w, r, http.StatusOK, v)
+}
+
+func (m *Module) sessions(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	list, err := m.cookie.ListSessions(r.Context(), strconv.FormatInt(id, 10))
+	if err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	v := views.Sessions{Common: m.common(r)}
+	for _, s := range list {
+		v.Devices = append(v.Devices, views.Device{
+			Current: s.Current, IP: s.IP, UserAgent: s.UserAgent,
+			LastSeen: s.LastSeenAt.Format("2006-01-02 15:04 MST"), Signed: s.CreatedAt.Format("2006-01-02 15:04 MST"),
+		})
+	}
+	m.render(w, r, http.StatusOK, v)
+}
+
+// revokeOthers signs every other device out: their sessions and their
+// remember-me tokens. This device keeps its session, and its remember-me
+// cookie if it has one.
+func (m *Module) revokeOthers(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	sess, ok := fauth.SessionFromContext(r.Context())
+	if !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+		return
+	}
+	if err := m.cookie.RevokeOthers(r.Context(), strconv.FormatInt(id, 10), sess.ID); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if err := m.svc.RevokeAllRemember(r.Context(), id); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	if _, err := r.Cookie(rememberCookie); err == nil {
+		value, exp, err := m.svc.IssueRemember(r.Context(), id)
+		if err != nil {
+			m.fail(w, r, err)
+			return
+		}
+		m.setRemember(w, value, exp)
+	}
+	http.Redirect(w, r, "/auth/sessions?notice=sessions_revoked", http.StatusSeeOther)
+}
+
+func (m *Module) loginView(r *http.Request, email, errText string) views.Login {
+	c := m.common(r)
+	c.Error = errText
+	v := views.Login{Common: c, Email: email, Next: safeNext(r.FormValue("next"), "")}
+[[- if .Social]]
+	v.Providers = m.providerNames()
+[[- end]]
+[[- if .Passkeys]]
+	v.Passkeys = true
+[[- end]]
+	return v
+}

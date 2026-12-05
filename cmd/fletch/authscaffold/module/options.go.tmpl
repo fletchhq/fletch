@@ -1,0 +1,39 @@
+package auth
+
+import fauth "github.com/fletchhq/fletch/auth"
+
+type config struct {
+	appName    string
+	baseURL    string
+	from       string
+	home       string
+	secret     []byte
+	production bool
+	hasher     *fauth.PasswordHasher
+}
+
+// Option configures New.
+type Option func(*config)
+
+// WithSecret sets the signing secret, at least 32 bytes. Default: the
+// AUTH_SECRET environment variable.
+func WithSecret(secret []byte) Option { return func(c *config) { c.secret = secret } }
+
+// WithBaseURL sets the public base URL that emailed links start with.
+// Default: APP_URL. A URL that starts with http:// also turns off the
+// Secure flag of the cookies, for local development.
+func WithBaseURL(u string) Option { return func(c *config) { c.baseURL = u } }
+
+// WithAppName sets the name that pages and emails show.
+func WithAppName(name string) Option { return func(c *config) { c.appName = name } }
+
+// WithMailFrom sets the From address of the emails. Default: MAIL_FROM.
+func WithMailFrom(from string) Option { return func(c *config) { c.from = from } }
+
+// WithHomePath sets where a sign-in lands when the visitor was not sent
+// here from another page. Default: /.
+func WithHomePath(p string) Option { return func(c *config) { c.home = p } }
+
+// WithPasswordHasher sets the Argon2id hasher, for example with a cheaper
+// cost in tests.
+func WithPasswordHasher(h *fauth.PasswordHasher) Option { return func(c *config) { c.hasher = h } }

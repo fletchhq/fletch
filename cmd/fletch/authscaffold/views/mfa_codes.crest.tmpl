@@ -1,0 +1,12 @@
+<layouts.App title="Your recovery codes">
+  <section class="auth">
+    <h1>Your recovery codes</h1>
+    <p>Two-factor is on. Keep these codes somewhere safe: each one works once if you lose your authenticator. They are not shown again.</p>
+    <ul class="auth-codes">
+      {for _, c := range m.Codes key c}
+      <li><code>{c}</code></li>
+      {/for}
+    </ul>
+    <p><a href="/auth/account">Back to your account</a></p>
+  </section>
+</layouts.App>

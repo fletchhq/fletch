@@ -1,0 +1,139 @@
+// Package views holds the templates of the auth module. Each page is a
+// struct here and a .crest file beside it; fletch gen compiles them.
+package views
+
+import (
+	"context"
+	"io"
+	"strconv"
+
+	"github.com/fletchhq/fletch/crest"
+
+	_ "[[.Module]]/[[.Layouts]]"
+)
+
+// Common is what every page shows: the app name, the CSRF token that forms
+// send back, and a notice or an error.
+type Common struct {
+	AppName string
+	CSRF    string
+	Error   string
+	Notice  string
+}
+
+// Register is the sign-up page.
+type Register struct {
+	Common
+	Email string
+}
+
+// Login is the sign-in page.
+type Login struct {
+	Common
+	Email string
+	Next  string
+	// Providers are the social sign-in providers to offer.
+	Providers []string
+	// Passkeys offers sign-in with a passkey.
+	Passkeys bool
+}
+
+// ForgotPassword asks for the address to send a reset link to.
+type ForgotPassword struct {
+	Common
+	Sent bool
+}
+
+// ResetPassword is the new-password form behind a reset link. Action is the
+// signed URL the form posts to.
+type ResetPassword struct {
+	Common
+	Action string
+}
+
+// MagicLink asks for the address to send a sign-in link to.
+type MagicLink struct {
+	Common
+	Sent bool
+}
+
+// Message is a page with a heading, a line of text, and an optional link.
+type Message struct {
+	Common
+	Heading  string
+	Body     string
+	Href     string
+	LinkText string
+}
+
+// QRCode renders the SVG of a QR code. The markup comes from totp.QRCodeSVG,
+// never from a request, so it is written unescaped.
+type QRCode struct {
+	SVG string
+}
+
+// Render implements crest.Component.
+func (q QRCode) Render(ctx context.Context, w io.Writer) error {
+	return crest.RawString(q.SVG).Render(ctx, w)
+}
+
+// MfaSetup shows the QR code and secret of a new authenticator.
+type MfaSetup struct {
+	Common
+	QR     string
+	Secret string
+}
+
+// MfaCodes shows the recovery codes once.
+type MfaCodes struct {
+	Common
+	Codes []string
+}
+
+// MfaChallenge asks for a code from the authenticator or a recovery code.
+type MfaChallenge struct {
+	Common
+}
+
+// Device is one signed-in browser on the sessions page.
+type Device struct {
+	Current   bool
+	IP        string
+	UserAgent string
+	LastSeen  string
+	Signed    string
+}
+
+// Sessions lists the user's signed-in devices.
+type Sessions struct {
+	Common
+	Devices []Device
+}
+
+// Provider is a social provider on the account page.
+type Provider struct {
+	Name   string
+	Linked bool
+}
+
+// Passkey is a registered passkey on the account page.
+type Passkey struct {
+	ID    int64
+	Name  string
+	Added string
+}
+
+// Account is the account page.
+type Account struct {
+	Common
+	Email        string
+	Verified     bool
+	HasPassword  bool
+	TOTP         bool
+	RecoveryLeft int
+	Providers    []Provider
+	Passkeys     []Passkey
+}
+
+// IDString is the passkey's id as a URL segment.
+func (k Passkey) IDString() string { return strconv.FormatInt(k.ID, 10) }

@@ -1,0 +1,13 @@
+<layouts.App title="Create your account">
+  <section class="auth">
+    <h1>Create your account</h1>
+    {if r.Error != ""}<p class="auth-error" role="alert">{r.Error}</p>{/if}
+    <form method="post" action="/auth/register">
+      <input type="hidden" name="_csrf" value={r.CSRF}>
+      <label>Email <input type="email" name="email" value={r.Email} autocomplete="email" required></label>
+      <label>Password <input type="password" name="password" autocomplete="new-password" minlength="10" maxlength="128" required></label>
+      <button type="submit">Create account</button>
+    </form>
+    <p><a href="/auth/login">Already have an account? Sign in</a></p>
+  </section>
+</layouts.App>
