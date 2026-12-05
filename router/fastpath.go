@@ -2,6 +2,7 @@ package router
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"net/http"
 	"sync"
@@ -26,6 +27,49 @@ func putBuffer(b *bytes.Buffer) {
 type jsonEncoder struct {
 	buf bytes.Buffer
 	enc *json.Encoder
+	// out holds an encoding appended by a JSONAppender.
+	out []byte
+}
+
+// JSONAppender is a type that encodes itself as JSON without reflection,
+// such as one router/jsongen generates AppendJSON for. AppendJSON appends
+// exactly what encoding/json.Marshal returns for the value, and panics
+// with Marshal's error where Marshal fails. Ctx.JSON and the typed JSON
+// routes use it for a value that has no MarshalJSON or MarshalText, which
+// encoding/json would call instead.
+type JSONAppender interface {
+	AppendJSON(dst []byte) []byte
+}
+
+// asAppender returns v as a JSONAppender when encoding/json would encode
+// it the same way.
+func asAppender(v any) (JSONAppender, bool) {
+	a, ok := v.(JSONAppender)
+	if !ok {
+		return nil, false
+	}
+	if _, m := v.(json.Marshaler); m {
+		return nil, false
+	}
+	if _, m := v.(encoding.TextMarshaler); m {
+		return nil, false
+	}
+	return a, true
+}
+
+// appendJSON calls a.AppendJSON, turning the panic it reports a Marshal
+// error with into that error.
+func appendJSON(a JSONAppender, dst []byte) (b []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(error)
+			if !ok {
+				panic(r)
+			}
+			err = e
+		}
+	}()
+	return a.AppendJSON(dst), nil
 }
 
 var jsonPool = sync.Pool{New: func() any {
@@ -42,6 +86,15 @@ func encodeJSON(v any) (*jsonEncoder, []byte, error) {
 		return nil, raw, nil
 	}
 	e := jsonPool.Get().(*jsonEncoder)
+	if a, ok := asAppender(v); ok {
+		out, err := appendJSON(a, e.out[:0])
+		e.out = out
+		if err != nil {
+			e.release()
+			return nil, nil, err
+		}
+		return e, out, nil
+	}
 	if err := e.enc.Encode(v); err != nil {
 		e.release()
 		return nil, nil, err
@@ -51,10 +104,11 @@ func encodeJSON(v any) (*jsonEncoder, []byte, error) {
 }
 
 func (e *jsonEncoder) release() {
-	if e == nil || e.buf.Cap() > maxPooledBuffer {
+	if e == nil || e.buf.Cap() > maxPooledBuffer || cap(e.out) > maxPooledBuffer {
 		return
 	}
 	e.buf.Reset()
+	e.out = e.out[:0]
 	jsonPool.Put(e)
 }
 

@@ -365,6 +365,9 @@ func (b *devBuilder) build(ctx context.Context) (launch, []ax.Diagnostic, error)
 	if err := genBinders([]string{"./..."}); err != nil {
 		return launch{}, nil, fmt.Errorf("fletch gen (binders): %w", err)
 	}
+	if err := genJSONEncoders([]string{"./..."}); err != nil {
+		return launch{}, nil, fmt.Errorf("fletch gen (JSON encoders): %w", err)
+	}
 	var out, errOut bytes.Buffer
 	code, err := runCompiler(ctx, []string{"compile", "--json", "./..."}, &out, &errOut, b.log)
 	if err != nil {

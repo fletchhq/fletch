@@ -605,3 +605,19 @@ func main() {
 		t.Fatalf("ax inspect commands: exit %d %q %q", code, out, errOut)
 	}
 }
+
+func TestGenWritesJSONEncoders(t *testing.T) {
+	dir := fletchApp(t, map[string]string{
+		"api/rows.go": "package api\n\n// Row is a response.\n//\n//fletch:json\ntype Row struct {\n\tID int `json:\"id\"`\n}\n",
+	})
+	if _, errOut, code := runCLI(t, "gen"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "api", "fletch_json.go"))
+	if err != nil || !bytes.Contains(b, []byte("func (v Row) AppendJSON(dst []byte) []byte")) {
+		t.Fatalf("encoder: %v\n%s", err, b)
+	}
+	if watchedFile("api/fletch_json.go") {
+		t.Error("the dev watcher rebuilds on its own generated encoders")
+	}
+}

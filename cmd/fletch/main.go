@@ -347,8 +347,9 @@ func orNone(s []string) string {
 
 const pluginsFile = "fletch.plugins.go"
 
-// gen writes app/commands/commands_gen.go and router binders for the Go
-// packages in dirs, compiles their
+// gen writes app/commands/commands_gen.go, router binders, and the
+// AppendJSON methods of //fletch:json types for the Go packages in dirs,
+// compiles their
 // templates, and runs Bob when bobgen.yaml exists. With a fletch.plugins.go
 // in the working directory templates go through the app's own compiler,
 // built into .fletch/bin and rebuilt only when its inputs change; without
@@ -369,6 +370,10 @@ func gen(ctx context.Context, dirs []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if err := genBinders(dirs); err != nil {
+		fmt.Fprintln(stderr, "fletch gen:", err)
+		return 1
+	}
+	if err := genJSONEncoders(dirs); err != nil {
 		fmt.Fprintln(stderr, "fletch gen:", err)
 		return 1
 	}
