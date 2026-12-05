@@ -23,6 +23,13 @@ type FastExchange interface {
 	ResponseWriter() http.ResponseWriter
 }
 
+// FastHostExchange is a FastExchange that knows its request host, the Host
+// header or HTTP/2 :authority as sent. ServeFast needs it on a router with
+// Host groups; an exchange without it is left to ServeHTTP.
+type FastHostExchange interface {
+	Host() string
+}
+
 // FastScope does, on ServeFast, what the middleware added with
 // UseFastBypass does on ServeHTTP.
 type FastScope interface {
@@ -60,21 +67,37 @@ func onlyBypassed(sc *scope) bool {
 // ServeFast serves x when its route can run without net/http types: a
 // typed route (GetJSON, GetText, GetHTML, and the rest) whose middleware
 // were all added with UseFastBypass, on a router without an Observer.
-// scope stands in for those middleware; nil means none. For any other
-// request it returns false having done nothing, and the caller serves the
-// request with ServeHTTP.
+// scope stands in for those middleware; nil means none. On a router with
+// Host groups, x must also be a FastHostExchange; it is matched by host as
+// ServeHTTP matches it, and an invalid host is left to ServeHTTP's 400. For
+// any other request it returns false having done nothing, and the caller
+// serves the request with ServeHTTP.
 func (rt *Router) ServeFast(x FastExchange, scope FastScope) (served bool) {
 	s := rt.st
 	s.freeze()
 	if s.observer != nil {
 		return false
 	}
-	root := s.trees[x.Method()]
-	if root == nil {
-		return false
+	var c *Ctx
+	var r *route
+	if s.hosts != nil {
+		hx, ok := x.(FastHostExchange)
+		if !ok {
+			return false
+		}
+		c = s.acquire(nil, nil)
+		g, ok := s.matchHost(c, hx.Host())
+		if ok {
+			r, _ = s.findHosted(g, x.Method(), x.Path(), c)
+		}
+	} else {
+		root := s.trees[x.Method()]
+		if root == nil {
+			return false
+		}
+		c = s.acquire(nil, nil)
+		r = root.find(x.Path(), c)
 	}
-	c := s.acquire(nil, nil)
-	r := root.find(x.Path(), c)
 	if r == nil || !r.fast {
 		s.release(c)
 		return false

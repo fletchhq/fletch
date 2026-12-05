@@ -22,7 +22,7 @@ type Context struct {
 	c   *conn
 	req *request
 
-	method, path, rawQuery string
+	method, path, rawQuery, host string
 
 	status  int
 	ctype   string
@@ -44,7 +44,7 @@ type kv struct{ key, value string }
 
 func (x *Context) reset(c *conn, req *request) {
 	x.c, x.req = c, req
-	x.method, x.path, x.rawQuery = "", "", ""
+	x.method, x.path, x.rawQuery, x.host = "", "", "", ""
 	x.status, x.ctype = 0, ""
 	clear(x.hdrs)
 	x.hdrs = x.hdrs[:0]
@@ -80,6 +80,23 @@ func (x *Context) Path() string {
 		x.splitTarget()
 	}
 	return x.path
+}
+
+// Host returns the request host as the Host header sent it, or the host of
+// an absolute-form request target when there is no Host header, as the
+// net/http adapter sets Request.Host. It is "" for an HTTP/1.0 request with
+// neither.
+func (x *Context) Host() string {
+	if x.host == "" {
+		if len(x.req.host) > 0 {
+			x.host = string(x.req.host)
+		} else if len(x.req.target) > 0 && x.req.target[0] != '/' {
+			if u := parseTarget(x.Method(), string(x.req.target)); u != nil {
+				x.host = u.Host
+			}
+		}
+	}
+	return x.host
 }
 
 // RawQuery returns the query string, without the '?', still encoded.
