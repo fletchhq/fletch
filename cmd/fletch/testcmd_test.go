@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,5 +93,48 @@ func TestTestEvalsSavesAndDiffs(t *testing.T) {
 	runs, _ := filepath.Glob(filepath.Join(app, ".fletch", "evals", "*.json"))
 	if len(runs) != 2 {
 		t.Errorf("runs = %v", runs)
+	}
+}
+
+func TestTestCmdParseArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		opts testOpts
+		fwd  []string
+	}{
+		{"unknown flag before pkg", []string{"-v", "./pkg"}, testOpts{tolerance: 0.05}, []string{"-v", "./pkg"}},
+		{"known flag, pkg, go flags after", []string{"--evals", "./pkg", "-run", "TestFoo", "-v"}, testOpts{evals: true, tolerance: 0.05}, []string{"./pkg", "-run", "TestFoo", "-v"}},
+		{"separator", []string{"--", "-v", "./pkg"}, testOpts{tolerance: 0.05}, []string{"-v", "./pkg"}},
+		{"separator keeps own-looking flags", []string{"--", "--json", "./pkg"}, testOpts{tolerance: 0.05}, []string{"--json", "./pkg"}},
+		{"all own flags", []string{"--evals", "--tolerance", "0.1", "--baseline", "foo.json", "--json", "./pkg", "-count=1"}, testOpts{evals: true, tolerance: 0.1, baseline: "foo.json", json: true}, []string{"./pkg", "-count=1"}},
+		{"equals forms", []string{"-evals=true", "-tolerance=0.2", "-baseline=b.json", "-json=false"}, testOpts{evals: true, tolerance: 0.2, baseline: "b.json"}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			o, fwd, err := parseTestArgs(c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if o != c.opts {
+				t.Errorf("opts = %+v, want %+v", o, c.opts)
+			}
+			if !slices.Equal(fwd, c.fwd) {
+				t.Errorf("fwd = %q, want %q", fwd, c.fwd)
+			}
+		})
+	}
+	for _, bad := range [][]string{{"--baseline"}, {"--tolerance", "x"}, {"-h"}} {
+		if _, _, err := parseTestArgs(bad); err == nil {
+			t.Errorf("%q: want error", bad)
+		}
+	}
+}
+
+func TestTestCmdHasPackage(t *testing.T) {
+	for in, want := range map[string]bool{"-v": false, "-run TestFoo": false, "-run TestFoo ./pkg": true, "-v ./pkg": true, "-count=1": false} {
+		if got := hasTestPackage(strings.Fields(in)); got != want {
+			t.Errorf("%q = %v, want %v", in, got, want)
+		}
 	}
 }

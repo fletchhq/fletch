@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -167,21 +169,21 @@ func collectEvalReports(dir, root string) (evalRun, error) {
 // testCmd runs go test; with --evals it runs the eval-tagged tests, keeps
 // the result in .fletch/evals, and fails on a failing or regressed case.
 func testCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fl := newFlags("test", stderr)
-	evals := fl.Bool("evals", false, "run the tests behind //go:build eval and compare with the last run")
-	baseline := fl.String("baseline", "", "with --evals: the run to compare with (default the newest in .fletch/evals)")
-	tol := fl.Float64("tolerance", 0.05, "with --evals: how far a score may fall before it counts as a regression")
-	asJSON := fl.Bool("json", false, "with --evals: print the comparison as JSON")
-	if err := fl.Parse(interspersed(args, "evals", "json")); err != nil {
+	o, goFwd, err := parseTestArgs(args)
+	if err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(stderr, "fletch test:", err)
+		}
 		fmt.Fprintln(stderr, testUsage)
 		return 2
 	}
+	evals, baseline, tol, asJSON := &o.evals, &o.baseline, &o.tolerance, &o.json
 	goArgs := []string{"test"}
 	if *evals {
 		goArgs = append(goArgs, "-tags", "eval", "-count=1")
 	}
-	goArgs = append(goArgs, fl.Args()...)
-	if !slices.ContainsFunc(fl.Args(), func(a string) bool { return !strings.HasPrefix(a, "-") }) {
+	goArgs = append(goArgs, goFwd...)
+	if !hasTestPackage(goFwd) {
 		goArgs = append(goArgs, "./...")
 	}
 	goOut := stdout
@@ -317,4 +319,84 @@ func printEvalDiff(w io.Writer, saved string, cur evalRun, d evalDiff) {
 	if d.GoTestFailed {
 		fmt.Fprintln(w, "go test failed")
 	}
+}
+
+type testOpts struct {
+	evals     bool
+	baseline  string
+	tolerance float64
+	json      bool
+}
+
+// parseTestArgs takes fletch test's own flags and returns everything else,
+// in order, for go test. Scanning for own flags stops at "--".
+func parseTestArgs(args []string) (testOpts, []string, error) {
+	o := testOpts{tolerance: 0.05}
+	var fwd []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			fwd = append(fwd, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			fwd = append(fwd, a)
+			continue
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		switch name {
+		case "h", "help":
+			return o, nil, flag.ErrHelp
+		case "evals", "json":
+			b := true
+			if hasVal {
+				var err error
+				if b, err = strconv.ParseBool(val); err != nil {
+					return o, nil, fmt.Errorf("invalid value %q for -%s", val, name)
+				}
+			}
+			if name == "evals" {
+				o.evals = b
+			} else {
+				o.json = b
+			}
+		case "baseline", "tolerance":
+			if !hasVal {
+				if i+1 >= len(args) {
+					return o, nil, fmt.Errorf("flag needs an argument: -%s", name)
+				}
+				i++
+				val = args[i]
+			}
+			if name == "baseline" {
+				o.baseline = val
+				break
+			}
+			f, err := strconv.ParseFloat(val, 64)
+			if err != nil {
+				return o, nil, fmt.Errorf("invalid value %q for -tolerance", val)
+			}
+			o.tolerance = f
+		default:
+			fwd = append(fwd, a)
+		}
+	}
+	return o, fwd, nil
+}
+
+var goTestValueFlags = []string{"run", "bench", "count", "cpu", "timeout", "tags", "parallel", "skip", "shuffle", "coverprofile", "covermode", "coverpkg", "benchtime", "list", "fuzz", "fuzztime", "o", "p", "mod", "vet", "ldflags", "gcflags", "exec", "outputdir", "blockprofile", "cpuprofile", "memprofile", "mutexprofile", "trace"}
+
+// hasTestPackage reports whether args name a package, skipping the values
+// of go test flags written as "-run X".
+func hasTestPackage(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			return true
+		}
+		if !strings.Contains(a, "=") && slices.Contains(goTestValueFlags, strings.TrimLeft(a, "-")) {
+			i++
+		}
+	}
+	return false
 }
