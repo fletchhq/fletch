@@ -29,6 +29,7 @@ use (
 	./data
 	./data/postgres
 	./data/sqlite
+	./domains
 	./httpengine
 	./images
 	./images/prewarm
@@ -96,6 +97,7 @@ replace (
 	github.com/fletchhq/fletch/data v0.2.0 => ./data
 	github.com/fletchhq/fletch/data/postgres v0.2.0 => ./data/postgres
 	github.com/fletchhq/fletch/data/sqlite v0.2.0 => ./data/sqlite
+	github.com/fletchhq/fletch/domains v0.2.0 => ./domains
 	github.com/fletchhq/fletch/httpengine v0.2.0 => ./httpengine
 	github.com/fletchhq/fletch/images v0.2.0 => ./images
 	github.com/fletchhq/fletch/images/prewarm v0.2.0 => ./images/prewarm

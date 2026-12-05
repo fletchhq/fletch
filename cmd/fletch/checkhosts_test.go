@@ -190,11 +190,13 @@ func ask(res *domains.Resolver) []http.Handler {
 	return []http.Handler{
 		domains.AskHandler(res),
 		domains.AskHandler(res, domains.WithSomethingElse()),
+		domains.AskHandler(res, domains.WithAllowHost(func(string) bool { return true })),
+		domains.AskHandler(res, domains.WithInsecureNoGuard()),
 	}
 }
 `
 	diags := hostDiags(t, bad)
-	wantCodes(t, diags, "W0803", "W0803")
+	wantCodes(t, diags, "W0803", "W0803", "W0803", "W0803")
 	if diags[0].Severity != ax.SeverityError || diags[0].Hint == "" {
 		t.Errorf("diagnostic = %+v", diags[0])
 	}
@@ -206,7 +208,6 @@ func ask(res *domains.Resolver, o domains.AskOption) []http.Handler {
 	return []http.Handler{
 		domains.AskHandler(res, domains.WithAskToken("t")),
 		domains.AskHandler(res, domains.WithAskPeers("127.0.0.1/32")),
-		domains.AskHandler(res, domains.WithAllowHost(func(string) bool { return true })),
 		domains.AskHandler(res, domains.WithAskPeers("10.0.0.0/8"), domains.WithAllowHost(nil)),
 		domains.AskHandler(res, opts...),
 		domains.AskHandler(res, o),

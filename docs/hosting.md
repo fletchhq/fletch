@@ -137,9 +137,12 @@ Two DNS issues to call out in your tenant setup instructions:
 Custom domains follow a fixed lifecycle:
 
 1. `pending_dns -> verified`: ownership `TXT` and routing checks succeed. Domains left unverified in `pending_dns` for 14 days are deleted.
-2. `verified -> active`: domain enters normal serving state.
-3. `active -> degraded`: 3 consecutive failed 6-hour rechecks move the domain to `degraded`. Traffic continues to serve.
+2. `verified -> active`: an HTTPS request to the host succeeds, so the ingress has a certificate (`Verifier.ProbeHTTPS`).
+3. `active -> degraded`: 3 consecutive failed 6-hour rechecks move the domain to `degraded`. Traffic continues to serve. A passing recheck moves it back to `active`.
 4. `degraded -> suspended`: after a 7-day grace period without recovery, traffic and TLS issuance stop.
+5. `suspended -> verified`: the owner re-verifies; ownership `TXT` is required again.
+
+Rechecks of `active` and `degraded` domains look at routing only. `domains.Lifecycle` holds the thresholds (zero value: the defaults above), and `Lifecycle.Advance(ctx, verifier, d, now)` runs the check a domain's state calls for and returns the new `Domain`, whether its state changed (publish `domains.changed`), and whether it expired (delete it). `fletch make module domains` scaffolds the table, store, jobs, and wiring.
 
 ### On-Demand TLS Ask Endpoint
 
@@ -148,13 +151,14 @@ Mount `domains.AskHandler` on a host-agnostic route at `/_fletch/tls/ask`. Never
 The ask endpoint serves `GET /_fletch/tls/ask?domain=<name>`:
 
 - Returns `200` for `verified`, `active`, and `degraded` domains, plus any host allowed by `domains.WithAllowHost(fn)`.
-- Returns `403` or `404` for everything else: missing guard, IP literals, invalid names, unknown domains, `pending_dns`, and `suspended`.
+- Returns `403` when a guard fails, and `404` for IP literals, invalid names, unknown domains, `pending_dns`, and `suspended`. Responses have no body.
 
-Configure at least one guard in production (`fletch check` enforces this):
+Guards restrict who may call the endpoint. Every configured guard must pass. With no guard the handler fails closed and answers `403`, unless `domains.WithInsecureNoGuard()` is set for local development (`fletch check` reports W0803 either way):
 
 - `domains.WithAskToken(token)`: constant-time check against the `X-Ship-Ask-Token` header.
 - `domains.WithAskPeers(cidrs...)`: restricts callers to trusted proxy CIDRs.
-- `domains.WithAllowHost(fn)`: allows known platform hosts alongside store-backed custom domains.
+
+`domains.WithAllowHost(fn)` approves known platform hosts alongside store-backed custom domains. It approves names, not callers, so it is not a guard.
 
 ## Cross-Host Security
 

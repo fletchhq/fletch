@@ -141,6 +141,31 @@ func TestNoCrossFletchLeaves(t *testing.T) {
 	}
 }
 
+// TestDomainsNeedsOnlyXNet: domains requires no other Fletch module, and
+// outside the standard library links only golang.org/x/net (idna and
+// publicsuffix; its tests also use dns/dnsmessage) and the golang.org/x/text
+// packages idna needs. The module graph of x/net itself is not checked.
+func TestDomainsNeedsOnlyXNet(t *testing.T) {
+	t.Setenv("CGO_ENABLED", "0")
+	self := modulePath(t, "domains")
+	allowed := []string{self, "golang.org/x/net", "golang.org/x/text"}
+	for _, m := range requiredModules(t, "domains") {
+		if isFletch(m) && m != self {
+			t.Errorf("%s requires %s", self, m)
+		}
+	}
+	for _, p := range deps(t, "domains", true, "./...") {
+		if !p.std && !slices.Contains(allowed, p.module) {
+			t.Errorf("%s depends on %s (module %q)", self, p.path, p.module)
+		}
+	}
+	for _, p := range deps(t, "domains", false, "./...") {
+		if p.module == "golang.org/x/net" && !slices.Contains([]string{"golang.org/x/net/idna", "golang.org/x/net/publicsuffix"}, p.path) {
+			t.Errorf("%s links %s; only idna and publicsuffix are allowed outside tests", self, p.path)
+		}
+	}
+}
+
 // TestLiveImportsOnlyCrestSlot: from Fletch, live may import crest/slot and
 // nothing else.
 func TestLiveImportsOnlyCrestSlot(t *testing.T) {

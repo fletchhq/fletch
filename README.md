@@ -59,6 +59,7 @@ Each subsystem is its own Go module and works without the rest:
 | `pubsub` (`pubsub/postgres`, `pubsub/nats`, `pubsub/sns`, `pubsub/redis`) | Typed events, consumer groups, patterns, outbox (v1.6) | none |
 | `config` (`config/aws`) | Layered typed configuration, encrypted credentials (v1.7) | none |
 | `storage` (`storage/s3`, `storage/blob`, `storage/variants`) | Multi-disk object storage, signed URLs, attachments (v1.8) | none |
+| `domains` (`domains/memstore`) | Custom domains: normalization, cached resolver, on-demand TLS ask, DNS verification, lifecycle (see `docs/hosting.md`) | none |
 | `cache`, `mail`, `auth`, `audit`, `obs`, `pdf`, `billing/stripe` | Cache, mail, sessions and auth, audit log, observability, PDFs, Stripe | none |
 | `data` | Read-only transactions and database helpers | none |
 | `assets`, `assets/pipeline` | Asset resolver; build pipeline | `assets` (pipeline only) |

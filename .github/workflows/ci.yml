@@ -43,6 +43,7 @@ jobs:
           - cli
           - config
           - config/aws
+          - domains
           - mail
           - mail/postmark
           - mail/resend
@@ -370,6 +371,7 @@ jobs:
           - examples/standalone-crest
           - examples/standalone-live
           - examples/crestshot
+          - domains
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
