@@ -1,6 +1,6 @@
 # Multi-Domain Hosting
 
-A single Fletch binary can serve separate brand domains, tenant subdomains, and customer-owned custom domains side by side. Host routing lives in `router`, and custom domain lookup, DNS verification, and on-demand TLS live in the standalone `github.com/fletchhq/fletch/domains` module.
+A single Fletch binary can serve separate brand domains, tenant subdomains, and customer-owned custom domains side by side. Host routing lives in `router`, and custom domain lookup, DNS verification, and on-demand TLS live in the standalone `github.com/fletchhq/domains` module.
 
 ## Host Routing
 
@@ -84,7 +84,7 @@ For multi-value headers, `router` parses the rightmost non-empty value (the entr
 
 ## Custom Domains
 
-Customer-owned domains live in `github.com/fletchhq/fletch/domains`, a standalone leaf module with no upward framework dependencies.
+Customer-owned domains live in [`github.com/fletchhq/domains`](https://github.com/fletchhq/domains), a standalone module with no Fletch dependencies. Its own docs (`fletch docs show domains/domains` once your `go.mod` requires it) are the full reference; this page covers the wiring with Fletch's router.
 
 ### Normalization and Storage
 
@@ -227,7 +227,7 @@ app.Router().Host("brand-a.com").Mount("/assets/", resA.Handler())
 app.Router().Host("brand-b.com").Mount("/assets/", resB.Handler())
 ```
 
-`examples/multisite` runs every pattern on this page in one app: two brands with their own bundles, an admin host, `{site}` tenant subdomains with `AbsURL` links, customer domains through `domains` and the ask endpoint, and the sign-in handoff from `auth.platform.test` to a customer domain.
+The `examples/multisite` app in the `github.com/fletchhq/domains` repository runs every pattern on this page in one app: two brands with their own bundles, an admin host, `{site}` tenant subdomains with `AbsURL` links, customer domains through `domains` and the ask endpoint, and the sign-in handoff from `auth.platform.test` to a customer domain.
 
 ### CLI Inspection
 

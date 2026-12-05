@@ -14,9 +14,9 @@
 
 `fletch make module|handler|live|job|command|policy|migration|seeder|email|auth|resource|admin-page <name...> [--json] [--force]` generates a module or one of its parts and registers it. `make handler` takes `--method` and `--path`. The output lists the files created, the existing files it updated (such as `routes.go`), and the next steps; with `--json` a failure is `{"error":{"code","message","hint"}}`. `make email <name>` writes `ui/emails/<name>.{go,crest}` plus a table-based `ui/emails/layout.{go,crest}` the first time, and compiles them. See [modules.md](modules.md).
 
-- `fletch make resource <Name> [--module m] [--table t] [--panel p] [--json]` reads the module's Nock schema and scaffolds `modules/<m>/admin_<table>.go`, `modules/<m>/admin_<table>_test.go`, `AdminResources()` in `modules/<m>/admin.go`, and `bootstrap/admin.go` on first use. It adds `github.com/fletchhq/fletch/admin` and `github.com/fletchhq/fletch/auth/rbac` to `go.mod`. See [admin.md](admin.md).
+- `fletch make resource <Name> [--module m] [--table t] [--panel p] [--json]` reads the module's Nock schema and scaffolds `modules/<m>/admin_<table>.go`, `modules/<m>/admin_<table>_test.go`, `AdminResources()` in `modules/<m>/admin.go`, and `bootstrap/admin.go` on first use. It adds `github.com/fletchhq/sight` and `github.com/fletchhq/fletch/auth/rbac` to `go.mod`; run `go mod tidy`, then `fletch ax sync` for Sight's skill. `fletch make sight <Name>` and `fletch make admin <Name>` are the same command. See `fletch docs show sight/sight`.
 - `fletch make auth [--social] [--passkeys] [--json] [--force]` writes `modules/auth/` (register, login with `LoginThrottle` and remember-me rotation, email verification, password reset, magic links, TOTP two-factor with recovery codes, active sessions, and with the flags `oauth.Registry` social sign-in and WebAuthn passkeys), Crest views, `ui/emails/` templates, a `create_auth` migration, and mounts the module. It refuses an existing `modules/auth` without `--force`. See [authentication.md](authentication.md).
-- `fletch make admin-page <Name> [--module m] [--panel p] [--record <resource>] [--json]` scaffolds a custom admin `CustomPage`, or a per-record `RecordPage` on `<resource>` with `--record`. See [admin.md](admin.md).
+- `fletch make admin-page <Name> [--module m] [--panel p] [--record <resource>] [--json]` scaffolds a custom Sight `CustomPage`, or a per-record `RecordPage` on `<resource>` with `--record` (also `fletch make sight-page`). See `fletch docs show sight/sight`.
 
 ## fletch dev
 
@@ -152,13 +152,13 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 | W02xx | Auth: inputs without `Authorize` or `fletch.Public`, `Authorize` that only returns nil |
 | W03xx | Templates and plugins, from the Crest compiler; `GO` for Go errors mapped to `.crest` positions; W0343 with `--cold-plugins`; W0314 (warning) payment card fields; W0315 (warning) the standard Alpine build without `'unsafe-eval'` chosen in code, see [alpine.md](alpine.md) |
 | W04xx | Assets: `asset("...")` naming a missing file |
-| W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema, W0516 Fletch-managed skills out of date (run `fletch ax sync`); islands (W0501 to W0503). See [modules.md](modules.md) |
+| W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema, W0516 Fletch-managed skills, Fletch's or an ecosystem module's, stale, missing, or retired (run `fletch ax sync`); islands (W0501 to W0503). See [modules.md](modules.md) |
 | W08xx | Hosts: W0800 invalid or ambiguous Host pattern, or a host and path parameter with one name; W0801 (warning) non-infrastructure root routes while Host groups fall through; W0802 the ask endpoint inside a Host group; W0803 `domains.AskHandler` without a guard option; W0804 (warning) a Live handler without `live.WithHostBinding()`. See [hosting.md](hosting.md) |
-| W07xx | Admin (runs when `go.mod` requires `fletch/admin`): W0700–W0709, every diagnostic links to `Doc: admin`. See table below and [admin.md](admin.md) |
+| W07xx | Sight admin panels (runs when `go.mod` requires `github.com/fletchhq/sight`): W0700–W0709, every diagnostic links to `Doc: sight/sight`. See the table below and `fletch docs show sight/sight` |
 
 ### Admin checks (`W0700`–`W0709`)
 
-When `go.mod` requires `github.com/fletchhq/fletch/admin`, `fletch check` validates panel wiring, schema columns, actions, relations, and security defaults:
+When `go.mod` requires `github.com/fletchhq/sight`, `fletch check` validates panel wiring, schema columns, actions, relations, and security defaults:
 
 | Code | Severity | Checks |
 | --- | --- | --- |
@@ -227,7 +227,7 @@ The disks are read from `config/storage.yaml` (or the `storage:` block of `confi
 
 - `fletch ax inspect storage [--json]`: the configured disks, the default disk, each disk's provider, capabilities (`list`, `copy`, `batch_delete`, `range`, `options`, `meta`, `upload_signer`), and redacted settings. It asks the app when it can be inspected (`"source": "app"`) and reads `config/storage.yaml` otherwise (`"source": "config"`). Signing keys and access keys are never printed. The `storage` entry of `subsystems` carries the same `default` and `disks`.
 - `fletch ax inspect hosts [--json]` lists the Host groups in precedence order (exact hosts, parameter patterns in matching order, then `*`) with their route counts, whether unmatched requests fall through to host-agnostic routes, the `WithForwarded` trust (proto, host, trusted peers), and whether the on-demand TLS ask path `/_fletch/tls/ask` is registered, and in which group. `routes` entries carry `host` when the route is in a Host group. See [hosting.md](hosting.md).
-- `fletch ax inspect admin [--json]` inspects mounted admin panels: panels, resources, fields, filters, lenses, relations, actions, pages, and dashboard widgets. It builds the app binary and runs it with `--fletch-inspect`, without starting the server; with no app it prints `[]`. `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`), receiving panel metadata from `panel.InspectJSON()`. See [admin.md](admin.md).
+- `fletch ax inspect admin [--json]` inspects mounted admin panels: panels, resources, fields, filters, lenses, relations, actions, pages, and dashboard widgets. It builds the app binary and runs it with `--fletch-inspect`, without starting the server; with no app it prints `[]`. `ax` stays stdlib-only (`Registry.SetAdmin`, `Registry.Admin()`, `InspectReport.Admin`), receiving panel metadata, installed plugins included, from `panel.InspectJSON()`. See `fletch docs show sight/sight`.
 - `fletch ax inspect [subsystems|assets|images|elements|commands|config] --json`: the active providers, asset pipeline, image presets, Crest elements, the app's commands, and its redacted configuration (see [config.md](config.md)). It builds the app (cached in `.fletch/bin/app`) and runs it with `--fletch-inspect`, which never starts the server, and reads elements from `.fletch/bin/compiler describe --json`.
 - `fletch ax sync [--agents=<list>]` (alias `fletch ax init`): writes the `AGENTS.md` block, `.agents/skills/*/SKILL.md`, `.mcp.json`, and `.fletch/docs.index.json`, plus the files of each chosen agent. `AGENTS.md` is the one instruction file; tools that want another name can point at it themselves. `--agents` takes a comma-separated list from `claude`, `cursor`, `codex`, `gemini`, `vscode`, `opencode`. `fletch ax init` is the same command, and asks which agents to set up when run in a terminal with none recorded (an empty answer picks `claude`).
 
@@ -249,6 +249,8 @@ Agent files, by agent:
 
 The skills come from the `skills/` directory of the Fletch module the app pins (`go list -m`), or the copy built into the CLI. `skills/fletch/` is also a standalone skill you can install anywhere: `skills/fletch/SKILL.md` routes to the topic skills under `skills/fletch/topics/`. Each skill `fletch ax sync` writes carries a `<!-- fletch:managed skill=<name> ... -->` line after its frontmatter. Sync rewrites those files in place and deletes managed skills this version no longer ships. A skill directory without the line is yours: sync never changes or deletes it, even under a Fletch skill's name, so deleting the line is how you keep your own edits. `fletch check` warns (W0516) when a managed skill is out of date, missing, or retired.
 
+Every other `github.com/fletchhq/*` module the app resolves (`go list -m all`), such as `sight`, `aikit`, `domains`, or `tally`, adds the skills of its own `skills/` directory: `skills/<name>/SKILL.md` for one skill, or `skills/<pkg>/topics/<name>/SKILL.md` for several. They are written beside Fletch's, listed in `AGENTS.md` with the module's name, and their marker records the module and version (`<!-- fletch:managed skill=sight source=github.com/fletchhq/sight@v0.3.0 ... -->`). Upgrading the module rewrites them in place; removing it from `go.mod` prunes them. When `go list` fails, sync leaves module skills as they are. A module's skill never replaces a Fletch skill of the same name; sync warns instead.
+
 The app's `main` must end with `app.Main(ctx)` or `app.RunCLI(ctx, args)`, or call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
 
 ## fletch state plan
@@ -269,7 +271,7 @@ Tier 3 islands are small Go packages under `islands/<name>` that TinyGo compiles
 
 ## fletch inspect and fletch mcp
 
-`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP, through [`ai/mcp`](mcp.md). It also offers the bundled docs as resources (`fletch-docs://<id>`, for example `fletch-docs://quiver`) and the topic skills as prompts. `fletch mcp` lives in `cmd/fletch`, so compiled app binaries do not link `ai/mcp`.
+`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP, through `github.com/fletchhq/aikit/mcp`. It also offers the docs as resources (`fletch-docs://<id>`, for example `fletch-docs://quiver`, and `fletch-docs://sight/plugins` for an ecosystem module in `go.mod`) and the topic skills, Fletch's and those modules', as prompts. `fletch mcp` lives in `cmd/fletch`, so compiled app binaries do not link `aikit/mcp`.
 
 Static tools work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
 
@@ -287,11 +289,11 @@ Static tools work from source; runtime tools need `fletch dev`, and say so in a 
 
 ### fletch mcp inspect
 
-`fletch mcp inspect <url> [flags]` and `fletch mcp inspect [flags] -- <command> [args...]` connect to any Streamable HTTP or stdio MCP server and list its tools, resources, resource templates and prompts. `--call <tool> [--args '{...}']`, `--read <uri>`, `--prompt <name> [--prompt-args '{...}']`, `--bearer-env <VAR>`, `--protocol <version>` and `--json` are described in [mcp.md](mcp.md).
+`fletch mcp inspect <url> [flags]` and `fletch mcp inspect [flags] -- <command> [args...]` connect to any Streamable HTTP or stdio MCP server and list its tools, resources, resource templates and prompts. `--call <tool> [--args '{...}']`, `--read <uri>`, `--prompt <name> [--prompt-args '{...}']`, `--bearer-env <VAR>`, `--protocol <version>` and `--json` are described in aikit's MCP docs (`fletch docs show aikit/mcp` when the app requires aikit).
 
 ## fletch docs
 
-`fletch docs` (or `fletch docs list [--json]`) lists the doc topics bundled with this Fletch version. `fletch docs show <topic>` prints one, such as `fletch docs show quiver`. `fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them offline.
+`fletch docs` (or `fletch docs list [--json]`) lists the doc topics bundled with this Fletch version, then those of every `github.com/fletchhq/*` module in `go.mod` as `<module>/<topic>` (for example `sight/plugins` or `aikit/agents`). `fletch docs show <topic>` prints one, such as `fletch docs show quiver` or `fletch docs show sight/plugins`. `fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them all offline; `fletch ax sync` writes the index, and search rebuilds it when the modules in `go.mod` changed since.
 
 ## Agent Kit Scaffolding
 

@@ -59,8 +59,7 @@ Each subsystem is its own Go module and works without the rest:
 | `pubsub` (`pubsub/postgres`, `pubsub/nats`, `pubsub/sns`, `pubsub/redis`) | Typed events, consumer groups, patterns, outbox (v1.6) | none |
 | `config` (`config/aws`) | Layered typed configuration, encrypted credentials (v1.7) | none |
 | `storage` (`storage/s3`, `storage/blob`, `storage/variants`) | Multi-disk object storage, signed URLs, attachments (v1.8) | none |
-| `domains` (`domains/memstore`) | Custom domains: normalization, cached resolver, on-demand TLS ask, DNS verification, lifecycle (see `docs/hosting.md`) | none |
-| `cache`, `mail`, `auth`, `audit`, `obs`, `pdf`, `billing/stripe` | Cache, mail, sessions and auth, audit log, observability, PDFs, Stripe | none |
+| `cache`, `mail`, `auth`, `audit`, `obs`, `pdf` | Cache, mail, sessions and auth, audit log, observability, PDFs | none |
 | `data` | Read-only transactions and database helpers | none |
 | `assets`, `assets/pipeline` | Asset resolver; build pipeline | `assets` (pipeline only) |
 | `images` | Image service interfaces and presets | none |
@@ -69,6 +68,19 @@ Each subsystem is its own Go module and works without the rest:
 | `github.com/fletchhq/fletch` | This meta-module: `fletch.New`, built-in elements, the `fletch` CLI | all of the above |
 
 `depgraph_test.go` enforces these rules with `go list` in module mode.
+
+### Ecosystem modules
+
+Larger features live in their own repositories and build on the leaf modules above. The meta-module never requires them; `fletch.MountAdmin` and `fletch.DevPanel` take them through structural interfaces.
+
+| Module | What it is | Docs and skill |
+| --- | --- | --- |
+| [`github.com/fletchhq/sight`](https://github.com/fletchhq/sight) | Sight: admin panels over Nock tables, plugins, `sighttest` (was `fletch/admin`) | `sight/sight`, `sight/plugins`; skill `sight` |
+| [`github.com/fletchhq/aikit`](https://github.com/fletchhq/aikit) | AI SDK: providers, tools, MCP, agents, Converse bots, evals (was `fletch/ai`) | `aikit/ai`, `aikit/mcp`, `aikit/agents`, `aikit/converse`; skills `ai`, `mcp`, `agents`, `converse` |
+| [`github.com/fletchhq/domains`](https://github.com/fletchhq/domains) | Custom domains: normalization, cached resolver, TLS ask, DNS verification (was `fletch/domains`) | `domains/domains`; skill `domains` |
+| [`github.com/fletchhq/tally`](https://github.com/fletchhq/tally) | Billing: `tally/stripe` (was `fletch/billing/stripe`) | `tally/stripe`; skill `tally` |
+
+Their docs and agent skills ship with each module. `fletch ax sync` (and `fletch upgrade`) discovers every `github.com/fletchhq/*` module in the app's `go.mod`, writes its skills to `.agents/skills/` and lists them in `AGENTS.md`, and prunes them when the module goes away; `fletch docs list|show|search` and `fletch mcp` serve their docs as `<module>/<topic>`.
 
 The CLI side of v1.4 to v1.8: `fletch make` generators, `fletch db generate|migrate|rollback|status|fresh|seed`, `fletch gen`, `fletch build` (generate, assets, and a `CGO_ENABLED=0` compile in one step), `fletch mod sync` (point a local-checkout app's `go.mod` at every Fletch module), `fletch upgrade`, `fletch storage`, `fletch jobs`, and `fletch config`.
 

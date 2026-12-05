@@ -376,4 +376,4 @@ Migration generation handles dialect differences automatically:
 - **Postgres**: emits `CREATE EXTENSION IF NOT EXISTS vector` once and generates `CREATE INDEX ... USING <method> (<col> <opclass>)`.
 - **SQLite**: skips the `IndexUsing` statement (the column remains a `BLOB` for exact in-process cosine scans).
 
-If you want a ready-made `ai.VectorStore` on Nock without hand-rolling a table, use `ainock.Vectors(db, dim)` along with `ainock.VectorTable(dim)`, `ainock.VectorSQL(dialect, dim)` (returns `up, down, err`), or `ainock.CreateVectorTable(ctx, db, dim)` from `github.com/fletchhq/fletch/ai/nock`.
+If you want a ready-made `aikit.VectorStore` on Nock without hand-rolling a table, use `ainock.Vectors(db, dim)` along with `ainock.VectorTable(dim)`, `ainock.VectorSQL(dialect, dim)` (returns `up, down, err`), or `ainock.CreateVectorTable(ctx, db, dim)` from `github.com/fletchhq/aikit/nock`.

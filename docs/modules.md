@@ -124,6 +124,10 @@ Output lists `created` files and `updated` files (an edited `routes.go`, `jobs.g
 
 `fletch ax inspect modules` lists each module with its tables, and `fletch ax inspect schema` the whole schema.
 
+## Ecosystem modules
+
+App modules can build on the standalone `github.com/fletchhq` repositories: `sight` (admin panels; `fletch make resource` and `fletch make admin-page`, also `fletch make sight` and `fletch make sight-page`), `aikit` (AI and agents; `fletch new --template agent`, `fletch make agent|tool|eval|mcp-server`), `domains` (custom domains; `fletch make module domains`), and `tally` (billing). A generator that adds one to `go.mod` says to run `go mod tidy`, then `fletch ax sync`, which installs the module's agent skills. `fletch docs show <module>/<topic>` prints its docs.
+
 ## Talking between modules
 
 - Synchronously: import the other module's package root and call its `Service`.
