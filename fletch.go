@@ -846,6 +846,11 @@ func (a *App) inspectSection(section string) (any, bool) {
 		return rep.PubSub, true
 	case "admin":
 		return orEmpty(rep.Admin), true
+	case "hosts":
+		if rep.Hosts == nil {
+			return a.buildHostsInspect(), true
+		}
+		return rep.Hosts, true
 	}
 	return nil, false
 }
@@ -854,8 +859,8 @@ func (a *App) inspectSection(section string) (any, bool) {
 // elements for AX.
 func (a *App) Registry() *ax.Registry {
 	reg := ax.NewRegistry(Version)
-	for _, r := range a.router.Routes() {
-		reg.AddRoute(ax.RouteInfo(r))
+	for _, r := range a.router.RouteTable() {
+		reg.AddRoute(ax.RouteInfo{Method: r.Method, Host: r.Host, Pattern: r.Path, Name: r.Name, InputType: r.Input, OutputType: r.Output})
 	}
 
 	ad := a.assets.Describe()
@@ -945,6 +950,7 @@ func (a *App) inspect(reg *ax.Registry) ax.InspectReport {
 	rep := reg.Report()
 	rep.Routes = orEmpty(reg.Routes())
 	rep.Live = orEmpty(reg.Components())
+	rep.Hosts = a.hostsInspect()
 
 	si := rep.Subsystems["storage"]
 	rep.Storage = &ax.StorageInspect{Source: "app", Default: si.Default, Disks: orEmpty(si.Disks)}
@@ -970,6 +976,40 @@ func (a *App) inspect(reg *ax.Registry) ax.InspectReport {
 		Capabilities: sortedCopy(pi.Capabilities), Topics: sortedCopy(pi.Topics), Groups: sortedCopy(pi.Groups),
 	}
 	return rep
+}
+
+// askPath is where Caddy's on-demand TLS ask request lands.
+const askPath = "/_fletch/tls/ask"
+
+// hostsInspect returns the hosts section, or nil for an app that does not
+// use Host groups, forwarded headers, or the ask endpoint.
+func (a *App) hostsInspect() *ax.HostsInspect {
+	h := a.buildHostsInspect()
+	if !h.Enabled && !h.Forwarded.Enabled && !h.Ask.Registered {
+		return nil
+	}
+	return h
+}
+
+func (a *App) buildHostsInspect() *ax.HostsInspect {
+	h := &ax.HostsInspect{Fallthrough: a.router.HostFallthrough(), Groups: []ax.HostGroupInspect{}, Ask: ax.AskInspect{Path: askPath, HostAgnostic: true}}
+	for _, g := range a.router.HostGroups() {
+		h.Groups = append(h.Groups, ax.HostGroupInspect(g))
+	}
+	h.Enabled = len(h.Groups) > 0
+	f := a.router.Forwarded()
+	h.Forwarded = ax.ForwardedInspect(f)
+	for _, r := range a.router.RouteTable() {
+		if r.Path == askPath || r.Kind == "mount" && strings.HasPrefix(askPath, r.Path) && r.Path != "/" {
+			h.Ask.Registered = true
+			h.Ask.Host = r.Host
+			h.Ask.HostAgnostic = r.Host == ""
+			if r.Host == "" {
+				break
+			}
+		}
+	}
+	return h
 }
 
 func sortedCopy(s []string) []string {

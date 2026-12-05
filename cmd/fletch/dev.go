@@ -161,7 +161,7 @@ func devTidy(ctx context.Context, stderr io.Writer) error {
 }
 
 // devHTTPSListener wraps *ln in TLS with a leaf for <app>.localhost,
-// localhost, and the loopback addresses from the local CA store, and
+// *.<app>.localhost, localhost, and the loopback addresses from the local CA store, and
 // returns the store and the app's HTTPS URL. The leaf is minted on first
 // use. The dashboard stays on plain loopback HTTP.
 func devHTTPSListener(ln *net.Listener, storeFlag string) (*devtls.Store, string, error) {
@@ -171,7 +171,7 @@ func devHTTPSListener(ln *net.Listener, storeFlag string) (*devtls.Store, string
 	}
 	store := devtls.NewStore(dir)
 	host := cwdSiteName() + ".localhost"
-	hosts := []string{host, "localhost", "127.0.0.1", "::1"}
+	hosts := []string{host, "*." + host, "localhost", "127.0.0.1", "::1"}
 	if _, err := store.MintCert(hosts...); err != nil {
 		return nil, "", err
 	}

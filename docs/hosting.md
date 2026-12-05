@@ -1,0 +1,201 @@
+# Multi-Domain Hosting
+
+A single Fletch binary can serve separate brand domains, tenant subdomains, and customer-owned custom domains side by side. Host routing lives in `router`, and custom domain lookup, DNS verification, and on-demand TLS live in the standalone `github.com/fletchhq/fletch/domains` module.
+
+## Host Routing
+
+Fletch supports three host-routing patterns in one app:
+
+```go
+// 1. Static separate domains
+brand := r.Host("brand-a.com")
+brand.Handle(http.MethodGet, "/", brandHome)
+
+admin := r.Host("admin.platform.com")
+admin.Handle(http.MethodGet, "/", adminHome)
+
+// 2. Parameterized subdomains (plain, constrained, or multi-label)
+sites := r.Host("{site}.platform.com", tenantMW)
+sites.Handle(http.MethodGet, "/posts/{slug}", showPost)
+
+strict := r.Host("{site:[a-z0-9-]{3,40}}.platform.com", tenantMW)
+regional := r.Host("{site}.{region}.platform.com", tenantMW)
+
+// 3. Dynamic / customer-owned domains
+custom := r.Host("*", resolver.Middleware())
+custom.Handle(http.MethodGet, "/", customHome)
+```
+
+Each host parameter matches one DNS label. Host parameter names and path parameter names in the same route must differ.
+
+### Matching and Precedence
+
+Apps that never call `r.Host` stay host-blind and pay zero routing overhead.
+
+When host groups are registered, `router` normalizes the incoming `Host` header with `router.NormalizeHost(h)`:
+
+- Strips the port and a single trailing dot.
+- Lowercases ASCII characters.
+- Rejects invalid or non-ASCII values with `400 Bad Request`.
+
+Host groups match in a fixed order:
+
+1. **Exact host** (`admin.platform.com`)
+2. **Parameter patterns** (`{site}.platform.com`), ranked by more static labels first, then more constrained parameters, then registration order. Ambiguous patterns panic at boot.
+3. **Wildcard** (`*`)
+
+IP literals match only exact patterns or `*`. They never match `{param}` patterns.
+
+Fallthrough to host-agnostic (root) routes is **on by default**. Shared endpoints (`/healthz`, `/readyz`, `/assets/`, `/_fletch/live`, `/_fletch/tls/ask`) work across every host without duplicate registrations. Pass `router.WithHostFallthrough(false)` to disable fallthrough. When host groups exist and fallthrough is on, `fletch check` warns if non-infra routes sit on the root router.
+
+An unknown host with no `*` group and no root match returns `404` through the router's configurable not-found handler.
+
+### Context and Absolute URLs
+
+Read host values from the handler context or request:
+
+- `c.Host()` returns the normalized host.
+- `c.HostPattern()` returns the matched pattern.
+- `c.Param("site")` or `r.PathValue("site")` reads a host parameter.
+
+Generate full URLs with `rt.AbsURL(name, pairs...)` and `rt.AbsURLOn(host, name, pairs...)`. Both use the scheme configured by `router.WithURLScheme` (default `"https"`).
+
+Never derive mailer or background-job links from `r.Host`. Store `PrimaryHost` on each tenant record and call `rt.AbsURLOn(tenant.PrimaryHost, name, pairs...)` instead.
+
+## Proxy Headers
+
+`router` does not trust `X-Forwarded-Host` or `X-Forwarded-Proto` by default. Configure trusted proxy ranges with `router.WithForwarded`, which runs before host matching:
+
+```go
+// Behind Caddy (Host is already preserved)
+router.WithForwarded(router.PrivateRanges, router.WithForwardedProto())
+
+// Behind a proxy that rewrites Host
+router.WithForwarded(
+    router.PrivateRanges,
+    router.WithForwardedProto(),
+    router.WithForwardedHost(),
+)
+```
+
+For multi-value headers, `router` parses the rightmost non-empty value (the entry written by the closest trusted proxy). Client-injected prefixes on the left cannot spoof the scheme or host.
+
+`router/secure` emits HSTS only when `r.TLS != nil` or `router.TrustedProto(r)` returns `"https"`.
+
+## Custom Domains
+
+Customer-owned domains live in `github.com/fletchhq/fletch/domains`, a standalone leaf module with no upward framework dependencies.
+
+### Normalization and Storage
+
+Always pass user input through `domains.Normalize(input)`. It converts Unicode domains to A-labels with the `x/net/idna` Lookup profile, strips schemes and paths, and rejects IP literals, ports, wildcards, single-label names, and bare public suffixes (`x/net/publicsuffix`).
+
+The module defines a read `Store` (`Lookup`) and an optional `Writer` (`Save`). It ships `memstore` and `domainstest` for tests. For a Nock-backed production store, run `fletch make module domains` to scaffold the module.
+
+### Resolver and Middleware
+
+Wrap your store with `domains.NewResolver(store, ...)` to cache lookups and coalesce misses:
+
+```go
+resolver := domains.NewResolver(
+    store,
+    domains.WithPositiveTTL(60*time.Second),
+    domains.WithNegativeTTL(30*time.Second),
+)
+
+custom := r.Host("*", resolver.Middleware(domains.WithNotFound(domainNotFound)))
+```
+
+Resolver behavior and options:
+
+- `WithPositiveTTL` defaults to `60s`.
+- `WithNegativeTTL` defaults to `30s`.
+- `WithMaxEntries` defaults to 100k positive and 10k negative entries in separate bounded LRUs, so random-host scans cannot evict active customer domains.
+- Per-host singleflight collapses concurrent cache misses into one store lookup.
+- `resolver.Invalidate(host)` evicts a host immediately. On multi-node deployments, subscribe to `domains.changed` over `pubsub` and call `Invalidate(host)` on every node.
+
+`resolver.Middleware(domains.WithNotFound(h))` serves `active` and `degraded` domains only and attaches the `Domain` to the request context. Read it in downstream handlers with `domains.FromContext(ctx)`.
+
+### Verification and Lifecycle
+
+`domains.Verifier` checks ownership and DNS routing before a custom domain serves traffic.
+
+At claim time (`pending_dns -> verified`), the customer must publish `TXT _fletch-verify.<host> = <token>`. This ownership proof blocks subdomain takeover of dangling `CNAME` records.
+
+| Domain type | Customer DNS records | Rules and edge cases |
+| --- | --- | --- |
+| Subdomain (`app.brand.com`) | `TXT _fletch-verify.app.brand.com = <token>`<br>`CNAME app.brand.com -> sites.platform.com` | Fallback: all `A`/`AAAA` answers must belong to allowed ingress IPs. |
+| Apex (`brand.com`) | `TXT _fletch-verify.brand.com = <token>`<br>`A brand.com -> <ingress-ipv4>` | `CNAME` is invalid at the apex (RFC 1034). Add `AAAA` only if IPv6 ingress works end-to-end. |
+
+Two DNS issues to call out in your tenant setup instructions:
+
+- **Stray `AAAA` records:** ACME prefers IPv6. An old `AAAA` record pointed at another host fails verification with `aaaa_elsewhere`.
+- **Proxied CDNs:** Proxied mode (such as Cloudflare orange cloud) is not supported in v1. Customers must use DNS-only (grey cloud).
+
+`domains.Verifier` also supports an optional HTTP probe at `/.well-known/fletch-domain/<token>`.
+
+Custom domains follow a fixed lifecycle:
+
+1. `pending_dns -> verified`: ownership `TXT` and routing checks succeed. Domains left unverified in `pending_dns` for 14 days are deleted.
+2. `verified -> active`: domain enters normal serving state.
+3. `active -> degraded`: 3 consecutive failed 6-hour rechecks move the domain to `degraded`. Traffic continues to serve.
+4. `degraded -> suspended`: after a 7-day grace period without recovery, traffic and TLS issuance stop.
+
+### On-Demand TLS Ask Endpoint
+
+Mount `domains.AskHandler` on a host-agnostic route at `/_fletch/tls/ask`. Never mount it inside a `Host` group; `fletch check` flags that as an error.
+
+The ask endpoint serves `GET /_fletch/tls/ask?domain=<name>`:
+
+- Returns `200` for `verified`, `active`, and `degraded` domains, plus any host allowed by `domains.WithAllowHost(fn)`.
+- Returns `403` or `404` for everything else: missing guard, IP literals, invalid names, unknown domains, `pending_dns`, and `suspended`.
+
+Configure at least one guard in production (`fletch check` enforces this):
+
+- `domains.WithAskToken(token)`: constant-time check against the `X-Ship-Ask-Token` header.
+- `domains.WithAskPeers(cidrs...)`: restricts callers to trusted proxy CIDRs.
+- `domains.WithAllowHost(fn)`: allows known platform hosts alongside store-backed custom domains.
+
+## Cross-Host Security
+
+### LiveView and Origins
+
+Same-origin checks work automatically on dynamic hosts as long as the proxy preserves `Host`.
+
+Use these options for cross-origin policies and tenant isolation:
+
+- `live.WithOriginCheck(fn)`: unified origin check across WebSocket, SSE, and POST transports.
+- `live.WithHostBinding()`: binds LiveView sessions to a host so a session ID cannot be replayed across tenant domains.
+- `auth.OriginProtectionFunc(trust, trusted...)`: dynamic origin protection for auth routes across multiple hosts.
+
+### Session Cookies and SSO
+
+Session cookies are **host-only by default**, which is the safe choice for custom domains. Pair them with `__Host-` cookie names so browsers enforce `Secure`, `Path=/`, and no `Domain` attribute.
+
+For shared SSO across `*.platform.com`, opt in with `auth.WithCookieDomain` or `auth.WithCookieDomainFunc`. Return `""` from `WithCookieDomainFunc` for custom domains so those cookies remain host-only. Remember that a parent-domain cookie trusts every subdomain under that parent.
+
+### OAuth on Custom Domains
+
+Keep the OAuth callback on a single platform host (`auth.platform.com/oauth/callback`). After the callback completes, redirect the user to their custom domain with a one-time, host-bound signed token from `auth/handoff` to establish a host-only session on that domain.
+
+## Multi-Site Tooling and Local Dev
+
+### Admin Host and Per-Site Assets
+
+Mount admin panels on a dedicated host and split static asset bundles per site:
+
+```go
+fletch.MountAdminHost(app, "admin.platform.com", panels...)
+assets := fletch.SiteAssets(resolversByHost, fallback)
+```
+
+### CLI Inspection
+
+- `fletch routes`: prints a `HOST` column when host routes exist. Pass `--host <h>` to filter routes through the real host matcher.
+- `fletch ax inspect hosts`: dumps host groups and routing metadata.
+- `fletch check`: flags non-infra root routes under fallthrough, misplaced ask endpoints inside `Host` groups, and unguarded ask endpoints in production.
+
+### Local HTTPS Development
+
+- `fletch dev --https` mints a local certificate for `*.<app>.localhost`. No `/etc/hosts` changes are needed.
+- `fletch proxy` routes `tenant.<app>.test` by falling back to `<app>.test` and preserves the incoming `Host` header.

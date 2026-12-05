@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,5 +82,56 @@ func TestDevHostLabel(t *testing.T) {
 		if got := devHostLabel(in); got != want {
 			t.Errorf("devHostLabel(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestDevHTTPSCertCoversSubdomains(t *testing.T) {
+	clearDevEnv(t)
+	home := t.TempDir()
+	t.Setenv("FLETCH_HOME", home)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	tl, _, info, err := devHTTPS(ln)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := devHostLabel(programName()) + ".localhost"
+	for _, want := range []string{app, "*." + app, "localhost", "127.0.0.1", "::1"} {
+		if !slices.Contains(info.Hosts, want) {
+			t.Errorf("hosts %v lack %q", info.Hosts, want)
+		}
+	}
+	ca, err := devtls.NewStore(home).EnsureCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	go func() {
+		for {
+			c, err := tl.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_ = c.(*tls.Conn).Handshake()
+			}()
+		}
+	}()
+	for _, name := range []string{app, "tenant." + app, "localhost"} {
+		conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{RootCAs: pool, ServerName: name})
+		if err != nil {
+			t.Errorf("handshake for %s: %v", name, err)
+			continue
+		}
+		leaf := conn.ConnectionState().PeerCertificates[0]
+		if !slices.Contains(leaf.DNSNames, "*."+app) {
+			t.Errorf("leaf for %s has SANs %v, want *.%s", name, leaf.DNSNames, app)
+		}
+		conn.Close()
 	}
 }

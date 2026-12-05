@@ -285,3 +285,21 @@ func TestRegistryConcurrentUse(t *testing.T) {
 		t.Fatalf("routes = %d, want 800", n)
 	}
 }
+
+func TestRegistryKeepsSameRouteOnDifferentHosts(t *testing.T) {
+	r := NewRegistry("test")
+	r.AddRoute(RouteInfo{Method: "GET", Pattern: "/", Host: "b.example.com"})
+	r.AddRoute(RouteInfo{Method: "GET", Pattern: "/", Host: "a.example.com"})
+	r.AddRoute(RouteInfo{Method: "GET", Pattern: "/"})
+	routes := r.Routes()
+	if len(routes) != 3 || routes[0].Host != "" || routes[1].Host != "a.example.com" || routes[2].Host != "b.example.com" {
+		t.Fatalf("routes = %+v", routes)
+	}
+	if info, ok := r.Route("GET", "/"); !ok || info.Host != "" {
+		t.Fatalf("Route = %+v %v", info, ok)
+	}
+	b, err := json.Marshal(RouteInfo{Method: "GET", Pattern: "/"})
+	if err != nil || strings.Contains(string(b), "host") {
+		t.Fatalf("host-agnostic route JSON = %s", b)
+	}
+}

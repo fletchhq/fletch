@@ -67,7 +67,7 @@ var canonicalTools = []Tool{
 		Input:   json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`),
 		Summary: "Search the bundled docs for this Fletch version"},
 	{ReadOnly: true, Name: "ax_inspect", Needs: Static,
-		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","routes","live","components","jobs","pubsub","storage","config","assets","images","elements","commands","admin","modules","schema","openapi"]}}}`),
+		Input:   json.RawMessage(`{"type":"object","properties":{"section":{"enum":["all","subsystems","routes","live","components","jobs","pubsub","storage","config","assets","images","elements","commands","admin","hosts","modules","schema","openapi"]}}}`),
 		Summary: "One section of fletch ax inspect, or all of them: subsystem providers, routes, Live pages, job kinds and schedules, pub/sub topics, storage disks, redacted config, asset pipeline, image presets, Crest elements, app commands, modules with their tables, routes, jobs, topics, and policies, the declared schema, and the OpenAPI document"},
 }
 

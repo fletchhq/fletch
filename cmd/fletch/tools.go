@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -296,7 +297,12 @@ func inspectTool(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		case "routes":
 			var routes []ax.RouteInfo
 			_ = json.Unmarshal(out, &routes)
+			hosted := slices.ContainsFunc(routes, func(r ax.RouteInfo) bool { return r.Host != "" })
 			for _, r := range routes {
+				if hosted {
+					fmt.Fprintf(stdout, "%-6s %-24s %s\n", r.Method, r.Host, r.Pattern)
+					continue
+				}
 				fmt.Fprintf(stdout, "%-6s %s\n", r.Method, r.Pattern)
 			}
 			return 0

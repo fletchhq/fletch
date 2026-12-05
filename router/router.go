@@ -109,11 +109,12 @@ type state struct {
 	names  map[string]*route
 	pool   sync.Pool
 
-	observer    Observer
-	forwarded   func(*http.Request) *http.Request
-	errReporter func(context.Context, error)
-	errMappers  []func(error) int
-	errorPage   func(*http.Request, int, error) Renderer
+	observer      Observer
+	forwarded     func(*http.Request) *http.Request
+	forwardedInfo ForwardedInfo
+	errReporter   func(context.Context, error)
+	errMappers    []func(error) int
+	errorPage     func(*http.Request, int, error) Renderer
 
 	hosts        *hostTable
 	hostMounts   []*mount

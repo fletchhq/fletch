@@ -48,6 +48,41 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
+func TestLookupSubdomainFallback(t *testing.T) {
+	sites := []Site{
+		{Name: "shop", Host: "shop.test", AppAddr: "127.0.0.1:3000", DashAddr: "127.0.0.1:4000"},
+		{Name: "eu", Host: "eu.shop.test", AppAddr: "127.0.0.1:3001"},
+		{Name: "blog", Host: "blog.test", AppAddr: "127.0.0.1:3002"},
+	}
+	tests := []struct {
+		host   string
+		want   string
+		target Target
+	}{
+		{"shop.test", "shop", TargetApp},
+		{"tenant.shop.test", "shop", TargetApp},
+		{"A.B.Shop.test:8443", "shop", TargetApp},
+		{"tenant.shop.test.", "shop", TargetApp},
+		{"eu.shop.test", "eu", TargetApp},
+		{"tenant.eu.shop.test", "eu", TargetApp},
+		{"x.blog.test", "blog", TargetApp},
+		{"dashboard.shop.test", "shop", TargetDashboard},
+		{"dashboard.blog.test", "", ""},
+		{"dashboard.tenant.shop.test", "", ""},
+		{"tenant.other.test", "", ""},
+		{"shop.localhost", "", ""},
+		{"test", "", ""},
+		{"notshop.test", "", ""},
+		{"tenant.notshop.test", "", ""},
+	}
+	for _, tt := range tests {
+		site, target, ok := lookup(sites, tt.host)
+		if site.Name != tt.want || target != tt.target || ok != (tt.want != "") {
+			t.Errorf("lookup(%q) = %q %q %v, want %q %q", tt.host, site.Name, target, ok, tt.want, tt.target)
+		}
+	}
+}
+
 // backend is an app or dashboard behind the proxy: it echoes what it saw,
 // streams /events, and upgrades /ws to an echo protocol.
 func backend(t *testing.T, name string) *httptest.Server {
@@ -130,6 +165,15 @@ func TestProxy(t *testing.T) {
 	base := "https://shop.test:" + httpsPort
 	if code, body, _ := get(base + "/orders?id=7"); code != 200 || body != "app host=shop.test:"+httpsPort+" xfh=shop.test:"+httpsPort+" xfp=https path=/orders?id=7" {
 		t.Errorf("app = %d %q", code, body)
+	}
+	for _, host := range []string{"tenant.shop.test", "a.b.shop.test"} {
+		want := "app host=" + host + ":" + httpsPort + " xfh=" + host + ":" + httpsPort + " xfp=https path=/x"
+		if code, body, _ := get("https://" + host + ":" + httpsPort + "/x"); code != 200 || body != want {
+			t.Errorf("subdomain %s = %d %q, want %q", host, code, body, want)
+		}
+	}
+	if code, _, _ := get("https://tenant.other.test:" + httpsPort + "/"); code != 404 {
+		t.Errorf("subdomain of an unlinked host = %d", code)
 	}
 	if code, body, _ := get("https://dashboard.shop.test:" + httpsPort + "/api/overview"); code != 200 || !strings.HasPrefix(body, "dash host="+dash.Listener.Addr().String()+" xfh=dashboard.shop.test:"+httpsPort) {
 		t.Errorf("dashboard = %d %q", code, body)

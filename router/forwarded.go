@@ -149,5 +149,13 @@ func ForwardedHeaders(cidrs []string, opts ...ForwardedOption) func(http.Handler
 // ServeHTTP on a router that has it.
 func WithForwarded(cidrs []string, opts ...ForwardedOption) Option {
 	apply := forwarded("WithForwarded", cidrs, opts)
-	return func(s *state) { s.forwarded = apply }
+	var cfg forwardedConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	info := ForwardedInfo{Enabled: true, Proto: cfg.proto, Host: cfg.host, Trusted: append([]string{}, cidrs...)}
+	return func(s *state) {
+		s.forwarded = apply
+		s.forwardedInfo = info
+	}
 }
