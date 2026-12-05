@@ -179,3 +179,16 @@ func TestOutputSchemaMustBeAnObject(t *testing.T) {
 		t.Errorf("structuredContent = %s", r.Result.Structured)
 	}
 }
+
+func TestUndeclaredCapabilities(t *testing.T) {
+	srv := mcp.NewServer("tools-only", "1", mcp.WithTools(echo()))
+	for _, method := range []string{"resources/list", "resources/templates/list", "resources/read", "prompts/list", "prompts/get"} {
+		out := string(srv.Handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{"uri":"x://y","name":"p"}}`)))
+		if !strings.Contains(out, `"code":-32601`) {
+			t.Errorf("%s: %s", method, out)
+		}
+	}
+	if out := string(srv.Handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))); !strings.Contains(out, `"capabilities":{"tools":{}}`) {
+		t.Errorf("initialize: %s", out)
+	}
+}

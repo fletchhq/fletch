@@ -242,6 +242,9 @@ func (s *Server) dispatch(ctx context.Context, m *message) *response {
 func invalidParams(msg string) *RPCError { return &RPCError{Code: CodeInvalidParams, Message: msg} }
 
 func (s *Server) call(ctx context.Context, m *message, modern bool) (map[string]any, *RPCError) {
+	if !s.offers(m.Method) {
+		return nil, &RPCError{Code: CodeMethodNotFound, Message: "method not found: " + m.Method}
+	}
 	switch m.Method {
 	case "initialize":
 		if modern {
@@ -311,6 +314,18 @@ func (s *Server) call(ctx context.Context, m *message, modern bool) (map[string]
 		return s.getPrompt(ctx, p.Name, p.Arguments)
 	}
 	return nil, &RPCError{Code: CodeMethodNotFound, Message: "method not found: " + m.Method}
+}
+
+// offers reports whether the server declares the capability method
+// belongs to; it answers no resources or prompts method without one.
+func (s *Server) offers(method string) bool {
+	switch {
+	case strings.HasPrefix(method, "resources/"):
+		return len(s.resources)+len(s.templates) > 0
+	case strings.HasPrefix(method, "prompts/"):
+		return len(s.prompts) > 0
+	}
+	return true
 }
 
 // negotiateLegacy answers an initialize: the client's revision when this
