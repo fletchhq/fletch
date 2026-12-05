@@ -101,6 +101,7 @@ func (d *cborDecoder) item(depth int) (any, error) {
 	if depth > cborMaxDepth {
 		return nil, errCBOR
 	}
+	start := d.off
 	major, arg, err := d.head()
 	if err != nil {
 		return nil, err
@@ -165,6 +166,9 @@ func (d *cborDecoder) item(depth int) (any, error) {
 		}
 		return m, nil
 	case 7:
+		if d.b[start]&0x1f >= 24 {
+			return nil, errCBOR
+		}
 		switch arg {
 		case 20:
 			return false, nil

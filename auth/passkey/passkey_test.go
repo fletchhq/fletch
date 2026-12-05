@@ -223,6 +223,28 @@ func TestRegistrationChallengeIsSingleUseAndExpires(t *testing.T) {
 	}
 }
 
+func TestWithClockDrivesDefaultChallengeStore(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	rp, err := New("example.com", WithRPName("Example"), WithOrigins("https://example.com"), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAuthenticator(t, ES256)
+	opts, err := rp.BeginRegistration(ctx, ada, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rp.FinishRegistration(ctx, ada.ID, a.register(t, opts, ceremony{})); err != nil {
+		t.Fatalf("fixed clock: %v", err)
+	}
+
+	opts, _ = rp.BeginRegistration(ctx, ada, nil)
+	now = now.Add(DefaultTimeout)
+	if _, err := rp.FinishRegistration(ctx, ada.ID, a.register(t, opts, ceremony{})); !errors.Is(err, ErrChallenge) {
+		t.Fatalf("expired: %v", err)
+	}
+}
+
 func TestLoginRejects(t *testing.T) {
 	type tc struct {
 		name   string

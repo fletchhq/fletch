@@ -343,7 +343,9 @@ func New(rpID string, opts ...Option) (*RelyingParty, error) {
 		}
 	}
 	if rp.store == nil {
-		rp.store = NewMemoryChallengeStore(0)
+		s := NewMemoryChallengeStore(0)
+		s.now = rp.now
+		rp.store = s
 	}
 	return rp, nil
 }
