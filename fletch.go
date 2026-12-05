@@ -975,6 +975,7 @@ func (a *App) inspect(reg *ax.Registry) ax.InspectReport {
 		Provider: pi.Provider, Settings: pi.Settings,
 		Capabilities: sortedCopy(pi.Capabilities), Topics: sortedCopy(pi.Topics), Groups: sortedCopy(pi.Groups),
 	}
+	rep.DBConnections = a.dbConnections(context.Background())
 	return rep
 }
 

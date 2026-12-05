@@ -69,6 +69,7 @@ type devServer struct {
 	seq         int
 	hub         eventHub
 	logs        logRing
+	browser     browserRing
 	assetsProxy http.Handler
 
 	// publicURL is the proxy's own URL, which the app shows for its links.
@@ -195,12 +196,19 @@ func (h *eventHub) broadcast(e devEvent) {
 	}
 }
 
-// logRing keeps the last max lines of app and orchestrator output.
+// logRing keeps the last max lines of app and orchestrator output, each
+// with the time it arrived.
 type logRing struct {
 	mu    sync.Mutex
 	max   int
-	lines []string
+	lines []logLine
 	part  []byte
+	now   func() time.Time
+}
+
+type logLine struct {
+	at   time.Time
+	text string
 }
 
 func (r *logRing) Write(b []byte) (int, error) {
@@ -219,19 +227,32 @@ func (r *logRing) Write(b []byte) (int, error) {
 }
 
 func (r *logRing) add(line string) {
-	r.lines = append(r.lines, line)
+	now := time.Now
+	if r.now != nil {
+		now = r.now
+	}
+	r.lines = append(r.lines, logLine{at: now(), text: line})
 	if over := len(r.lines) - r.max; over > 0 {
 		r.lines = slices.Delete(r.lines, 0, over)
 	}
 }
 
 func (r *logRing) tail(n int, contains string) []string {
+	return r.filter(n, logFilter{contains: contains})
+}
+
+// filter returns the last n lines f keeps, oldest first.
+func (r *logRing) filter(n int, f logFilter) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []string
 	for i := len(r.lines) - 1; i >= 0 && len(out) < n; i-- {
-		if contains == "" || strings.Contains(r.lines[i], contains) {
-			out = append(out, r.lines[i])
+		l := r.lines[i]
+		if !f.since.IsZero() && l.at.Before(f.since) {
+			break
+		}
+		if f.keeps(l.text) {
+			out = append(out, l.text)
 		}
 	}
 	slices.Reverse(out)
@@ -629,6 +650,9 @@ func (s *devServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/_fletch/dev":
 		s.events(w, r)
 		return
+	case r.URL.Path == browserLogsPath:
+		s.browser.serveHTTP(w, r)
+		return
 	case r.URL.Path == "/_fletch/dev.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -891,8 +915,10 @@ func (l *linePrefixer) Write(b []byte) (int, error) {
 }
 
 // appRuntimeTools are the runtime tools the app itself answers at
-// /_fletch/ax/<tool>; logs and last_error are answered here.
-var appRuntimeTools = []string{"live_state", "query", "jobs"}
+// /_fletch/ax/<tool>; logs, browser_logs, and last_error are answered
+// here. schema (live:true) and db_connections reach it through the static
+// tools of the same name.
+var appRuntimeTools = []string{"live_state", "query", "jobs", "schema", "db_connections"}
 
 // axHandler serves the runtime AX endpoint on the dev socket.
 func (s *devServer) axHandler() http.Handler {
@@ -921,15 +947,43 @@ func (s *devServer) axHandler() http.Handler {
 			var a struct {
 				N        int    `json:"n"`
 				Contains string `json:"contains"`
+				Level    string `json:"level"`
+				Since    string `json:"since"`
 			}
 			if err := json.Unmarshal(args, &a); err != nil {
 				writeAXError(w, http.StatusBadRequest, &ax.ToolError{Code: "bad_arguments", Message: err.Error()})
 				return
 			}
+			f, terr := newLogFilter(a.Level, a.Since, time.Now())
+			if terr != nil {
+				writeAXError(w, http.StatusBadRequest, terr)
+				return
+			}
+			f.contains = a.Contains
 			if a.N <= 0 || a.N > s.logs.max {
 				a.N = 100
 			}
-			writeAX(w, http.StatusOK, map[string][]string{"lines": s.logs.tail(a.N, a.Contains)})
+			writeAX(w, http.StatusOK, map[string][]string{"lines": s.logs.filter(a.N, f)})
+		case name == "browser_logs":
+			var a struct {
+				N     int    `json:"n"`
+				Level string `json:"level"`
+				Since string `json:"since"`
+			}
+			if err := json.Unmarshal(args, &a); err != nil {
+				writeAXError(w, http.StatusBadRequest, &ax.ToolError{Code: "bad_arguments", Message: err.Error()})
+				return
+			}
+			f, terr := newLogFilter(a.Level, a.Since, time.Now())
+			if terr != nil {
+				writeAXError(w, http.StatusBadRequest, terr)
+				return
+			}
+			if a.N <= 0 {
+				a.N = 100
+			}
+			a.N = min(a.N, browserLogMax)
+			writeAX(w, http.StatusOK, map[string][]browserLog{"entries": s.browser.filter(a.N, f)})
 		case name == "last_error":
 			s.mu.Lock()
 			last := s.lastErr

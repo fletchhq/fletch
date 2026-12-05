@@ -12,7 +12,7 @@ import (
 )
 
 func TestCanonicalTools(t *testing.T) {
-	want := []string{"app_info", "routes", "components", "commands", "live_state", "schema", "query", "jobs", "logs", "last_error", "check", "state_plan", "docs_search", "ax_inspect"}
+	want := []string{"app_info", "routes", "url_for", "components", "commands", "live_state", "schema", "db_connections", "query", "jobs", "logs", "browser_logs", "last_error", "check", "state_plan", "docs_search", "record_rule", "ax_inspect"}
 	reg := NewRegistry("0.1.0")
 	var got []string
 	for _, tool := range reg.Tools() {
@@ -23,14 +23,14 @@ func TestCanonicalTools(t *testing.T) {
 		if err := json.Unmarshal(tool.Input, &schema); err != nil || schema.Type != "object" {
 			t.Errorf("%s: input schema %s: %v", tool.Name, tool.Input, err)
 		}
-		if !tool.ReadOnly || tool.Summary == "" || (tool.Needs != Static && tool.Needs != Runtime) {
+		if tool.ReadOnly == (tool.Name == "record_rule") || tool.Summary == "" || (tool.Needs != Static && tool.Needs != Runtime) {
 			t.Errorf("%s: %+v", tool.Name, tool)
 		}
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tools = %v, want %v", got, want)
 	}
-	for _, name := range []string{"live_state", "query", "jobs", "logs", "last_error"} {
+	for _, name := range []string{"live_state", "query", "jobs", "logs", "browser_logs", "last_error"} {
 		if tool, _ := reg.Tool(name); tool.Needs != Runtime {
 			t.Errorf("%s needs %s, want runtime", name, tool.Needs)
 		}

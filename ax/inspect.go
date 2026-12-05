@@ -21,6 +21,29 @@ type InspectReport struct {
 	// Hosts is set when the app has Host groups, forwarded-header trust,
 	// or an ask endpoint.
 	Hosts *HostsInspect `json:"hosts,omitempty"`
+	// DBConnections lists the app's primary database and read replica.
+	DBConnections []DBConnection `json:"db_connections,omitempty"`
+}
+
+// DBConnection is one database the app holds open.
+type DBConnection struct {
+	// Role is "primary" or "replica".
+	Role   string `json:"role"`
+	Driver string `json:"driver"`
+	// DSN is the connection string with its password redacted, when the
+	// database handle exposes one.
+	DSN  string       `json:"dsn,omitempty"`
+	Pool *DBPoolStats `json:"pool,omitempty"`
+}
+
+// DBPoolStats is a database/sql pool's DBStats.
+type DBPoolStats struct {
+	MaxOpen        int   `json:"max_open"`
+	Open           int   `json:"open"`
+	InUse          int   `json:"in_use"`
+	Idle           int   `json:"idle"`
+	WaitCount      int64 `json:"wait_count"`
+	WaitDurationMS int64 `json:"wait_duration_ms"`
 }
 
 // HostsInspect is the hosts section: the Host groups in precedence order,
