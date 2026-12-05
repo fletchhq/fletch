@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -272,6 +273,14 @@ func (t *hostTable) match(host string, c *Ctx) *hostGroup {
 		}
 	}
 	return t.any
+}
+
+// matchSorted is match for a table that may not be frozen yet: it matches
+// against a sorted copy of the parameter groups.
+func (t *hostTable) matchSorted(host string, c *Ctx) *hostGroup {
+	cp := &hostTable{exact: t.exact, any: t.any, params: slices.Clone(t.params)}
+	sortParamGroups(cp.params)
+	return cp.match(host, c)
 }
 
 func (g *hostGroup) matchLabels(host string, c *Ctx) bool {

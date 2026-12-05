@@ -623,13 +623,15 @@ func checkRoutes(t *sourceTree) []ax.Diagnostic {
 		if r.hosted {
 			key = r.host + " " + key
 		}
-		if first, dup := paths[key]; dup {
-			diags = append(diags, diag("W0102", ax.SeverityError, r.file, r.line, r.col,
-				fmt.Sprintf("route %s is already registered at %s:%d", key, filepath.ToSlash(first.file), first.line),
-				"remove one registration or change its method or path"))
-			continue
+		if !(r.hosted && r.host == "") {
+			if first, dup := paths[key]; dup {
+				diags = append(diags, diag("W0102", ax.SeverityError, r.file, r.line, r.col,
+					fmt.Sprintf("route %s is already registered at %s:%d", key, filepath.ToSlash(first.file), first.line),
+					"remove one registration or change its method or path"))
+				continue
+			}
+			paths[key] = r
 		}
-		paths[key] = r
 		if r.name != "" {
 			if first, dup := names[r.name]; dup {
 				diags = append(diags, diag("W0101", ax.SeverityError, r.file, r.line, r.col,

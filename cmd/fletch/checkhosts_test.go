@@ -264,3 +264,19 @@ func routes(r *router.Router, view func() live.Component) {
 `
 	wantCodes(t, hostDiags(t, noHosts))
 }
+
+func TestCheckHostNonLiteralHostIsNotADuplicate(t *testing.T) {
+	src := hostHeader + `
+type hostCfg struct{ A, B string }
+
+func routes(r *router.Router, h http.Handler, cfg hostCfg) {
+	r.Host(cfg.A).Handle(http.MethodGet, "/", h)
+	r.Host(cfg.B).Handle(http.MethodGet, "/", h)
+}
+`
+	for _, d := range hostDiags(t, src) {
+		if d.Code == "W0102" {
+			t.Fatalf("false duplicate: %+v", d)
+		}
+	}
+}

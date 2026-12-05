@@ -94,7 +94,7 @@ func (rt *Router) RoutesFor(host string) ([]Route, error) {
 	if !ok {
 		return nil, fmt.Errorf("router: invalid host %q", host)
 	}
-	pattern := hostPattern(s.hosts.match(h, &Ctx{}))
+	pattern := hostPattern(s.hosts.matchSorted(h, &Ctx{}))
 	out := make([]Route, 0, len(all))
 	for _, r := range all {
 		switch {

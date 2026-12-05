@@ -9,21 +9,21 @@ Fletch supports three host-routing patterns in one app:
 ```go
 // 1. Static separate domains
 brand := r.Host("brand-a.com")
-brand.Get("/", brandHome)
+brand.Handle(http.MethodGet, "/", brandHome)
 
 admin := r.Host("admin.platform.com")
-admin.Get("/", adminHome)
+admin.Handle(http.MethodGet, "/", adminHome)
 
 // 2. Parameterized subdomains (plain, constrained, or multi-label)
 sites := r.Host("{site}.platform.com", tenantMW)
-sites.Get("/posts/{slug}", showPost)
+sites.Handle(http.MethodGet, "/posts/{slug}", showPost)
 
 strict := r.Host("{site:[a-z0-9-]{3,40}}.platform.com", tenantMW)
 regional := r.Host("{site}.{region}.platform.com", tenantMW)
 
 // 3. Dynamic / customer-owned domains
 custom := r.Host("*", resolver.Middleware())
-custom.Get("/", customHome)
+custom.Handle(http.MethodGet, "/", customHome)
 ```
 
 Each host parameter matches one DNS label. Host parameter names and path parameter names in the same route must differ.

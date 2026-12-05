@@ -2,6 +2,7 @@ package router
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 )
@@ -84,4 +85,24 @@ func TestRoutesForUsesTheHostMatcher(t *testing.T) {
 	if got := paths(blind, "anything.example"); !slices.Equal(got, []string{" /x"}) {
 		t.Errorf("host-blind: %v", got)
 	}
+}
+
+func TestRoutesForSortsParamGroupsBeforeFreeze(t *testing.T) {
+	rt := New()
+	h := http.NotFoundHandler()
+	rt.Host("{site}.{region}.example.com").Handle("GET", "/", h)
+	rt.Host("{t}.shop.example.com").Handle("GET", "/", h)
+	check := func(stage string) {
+		t.Helper()
+		routes, err := rt.RoutesFor("foo.shop.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(routes) != 1 || routes[0].Host != "{t}.shop.example.com" {
+			t.Fatalf("%s: %+v", stage, routes)
+		}
+	}
+	check("before ServeHTTP")
+	rt.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://foo.shop.example.com/", nil))
+	check("after ServeHTTP")
 }
