@@ -190,6 +190,7 @@ func (m *Module) routes(r *router.Router) {
 	r.Handle(http.MethodPost, "/mfa/disable", m.RequireUser(h(m.mfaDisable)))
 
 	r.Handle(http.MethodGet, "/sessions", m.RequireUser(h(m.sessions)), router.WithName("auth.sessions"))
+	r.Handle(http.MethodPost, "/sessions/revoke", m.RequireUser(h(m.revokeOne)))
 	r.Handle(http.MethodPost, "/sessions/revoke-others", m.RequireUser(h(m.revokeOthers)))
 [[- if .Passkeys]]
 	m.passkeyRoutes(r)

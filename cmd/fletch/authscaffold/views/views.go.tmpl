@@ -97,6 +97,7 @@ type MfaChallenge struct {
 
 // Device is one signed-in browser on the sessions page.
 type Device struct {
+	Handle    string
 	Current   bool
 	IP        string
 	UserAgent string

@@ -146,7 +146,7 @@ func makeCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	social := fl.Bool("social", false, "auth: add social sign-in and account linking")
 	passkeys := fl.Bool("passkeys", false, "auth: add passkey registration and sign-in")
 	wantJSON := slices.Contains(args, "--json") || slices.Contains(args, "-json")
-	if err := fl.Parse(interspersed(args, "json", "force", "sql")); err != nil || fl.NArg() < 1 {
+	if err := fl.Parse(interspersed(args, "json", "force", "sql", "social", "passkeys")); err != nil || fl.NArg() < 1 {
 		if wantJSON {
 			return makeFail(true, stdout, stderr, 2, &makeError{Code: "usage", Message: "fletch make needs a kind and a name", Hint: "fletch make module|handler|live|job|command|policy|migration|seeder|email|resource|admin-page <name...>"})
 		}

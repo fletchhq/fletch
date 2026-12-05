@@ -283,6 +283,25 @@ func TestSessionsPageAndRevokeOthers(t *testing.T) {
 	}
 }
 
+func TestRevokeOneSession(t *testing.T) {
+	e := newEnv(t)
+	first := e.signUp(t, "ada@example.com")
+	second := e.tk.Browser()
+	post(t, second, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password}).RequireStatus(200)
+	page := first.Get("/auth/sessions").RequireStatus(200).Text()
+	m := regexp.MustCompile(`name="handle" value="([0-9a-f]+)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("no revoke form for the other device: %s", page)
+	}
+	post(t, first, "/auth/sessions", "/auth/sessions/revoke", map[string]string{"handle": m[1]}).RequireStatus(200)
+	if strings.Contains(second.Get("/auth/account").Text(), "ada@example.com") {
+		t.Fatal("the revoked device is still signed in")
+	}
+	if !strings.Contains(first.Get("/auth/account").Text(), "ada@example.com") {
+		t.Fatal("this device was signed out")
+	}
+}
+
 func mustCode(t *testing.T, g *totp.TOTP, secret string, steps int) string {
 	t.Helper()
 	code, err := g.Generate(secret, time.Now().Add(time.Duration(steps)*30*time.Second))

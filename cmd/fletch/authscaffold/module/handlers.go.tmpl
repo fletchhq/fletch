@@ -38,6 +38,7 @@ var notices = map[string]string{
 	"verification_sent": "If your address is not verified yet, a new link is on its way.",
 	"mfa_disabled":      "Two-factor authentication is off.",
 	"sessions_revoked":  "Every other device is signed out.",
+	"session_revoked":   "That device is signed out.",
 }
 
 func (m *Module) common(r *http.Request) views.Common {
@@ -663,7 +664,11 @@ func (m *Module) mfaDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	if !proved {
 		m.hit(r, key)
-		m.message(w, r, http.StatusForbidden, "Not confirmed", "Enter your current password to turn two-factor off.", "/auth/account", "Back to your account")
+		msg := "Enter your current password to turn two-factor off."
+		if row.PasswordHash == nil {
+			msg = "Enter a valid authenticator code to turn two-factor off."
+		}
+		m.message(w, r, http.StatusForbidden, "Not confirmed", msg, "/auth/account", "Back to your account")
 		return
 	}
 	if err := m.svc.DisableTOTP(r.Context(), id); err != nil {
@@ -711,7 +716,7 @@ func (m *Module) sessions(w http.ResponseWriter, r *http.Request) {
 	v := views.Sessions{Common: m.common(r)}
 	for _, s := range list {
 		v.Devices = append(v.Devices, views.Device{
-			Current: s.Current, IP: s.IP, UserAgent: s.UserAgent,
+			Handle: s.Handle, Current: s.Current, IP: s.IP, UserAgent: s.UserAgent,
 			LastSeen: s.LastSeenAt.Format("2006-01-02 15:04 MST"), Signed: s.CreatedAt.Format("2006-01-02 15:04 MST"),
 		})
 	}
@@ -745,6 +750,18 @@ func (m *Module) revokeOthers(w http.ResponseWriter, r *http.Request) {
 		m.setRemember(w, value, exp)
 	}
 	http.Redirect(w, r, "/auth/sessions?notice=sessions_revoked", http.StatusSeeOther)
+}
+
+// revokeOne signs one other device out. The handle comes from the form, and
+// RevokeSession accepts only a handle of the signed-in user's own sessions.
+func (m *Module) revokeOne(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	err := m.cookie.RevokeSession(r.Context(), strconv.FormatInt(id, 10), r.PostFormValue("handle"))
+	if err != nil && !errors.Is(err, fauth.ErrNotFound) {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/auth/sessions?notice=session_revoked", http.StatusSeeOther)
 }
 
 func (m *Module) loginView(r *http.Request, email, errText string) views.Login {

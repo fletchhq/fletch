@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"go/format"
 	"io/fs"
 	"os"
@@ -160,6 +161,20 @@ func TestMakeAuthSocialAndPasskeys(t *testing.T) {
 		}
 	}
 	goIn(t, ".", "build", "./...")
+}
+
+func TestMakeAuthFlagsBeforeSubcommand(t *testing.T) {
+	newScaffoldApp(t)
+	out, errOut, code := runCLI(t, "make", "--social", "auth", "--json")
+	if code != 0 {
+		t.Fatalf("make --social auth --json: exit %d %s %s", code, out, errOut)
+	}
+	if !json.Valid([]byte(out)) {
+		t.Fatalf("not valid JSON: %s", out)
+	}
+	if !fileExists("modules/auth/social.go") {
+		t.Error("--social before the subcommand was not applied")
+	}
 }
 
 func TestMakeAuthNeedsAnApp(t *testing.T) {
