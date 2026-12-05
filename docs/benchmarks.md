@@ -136,7 +136,21 @@ Microbenchmarks on the same Apple M5 Pro (`benchstat`, 6 runs each; the `Wire*` 
 | `WireLoadJSON` (parallel) | 516.6 | 445.1 (−14%) | 200 / 4 | 22 / 2 |
 | `EngineClosedLoop` (httpengine) | 7,648 | 8,259 (n.s.) | 29 / 1 | 4 / 0 |
 
-`router`'s `ServeFastJSON` microbenchmark, which calls the route without a connection, is 5.6% slower (132.8 to 140.2 ns): it now pays the inline and appender checks without the buffer copies they save on a real connection. No TechEmpower suite run was made for Wave 3.
+`router`'s `ServeFastJSON` microbenchmark, which calls the route without a connection, is 5.6% slower (132.8 to 140.2 ns): it now pays the inline and appender checks without the buffer copies they save on a real connection.
+
+Full TechEmpower suite run on the same Apple M5 Pro (`bench/techempower/results/wave3/results.md`; `postgres:17-alpine` on tmpfs via container IP, 3-round median, 256 connections, 2s warmup, 5s measured, `GOMAXPROCS` server=8 / loadgen=6; 0 errors, 0 non-200, 0 bad bodies across all 126 runs):
+
+| Workload | Fletch Wave 3 | Fletch Wave 2 | fletch-prefork | fasthttp | silverlining | silverlining-prefork (18 procs) | net/http |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Plaintext (p=16) | 2,193,866 (+13.8%) | 1,927,893 | 2,194,510 | 1,946,621 (113%) | 2,038,038 (108%) | 2,365,413 (93%) | 314,164 (698%) |
+| JSON | 152,819 (+13.0%) | 135,274 | 151,897 | 129,917 (118%) | 131,270 (116%) | 180,391 (85%) | 121,578 (126%) |
+| DB | 78,206 | 77,068 | 76,847 | 78,621 (99%) | 78,617 (99%) | 13,985 (559%) | 77,187 (101%) |
+| Queries (20) | 20,074 | 20,536 | 19,837 | 4,148 (484%) | 4,154 (483%) | 768 (2614%) | 4,183 (480%) |
+| Fortunes | 76,327 | 76,931 | 75,404 | 76,841 (99%) | 77,722 (98%) | 12,715 (600%) | 75,252 (101%) |
+| Updates (20) | 14,992 | 15,656 | 15,199 | 4,000 (375%) | 3,986 (376%) | 717 (2092%) | 3,998 (375%) |
+| Cached (100) | 117,063 (+2.2%) | 114,501 | 117,809 | 124,185 (94%) | 124,490 (94%) | 86,032 (136%) | 117,286 (100%) |
+
+Percentages in competitor columns show Fletch Wave 3 throughput relative to that server. On macOS, `fletch-prefork` matches single-process `fletch` because `httpengine.Prefork` falls back to one process on darwin (macOS kqueue does not spread `SO_REUSEPORT` accepts across processes the way Linux does; Linux distribution is tested in Docker). `silverlining-prefork` spawns one process per CPU (18 on M5 Pro), which speeds up stateless Plaintext and JSON but drops sharply on DB-backed workloads once the shared database pool is split across 18 processes.
 
 ## Tier 3 TinyGo islands (Phase 4 spike)
 
