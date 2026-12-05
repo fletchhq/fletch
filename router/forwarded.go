@@ -90,20 +90,24 @@ func forwarded(fn string, cidrs []string, opts []ForwardedOption) func(*http.Req
 	}
 }
 
-// firstValue returns the leftmost element of a comma-separated header, the
-// value nearest the client. Every hop that appends must be trusted for this
-// to be safe; a lone proxy that overwrites the header is the common case.
-func firstValue(r *http.Request, name string) string {
+// lastValue returns the rightmost non-empty token across all lines of a
+// comma-separated header: the value appended by the proxy closest to this
+// server. Tokens to its left may be client-supplied and are never trusted.
+func lastValue(r *http.Request, name string) string {
 	v := r.Header.Values(name)
-	if len(v) == 0 {
-		return ""
+	for i := len(v) - 1; i >= 0; i-- {
+		parts := strings.Split(v[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			if t := strings.TrimSpace(parts[j]); t != "" {
+				return t
+			}
+		}
 	}
-	first, _, _ := strings.Cut(v[0], ",")
-	return strings.TrimSpace(first)
+	return ""
 }
 
 func forwardedProto(r *http.Request) string {
-	switch p := strings.ToLower(firstValue(r, "X-Forwarded-Proto")); p {
+	switch p := strings.ToLower(lastValue(r, "X-Forwarded-Proto")); p {
 	case "http", "https":
 		return p
 	}
@@ -111,7 +115,7 @@ func forwardedProto(r *http.Request) string {
 }
 
 func forwardedHost(r *http.Request) string {
-	h := firstValue(r, "X-Forwarded-Host")
+	h := lastValue(r, "X-Forwarded-Host")
 	if h == "" {
 		return ""
 	}
@@ -125,8 +129,8 @@ func forwardedHost(r *http.Request) string {
 // X-Forwarded-Host, as enabled by opts, but only when the connection's peer
 // is inside one of cidrs (CIDR prefixes or single IPs, as TrustedProxies
 // takes them). With no option it changes nothing. For a comma-separated
-// header the leftmost value is used, so every proxy in the chain must be
-// trusted. A scheme other than http or https, or a host NormalizeHost
+// or repeated header the rightmost non-empty value is used: the one written
+// by the closest proxy, so client-injected prefixes are ignored. A scheme other than http or https, or a host NormalizeHost
 // rejects, is ignored. It panics on an invalid cidr.
 //
 // Router.Host groups match before middleware runs; to rewrite the host

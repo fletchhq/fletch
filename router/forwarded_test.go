@@ -66,7 +66,7 @@ func TestForwardedInvalidValues(t *testing.T) {
 
 func TestForwardedChainAndPeers(t *testing.T) {
 	mw := ForwardedHeaders(PrivateRanges, WithForwardedProto(), WithForwardedHost())
-	hdr := map[string]string{"X-Forwarded-Proto": "https, http", "X-Forwarded-Host": "Shop.Example.com, internal"}
+	hdr := map[string]string{"X-Forwarded-Proto": "http, https", "X-Forwarded-Host": "evil.example, Shop.Example.com"}
 	for _, peer := range []string{"10.0.0.1:1", "172.16.5.5:1", "172.31.255.255", "192.168.1.1:9", "127.0.0.1:1", "[::1]:80", "[fd00::1]:80", "[::ffff:10.0.0.1]:80", "::ffff:192.168.0.1"} {
 		s := runFwd(mw, fwdReq(peer, hdr))
 		if s.host != "Shop.Example.com" || s.scheme != "https" || !s.trusted {
@@ -128,5 +128,35 @@ func TestServeFastDefersWithForwarded(t *testing.T) {
 	}
 	if mk(WithForwarded(PrivateRanges, WithForwardedProto())).ServeFast(newFake("GET", "/t"), nil) {
 		t.Fatal("ServeFast served despite WithForwarded")
+	}
+}
+
+func TestForwardedRightmostValueWins(t *testing.T) {
+	mw := ForwardedHeaders(PrivateRanges, WithForwardedProto(), WithForwardedHost())
+	multi := func(proto, host []string) *http.Request {
+		r := fwdReq("10.0.0.1:1", nil)
+		r.Header["X-Forwarded-Proto"] = proto
+		r.Header["X-Forwarded-Host"] = host
+		return r
+	}
+	cases := []struct {
+		name        string
+		r           *http.Request
+		scheme, hst string
+	}{
+		{"proto comma", fwdReq("10.0.0.1:1", map[string]string{"X-Forwarded-Proto": "https, http"}), "http", "app.local"},
+		{"proto lines", multi([]string{"https", "http"}, nil), "http", "app.local"},
+		{"proto trailing empty", fwdReq("10.0.0.1:1", map[string]string{"X-Forwarded-Proto": "http, https, "}), "https", "app.local"},
+		{"host comma", fwdReq("10.0.0.1:1", map[string]string{"X-Forwarded-Host": "admin.platform.com, shop.example.com"}), "http", "shop.example.com"},
+		{"host lines", multi(nil, []string{"admin.platform.com", "shop.example.com"}), "http", "shop.example.com"},
+	}
+	for _, c := range cases {
+		s := runFwd(mw, c.r)
+		if s.scheme != c.scheme || s.host != c.hst {
+			t.Fatalf("%s: %+v", c.name, s)
+		}
+		if c.scheme == "http" && s.proto == "https" {
+			t.Fatalf("%s: spoofed https accepted", c.name)
+		}
 	}
 }
