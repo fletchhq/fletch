@@ -1,0 +1,12 @@
+# 2026-07-28: server/discover and the per-request _meta triple, no
+# initialize; every result carries resultType.
+-> {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+<- {"jsonrpc":"2.0","id":1,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"fixture","version":"1.2.3"}},"capabilities":{"prompts":{},"resources":{},"tools":{}},"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"ttlMs":0}}
+-> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"x"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+<- {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"text\":\"x\"}"}],"resultType":"complete"}}
+-> {"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2026-07-28","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}
+<- {"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"initialize is not part of protocol 2026-07-28; use server/discover"}}
+-> {"jsonrpc":"2.0","id":4,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01"}}}
+<- {"jsonrpc":"2.0","id":4,"error":{"code":-32022,"message":"unsupported protocol version 2099-01-01","data":{"requested":"2099-01-01","supported":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"]}}}
+-> {"jsonrpc":"2.0","id":5,"method":"server/discover"}
+<- {"jsonrpc":"2.0","id":5,"error":{"code":-32601,"message":"server/discover needs protocol 2026-07-28 in _meta"}}

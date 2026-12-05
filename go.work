@@ -6,6 +6,7 @@ use (
 	./ai
 	./ai/anthropic
 	./ai/gemini
+	./ai/mcp
 	./ai/openai
 	./alpine
 	./assets
@@ -81,6 +82,7 @@ replace (
 	github.com/fletchhq/fletch/ai v0.2.0 => ./ai
 	github.com/fletchhq/fletch/ai/anthropic v0.2.0 => ./ai/anthropic
 	github.com/fletchhq/fletch/ai/gemini v0.2.0 => ./ai/gemini
+	github.com/fletchhq/fletch/ai/mcp v0.2.0 => ./ai/mcp
 	github.com/fletchhq/fletch/ai/openai v0.2.0 => ./ai/openai
 	github.com/fletchhq/fletch/alpine v0.2.0 => ./alpine
 	github.com/fletchhq/fletch/assets v0.2.0 => ./assets
