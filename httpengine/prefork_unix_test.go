@@ -96,6 +96,22 @@ func TestPreforkSupervisesWorkers(t *testing.T) {
 	if !strings.HasPrefix(body, "worker ") {
 		t.Fatalf("no worker answered on %s: %q", addr, body)
 	}
+	if runtime.GOOS == "linux" {
+		seen := map[string]bool{}
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		for i := 0; i < 500 && len(seen) < 2; i++ {
+			res, err := client.Get("http://" + addr + "/")
+			if err != nil {
+				continue
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			seen[string(b)] = true
+		}
+		if len(seen) < 2 {
+			t.Errorf("connections reached only %v; SO_REUSEPORT did not spread them", seen)
+		}
+	}
 	cancel()
 	select {
 	case err := <-done:
