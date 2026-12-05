@@ -37,6 +37,7 @@ func GetNull[T, V any](fn func(*T) *V) Getter[T, V] {
 // Tone colors badges, statuses, and option chips.
 type Tone string
 
+// The tones a badge or chip can have.
 const (
 	Neutral Tone = "neutral"
 	Info    Tone = "info"
@@ -234,24 +235,40 @@ func (f *Field[T, V]) ColJSON(c nock.Col[[]byte]) *Field[T, V] {
 	return f
 }
 
-func (f *Field[T, V]) Label(s string) *Field[T, V]       { f.label = s; return f }
-func (f *Field[T, V]) Help(s string) *Field[T, V]        { f.help = s; return f }
+// Label sets the field's display label.
+func (f *Field[T, V]) Label(s string) *Field[T, V] { f.label = s; return f }
+
+// Help sets the hint shown under the input.
+func (f *Field[T, V]) Help(s string) *Field[T, V] { f.help = s; return f }
+
+// Placeholder sets the input's placeholder text.
 func (f *Field[T, V]) Placeholder(s string) *Field[T, V] { f.ph = s; return f }
 
-func (f *Field[T, V]) HideFromIndex() *Field[T, V]  { f.onIndex = false; return f }
+// HideFromIndex leaves the field out of the index table.
+func (f *Field[T, V]) HideFromIndex() *Field[T, V] { f.onIndex = false; return f }
+
+// HideFromDetail leaves the field out of the detail page.
 func (f *Field[T, V]) HideFromDetail() *Field[T, V] { f.onDetail = false; return f }
+
+// OnlyOnIndex shows the field on the index table only.
 func (f *Field[T, V]) OnlyOnIndex() *Field[T, V] {
 	f.onIndex, f.onDetail, f.onForms = true, false, false
 	return f
 }
+
+// OnlyOnDetail shows the field on the detail page only.
 func (f *Field[T, V]) OnlyOnDetail() *Field[T, V] {
 	f.onIndex, f.onDetail, f.onForms = false, true, false
 	return f
 }
+
+// OnlyOnForms shows the field on the create and edit forms only.
 func (f *Field[T, V]) OnlyOnForms() *Field[T, V] {
 	f.onIndex, f.onDetail, f.onForms = false, false, true
 	return f
 }
+
+// ExceptOnForms leaves the field off the create and edit forms.
 func (f *Field[T, V]) ExceptOnForms() *Field[T, V] { f.onForms = false; return f }
 
 // CreateOnly makes the field editable on the create form only.
@@ -269,14 +286,19 @@ func (f *Field[T, V]) ReadOnlyWhen(fn func(ctx context.Context, row *T) bool) *F
 // Editable lets a Status field be changed on forms.
 func (f *Field[T, V]) Editable() *Field[T, V] { f.editable = true; return f }
 
+// Required rejects an empty value.
 func (f *Field[T, V]) Required() *Field[T, V] { f.required = true; return f }
 
 // Nullable stores empty input as NULL.
 func (f *Field[T, V]) Nullable() *Field[T, V] { f.nullable = true; return f }
 
 // Unique shows a unique-constraint violation as an error on this field.
-func (f *Field[T, V]) Unique() *Field[T, V]      { f.unique = true; return f }
+func (f *Field[T, V]) Unique() *Field[T, V] { f.unique = true; return f }
+
+// MinLen sets the shortest allowed text length.
 func (f *Field[T, V]) MinLen(n int) *Field[T, V] { f.minLen = n; return f }
+
+// MaxLen sets the longest allowed text length.
 func (f *Field[T, V]) MaxLen(n int) *Field[T, V] { f.maxLen = n; return f }
 
 // Min sets the smallest allowed value: minor units for Money.
@@ -296,8 +318,11 @@ func (f *Field[T, V]) Pattern(re string) *Field[T, V] {
 	return f
 }
 
+// Email requires the value to be an email address.
 func (f *Field[T, V]) Email() *Field[T, V] { f.email = true; return f }
-func (f *Field[T, V]) URL() *Field[T, V]   { f.url = true; return f }
+
+// URL requires the value to be a URL.
+func (f *Field[T, V]) URL() *Field[T, V] { f.url = true; return f }
 
 // Validate adds a check that runs after the built-in ones.
 func (f *Field[T, V]) Validate(fn func(ctx context.Context, v V, vals Values) error) *Field[T, V] {
@@ -305,7 +330,10 @@ func (f *Field[T, V]) Validate(fn func(ctx context.Context, v V, vals Values) er
 	return f
 }
 
-func (f *Field[T, V]) Sortable() *Field[T, V]   { f.sortable = true; return f }
+// Sortable lets the index table sort by this field.
+func (f *Field[T, V]) Sortable() *Field[T, V] { f.sortable = true; return f }
+
+// Searchable includes the field in the index search.
 func (f *Field[T, V]) Searchable() *Field[T, V] { f.searchable = true; return f }
 
 // DependsOn re-evaluates this field's VisibleWhen, OptionsFunc,
@@ -315,16 +343,21 @@ func (f *Field[T, V]) DependsOn(names ...string) *Field[T, V] {
 	return f
 }
 
+// VisibleWhen shows the field on forms only while fn returns true for the
+// form's current values.
 func (f *Field[T, V]) VisibleWhen(fn func(ctx context.Context, vals Values) bool) *Field[T, V] {
 	f.visibleFn, f.hasVisibleWhen = fn, true
 	return f
 }
 
+// OptionsFunc computes the field's options from the form's current values.
 func (f *Field[T, V]) OptionsFunc(fn func(ctx context.Context, vals Values) ([]Option, error)) *Field[T, V] {
 	f.optionsFn, f.hasOptionsFunc = fn, true
 	return f
 }
 
+// DefaultFunc computes the field's initial value on the create form from the
+// form's current values.
 func (f *Field[T, V]) DefaultFunc(fn func(ctx context.Context, vals Values) V) *Field[T, V] {
 	f.defaultFn, f.hasDefault = fn, true
 	return f

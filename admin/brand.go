@@ -27,6 +27,7 @@ type Brand struct {
 // kept in localStorage under admin.<panel id>.theme.
 type ThemeMode string
 
+// The color schemes a panel can default to.
 const (
 	ThemeSystem ThemeMode = "system"
 	ThemeLight  ThemeMode = "light"
@@ -36,6 +37,7 @@ const (
 // Density sets row and control heights.
 type Density string
 
+// The row and control densities.
 const (
 	Comfortable Density = "comfortable"
 	Compact     Density = "compact"

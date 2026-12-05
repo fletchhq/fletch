@@ -37,6 +37,8 @@ type bioEnv struct {
 // bioBackends runs fn on an app serving the back office at /admin and the
 // partner portal at /partners, over SQLite and Postgres.
 func bioBackends(t *testing.T, fn func(t *testing.T, e *bioEnv)) {
+	t.Helper()
+
 	t.Run("sqlite", func(t *testing.T) {
 		db := sqlite.Memory(t)
 		fn(t, newBioEnv(t, db, db.StdDB(), nock.SQLite))
@@ -99,6 +101,8 @@ func bodyLacks(t *testing.T, res *admintest.Response, path string, bad ...string
 
 func TestBioTideScreens(t *testing.T) {
 	bioBackends(t, func(t *testing.T, e *bioEnv) {
+		t.Helper()
+
 		olive, max, cleo := e.c.As("olive"), e.c.As("max"), e.c.As("cleo")
 		for path, want := range map[string][]string{
 			"/admin":                            {"Gross revenue", "Revenue", "Orders by status", "Recent orders", `role="img"`},
@@ -140,6 +144,8 @@ func TestBioTideScreens(t *testing.T) {
 
 func TestVoidOrder(t *testing.T) {
 	bioBackends(t, func(t *testing.T, e *bioEnv) {
+		t.Helper()
+
 		l := e.c.As("max").Live("/admin/orders/ord_100")
 		run := openAction(t, l, map[string]any{"key": "void"})
 		if f := runAction(l, run, map[string]any{}); f.Err != nil {
@@ -163,6 +169,8 @@ func TestVoidOrder(t *testing.T) {
 
 func TestFulfillmentRecordPage(t *testing.T) {
 	bioBackends(t, func(t *testing.T, e *bioEnv) {
+		t.Helper()
+
 		max := e.c.As("max")
 		l := max.Live("/admin/orders/ord_100/fulfillment")
 		stale := max.Live("/admin/orders/ord_100/fulfillment")
@@ -220,6 +228,8 @@ func TestFulfillmentRecordPage(t *testing.T) {
 // can.
 func TestPayoutTwoPersonApproval(t *testing.T) {
 	bioBackends(t, func(t *testing.T, e *bioEnv) {
+		t.Helper()
+
 		max := e.c.As("max")
 		l := max.Live("/admin/pages/commission-run")
 		preview, create := l.HandlerRef("submit", 0), l.HandlerRef("submit", 1)
@@ -293,6 +303,8 @@ func TestPayoutTwoPersonApproval(t *testing.T) {
 
 func TestSettingsPage(t *testing.T) {
 	bioBackends(t, func(t *testing.T, e *bioEnv) {
+		t.Helper()
+
 		l := e.c.As("max").Live("/admin/pages/settings")
 		save := l.HandlerRef("submit", 0)
 		f := l.Submit(save, map[string]string{"store_name": " ", "support_email": "nope <x@y>", "refund_window_days": "400"})
@@ -334,6 +346,8 @@ func TestSettingsPage(t *testing.T) {
 // dashboard shows only their own revenue.
 func TestPartnerPortalLeaksNothing(t *testing.T) {
 	bioBackends(t, func(t *testing.T, e *bioEnv) {
+		t.Helper()
+
 		southLine := e.scalar(`SELECT id FROM payout_lines WHERE partner_id = 'south'`)
 		northLine := e.scalar(`SELECT id FROM payout_lines WHERE partner_id = 'north'`)
 		common := []string{"9,876,54", "Upline Ursula Quill", "Upline Victor Ash", "rate_bp", "margin"}

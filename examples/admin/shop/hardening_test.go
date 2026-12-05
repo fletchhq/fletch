@@ -65,6 +65,8 @@ func (r *racyDB) QueryRows(ctx context.Context, query string, args []any, fn fun
 
 func TestFormLoadReadsRowAndVersionTogether(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		racy := &racyDB{DB: e.db, std: e.sql, d: e.d}
 		panel, err := shop.NewPanel(e.sql, e.d, admin.WithDB(racy),
 			admin.WithSubject(admintest.Subjects(subjects)), admin.WithSubjectTTL(0))
@@ -99,6 +101,8 @@ func TestNockState(t *testing.T) {
 		next.Tables = append(next.Tables, td.Spec())
 	}
 	migrate := func(t *testing.T, std *sql.DB, d diff.Dialect) {
+		t.Helper()
+
 		res, err := diff.Generate(&diff.Schema{}, &next, diff.Options{Dialect: d})
 		if err != nil {
 			t.Fatal(err)
@@ -120,6 +124,8 @@ func TestNockState(t *testing.T) {
 	}
 	t.Run("sqlite", func(t *testing.T) {
 		admintest.StateStoreSuite(t, func(t *testing.T) admin.StateStore {
+			t.Helper()
+
 			db := sqlite.Memory(t)
 			migrate(t, db.StdDB(), diff.SQLite)
 			return admin.NockState(db)
@@ -127,6 +133,8 @@ func TestNockState(t *testing.T) {
 	})
 	t.Run("postgres", func(t *testing.T) {
 		admintest.StateStoreSuite(t, func(t *testing.T) admin.StateStore {
+			t.Helper()
+
 			std := testkit.Postgres(t)
 			migrate(t, std, diff.Postgres)
 			return admin.NockState(nock.Wrap(std, nock.Postgres))
@@ -177,6 +185,8 @@ func TestLogoutEndsAdminLiveSessions(t *testing.T) {
 
 func TestSaveAfterRowLeavesScopeIsAuditedAsDenied(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		e.exec(`UPDATE products SET vendor = 'north' WHERE id = 1`)
 		l := e.c.As("nora").Live("/admin/products/1/edit")
 		e.exec(`UPDATE products SET vendor = 'south' WHERE id = 1`)
@@ -200,6 +210,8 @@ type projectedProduct struct {
 
 func TestVersionedEditWithProjectedBaseQuery(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		role := rbac.Role{Name: "admin", Permissions: []rbac.Permission{"admin:access", "product:list", "product:view", "product:update"}}
 		pol, err := rbac.NewPolicy(role)
 		if err != nil {
@@ -277,6 +289,8 @@ func aliasedPanel(t *testing.T, db nock.DB) http.Handler {
 
 func TestVersionedEditWithAliasedPKBaseQuery(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		c := admintest.New(t, aliasedPanel(t, e.db)).As("ada")
 		wantStatus(t, c.Get("/admin/products/1/edit"), http.StatusOK)
 		before := e.scalar(`SELECT updated_at FROM products WHERE id = 1`)
@@ -296,6 +310,8 @@ func TestVersionedEditWithAliasedPKBaseQuery(t *testing.T) {
 
 func TestAliasedPKFormLoadReadsRowAndVersionTogether(t *testing.T) {
 	backends(t, func(t *testing.T, e *env) {
+		t.Helper()
+
 		racy := &racyDB{DB: e.db, std: e.sql, d: e.d}
 		c := admintest.New(t, aliasedPanel(t, racy)).As("ada")
 		racy.arm()

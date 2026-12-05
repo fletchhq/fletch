@@ -112,6 +112,8 @@ func (l *rateLimiter) allow(key string, perSecond float64, now time.Time) bool {
 	return true
 }
 
+// MountPalette is the command palette's Live mount hook, called by the
+// panel's views.
 func (p *Panel) MountPalette(c *live.Ctx, v *views.Palette) error {
 	ctx, err := p.eventContext(c)
 	if err != nil {
@@ -121,6 +123,7 @@ func (p *Panel) MountPalette(c *live.Ctx, v *views.Palette) error {
 	return nil
 }
 
+// PaletteEvent handles a Live event from the command palette.
 func (p *Panel) PaletteEvent(c *live.Ctx, v *views.Palette, name string, payload json.RawMessage) error {
 	ctx, err := p.eventContext(c)
 	if err != nil {

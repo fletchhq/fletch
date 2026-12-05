@@ -118,7 +118,7 @@ func TestLiveWritesNeedTheCSRFToken(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if c, res, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(w.c.URL(), "http")+"/admin/widgets/1/edit", &websocket.DialOptions{HTTPHeader: hdr}); err == nil {
-		c.CloseNow()
+		_ = c.CloseNow()
 		t.Fatal("the panel accepted a WebSocket, whose writes carry no CSRF token")
 	} else if res == nil || res.StatusCode != http.StatusForbidden {
 		t.Fatalf("WebSocket dial: %v %v", res, err)

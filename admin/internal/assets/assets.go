@@ -96,5 +96,5 @@ func (s Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	w.Write(f.Body)
+	_, _ = w.Write(f.Body)
 }

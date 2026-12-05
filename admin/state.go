@@ -56,6 +56,7 @@ type SavedView struct {
 // RunState is where an action run is.
 type RunState string
 
+// The states of an action run.
 const (
 	RunQueued    RunState = "queued"
 	RunRunning   RunState = "running"

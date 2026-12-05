@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -22,6 +21,7 @@ type Filter interface {
 // FilterInput is the control a custom filter shows.
 type FilterInput string
 
+// The controls a custom filter can show.
 const (
 	FilterInputText   FilterInput = "text"
 	FilterInputSelect FilterInput = "select"
@@ -351,5 +351,3 @@ func FilterCustom(key, label string, input FilterInput, fn func(ctx context.Cont
 	f.expr = fn
 	return f
 }
-
-var errBadFilter = errors.New("admin: bad filter value")

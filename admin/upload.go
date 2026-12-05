@@ -137,7 +137,7 @@ func (p *Panel) serveThumb(w http.ResponseWriter, r *http.Request, key string) {
 				maps.Copy(w.Header(), bw.h)
 				w.Header().Set("Cache-Control", "private, max-age=300")
 				w.WriteHeader(http.StatusOK)
-				w.Write(bw.buf.Bytes())
+				_, _ = w.Write(bw.buf.Bytes())
 				return
 			}
 		}
@@ -277,8 +277,6 @@ type uploadStart struct {
 	Fields  map[string]string `json:"fields,omitempty"`
 }
 
-var errUploadRefused = errors.New("admin: upload refused")
-
 // beginUpload mints a key and a token for a file the subject is about to
 // upload into field, after checking the field, the size, and the type.
 func (p *Panel) beginUpload(ctx context.Context, resource string, f *fieldMeta, name, mt string, size int64) (uploadStart, error) {
@@ -334,7 +332,7 @@ func (p *Panel) finishUpload(ctx context.Context, resource string, f *fieldMeta,
 		return "", FieldError(f.name, "The upload did not arrive. Try again.")
 	}
 	if meta.Size > f.upload.MaxBytes {
-		p.store.Delete(ctx, c.Key)
+		_ = p.store.Delete(ctx, c.Key)
 		return "", FieldError(f.name, "must be at most "+byteSize(f.upload.MaxBytes))
 	}
 	head, err := readHead(ctx, p.store, c.Key)
@@ -342,7 +340,7 @@ func (p *Panel) finishUpload(ctx context.Context, resource string, f *fieldMeta,
 		return "", err
 	}
 	if !sniffOK(f.upload, c.Type, head) {
-		p.store.Delete(ctx, c.Key)
+		_ = p.store.Delete(ctx, c.Key)
 		return "", FieldError(f.name, "The file's contents do not match "+acceptText(f.upload)+".")
 	}
 	return c.Key, nil
@@ -413,7 +411,7 @@ func (p *Panel) serveUpload(w http.ResponseWriter, r *http.Request, tok string) 
 	}
 	_, err = storage.PutWithOptions(ctx, p.store, c.Key, io.MultiReader(bytes.NewReader(head), body), storage.PutOptions{ContentType: c.Type, Visibility: f.upload.Visibility})
 	if err != nil {
-		p.store.Delete(context.WithoutCancel(ctx), c.Key)
+		_ = p.store.Delete(context.WithoutCancel(ctx), c.Key)
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			http.Error(w, "the file is too large", http.StatusRequestEntityTooLarge)

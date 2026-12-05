@@ -80,7 +80,7 @@ func (p *Panel) runTx(ctx context.Context, fn func(ctx context.Context, tx any) 
 	done := false
 	defer func() {
 		if !done {
-			tx.Rollback()
+			_ = tx.Rollback()
 		}
 	}()
 	if err := fn(withTx(ctx, tx), tx); err != nil {

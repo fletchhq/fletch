@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -602,18 +601,6 @@ func userOf(r *http.Request) string {
 	return u
 }
 
-func (p *Panel) render(w http.ResponseWriter, r *http.Request, sh views.Shell) {
-	var buf bytes.Buffer
-	if err := sh.Render(r.Context(), &buf); err != nil {
-		slog.ErrorContext(r.Context(), "admin: render failed", "panel", p.id, "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Write(buf.Bytes())
-}
-
 // liveLayout wraps Live dead renders in the shell.
 func (p *Panel) liveLayout(w io.Writer, r *http.Request, root []byte) error {
 	rt, _ := r.Context().Value(routeKey).(route)
@@ -645,6 +632,8 @@ func (p *Panel) liveLayout(w io.Writer, r *http.Request, root []byte) error {
 
 type titleKey struct{}
 
+// MountDashboard is the dashboard page's Live mount hook, called by the
+// panel's views.
 func (p *Panel) MountDashboard(c *live.Ctx, v *views.DashboardPage) error {
 	ctx, err := p.eventContext(c)
 	if err != nil {
@@ -698,6 +687,7 @@ func (p *Panel) dashboard(ctx context.Context, v *views.DashboardPage, ms []*Met
 	v.Widgets = p.computeWidgets(ctx, ms, key)
 }
 
+// DashboardEvent handles a Live event from the dashboard page.
 func (p *Panel) DashboardEvent(c *live.Ctx, v *views.DashboardPage, name string, payload json.RawMessage) error {
 	ctx, err := p.eventContext(c)
 	if err != nil {
@@ -768,6 +758,8 @@ func (p *Panel) serveAction(w http.ResponseWriter, r *http.Request, rt route) {
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
+// MountForm is the create and edit form's Live mount hook, called by the
+// panel's views.
 func (p *Panel) MountForm(c *live.Ctx, v *views.FormPage) error {
 	r := c.Request()
 	rt, ok := r.Context().Value(routeKey).(route)
@@ -811,6 +803,7 @@ type formSession struct {
 	rel *relManager
 }
 
+// FormEvent handles a Live event from the create or edit form.
 func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload json.RawMessage) error {
 	st, ok := v.State.(*formSession)
 	if !ok {
@@ -825,13 +818,13 @@ func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload j
 		if err != nil {
 			return err
 		}
-		if err := st.rel.event(c, ctx, name, in); err != nil {
+		if err := st.rel.event(ctx, c, name, in); err != nil {
 			return err
 		}
 		st.rel.render(ctx, &v.R)
 		return nil
 	}
-	data, to, err := p.formEvent(c, ctx, st.h, name, payload)
+	data, to, err := p.formEvent(ctx, c, st.h, name, payload)
 	if data != nil {
 		v.Data = *data
 	}
@@ -843,7 +836,7 @@ func (p *Panel) FormEvent(c *live.Ctx, v *views.FormPage, name string, payload j
 
 // formEvent runs one form event on h: it returns the form to show when it
 // changed, and where to go after a save.
-func (p *Panel) formEvent(c *live.Ctx, ctx context.Context, h formHandle, name string, payload json.RawMessage) (*views.FormData, string, error) {
+func (p *Panel) formEvent(ctx context.Context, c *live.Ctx, h formHandle, name string, payload json.RawMessage) (*views.FormData, string, error) {
 	show := func() *views.FormData { d := h.data(ctx); return &d }
 	if err := h.authorize(ctx, name); err != nil {
 		if errors.Is(err, errRowGone) {

@@ -75,7 +75,7 @@ func (h *actionHost) modal(ctx context.Context) views.ActionModal {
 
 // handleAction answers action.* and runs.poll events. done is true when
 // the event was one of them; changed means the rows may have changed.
-func (p *Panel) handleAction(c *live.Ctx, ctx context.Context, h *actionHost, name string, in eventIn, open func(key, res, row string) (*actionState, error), rerender func(c *live.Ctx) error) (done, changed bool, err error) {
+func (p *Panel) handleAction(ctx context.Context, c *live.Ctx, h *actionHost, name string, in eventIn, open func(key, res, row string) (*actionState, error), rerender func(c *live.Ctx) error) (done, changed bool, err error) {
 	switch name {
 	case "action.open":
 		st, err := open(in.Key, in.Res, in.Row)
@@ -194,6 +194,7 @@ func (st *indexSession) clearSelection() {
 	st.selected, st.all = map[string]bool{}, false
 }
 
+// IndexEvent handles a Live event from a resource's index page.
 func (p *Panel) IndexEvent(c *live.Ctx, v *views.IndexPage, name string, payload json.RawMessage) error {
 	st, ok := v.State.(*indexSession)
 	if !ok {
@@ -226,7 +227,7 @@ func (p *Panel) IndexEvent(c *live.Ctx, v *views.IndexPage, name string, payload
 		}
 		return st.res.openAction(ctx, key, t)
 	}
-	done, changed, err := p.handleAction(c, ctx, &st.actionHost, name, in, open, rerender)
+	done, changed, err := p.handleAction(ctx, c, &st.actionHost, name, in, open, rerender)
 	if done {
 		if changed {
 			st.clearSelection()
@@ -402,6 +403,8 @@ type detailSession struct {
 	actionHost
 }
 
+// MountDetail is the detail page's Live mount hook, called by the panel's
+// views.
 func (p *Panel) MountDetail(c *live.Ctx, v *views.DetailPage) error {
 	r := c.Request()
 	rt, ok := r.Context().Value(routeKey).(route)
@@ -440,6 +443,7 @@ func (st *detailSession) load(ctx context.Context, v *views.DetailPage) error {
 	return nil
 }
 
+// DetailEvent handles a Live event from a resource's detail page.
 func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, payload json.RawMessage) error {
 	st, ok := v.State.(*detailSession)
 	if !ok {
@@ -459,7 +463,7 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 		return nil
 	}
 	if isFormEvent(name) {
-		if err := st.rel.childEvent(c, ctx, name, payload); err != nil {
+		if err := st.rel.childEvent(ctx, c, name, payload); err != nil {
 			return err
 		}
 		return reload()
@@ -491,7 +495,7 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 			return trt.openAction(ctx, key, actionTarget{row: row, within: within})
 		}
 	}
-	done, changed, err := p.handleAction(c, ctx, &st.actionHost, name, in, open, func(*live.Ctx) error { return reload() })
+	done, changed, err := p.handleAction(ctx, c, &st.actionHost, name, in, open, func(*live.Ctx) error { return reload() })
 	if done {
 		st.rel.recount = st.rel.recount || changed
 		if rerr := reload(); rerr != nil {
@@ -502,7 +506,7 @@ func (p *Panel) DetailEvent(c *live.Ctx, v *views.DetailPage, name string, paylo
 	if !strings.HasPrefix(name, "rel.") {
 		return errors.New("admin: unknown event " + name)
 	}
-	if err := st.rel.event(c, ctx, name, in); err != nil {
+	if err := st.rel.event(ctx, c, name, in); err != nil {
 		return err
 	}
 	return reload()

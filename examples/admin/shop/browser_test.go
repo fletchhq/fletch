@@ -246,6 +246,8 @@ func serverHTML(t *testing.T, url string) string {
 }
 
 func findChrome(t *testing.T) string {
+	t.Helper()
+
 	if p := os.Getenv("FLETCH_CHROME"); p != "" {
 		return p
 	}
@@ -278,6 +280,8 @@ type cdp struct {
 }
 
 func launchChrome(t *testing.T) *cdp {
+	t.Helper()
+
 	bin := findChrome(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
@@ -315,7 +319,9 @@ func launchChrome(t *testing.T) *cdp {
 			continue
 		}
 		var targets []struct{ Type, WebSocketDebuggerURL string }
-		json.NewDecoder(res.Body).Decode(&targets)
+		if err := json.NewDecoder(res.Body).Decode(&targets); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
 		res.Body.Close()
 		for _, tg := range targets {
 			if tg.Type == "page" {
@@ -333,7 +339,7 @@ func launchChrome(t *testing.T) *cdp {
 		t.Fatalf("dial DevTools: %v", err)
 	}
 	c.SetReadLimit(64 << 20)
-	t.Cleanup(func() { c.CloseNow() })
+	t.Cleanup(func() { _ = c.CloseNow() })
 	return &cdp{t: t, c: c}
 }
 
@@ -357,7 +363,7 @@ func (p *cdp) call(method string, params map[string]any) json.RawMessage {
 			Result json.RawMessage
 			Error  *struct{ Message string }
 		}
-		json.Unmarshal(data, &m)
+		_ = json.Unmarshal(data, &m)
 		if m.ID != id {
 			continue
 		}
@@ -379,7 +385,7 @@ func (p *cdp) eval(expr string) string {
 	var r struct {
 		Result struct{ Value any }
 	}
-	json.Unmarshal(p.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}), &r)
+	_ = json.Unmarshal(p.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}), &r)
 	return fmt.Sprint(r.Result.Value)
 }
 
@@ -397,7 +403,7 @@ func (p *cdp) waitFor(what, expr, want string) {
 func (p *cdp) screenshot(path string) {
 	p.t.Helper()
 	var r struct{ Data string }
-	json.Unmarshal(p.call("Page.captureScreenshot", map[string]any{"format": "png"}), &r)
+	_ = json.Unmarshal(p.call("Page.captureScreenshot", map[string]any{"format": "png"}), &r)
 	b, err := base64.StdEncoding.DecodeString(r.Data)
 	if err != nil {
 		p.t.Fatal(err)

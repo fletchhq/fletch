@@ -53,6 +53,8 @@ type p2opts struct {
 }
 
 func p2backends(t *testing.T, fn func(t *testing.T, e *p2env)) {
+	t.Helper()
+
 	t.Run("sqlite", func(t *testing.T) {
 		db := sqlite.Memory(t)
 		fn(t, newP2Env(t, db, db.StdDB(), nock.SQLite, p2opts{}))
@@ -159,12 +161,16 @@ func toastText(t *testing.T, l *admintest.Live) string {
 		t.Fatal("no toast arrived")
 	}
 	var m map[string]string
-	json.Unmarshal(raw, &m)
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	return m["msg"]
 }
 
 func TestRefundActionQueuesGatewayJob(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		max := e.c.As("max")
 		l := max.Live("/admin/orders/ord_100")
 		run := openAction(t, l, map[string]any{"key": "refund"})
@@ -234,6 +240,8 @@ func TestRefundActionQueuesGatewayJob(t *testing.T) {
 
 func TestInventoryAdjustmentRowAndBulk(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		max := e.c.As("max")
 		stock := func(id int) string {
 			return e.scalar(`SELECT stock FROM products WHERE id = ?`, id)
@@ -287,6 +295,8 @@ func TestInventoryAdjustmentRowAndBulk(t *testing.T) {
 
 func TestRelationManagers(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		max := e.c.As("max")
 
 		body := max.Get("/admin/orders/ord_100?tab=lines").Body
@@ -351,8 +361,6 @@ func TestRelationManagers(t *testing.T) {
 	})
 }
 
-const pngHead = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
-
 type uploadStart struct {
 	Token, Method, URL string
 }
@@ -365,7 +373,9 @@ func beginUpload(t *testing.T, l *admintest.Live, field, typ string, size int) u
 		t.Fatalf("upload.begin gave no upload: %s", f.Raw)
 	}
 	var st uploadStart
-	json.Unmarshal(raw, &st)
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	return st
 }
 
@@ -562,6 +572,8 @@ func readCSV(t *testing.T, body string) [][]string {
 
 func TestCSVExport(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		e.exec(`UPDATE products SET name = ? WHERE id = 2`, `=HYPERLINK("http://evil.test","Hex nut")`)
 		e.exec(`UPDATE products SET sku = ? WHERE id = 3`, "@SUM(A1)")
 
@@ -678,13 +690,17 @@ func TestRunProgressAcrossNodes(t *testing.T) {
 
 func TestIndexURLStateRoundTrip(t *testing.T) {
 	p2backends(t, func(t *testing.T, e *p2env) {
+		t.Helper()
+
 		max := e.c.As("max")
 		l := max.Live("/admin/orders")
 		l.Push("index.filter", map[string]any{"key": "status", "value": "paid,shipped"})
 		l.Push("index.sort", map[string]any{"key": "total"})
 		f := l.Push("index.page", map[string]any{"page": 2})
 		var ev struct{ URL string }
-		json.Unmarshal(f.Events["admin:url"], &ev)
+		if err := json.Unmarshal(f.Events["admin:url"], &ev); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
 		u, err := url.Parse(ev.URL)
 		if err != nil || u.Query().Get("f.status") != "paid,shipped" || u.Query().Get("sort") != "total" || u.Query().Get("page") != "2" {
 			t.Fatalf("URL state = %q", ev.URL)
@@ -697,7 +713,7 @@ func TestIndexURLStateRoundTrip(t *testing.T) {
 		}
 		for rows.Next() {
 			var n string
-			rows.Scan(&n)
+			_ = rows.Scan(&n)
 			want[n] = true
 		}
 		rows.Close()
@@ -717,7 +733,9 @@ func TestIndexURLStateRoundTrip(t *testing.T) {
 		}
 
 		f = l.Push("index.lens", map[string]any{"key": "refunded"})
-		json.Unmarshal(f.Events["admin:url"], &ev)
+		if err := json.Unmarshal(f.Events["admin:url"], &ev); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
 		if !strings.Contains(ev.URL, "lens=refunded") {
 			t.Fatalf("lens URL = %q", ev.URL)
 		}
