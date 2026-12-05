@@ -9,6 +9,7 @@ use (
 	./ai/gemini
 	./ai/mcp
 	./ai/mcp/conformance
+	./ai/nock
 	./ai/openai
 	./alpine
 	./assets
@@ -152,3 +153,5 @@ replace (
 )
 
 replace github.com/fletchhq/fletch/ai/agent v0.2.0 => ./ai/agent
+
+replace github.com/fletchhq/fletch/ai/nock v0.2.0 => ./ai/nock
