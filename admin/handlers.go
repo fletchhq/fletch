@@ -156,6 +156,7 @@ func (p *Panel) build() (http.Handler, error) {
 
 	p.authed = http.HandlerFunc(p.serveAuthed)
 	p.impExit = http.HandlerFunc(p.serveImpersonationExit)
+	p.impDenied = http.HandlerFunc(p.impersonationForbidden)
 	if p.csrfSecret != nil {
 		mw, err := auth.CSRF(p.csrfSecret, auth.WithCSRFPath(p.path))
 		if err != nil {
@@ -163,6 +164,7 @@ func (p *Panel) build() (http.Handler, error) {
 		}
 		p.authed = mw(p.authed)
 		p.impExit = mw(p.impExit)
+		p.impDenied = mw(p.impDenied)
 	}
 	var h http.Handler = http.HandlerFunc(p.serve)
 	if p.secure && !p.hosted {

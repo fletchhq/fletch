@@ -193,10 +193,18 @@ func TestImpersonatedUserWithoutAccessCanExit(t *testing.T) {
 		t.Fatalf("denied access audit = %+v", w.rec.Events())
 	}
 
-	res = w.c.Post("/admin/_impersonation/exit", nil)
+	_, rest, ok := strings.Cut(res.Body, `name="_csrf" value="`)
+	token, _, _ := strings.Cut(rest, `"`)
+	if !ok || token == "" {
+		t.Fatalf("forbidden page has no CSRF token: %s", res.Body)
+	}
+	res = w.c.PostRaw("/admin/_impersonation/exit", url.Values{"_csrf": {token}})
 	wantStatus(t, res.Status, http.StatusSeeOther, res.Body)
 	res = w.c.Get("/admin")
 	wantStatus(t, res.Status, http.StatusOK, res.Body)
+	if strings.Contains(res.Body, `class="impersonation"`) || !strings.Contains(res.Body, "Ada Lovelace") {
+		t.Fatal("after exit the page is not Ada's own")
+	}
 }
 
 func TestImpersonationExitWithoutImpersonation(t *testing.T) {

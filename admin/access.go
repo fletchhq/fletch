@@ -184,7 +184,7 @@ func (p *Panel) gate(w http.ResponseWriter, r *http.Request) (*http.Request, boo
 	if !p.policy.Can(s.Roles, p.access) {
 		p.recordDenied(r.Context(), audit.Event{Action: "admin.access", Resource: r.URL.Path, Metadata: map[string]any{"panel": p.id, "permission": string(p.access)}})
 		if who.impersonator != "" && p.imp != nil && !isLiveTransport(r) {
-			p.impersonationForbidden(w, r)
+			p.impDenied.ServeHTTP(w, r)
 			return nil, false
 		}
 		http.Error(w, "forbidden", http.StatusForbidden)

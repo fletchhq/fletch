@@ -108,6 +108,7 @@ type Panel struct {
 	searchLive  *live.Handler
 	searchRate  rateLimiter
 	impExit     http.Handler
+	impDenied   http.Handler
 }
 
 // PanelOption configures a Panel.
