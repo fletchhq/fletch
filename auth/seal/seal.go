@@ -8,6 +8,15 @@
 //
 // A token sealed for one purpose never opens under another: the purpose is
 // authenticated as additional data.
+//
+// KEMEncryptor and KEMDecryptor make the same kind of token asymmetrically,
+// with ML-KEM-768 (FIPS 203): the issuer holds only the encapsulation key.
+//
+//	dk, _ := mlkem.GenerateKey768()
+//	enc, _ := seal.NewKEMEncryptor(dk.EncapsulationKey())
+//	tok, _ := enc.Seal("invite", Invite{Org: 7}, 72*time.Hour)
+//	dec, _ := seal.NewKEMDecryptor(dk)
+//	err := dec.Open("invite", tok, &inv)
 package seal
 
 import (

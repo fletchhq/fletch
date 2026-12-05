@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -44,10 +45,13 @@ func (c *testClock) Advance(d time.Duration) {
 }
 
 type testKey struct {
-	kid string
-	alg string
-	rsa *rsa.PrivateKey
-	ec  *ecdsa.PrivateKey
+	kid   string
+	alg   string
+	rsa   *rsa.PrivateKey
+	ec    *ecdsa.PrivateKey
+	mldsa *mldsa.PrivateKey
+	// published, when set, replaces the JWK the fake IdP serves for the key.
+	published map[string]string
 }
 
 var (
@@ -89,6 +93,12 @@ func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func (k testKey) jwk(t *testing.T) map[string]string {
 	t.Helper()
+	if k.published != nil {
+		return k.published
+	}
+	if k.mldsa != nil {
+		return map[string]string{"kty": "AKP", "kid": k.kid, "use": "sig", "alg": k.alg, "pub": b64(k.mldsa.PublicKey().Bytes())}
+	}
 	if k.rsa != nil {
 		return map[string]string{
 			"kty": "RSA", "kid": k.kid, "use": "sig", "alg": "RS256",
@@ -107,6 +117,13 @@ func (k testKey) jwk(t *testing.T) map[string]string {
 
 func (k testKey) sign(t *testing.T, signingInput string) []byte {
 	t.Helper()
+	if k.mldsa != nil {
+		sig, err := k.mldsa.Sign(rand.Reader, []byte(signingInput), crypto.Hash(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}
 	digest := sha256.Sum256([]byte(signingInput))
 	if k.rsa != nil {
 		sig, err := rsa.SignPKCS1v15(rand.Reader, k.rsa, crypto.SHA256, digest[:])

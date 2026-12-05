@@ -53,10 +53,11 @@ func BearerClockSkew(d time.Duration) BearerOption { return func(c *bearerConfig
 
 // BearerAuthenticator authenticates API requests by their
 // "Authorization: Bearer <jwt>" access token, verified against the issuer's
-// JWKS (RS256, ES256). It implements auth.SessionAuthenticator, so
-// auth.SessionMiddleware puts the caller and an auth.Session without an ID
-// in the request context. Every rejected token is auth.ErrUnauthenticated;
-// a token that lacks a required scope is also auth.ErrForbidden.
+// JWKS (RS256, ES256, ML-DSA-44/65/87). It implements
+// auth.SessionAuthenticator, so auth.SessionMiddleware puts the caller and
+// an auth.Session without an ID in the request context. Every rejected
+// token is auth.ErrUnauthenticated; a token that lacks a required scope is
+// also auth.ErrForbidden.
 type BearerAuthenticator struct {
 	p   *Provider
 	cfg bearerConfig

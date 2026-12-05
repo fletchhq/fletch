@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,7 +18,7 @@ import (
 	"time"
 )
 
-var allowedAlgs = []string{"RS256", "ES256"}
+var allowedAlgs = []string{"RS256", "ES256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}
 
 // Claims are the verified claims of an ID token.
 type Claims struct {
@@ -125,8 +126,7 @@ func (p *Provider) verifySigned(ctx context.Context, raw string) (rawClaims, map
 	if err != nil {
 		return rawClaims{}, nil, err
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if !verifySig(k, digest[:], sig) {
+	if !verifySig(k, []byte(parts[0]+"."+parts[1]), sig) {
 		return rawClaims{}, nil, fmt.Errorf("%w: bad signature", ErrToken)
 	}
 
@@ -226,17 +226,21 @@ func (rc rawClaims) claims(exp, iat, nbf time.Time, all map[string]any) Claims {
 	}
 }
 
-func verifySig(k jwk, digest, sig []byte) bool {
+func verifySig(k jwk, signingInput, sig []byte) bool {
+	digest := sha256.Sum256(signingInput)
 	switch {
 	case k.alg == "RS256" && k.rsa != nil:
-		return rsa.VerifyPKCS1v15(k.rsa, crypto.SHA256, digest, sig) == nil
+		return rsa.VerifyPKCS1v15(k.rsa, crypto.SHA256, digest[:], sig) == nil
 	case k.alg == "ES256" && k.ec != nil:
 		if len(sig) != 64 {
 			return false
 		}
 		r := new(big.Int).SetBytes(sig[:32])
 		s := new(big.Int).SetBytes(sig[32:])
-		return ecdsa.Verify(k.ec, digest, r, s)
+		return ecdsa.Verify(k.ec, digest[:], r, s)
+	case k.mldsa != nil:
+		params, ok := mldsaParams(k.alg)
+		return ok && k.mldsa.Parameters() == params && mldsa.Verify(k.mldsa, signingInput, sig, nil) == nil
 	}
 	return false
 }
