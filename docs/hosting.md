@@ -180,18 +180,54 @@ For shared SSO across `*.platform.com`, opt in with `auth.WithCookieDomain` or `
 
 ### OAuth on Custom Domains
 
-Keep the OAuth callback on a single platform host (`auth.platform.com/oauth/callback`). After the callback completes, redirect the user to their custom domain with a one-time, host-bound signed token from `auth/handoff` to establish a host-only session on that domain.
+Keep the OAuth callback on a single platform host (`auth.platform.com/oauth/callback`): providers only redirect to pre-registered URLs. After the callback, hand the user off to the custom domain with `auth/handoff`:
+
+```go
+m, err := handoff.New(secret, handoff.NewMemoryStore(), handoff.WithAllowHost(func(ctx context.Context, host string) bool {
+	d, err := resolver.Resolve(ctx, host)
+	return err == nil && d.Serving()
+}))
+
+// On auth.platform.com, once the user is known and may enter the domain:
+to, err := m.Issue(ctx, handoff.IssueRequest{
+	Subject: userID, TenantID: tenantID, TargetHost: "shop.example.com", ReturnTo: "/account",
+})
+http.Redirect(w, r, to, http.StatusSeeOther) // https://shop.example.com/_fletch/handoff?token=...
+
+// On the custom domains:
+custom.Handle(http.MethodGet, handoff.DefaultPath, m.Handler(func(w http.ResponseWriter, r *http.Request, c handoff.Claims) error {
+	if d, _ := domains.FromContext(r.Context()); d.TenantID != c.TenantID {
+		return handoff.ErrHostNotAllowed // answered with 403
+	}
+	return sessions.Login(w, r, c.Subject, c.Data) // host-only cookie
+}))
+```
+
+A token is HMAC-SHA256 signed, lives 60 seconds by default (`WithTTL`, at most 10 minutes), redeems only on the host it names (`ErrHostMismatch`), and redeems once (`ErrReplayed`). `ReturnTo` must be a local path: absolute URLs, `//host`, backslashes, and control characters are `ErrUnsafeRedirect` at issue and again at redeem. `WithAllowHost` runs at both ends, so a domain suspended between the two is refused. A token rejected for its host, expiry, or path is not consumed.
+
+`MemoryStore` serves one process. With several replicas, implement `NonceStore` over a store with an atomic add-if-absent (Redis `SET key 1 NX PX ttl`, Postgres `INSERT ... ON CONFLICT DO NOTHING`); `cache.Cache` has no such operation, so a `Get` then `Set` over it is not single-use.
 
 ## Multi-Site Tooling and Local Dev
 
 ### Admin Host and Per-Site Assets
 
-Mount admin panels on a dedicated host and split static asset bundles per site:
+`fletch.MountAdminHost` mounts admin panels as `MountAdmin` does, but only on one host; every other host gets 404 for the panel's paths:
 
 ```go
-fletch.MountAdminHost(app, "admin.platform.com", panels...)
-assets := fletch.SiteAssets(resolversByHost, fallback)
+if err := fletch.MountAdminHost(app, "admin.platform.com", panel); err != nil {
+	log.Fatal(err)
+}
 ```
+
+`fletch.SiteAssets` picks the asset resolver of each request by host, with keys normalized like request hosts. The chosen resolver replaces the app's for `assets.FromContext`, Crest `asset()`, and Live views the request mounts. Hosts not in the map use `fallback`, or keep the app's resolver when `fallback` is nil. Serve each bundle's files on its host:
+
+```go
+app.Use(fletch.SiteAssets(map[string]assets.Resolver{"brand-a.com": resA, "brand-b.com": resB}, nil))
+app.Router().Host("brand-a.com").Mount("/assets/", resA.Handler())
+app.Router().Host("brand-b.com").Mount("/assets/", resB.Handler())
+```
+
+`examples/multisite` runs every pattern on this page in one app: two brands with their own bundles, an admin host, `{site}` tenant subdomains with `AbsURL` links, customer domains through `domains` and the ask endpoint, and the sign-in handoff from `auth.platform.test` to a customer domain.
 
 ### CLI Inspection
 
