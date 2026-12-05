@@ -28,8 +28,9 @@ const (
 )
 
 // askGuards are the domains.AskOption constructors that restrict who may
-// use the ask endpoint.
-var askGuards = []string{"WithAskToken", "WithAskPeers", "WithAllowHost"}
+// use the ask endpoint. WithAllowHost approves names, not callers, and
+// WithInsecureNoGuard opts out, so neither counts.
+var askGuards = []string{"WithAskToken", "WithAskPeers"}
 
 // infraPrefixes are the paths every host serves: probes, metrics, assets,
 // and Fletch's own endpoints.
@@ -263,7 +264,7 @@ func askGuardDiagnostics(t *sourceTree) []ax.Diagnostic {
 			_, line, col := t.pos(call.Pos())
 			out = append(out, diag(codeHostAskGuard, ax.SeverityError, filepath.ToSlash(t.paths[i]), line, col,
 				"domains.AskHandler has no guard option, so anyone who can reach it can make Caddy request certificates for any name",
-				"pass domains.WithAskToken(...), domains.WithAskPeers(...), or domains.WithAllowHost(...)"))
+				"pass domains.WithAskToken(...) or domains.WithAskPeers(...); without either the handler answers 403 unless WithInsecureNoGuard is set"))
 			return true
 		})
 	}
