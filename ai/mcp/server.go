@@ -345,8 +345,8 @@ func (s *Server) listTools(ctx context.Context) []toolEntry {
 		if len(bytes.TrimSpace(e.InputSchema)) == 0 {
 			e.InputSchema = json.RawMessage(`{"type":"object"}`)
 		}
-		if o, ok := t.(ToolOutputSchema); ok {
-			e.OutputSchema = o.OutputSchema()
+		if schema, ok := outputSchema(t); ok {
+			e.OutputSchema = schema
 		}
 		if a, ok := t.(ToolAnnotated); ok {
 			e.Annotations = &annotations{ReadOnlyHint: a.ReadOnly()}
@@ -358,6 +358,23 @@ func (s *Server) listTools(ctx context.Context) []toolEntry {
 		out = append(out, e)
 	}
 	return out
+}
+
+// outputSchema is t's output schema when it describes an object, the only
+// kind MCP allows; other tools are listed without one.
+func outputSchema(t ToolHandler) (json.RawMessage, bool) {
+	o, ok := t.(ToolOutputSchema)
+	if !ok {
+		return nil, false
+	}
+	schema := o.OutputSchema()
+	var head struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(schema, &head) != nil || head.Type != "object" {
+		return nil, false
+	}
+	return schema, true
 }
 
 func (s *Server) tool(ctx context.Context, name string) ToolHandler {
@@ -387,7 +404,7 @@ func callTool(ctx context.Context, t ToolHandler, args json.RawMessage) (res map
 		return toolErrorResult(err.Error())
 	}
 	res = map[string]any{"content": []Content{{Type: "text", Text: string(out)}}}
-	if _, ok := t.(ToolOutputSchema); ok && len(bytes.TrimSpace(out)) > 0 && bytes.TrimSpace(out)[0] == '{' {
+	if _, ok := outputSchema(t); ok && len(bytes.TrimSpace(out)) > 0 && bytes.TrimSpace(out)[0] == '{' {
 		res["structuredContent"] = json.RawMessage(out)
 	}
 	return res

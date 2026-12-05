@@ -167,3 +167,15 @@ func TestTranscripts(t *testing.T) {
 		})
 	}
 }
+
+func TestOutputSchemaMustBeAnObject(t *testing.T) {
+	scalar := outputTool{&tool{name: "count", desc: "Count", schema: `{"type":"object"}`, out: `{"type":"integer"}`,
+		fn: func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`3`), nil }}}
+	srv := mcp.NewServer("x", "1", mcp.WithTools(scalar))
+	if list := string(srv.Handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))); strings.Contains(list, "outputSchema") {
+		t.Errorf("a non-object output schema was listed: %s", list)
+	}
+	if r := mcptest.Call(srv, "count", nil).AssertOK(t).AssertJSON(t, `3`); r.Result.Structured != nil {
+		t.Errorf("structuredContent = %s", r.Result.Structured)
+	}
+}
