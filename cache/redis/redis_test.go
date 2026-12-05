@@ -43,6 +43,8 @@ func (s *synced) Set(ctx context.Context, k string, v []byte, ttl time.Duration)
 
 func TestConformance(t *testing.T) {
 	cachetest.Run(t, func(t *testing.T, now func() time.Time) cache.Cache {
+		t.Helper()
+
 		mr := miniredis.RunT(t)
 		c := redis.New(redis.Addr(mr.Addr()), redis.Prefix("t:"))
 		t.Cleanup(func() { c.Close() })

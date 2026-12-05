@@ -15,6 +15,8 @@ import (
 )
 
 func newV2(t *testing.T, opts ...Option) (*fakeS3, *Store) {
+	t.Helper()
+
 	f := newFake(t, "bkt", false, "us-east-1")
 	base := []Option{Bucket("bkt"), Endpoint(f.srv.URL), Credentials(testAccess, testSecret), HTTPClient(f.srv.Client())}
 	return f, New(append(base, opts...)...)
@@ -22,10 +24,14 @@ func newV2(t *testing.T, opts ...Option) (*fakeS3, *Store) {
 
 func TestExtendedSuite(t *testing.T) {
 	storagetest.RunExtendedSuite(t, func(t *testing.T) storage.Store {
+		t.Helper()
+
 		_, s := newV2(t)
 		return s
 	})
 	storagetest.RunExtendedSuite(t, func(t *testing.T) storage.Store {
+		t.Helper()
+
 		_, s := newV2(t, Prefix("tenant/7"))
 		return s
 	})
@@ -144,6 +150,8 @@ func TestListSendsQuery(t *testing.T) {
 }
 
 func newRecorder(t *testing.T, h http.HandlerFunc) *Store {
+	t.Helper()
+
 	f := newFake(t, "bkt", false, "us-east-1")
 	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := f.verify(r); err != nil {
@@ -284,6 +292,8 @@ func TestServeObjectOverS3(t *testing.T) {
 }
 
 func newHTTP(t *testing.T, h http.HandlerFunc) string {
+	t.Helper()
+
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv.URL

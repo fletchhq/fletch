@@ -69,7 +69,7 @@ func BenchmarkNetHTTPJSON(b *testing.B) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+matchPattern, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(comment{ID: r.PathValue("id"), CID: r.PathValue("cid"), Body: "Looks good", Done: true})
+		_ = json.NewEncoder(w).Encode(comment{ID: r.PathValue("id"), CID: r.PathValue("cid"), Body: "Looks good", Done: true})
 	})
 	req := httptest.NewRequest("GET", "/tasks/42/comments/7", nil)
 	w := newNopWriter()

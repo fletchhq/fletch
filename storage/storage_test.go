@@ -17,7 +17,10 @@ func TestMemory(t *testing.T) {
 }
 
 func TestDisk(t *testing.T) {
-	storagetest.Run(t, func(t *testing.T) storage.Store { return storage.Disk(t.TempDir()) })
+	storagetest.Run(t, func(t *testing.T) storage.Store {
+		t.Helper()
+		return storage.Disk(t.TempDir())
+	})
 }
 
 func TestDiskLazyAndNoTempLeftovers(t *testing.T) {

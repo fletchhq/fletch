@@ -13,7 +13,7 @@ import (
 
 func authRoutes(r *router.Router) {
 	r.Handle(http.MethodPost, "/login", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		req.ParseForm()
+		_ = req.ParseForm()
 		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "u-" + req.PostFormValue("user"), Path: "/", Secure: true, HttpOnly: true})
 		http.Redirect(w, req, "/me", http.StatusSeeOther)
 	}))
@@ -23,7 +23,7 @@ func authRoutes(r *router.Router) {
 			http.Error(w, "signed out", http.StatusUnauthorized)
 			return
 		}
-		io.WriteString(w, "hello "+c.Value)
+		_, _ = io.WriteString(w, "hello "+c.Value)
 	}))
 	r.Handle(http.MethodPost, "/upload", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if err := req.ParseMultipartForm(1 << 20); err != nil {
@@ -38,7 +38,7 @@ func authRoutes(r *router.Router) {
 			f.Close()
 			out = append(out, fh.Filename+":"+fh.Header.Get("Content-Type")+":"+string(b))
 		}
-		io.WriteString(w, strings.Join(out, "|"))
+		_, _ = io.WriteString(w, strings.Join(out, "|"))
 	}))
 }
 
@@ -109,7 +109,7 @@ func TestNewForHandsFakesToTheAppConstructor(t *testing.T) {
 func TestNewForBuildErrorFailsTheTest(t *testing.T) {
 	ft := &fatalTB{TB: t}
 	func() {
-		defer func() { recover() }()
+		defer func() { _ = recover() }()
 		testkit.NewFor(ft, func(testkit.Deps) (*fletch.App, error) { return nil, io.ErrUnexpectedEOF })
 	}()
 	if !ft.failed {

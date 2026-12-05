@@ -35,9 +35,13 @@ func (c *clock) Advance(d time.Duration) {
 // RunSessions exercises a store from newStore, which must use the given clock
 // for expiry.
 func RunSessions(t *testing.T, newStore func(*testing.T, func() time.Time) auth.SessionStore) {
+	t.Helper()
+
 	ctx := context.Background()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	setup := func(t *testing.T) (auth.SessionStore, *clock) {
+		t.Helper()
+
 		clk := &clock{t: start}
 		return newStore(t, clk.Now), clk
 	}
@@ -169,9 +173,13 @@ func RunSessions(t *testing.T, newStore func(*testing.T, func() time.Time) auth.
 // RunUserSessions exercises the UserSessionStore methods of a store from
 // newStore, which must use the given clock for expiry.
 func RunUserSessions(t *testing.T, newStore func(*testing.T, func() time.Time) auth.UserSessionStore) {
+	t.Helper()
+
 	ctx := context.Background()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	setup := func(t *testing.T) (auth.UserSessionStore, *clock) {
+		t.Helper()
+
 		clk := &clock{t: start}
 		return newStore(t, clk.Now), clk
 	}
@@ -248,9 +256,13 @@ func RunUserSessions(t *testing.T, newStore func(*testing.T, func() time.Time) a
 // RunSessionToucher exercises the Touch method of a store from newStore,
 // which must use the given clock for expiry.
 func RunSessionToucher(t *testing.T, newStore func(*testing.T, func() time.Time) auth.SessionStore) {
+	t.Helper()
+
 	ctx := context.Background()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	setup := func(t *testing.T) (auth.SessionStore, auth.SessionToucher, *clock) {
+		t.Helper()
+
 		clk := &clock{t: start}
 		s := newStore(t, clk.Now)
 		tc, ok := s.(auth.SessionToucher)
@@ -312,6 +324,8 @@ func RunSessionToucher(t *testing.T, newStore func(*testing.T, func() time.Time)
 // RunSessionPruner exercises the Prune method of a store from newStore,
 // which must use the given clock for expiry.
 func RunSessionPruner(t *testing.T, newStore func(*testing.T, func() time.Time) auth.SessionStore) {
+	t.Helper()
+
 	ctx := context.Background()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s := newStore(t, (&clock{t: start}).Now)

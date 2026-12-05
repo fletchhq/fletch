@@ -136,9 +136,11 @@ type env struct {
 }
 
 func newEnv(t *testing.T, opts ...live.Option) *env {
+	t.Helper()
+
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	t.Cleanup(func() { tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	p := obs.New(obs.WithTracerProvider(tp), obs.WithMetricsPath("/metrics"))
 	e := &env{t: t, rec: rec, p: p}
 	e.db = sql.OpenDB(data.ObserveConnector(fakeConnector{}, p.DataObserver()))
@@ -160,7 +162,7 @@ func newEnv(t *testing.T, opts ...live.Option) *env {
 			return
 		}
 		if req.PathValue("id") == "0" {
-			e.db.ExecContext(req.Context(), "fail")
+			_, _ = e.db.ExecContext(req.Context(), "fail")
 			http.Error(w, "boom", http.StatusInternalServerError)
 			return
 		}
@@ -215,7 +217,7 @@ func joinURL(t *testing.T, url, sid, fp string) *wsConn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.CloseNow() })
+	t.Cleanup(func() { _ = c.CloseNow() })
 	w := &wsConn{t: t, c: c}
 	w.send(map[string]any{"t": "join", "sid": sid, "fp": fp})
 	if got := w.recv(); !strings.Contains(got, `"t":"mount"`) {
@@ -298,7 +300,7 @@ func (ss spans) child(t *testing.T, parent sdktrace.ReadOnlySpan, name string) s
 func attr(s sdktrace.ReadOnlySpan, key string) string {
 	for _, kv := range s.Attributes() {
 		if string(kv.Key) == key {
-			return kv.Value.Emit()
+			return kv.Value.String()
 		}
 	}
 	return ""

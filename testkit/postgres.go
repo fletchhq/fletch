@@ -63,7 +63,7 @@ func Postgres(t testing.TB, opts ...PostgresOption) *sql.DB {
 	}
 	db, err := srv.open(name)
 	if err != nil {
-		srv.drop(ctx, name)
+		_ = srv.drop(ctx, name)
 		t.Fatalf("testkit: postgres: open %s: %v", name, err)
 	}
 	t.Cleanup(func() {
@@ -223,7 +223,7 @@ func (s *realServer) lock(ctx context.Context) (func(), error) {
 		return nil, err
 	}
 	return func() {
-		conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", templateLockKey)
+		_, _ = conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", templateLockKey)
 		conn.Close()
 		s.mu.Unlock()
 	}, nil

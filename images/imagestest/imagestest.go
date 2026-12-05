@@ -64,6 +64,8 @@ const (
 
 // Run runs every part of s that is set.
 func Run(t *testing.T, s Suite) {
+	t.Helper()
+
 	if s.Processor != nil {
 		t.Run("Processor", func(t *testing.T) { testProcessor(t, s.Processor, s.MaxBytes) })
 	}
@@ -111,10 +113,10 @@ func pngHeader(w, h uint32) []byte {
 	binary.BigEndian.PutUint32(ihdr[0:], w)
 	binary.BigEndian.PutUint32(ihdr[4:], h)
 	ihdr[8], ihdr[9] = 8, 6
-	binary.Write(&b, binary.BigEndian, uint32(len(ihdr)))
+	_ = binary.Write(&b, binary.BigEndian, uint32(len(ihdr)))
 	chunk := append([]byte("IHDR"), ihdr...)
 	b.Write(chunk)
-	binary.Write(&b, binary.BigEndian, crc32.ChecksumIEEE(chunk))
+	_ = binary.Write(&b, binary.BigEndian, crc32.ChecksumIEEE(chunk))
 	return b.Bytes()
 }
 
@@ -148,6 +150,8 @@ func decodeSize(t *testing.T, b []byte) (string, int, int) {
 }
 
 func testProcessor(t *testing.T, p images.Processor, maxBytes int64) {
+	t.Helper()
+
 	ctx := context.Background()
 	if p.Name() == "" || p.Describe().Name == "" {
 		t.Error("Name and Describe().Name must be set")
@@ -253,6 +257,8 @@ func testProcessor(t *testing.T, p images.Processor, maxBytes int64) {
 }
 
 func testStore(t *testing.T, newStore func(t *testing.T) images.VariantStore) {
+	t.Helper()
+
 	ctx := context.Background()
 	key := images.NewVariantKey("hash", images.Op{Width: 1}, "test")
 	other := images.NewVariantKey("hash", images.Op{Width: 2}, "test")
@@ -377,6 +383,8 @@ var suitePresets = []images.Preset{
 }
 
 func testService(t *testing.T, s Suite) {
+	t.Helper()
+
 	ctx := context.Background()
 	photo := Photo(t, "png", srcW, srcH)
 	secret := []byte("imagestest-signing-secret-0123456789")
@@ -394,7 +402,7 @@ func testService(t *testing.T, s Suite) {
 		Authorizer: images.AuthorizerFunc(func(_ context.Context, ref images.Ref) error {
 			authCalls.Add(1)
 			if ref.Kind() != images.KindStored {
-				return fmt.Errorf("Authorize called for %s", ref)
+				return fmt.Errorf("unexpected Authorize call for %s", ref)
 			}
 			if !allow.Load() {
 				return errors.New("denied")

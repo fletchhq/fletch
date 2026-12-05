@@ -205,7 +205,9 @@ func postJSON(t *testing.T, url string, body any) (int, map[string]any) {
 	}
 	defer resp.Body.Close()
 	var out map[string]any
-	json.NewDecoder(resp.Body).Decode(&out)
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	return resp.StatusCode, out
 }
 
@@ -219,7 +221,7 @@ func doPut(t *testing.T, url string, headers map[string]any, body string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	return resp.StatusCode
 }
@@ -340,10 +342,12 @@ func TestDirectUploadPostFlow(t *testing.T) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	for k, v := range up.Fields {
-		mw.WriteField(k, v)
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatalf("mw.WriteField: %v", err)
+		}
 	}
 	fw, _ := mw.CreateFormFile("file", "p.png")
-	fw.Write([]byte(content))
+	_, _ = fw.Write([]byte(content))
 	mw.Close()
 	resp, err := http.Post(e.srv.URL+up.URL, mw.FormDataContentType(), &buf)
 	if err != nil {

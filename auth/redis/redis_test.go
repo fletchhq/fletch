@@ -15,6 +15,8 @@ import (
 
 func TestConformance(t *testing.T) {
 	authtest.RunSessions(t, func(t *testing.T, now func() time.Time) auth.SessionStore {
+		t.Helper()
+
 		mr := miniredis.RunT(t)
 		s := redis.New(redis.Addr(mr.Addr()), redis.Clock(now))
 		t.Cleanup(func() { s.Close() })
@@ -24,6 +26,8 @@ func TestConformance(t *testing.T) {
 
 func TestUserSessions(t *testing.T) {
 	authtest.RunUserSessions(t, func(t *testing.T, now func() time.Time) auth.UserSessionStore {
+		t.Helper()
+
 		mr := miniredis.RunT(t)
 		s := redis.New(redis.Addr(mr.Addr()), redis.Clock(now))
 		t.Cleanup(func() { s.Close() })
@@ -33,6 +37,8 @@ func TestUserSessions(t *testing.T) {
 
 func TestSessionToucher(t *testing.T) {
 	authtest.RunSessionToucher(t, func(t *testing.T, now func() time.Time) auth.SessionStore {
+		t.Helper()
+
 		mr := miniredis.RunT(t)
 		s := redis.New(redis.Addr(mr.Addr()), redis.Clock(now))
 		t.Cleanup(func() { s.Close() })

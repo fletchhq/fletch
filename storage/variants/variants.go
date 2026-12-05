@@ -29,6 +29,7 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
+// Default limits and JPEG quality.
 const (
 	DefaultMaxInputBytes      = 25 << 20
 	DefaultMaxInputPixels     = 25_000_000
@@ -71,6 +72,7 @@ const (
 // Format is an output encoding.
 type Format string
 
+// The output encodings.
 const (
 	// FormatAuto keeps JPEG sources as JPEG and makes everything else PNG.
 	FormatAuto Format = ""

@@ -51,7 +51,7 @@ func scanJPEG(r *bufio.Reader, keep *bytes.Buffer) int {
 		switch {
 		case m == 0xFF:
 			put(b)
-			r.UnreadByte()
+			_ = r.UnreadByte()
 			continue
 		case m == 0x01 || (m >= 0xD0 && m <= 0xD8):
 			put(b, m)

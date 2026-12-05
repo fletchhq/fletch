@@ -52,9 +52,9 @@ func FuzzProbeImage(f *testing.F) {
 	im := image.NewRGBA(image.Rect(0, 0, 4, 3))
 	im.Set(1, 1, color.RGBA{R: 200, A: 255})
 	var pb, jb, gb bytes.Buffer
-	png.Encode(&pb, im)
-	jpeg.Encode(&jb, im, nil)
-	gif.Encode(&gb, im, nil)
+	_ = png.Encode(&pb, im)
+	_ = jpeg.Encode(&jb, im, nil)
+	_ = gif.Encode(&gb, im, nil)
 
 	seeds := [][]byte{
 		pb.Bytes(), jb.Bytes(), gb.Bytes(),
@@ -95,7 +95,7 @@ func FuzzProbeImage(f *testing.F) {
 			t.Fatalf("accepted %d bytes over the %d byte limit", len(data), limits.MaxBytes)
 		}
 		var out bytes.Buffer
-		p.Process(ctx, bytes.NewReader(data), Op{Width: 8, Format: PNG}, &out)
+		_, _ = p.Process(ctx, bytes.NewReader(data), Op{Width: 8, Format: PNG}, &out)
 	})
 }
 

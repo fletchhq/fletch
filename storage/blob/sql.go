@@ -14,6 +14,7 @@ import (
 // Dialect selects SQL placeholders and column types.
 type Dialect string
 
+// The SQL dialects SQLRepository supports.
 const (
 	DialectSQLite   Dialect = "sqlite"
 	DialectPostgres Dialect = "postgres"
@@ -237,6 +238,7 @@ type execer interface {
 const blobCols = `id, "key", disk, filename, content_type, byte_size, checksum, metadata, status, created_at, expires_at`
 const attCols = `id, name, record_type, record_id, blob_id, created_at`
 
+// CreateBlob inserts b.
 func (r *SQLRepository) CreateBlob(ctx context.Context, b Blob) error {
 	meta := []byte("{}")
 	if len(b.Metadata) > 0 {
@@ -269,6 +271,7 @@ func scanBlob(row interface{ Scan(...any) error }) (Blob, error) {
 	return b, nil
 }
 
+// FindBlob returns the blob with id, or ErrNotFound.
 func (r *SQLRepository) FindBlob(ctx context.Context, id string) (Blob, error) {
 	b, err := scanBlob(r.db.QueryRowContext(ctx, r.Rebind(`SELECT `+blobCols+` FROM fletch_storage_blobs WHERE id = ?`), id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -277,6 +280,8 @@ func (r *SQLRepository) FindBlob(ctx context.Context, id string) (Blob, error) {
 	return b, err
 }
 
+// MarkReady moves a pending blob to ready at key with its size, checksum,
+// and Content-Type. It reports false when the blob was not pending.
 func (r *SQLRepository) MarkReady(ctx context.Context, id, key string, byteSize int64, checksum, contentType string) (bool, error) {
 	res, err := r.db.ExecContext(ctx, r.Rebind(`UPDATE fletch_storage_blobs SET status = 'ready', "key" = ?, byte_size = ?, checksum = ?, content_type = ? WHERE id = ? AND status = 'pending'`),
 		key, byteSize, checksum, contentType, id)
@@ -310,6 +315,8 @@ func (r *SQLRepository) MarkPurging(ctx context.Context, id string) (bool, error
 	return true, nil
 }
 
+// DeleteUnattached deletes the blob row only if nothing is attached to it,
+// and reports whether it did.
 func (r *SQLRepository) DeleteUnattached(ctx context.Context, id string) (bool, error) {
 	res, err := r.db.ExecContext(ctx, r.Rebind(`DELETE FROM fletch_storage_blobs WHERE id = ? AND NOT EXISTS (SELECT 1 FROM fletch_storage_attachments a WHERE a.blob_id = fletch_storage_blobs.id)`), id)
 	if err != nil {
@@ -347,6 +354,8 @@ func (r *SQLRepository) insertAttachment(ctx context.Context, q execer, a Attach
 	}
 }
 
+// Attach inserts a. With exclusive it fails with ErrAlreadyAttached when
+// the record has an attachment of the same name.
 func (r *SQLRepository) Attach(ctx context.Context, a Attachment, exclusive bool) error {
 	return r.insertAttachment(ctx, r.db, a, exclusive)
 }
@@ -377,6 +386,8 @@ func (r *SQLRepository) detach(ctx context.Context, q execer, recordType, record
 	return old, err
 }
 
+// Replace removes the record's attachments of a.Name and inserts a in one
+// transaction, returning what it removed.
 func (r *SQLRepository) Replace(ctx context.Context, a Attachment) ([]Attachment, error) {
 	var old []Attachment
 	err := r.inTx(ctx, func(tx *sql.Tx) error {
@@ -392,6 +403,7 @@ func (r *SQLRepository) Replace(ctx context.Context, a Attachment) ([]Attachment
 	return old, nil
 }
 
+// Detach removes the record's attachments of name and returns them.
 func (r *SQLRepository) Detach(ctx context.Context, recordType, recordID, name string) ([]Attachment, error) {
 	var old []Attachment
 	err := r.inTx(ctx, func(tx *sql.Tx) error {
@@ -402,6 +414,8 @@ func (r *SQLRepository) Detach(ctx context.Context, recordType, recordID, name s
 	return old, err
 }
 
+// FindAttachments lists a record's attachments, oldest first. An empty name
+// lists all of them.
 func (r *SQLRepository) FindAttachments(ctx context.Context, recordType, recordID, name string) ([]Attachment, error) {
 	return r.findAttachments(ctx, r.db, recordType, recordID, name)
 }
@@ -429,6 +443,8 @@ func (r *SQLRepository) findAttachments(ctx context.Context, q execer, recordTyp
 	return out, rows.Err()
 }
 
+// PurgeCandidates returns up to limit unattached blobs that are purging, or
+// that were created before cutoff and whose ExpiresAt is unset or before now.
 func (r *SQLRepository) PurgeCandidates(ctx context.Context, cutoff, now time.Time, limit int) ([]Blob, error) {
 	rows, err := r.db.QueryContext(ctx, r.Rebind(`SELECT `+blobCols+` FROM fletch_storage_blobs b WHERE NOT EXISTS (SELECT 1 FROM fletch_storage_attachments a WHERE a.blob_id = b.id) AND (b.status = 'purging' OR (b.created_at < ? AND (b.expires_at IS NULL OR b.expires_at < ?))) ORDER BY b.created_at, b.id LIMIT ?`),
 		r.timeArg(cutoff), r.timeArg(now), limit)

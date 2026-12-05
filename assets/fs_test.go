@@ -165,7 +165,7 @@ func TestHandlerHead(t *testing.T) {
 func TestHandlerGzipRoundTrip(t *testing.T) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
-	zw.Write([]byte("hello assets"))
+	_, _ = zw.Write([]byte("hello assets"))
 	zw.Close()
 	fsys := fstest.MapFS{
 		"x.deadbeef.txt":    {Data: []byte("hello assets")},

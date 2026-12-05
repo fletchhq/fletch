@@ -50,13 +50,26 @@ func (s Style) wrap(code, text string) string {
 	return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
-func (s Style) Bold(text string) string    { return s.wrap("1", text) }
-func (s Style) Dim(text string) string     { return s.wrap("2", text) }
-func (s Style) Red(text string) string     { return s.wrap("31", text) }
-func (s Style) Green(text string) string   { return s.wrap("32", text) }
-func (s Style) Yellow(text string) string  { return s.wrap("33", text) }
+// Bold makes text bold.
+func (s Style) Bold(text string) string { return s.wrap("1", text) }
+
+// Dim makes text dim.
+func (s Style) Dim(text string) string { return s.wrap("2", text) }
+
+// Red colors text red.
+func (s Style) Red(text string) string { return s.wrap("31", text) }
+
+// Green colors text green.
+func (s Style) Green(text string) string { return s.wrap("32", text) }
+
+// Yellow colors text yellow.
+func (s Style) Yellow(text string) string { return s.wrap("33", text) }
+
+// Magenta colors text magenta.
 func (s Style) Magenta(text string) string { return s.wrap("35", text) }
-func (s Style) Cyan(text string) string    { return s.wrap("36", text) }
+
+// Cyan colors text cyan.
+func (s Style) Cyan(text string) string { return s.wrap("36", text) }
 
 // Status colors an HTTP status code: 2xx green, 3xx cyan, 4xx yellow, 5xx
 // red.

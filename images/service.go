@@ -605,7 +605,7 @@ func (s *local) serve(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodHead {
 		return
 	}
-	io.Copy(w, rc)
+	_, _ = io.Copy(w, rc)
 }
 
 var (

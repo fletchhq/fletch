@@ -180,11 +180,11 @@ func (s *Service) ConfirmDirectUpload(ctx context.Context, blobID string) (Blob,
 	rc.Close()
 	cleanup := context.WithoutCancel(ctx)
 	if err != nil {
-		st.Delete(cleanup, final)
+		_ = st.Delete(cleanup, final)
 		return Blob{}, err
 	}
 	reject := func(format string, args ...any) (Blob, error) {
-		storage.DeleteMany(cleanup, st, []string{final, stage})
+		_ = storage.DeleteMany(cleanup, st, []string{final, stage})
 		return Blob{}, fmt.Errorf("%w: "+format, append([]any{ErrUploadMismatch}, args...)...)
 	}
 	if v.n != b.ByteSize {
@@ -204,13 +204,13 @@ func (s *Service) ConfirmDirectUpload(ctx context.Context, blobID string) (Blob,
 	}
 	ok, err := s.repo.MarkReady(ctx, b.ID, final, v.n, checksum, contentType)
 	if err != nil || !ok {
-		st.Delete(cleanup, final)
+		_ = st.Delete(cleanup, final)
 		if err != nil {
 			return Blob{}, err
 		}
 		return s.repo.FindBlob(ctx, b.ID)
 	}
-	st.Delete(cleanup, stage)
+	_ = st.Delete(cleanup, stage)
 	b.Status, b.Key, b.ByteSize, b.Checksum, b.ContentType = StatusReady, final, v.n, checksum, contentType
 	return b, nil
 }
@@ -340,7 +340,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

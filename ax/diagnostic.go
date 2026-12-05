@@ -9,6 +9,7 @@ package ax
 // Severity ranks a Diagnostic.
 type Severity string
 
+// The severities, most severe first.
 const (
 	SeverityError   Severity = "error"
 	SeverityWarning Severity = "warning"

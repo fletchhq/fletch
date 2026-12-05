@@ -99,6 +99,7 @@ const (
 // Format is an image encoding.
 type Format string
 
+// The image encodings.
 const (
 	JPEG Format = "jpeg"
 	PNG  Format = "png"

@@ -22,7 +22,7 @@ func recorded(t *testing.T, opts ...obs.Option) (*obs.Provider, *tracetest.SpanR
 	t.Helper()
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	t.Cleanup(func() { tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	return obs.New(append([]obs.Option{obs.WithTracerProvider(tp)}, opts...)...), rec
 }
 
@@ -30,11 +30,11 @@ func spanText(s sdktrace.ReadOnlySpan) string {
 	var b strings.Builder
 	fmt.Fprint(&b, s.Status().Description)
 	for _, a := range s.Attributes() {
-		fmt.Fprint(&b, " ", a.Key, "=", a.Value.Emit())
+		fmt.Fprint(&b, " ", a.Key, "=", a.Value.String())
 	}
 	for _, e := range s.Events() {
 		for _, a := range e.Attributes {
-			fmt.Fprint(&b, " ", a.Key, "=", a.Value.Emit())
+			fmt.Fprint(&b, " ", a.Key, "=", a.Value.String())
 		}
 	}
 	return b.String()

@@ -38,8 +38,10 @@ var prefixSeq atomic.Int64
 func TestConformance(t *testing.T) {
 	p := pool(t)
 	cachetest.Run(t, func(t *testing.T, now func() time.Time) cache.Cache {
+		t.Helper()
+
 		prefix := "t" + time.Now().Format("150405.000000") + "-" + string(rune('a'+prefixSeq.Add(1)%26)) + ":"
-		t.Cleanup(func() { p.Exec(context.Background(), `DELETE FROM fletch_cache WHERE key LIKE $1`, prefix+"%") })
+		t.Cleanup(func() { _, _ = p.Exec(context.Background(), `DELETE FROM fletch_cache WHERE key LIKE $1`, prefix+"%") })
 		return postgres.New(p, postgres.Prefix(prefix), postgres.Clock(now))
 	})
 }
@@ -51,10 +53,10 @@ func TestSweepAndPrefixIsolation(t *testing.T) {
 	clock := postgres.Clock(func() time.Time { return now })
 	a := postgres.New(p, postgres.Prefix("sw-a:"), clock)
 	b := postgres.New(p, postgres.Prefix("sw-b:"), clock)
-	t.Cleanup(func() { p.Exec(ctx, `DELETE FROM fletch_cache WHERE key LIKE 'sw-%'`) })
-	a.Set(ctx, "k", []byte("a"), time.Minute)
-	b.Set(ctx, "k", []byte("b"), time.Hour)
-	a.Set(ctx, "forever", []byte("f"), 0)
+	t.Cleanup(func() { _, _ = p.Exec(ctx, `DELETE FROM fletch_cache WHERE key LIKE 'sw-%'`) })
+	_ = a.Set(ctx, "k", []byte("a"), time.Minute)
+	_ = b.Set(ctx, "k", []byte("b"), time.Hour)
+	_ = a.Set(ctx, "forever", []byte("f"), 0)
 	if v, _, _ := b.Get(ctx, "k"); string(v) != "b" {
 		t.Fatalf("prefixes collide: %q", v)
 	}
@@ -64,7 +66,7 @@ func TestSweepAndPrefixIsolation(t *testing.T) {
 		t.Fatalf("swept %d %v", n, err)
 	}
 	var left int
-	p.QueryRow(ctx, `SELECT count(*) FROM fletch_cache WHERE key = 'sw-a:k'`).Scan(&left)
+	_ = p.QueryRow(ctx, `SELECT count(*) FROM fletch_cache WHERE key = 'sw-a:k'`).Scan(&left)
 	if left != 0 {
 		t.Fatal("expired row survived the sweep")
 	}

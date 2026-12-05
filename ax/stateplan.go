@@ -18,12 +18,12 @@ const StateManifestFile = ".fletch/state-manifest.json"
 type StateClass string
 
 const (
-	// StateResume: state and template are unchanged; sessions resume as is.
+	// StateResume means state and template are unchanged; sessions resume as is.
 	StateResume StateClass = "resume"
-	// StateRerender: state is unchanged and the template changed; sessions
+	// StateRerender means state is unchanged and the template changed; sessions
 	// re-render their slots in place and keep their state.
 	StateRerender StateClass = "rerender"
-	// StateRemount: the state shape changed, or the component was added or
+	// StateRemount means the state shape changed, or the component was added or
 	// removed; sessions mount again from scratch (or from Recover).
 	StateRemount StateClass = "remount"
 )
@@ -32,11 +32,11 @@ const (
 type StateKind string
 
 const (
-	// KindLive: the type has a Mount(*live.Ctx) method and holds state for
+	// KindLive means the type has a Mount(*live.Ctx) method and holds state for
 	// each session. An empty kind means live, for manifests written before
 	// kinds existed.
 	KindLive StateKind = "live"
-	// KindStatic: a Crest view or component that renders slots but never
+	// KindStatic marks a Crest view or component that renders slots but never
 	// mounts, so a deploy has nothing to resume.
 	KindStatic StateKind = "static"
 )

@@ -36,6 +36,8 @@ type mpServer struct {
 }
 
 func newMPServer(t *testing.T) *mpServer {
+	t.Helper()
+
 	m := &mpServer{parts: map[string][]byte{}}
 	m.fakeS3 = &fakeS3{t: t, bucket: "bkt", objects: map[string]object{}, region: "us-east-1"}
 	m.fakeS3.srv = httptest.NewServer(m)
@@ -261,6 +263,8 @@ func TestProviderCredentialsUsedPerRequest(t *testing.T) {
 }
 
 func clearAWSEnv(t *testing.T) {
+	t.Helper()
+
 	for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN",
 		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "AWS_EC2_METADATA_DISABLED"} {
 		t.Setenv(k, "")

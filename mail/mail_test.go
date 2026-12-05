@@ -75,7 +75,7 @@ func startSMTP(t *testing.T) *fakeSMTP {
 func (s *fakeSMTP) serve(c net.Conn) {
 	defer c.Close()
 	r := bufio.NewReader(c)
-	say := func(l string) { io.WriteString(c, l+"\r\n") }
+	say := func(l string) { _, _ = io.WriteString(c, l+"\r\n") }
 	say("220 fake ESMTP")
 	for {
 		line, err := r.ReadString('\n')
@@ -128,6 +128,8 @@ func (s *fakeSMTP) serve(c net.Conn) {
 }
 
 func smtpFor(t *testing.T, s *fakeSMTP, user, pass string) mail.Mailer {
+	t.Helper()
+
 	host, port, _ := net.SplitHostPort(s.addr)
 	p, _ := strconv.Atoi(port)
 	return mail.SMTP(mail.SMTPConfig{Host: host, Port: p, Username: user, Password: pass})
@@ -135,7 +137,10 @@ func smtpFor(t *testing.T, s *fakeSMTP, user, pass string) mail.Mailer {
 
 func TestSMTP(t *testing.T) {
 	s := startSMTP(t)
-	mailtest.Run(t, func(t *testing.T) mail.Mailer { return smtpFor(t, s, "u", "super-secret-pw") })
+	mailtest.Run(t, func(t *testing.T) mail.Mailer {
+		t.Helper()
+		return smtpFor(t, s, "u", "super-secret-pw")
+	})
 }
 
 func TestSMTPWireFormat(t *testing.T) {

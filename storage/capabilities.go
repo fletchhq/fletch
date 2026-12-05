@@ -18,6 +18,7 @@ var (
 // Visibility is who may read an object through the provider's own URLs.
 type Visibility string
 
+// The visibilities an object can have.
 const (
 	VisibilityPublic  Visibility = "public"
 	VisibilityPrivate Visibility = "private"

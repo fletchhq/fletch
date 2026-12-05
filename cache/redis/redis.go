@@ -114,6 +114,7 @@ func (c *Cache) check(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// Get returns the value at key and whether it was found.
 func (c *Cache) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	if err := c.check(ctx); err != nil {
 		return nil, false, err
@@ -128,6 +129,7 @@ func (c *Cache) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	return v, true, nil
 }
 
+// Set stores val at key for ttl; a ttl of zero or less never expires.
 func (c *Cache) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
 	if err := c.check(ctx); err != nil {
 		return err
@@ -138,6 +140,7 @@ func (c *Cache) Set(ctx context.Context, key string, val []byte, ttl time.Durati
 	return c.client.Set(ctx, c.prefix+key, val, ttl).Err()
 }
 
+// Delete removes key.
 func (c *Cache) Delete(ctx context.Context, key string) error {
 	if err := c.check(ctx); err != nil {
 		return err
@@ -145,6 +148,7 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 	return c.client.Del(ctx, c.prefix+key).Err()
 }
 
+// Describe reports the provider and its settings.
 func (c *Cache) Describe() cache.Description { return c.desc }
 
 // Close releases the connection pool.

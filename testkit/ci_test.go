@@ -41,7 +41,7 @@ func TestCIMatrixCoversEveryModule(t *testing.T) {
 	if len(matrix) == 0 {
 		t.Fatal("found no modules in the test matrix of ci.yml")
 	}
-	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -56,5 +56,7 @@ func TestCIMatrixCoversEveryModule(t *testing.T) {
 			t.Errorf("module %q is missing from the test matrix of .github/workflows/ci.yml", rel)
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("filepath.WalkDir: %v", err)
+	}
 }

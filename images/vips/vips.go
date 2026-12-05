@@ -112,7 +112,7 @@ func samplePNG() []byte {
 		img.Pix[i] = uint8(i * 7)
 	}
 	var b bytes.Buffer
-	png.Encode(&b, img)
+	_ = png.Encode(&b, img)
 	return b.Bytes()
 }
 

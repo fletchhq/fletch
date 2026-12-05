@@ -100,7 +100,7 @@ func TestMetricsScrape(t *testing.T) {
 	ws := e.join(sid, fp)
 	ws.event(1, "h0")
 	ws.event(2, "h1")
-	ws.c.CloseNow()
+	_ = ws.c.CloseNow()
 	eventually(t, "the session to detach", func() bool { return e.lh.Stats().Detached == 1 })
 	runJobs(t, e.q)
 	e.get("/api/orders/1")
@@ -191,7 +191,7 @@ func TestLiveGaugesZeroAfterLastSessionEnds(t *testing.T) {
 		sid, fp := e.deadRender()
 		ws := e.join(sid, fp)
 		ws.event(1, "h0")
-		ws.c.CloseNow()
+		_ = ws.c.CloseNow()
 		eventually(t, "the session to detach", func() bool { return e.lh.Stats().Detached == 1 })
 		waitGauges(t, e, 0, 1, float64(e.lh.Stats().MemoryBytes))
 		noEndSamples(t, waitGauges(t, e, 0, 0, 0))
@@ -265,8 +265,8 @@ func TestLiveGaugesSumAcrossHandlers(t *testing.T) {
 			wa := joinURL(t, srv.URL+"/a", sidA, fpA)
 			wb := joinURL(t, srv.URL+"/b", sidB, fpB)
 			waitGauges(t, e, 2, 0, float64(a.Stats().MemoryBytes+b.Stats().MemoryBytes))
-			wa.c.CloseNow()
-			wb.c.CloseNow()
+			_ = wa.c.CloseNow()
+			_ = wb.c.CloseNow()
 			eventually(t, "both sessions to detach", func() bool { return a.Stats().Detached == 1 && b.Stats().Detached == 1 })
 			waitGauges(t, e, 0, 2, float64(a.Stats().MemoryBytes+b.Stats().MemoryBytes))
 
@@ -286,7 +286,7 @@ func TestConcurrentUse(t *testing.T) {
 		return err
 	})
 	done := make(chan struct{})
-	go func() { q.Run(ctx); close(done) }()
+	go func() { _ = q.Run(ctx); close(done) }()
 
 	const workers, each = 8, 25
 	ran.Add(workers * each)

@@ -201,7 +201,7 @@ func TestViteDevHandler(t *testing.T) {
 	var gotPath string
 	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
-		w.Write([]byte("vite"))
+		_, _ = w.Write([]byte("vite"))
 	}))
 	defer dev.Close()
 	p := pipeline.NewVite(t.TempDir(), pipeline.ViteDevServer(dev.URL))
@@ -320,7 +320,7 @@ func TestViteStartReportsEarlyExit(t *testing.T) {
 
 func TestViteStartUsesARunningDevServer(t *testing.T) {
 	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("already running"))
+		_, _ = w.Write([]byte("already running"))
 	}))
 	defer dev.Close()
 	p := pipeline.NewVite(t.TempDir(), pipeline.ViteDevServer(dev.URL), pipeline.ViteDevCommand("fletch-no-such-vite"))

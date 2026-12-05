@@ -23,6 +23,8 @@ type fakeStripe struct {
 }
 
 func newFake(t *testing.T) *fakeStripe {
+	t.Helper()
+
 	f := &fakeStripe{status: 200}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -30,7 +32,7 @@ func newFake(t *testing.T) *fakeStripe {
 		f.form, _ = url.ParseQuery(string(b))
 		w.Header().Set("Request-Id", "req_123")
 		w.WriteHeader(f.status)
-		io.WriteString(w, f.reply)
+		_, _ = io.WriteString(w, f.reply)
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -163,7 +165,8 @@ func TestIdempotencyKeys(t *testing.T) {
 	if a == b || len(a) != 36 || a[14] != '4' {
 		t.Fatalf("%s %s", a, b)
 	}
-	if IdempotencyKeyFor("order", "7") != IdempotencyKeyFor("order", "7") || IdempotencyKeyFor("ab", "c") == IdempotencyKeyFor("a", "bc") || IdempotencyKeyFor("x") == IdempotencyKeyFor("y") {
+	first, again := IdempotencyKeyFor("order", "7"), IdempotencyKeyFor("order", "7")
+	if first != again || IdempotencyKeyFor("ab", "c") == IdempotencyKeyFor("a", "bc") || IdempotencyKeyFor("x") == IdempotencyKeyFor("y") {
 		t.Fatal("deterministic key properties")
 	}
 	if k := IdempotencyKeyFor("order", "7"); !strings.HasPrefix(k, "fl_") || len(k) != 43 {

@@ -107,7 +107,7 @@ func TestViteDev(t *testing.T) {
 	var gotPath, gotHost string
 	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotHost = r.URL.Path, r.Host
-		w.Write([]byte("from vite"))
+		_, _ = w.Write([]byte("from vite"))
 	}))
 	defer dev.Close()
 

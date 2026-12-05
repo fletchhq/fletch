@@ -157,6 +157,7 @@ func (m *Manager) defaultStore() (Store, error) {
 	return nil, errNoDefault
 }
 
+// Put writes r to key on the default disk.
 func (m *Manager) Put(ctx context.Context, key string, r io.Reader) error {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -165,6 +166,7 @@ func (m *Manager) Put(ctx context.Context, key string, r io.Reader) error {
 	return s.Put(ctx, key, r)
 }
 
+// Open opens key on the default disk.
 func (m *Manager) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -173,6 +175,7 @@ func (m *Manager) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	return s.Open(ctx, key)
 }
 
+// Stat returns the size and modification time of key on the default disk.
 func (m *Manager) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -181,6 +184,7 @@ func (m *Manager) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	return s.Stat(ctx, key)
 }
 
+// Delete removes key from the default disk.
 func (m *Manager) Delete(ctx context.Context, key string) error {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -189,6 +193,7 @@ func (m *Manager) Delete(ctx context.Context, key string) error {
 	return s.Delete(ctx, key)
 }
 
+// SignedURL returns a URL for key on the default disk that is valid for ttl.
 func (m *Manager) SignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -206,6 +211,7 @@ func (m *Manager) Describe() Description {
 	return Description{Provider: "storage.manager", Settings: set}
 }
 
+// List lists the default disk's objects under prefix.
 func (m *Manager) List(ctx context.Context, prefix string, opts ListOptions) (ListPage, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -214,6 +220,7 @@ func (m *Manager) List(ctx context.Context, prefix string, opts ListOptions) (Li
 	return List(ctx, s, prefix, opts)
 }
 
+// Copy copies srcKey to dstKey on the default disk.
 func (m *Manager) Copy(ctx context.Context, srcKey, dstKey string) error {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -222,6 +229,7 @@ func (m *Manager) Copy(ctx context.Context, srcKey, dstKey string) error {
 	return Copy(ctx, s, srcKey, dstKey)
 }
 
+// DeleteMany removes keys from the default disk.
 func (m *Manager) DeleteMany(ctx context.Context, keys []string) error {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -230,6 +238,7 @@ func (m *Manager) DeleteMany(ctx context.Context, keys []string) error {
 	return DeleteMany(ctx, s, keys)
 }
 
+// OpenRange opens length bytes of key from offset on the default disk.
 func (m *Manager) OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, ObjectMeta, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -238,6 +247,7 @@ func (m *Manager) OpenRange(ctx context.Context, key string, offset, length int6
 	return OpenRange(ctx, s, key, offset, length)
 }
 
+// PutWithOptions writes r to key on the default disk with opts.
 func (m *Manager) PutWithOptions(ctx context.Context, key string, r io.Reader, opts PutOptions) (ObjectMeta, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -246,6 +256,7 @@ func (m *Manager) PutWithOptions(ctx context.Context, key string, r io.Reader, o
 	return PutWithOptions(ctx, s, key, r, opts)
 }
 
+// StatMeta returns the full metadata of key on the default disk.
 func (m *Manager) StatMeta(ctx context.Context, key string) (ObjectMeta, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -254,6 +265,8 @@ func (m *Manager) StatMeta(ctx context.Context, key string) (ObjectMeta, error) 
 	return StatMeta(ctx, s, key)
 }
 
+// PresignPut returns a presigned PUT upload for key on the default disk,
+// which must implement UploadSigner.
 func (m *Manager) PresignPut(ctx context.Context, key string, opts UploadSignOptions) (PresignedUpload, error) {
 	s, err := m.defaultStore()
 	if err != nil {
@@ -266,6 +279,8 @@ func (m *Manager) PresignPut(ctx context.Context, key string, opts UploadSignOpt
 	return u.PresignPut(ctx, key, opts)
 }
 
+// PresignPost returns a presigned POST form for key on the default disk,
+// which must implement UploadSigner.
 func (m *Manager) PresignPost(ctx context.Context, key string, opts UploadSignOptions) (PresignedPost, error) {
 	s, err := m.defaultStore()
 	if err != nil {

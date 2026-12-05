@@ -45,17 +45,21 @@ type fakeRelease struct {
 }
 
 func newFakeRelease(t *testing.T, body string) *fakeRelease {
+	t.Helper()
+
 	f := &fakeRelease{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.hits.Add(1)
 		f.path.Store(r.URL.Path)
-		w.Write([]byte(body))
+		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
 }
 
 func tailwindApp(t *testing.T) (root, cache string) {
+	t.Helper()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake Tailwind CLI is a shell script")
 	}

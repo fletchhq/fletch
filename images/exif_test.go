@@ -148,8 +148,8 @@ func TestMalformedEXIFNeverPanics(t *testing.T) {
 		if n == len(good) {
 			continue
 		}
-		p.Probe(context.Background(), bytes.NewReader(data))
-		p.Process(context.Background(), bytes.NewReader(data), Op{Width: 8, Format: PNG}, io.Discard)
+		_, _ = p.Probe(context.Background(), bytes.NewReader(data))
+		_, _ = p.Process(context.Background(), bytes.NewReader(data), Op{Width: 8, Format: PNG}, io.Discard)
 	}
 	rng := rand.New(rand.NewSource(1))
 	for range 2000 {

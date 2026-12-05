@@ -21,6 +21,8 @@ import (
 const testMaxBytes = 1 << 20
 
 func newService(t *testing.T, f imagestest.Fixture) images.Service {
+	t.Helper()
+
 	opts := []images.Option{
 		images.WithPresets(f.Presets...),
 		images.WithProcessor(f.Processor),
@@ -51,9 +53,13 @@ func TestConformanceMemory(t *testing.T) {
 func TestConformanceDisk(t *testing.T) {
 	imagestest.Run(t, imagestest.Suite{
 		NewStore: func(t *testing.T) images.VariantStore {
+			t.Helper()
+
 			return images.DiskVariants(filepath.Join(t.TempDir(), "variants"))
 		},
 		NewService: func(t *testing.T, f imagestest.Fixture) images.Service {
+			t.Helper()
+
 			return images.New(
 				images.WithPresets(f.Presets...),
 				images.WithProcessor(f.Processor),
@@ -103,7 +109,7 @@ func TestStaticSourceRejectsTraversal(t *testing.T) {
 
 func TestRemoteSourceRefusals(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("image"))
+		_, _ = w.Write([]byte("image"))
 	}))
 	defer srv.Close()
 	src := images.RemoteSource(srv.URL, "https://images.example.com")

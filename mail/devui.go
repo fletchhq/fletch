@@ -79,10 +79,10 @@ func (d *devUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.NotFound(w, r)
 				return
 			}
-			devTemplate.ExecuteTemplate(w, "message", devEntry{ID: e.ID, At: e.SentAt, Message: e.Message})
+			_ = devTemplate.ExecuteTemplate(w, "message", devEntry{ID: e.ID, At: e.SentAt, Message: e.Message})
 			return
 		}
-		devTemplate.ExecuteTemplate(w, "list", devList{Entries: d.entries(), CSRF: d.token})
+		_ = devTemplate.ExecuteTemplate(w, "list", devList{Entries: d.entries(), CSRF: d.token})
 	default:
 		h.Set("Allow", "GET, HEAD, POST")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

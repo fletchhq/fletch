@@ -51,7 +51,7 @@ func TestDevMailboxListsNewestFirst(t *testing.T) {
 
 func TestDevMailboxShowsOneMessage(t *testing.T) {
 	o := mail.Outbox()
-	o.Send(context.Background(), devMsg("welcome"))
+	_ = o.Send(context.Background(), devMsg("welcome"))
 	rec := devGet(o.Handler(), "/?id=1")
 	body := rec.Body.String()
 	for _, want := range []string{"welcome", "plain body", "X-Test", `sandbox=""`, "&lt;p&gt;html body&lt;/p&gt;", "text/html"} {
@@ -87,7 +87,7 @@ func TestDevMailboxEscapesEverything(t *testing.T) {
 
 func TestDevMailboxClear(t *testing.T) {
 	o := mail.Outbox()
-	o.Send(context.Background(), devMsg("x"))
+	_ = o.Send(context.Background(), devMsg("x"))
 	h := o.Handler()
 	token := csrfField.FindStringSubmatch(devGet(h, "/").Body.String())[1]
 
@@ -167,7 +167,7 @@ func TestDevMailboxClearRequiresToken(t *testing.T) {
 		{"null Origin with token", clear(token), map[string]string{"Origin": "null"}},
 	}
 	for _, c := range refused {
-		o.Send(context.Background(), devMsg("keep"))
+		_ = o.Send(context.Background(), devMsg("keep"))
 		before := len(o.Messages())
 		if rec := post(c.form, c.header); rec.Code != http.StatusForbidden || len(o.Messages()) != before {
 			t.Errorf("%s: %d, %d messages (want 403, %d)", c.name, rec.Code, len(o.Messages()), before)
@@ -176,7 +176,7 @@ func TestDevMailboxClearRequiresToken(t *testing.T) {
 	if rec := post(url.Values{"action": {"nope"}, "csrf": {token}}, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad action with token: %d", rec.Code)
 	}
-	o.Send(context.Background(), devMsg("keep"))
+	_ = o.Send(context.Background(), devMsg("keep"))
 	tlsReq := httptest.NewRequest(http.MethodPost, "https://example.com/dev/mail", strings.NewReader(clear(token).Encode()))
 	tlsReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tlsReq.Header.Set("Origin", "http://example.com")

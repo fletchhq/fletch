@@ -28,7 +28,7 @@ func TestRejectionBeforeAcceptanceIsNotSent(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
-			w.Write([]byte(`{"ErrorCode":300,"Message":"Invalid email request."}`))
+			_, _ = w.Write([]byte(`{"ErrorCode":300,"Message":"Invalid email request."}`))
 		}))
 		err := New(Token(testToken), Endpoint(srv.URL)).Send(context.Background(), deliveryMsg())
 		srv.Close()
@@ -91,7 +91,7 @@ func TestServerErrorAndTimeoutAreUncertain(t *testing.T) {
 	for _, status := range []int{http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
-			w.Write([]byte(`{"ErrorCode":300,"Message":"x"}`))
+			_, _ = w.Write([]byte(`{"ErrorCode":300,"Message":"x"}`))
 		}))
 		err := New(Token(testToken), Endpoint(srv.URL)).Send(context.Background(), deliveryMsg())
 		srv.Close()

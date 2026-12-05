@@ -33,6 +33,8 @@ var (
 // measureIdle mounts idleSessions sessions once per process and keeps them
 // alive, since each one holds a goroutine until its pending TTL runs out.
 func measureIdle(tb testing.TB) idleResult {
+	tb.Helper()
+
 	idleOnce.Do(func() {
 		settle := func() runtime.MemStats {
 			var m runtime.MemStats

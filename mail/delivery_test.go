@@ -61,7 +61,7 @@ func scriptedSMTP(t *testing.T, fail string) mail.Mailer {
 					return
 				}
 				r := bufio.NewReader(c)
-				say := func(l string) { io.WriteString(c, l+"\r\n") }
+				say := func(l string) { _, _ = io.WriteString(c, l+"\r\n") }
 				say("220 fake")
 				for {
 					line, err := r.ReadString('\n')

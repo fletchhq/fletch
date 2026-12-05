@@ -212,7 +212,7 @@ func (s *LiveSession) Close() {
 func (s *LiveSession) disconnect() {
 	if s.conn != nil {
 		s.conn.Close(websocket.StatusNormalClosure, "")
-		s.conn.CloseNow()
+		_ = s.conn.CloseNow()
 		s.cancel()
 		s.conn = nil
 	}
@@ -492,7 +492,7 @@ func (s *LiveSession) apply(b []byte) wireFrame {
 		s.seq = f.Seq
 	case "err":
 		var e LiveError
-		json.Unmarshal(f.D, &e)
+		_ = json.Unmarshal(f.D, &e)
 		s.lastErr = &e
 	}
 	return f
@@ -510,7 +510,7 @@ func (s *LiveSession) applyPayload(raw json.RawMessage, mount bool) {
 			SK []string `json:"sk"`
 			SN []string `json:"sn"`
 		}
-		json.Unmarshal(p, &tpls)
+		_ = json.Unmarshal(p, &tpls)
 		for fp, t := range tpls {
 			tpl := slot.Template{Fingerprint: fp, Statics: t.S, Names: t.SN}
 			for _, k := range t.SK {
@@ -524,7 +524,7 @@ func (s *LiveSession) applyPayload(raw json.RawMessage, mount bool) {
 	}
 	if fpRaw, ok := d["fp"]; ok {
 		var fp string
-		json.Unmarshal(fpRaw, &fp)
+		_ = json.Unmarshal(fpRaw, &fp)
 		tpl := s.tpls[fp]
 		keep := s.root != nil && s.root.Fingerprint == fp && len(tpl.Kinds) > 0 && !hasSlotKeys(d)
 		switch {
@@ -539,7 +539,7 @@ func (s *LiveSession) applyPayload(raw json.RawMessage, mount bool) {
 	}
 	if sig, ok := d["sig"]; ok {
 		var m map[string]any
-		json.Unmarshal(sig, &m)
+		_ = json.Unmarshal(sig, &m)
 		for id, v := range m {
 			if v == nil {
 				delete(s.signals, id)
@@ -595,21 +595,21 @@ func (s *LiveSession) value(k slot.SlotKind, raw json.RawMessage, old any) any {
 	switch k {
 	case slot.Text:
 		var v string
-		json.Unmarshal(raw, &v)
+		_ = json.Unmarshal(raw, &v)
 		return v
 	case slot.Attr:
 		var v any
-		json.Unmarshal(raw, &v)
+		_ = json.Unmarshal(raw, &v)
 		return v
 	case slot.Block, slot.Component:
 		if string(raw) == "null" {
 			return nil
 		}
 		var d map[string]json.RawMessage
-		json.Unmarshal(raw, &d)
+		_ = json.Unmarshal(raw, &d)
 		if t, ok := d["t"]; ok {
 			var fp string
-			json.Unmarshal(t, &fp)
+			_ = json.Unmarshal(t, &fp)
 			return s.build(fp, d)
 		}
 		prev, _ := old.(*slot.Rendered)
@@ -631,10 +631,10 @@ func (s *LiveSession) list(raw json.RawMessage, old any) any {
 		K  map[string]json.RawMessage `json:"k"`
 		KT string                     `json:"kt"`
 	}
-	json.Unmarshal(raw, &l)
+	_ = json.Unmarshal(raw, &l)
 	row := func(tpl slot.Template, raw json.RawMessage, prev map[int]any) map[int]any {
 		var d map[string]json.RawMessage
-		json.Unmarshal(raw, &d)
+		_ = json.Unmarshal(raw, &d)
 		r := &slot.Rendered{Template: tpl, Dynamic: prev}
 		if r.Dynamic == nil {
 			r.Dynamic = map[int]any{}
@@ -663,7 +663,7 @@ func (s *LiveSession) list(raw json.RawMessage, old any) any {
 			KM *int `json:"km"`
 		}
 		if has {
-			json.Unmarshal(raw, &meta)
+			_ = json.Unmarshal(raw, &meta)
 		}
 		switch {
 		case has && meta.KN == 1:
@@ -703,7 +703,7 @@ func (s *LiveSession) html() string {
 		return ""
 	}
 	var b strings.Builder
-	slot.WriteHTML(&b, s.root)
+	_ = slot.WriteHTML(&b, s.root)
 	return b.String()
 }
 

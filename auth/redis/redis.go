@@ -149,6 +149,8 @@ func expired(sess auth.Session, now time.Time) bool {
 	return !sess.ExpiresAt.IsZero() && !now.Before(sess.ExpiresAt)
 }
 
+// Load returns the session with id, or auth.ErrNotFound when it is missing
+// or expired.
 func (s *Store) Load(ctx context.Context, id string) (auth.Session, error) {
 	if err := s.check(ctx); err != nil {
 		return auth.Session{}, err
@@ -230,6 +232,7 @@ end
 return #ids
 `)
 
+// Save stores sess and adds it to its subject's index.
 func (s *Store) Save(ctx context.Context, sess auth.Session) error {
 	if err := s.check(ctx); err != nil {
 		return err
@@ -330,6 +333,7 @@ func (s *Store) remove(ctx context.Context, sess auth.Session) error {
 		s.sessKey(""), sess.Subject, sess.ID).Err()
 }
 
+// Delete removes the session with id and its index entry.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	if err := s.check(ctx); err != nil {
 		return err
@@ -365,6 +369,7 @@ func (s *Store) ListByUser(ctx context.Context, userID string) ([]auth.Session, 
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
+	//nolint:staticcheck // SA1019: ZRANGE BYSCORE needs Redis 6.2; ZRANGEBYSCORE also serves older servers.
 	ids, err := s.client.ZRangeByScore(ctx, s.userKey(userID), &goredis.ZRangeBy{
 		Min: "(" + strconv.FormatInt(s.now().UnixMilli(), 10), Max: "+inf",
 	}).Result()
@@ -386,6 +391,7 @@ func (s *Store) ListByUser(ctx context.Context, userID string) ([]auth.Session, 
 	return out, nil
 }
 
+// Describe reports the provider and its settings.
 func (s *Store) Describe() auth.Description { return s.desc }
 
 // Close releases the connection pool.

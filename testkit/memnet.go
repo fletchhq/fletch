@@ -39,7 +39,7 @@ func newMemServer(h http.Handler) *MemServer {
 	m.client = &http.Client{Transport: m.tr}
 	go func() {
 		defer close(m.done)
-		m.srv.Serve(ln)
+		_ = m.srv.Serve(ln)
 	}()
 	return m
 }

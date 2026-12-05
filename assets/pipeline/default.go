@@ -570,7 +570,7 @@ func writeAtomic(root *os.Root, name string, data []byte) error {
 		werr = root.Rename(tmp, filepath.FromSlash(name))
 	}
 	if werr != nil {
-		root.Remove(tmp)
+		_ = root.Remove(tmp)
 	}
 	return werr
 }
