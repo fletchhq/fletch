@@ -416,9 +416,7 @@ func (r *route) serve(c *Ctx) {
 		r.std.ServeHTTP(c.w, c.r)
 		return
 	}
-	if r.std != nil {
-		c.setPathValues()
-	}
+	c.setPathValues()
 	req := c.r.WithContext(context.WithValue(c.r.Context(), ctxKey{}, c))
 	r.chain.ServeHTTP(c.w, req)
 }
@@ -469,6 +467,9 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if m != nil {
+		if c.nparams > 0 {
+			c.setPathValues()
+		}
 		m.final.ServeHTTP(w, req)
 		return
 	}

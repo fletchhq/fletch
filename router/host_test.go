@@ -297,12 +297,23 @@ func TestHostParamsReachHandlers(t *testing.T) {
 		fmt.Fprint(w, req.PathValue("site")+"/"+req.PathValue("id"))
 	}))
 	GetText(g.Group("/t"), "", "/{id}", hostEcho("typed", "site", "id"))
+	g.Mount("/mnt", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, "mnt "+req.PathValue("site")+" "+req.URL.Path)
+	}))
 	rec := doHost(r, "GET", "acme.platform.com", "/u/7")
 	if rec.Body.String() != "acme/7" || rec.Header().Get("X-Site") != "acme" {
 		t.Fatalf("std route: %q X-Site=%q", rec.Body.String(), rec.Header().Get("X-Site"))
 	}
-	if got := doHost(r, "GET", "acme.platform.com", "/t/9").Body.String(); got != "typed pattern={site:[a-z]+}.platform.com host=acme.platform.com site=acme id=9" {
+	rec = doHost(r, "GET", "acme.platform.com", "/t/9")
+	if got := rec.Body.String(); got != "typed pattern={site:[a-z]+}.platform.com host=acme.platform.com site=acme id=9" {
 		t.Fatalf("typed route: %q", got)
+	}
+	if got := rec.Header().Get("X-Site"); got != "acme" {
+		t.Fatalf("typed route middleware X-Site=%q", got)
+	}
+	rec = doHost(r, "GET", "acme.platform.com", "/mnt/x")
+	if rec.Body.String() != "mnt acme /mnt/x" || rec.Header().Get("X-Site") != "acme" {
+		t.Fatalf("mount: %q X-Site=%q", rec.Body.String(), rec.Header().Get("X-Site"))
 	}
 	if got := doHost(r, "GET", "acme1.platform.com", "/u/7").Code; got != 404 {
 		t.Fatalf("constraint miss: %d", got)
