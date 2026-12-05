@@ -20,6 +20,7 @@ import (
 
 const makeUsage = `usage:
   fletch make module <name>                 modules/<name>/: module, routes, handlers, service, schema/, store, views, jobs, events, policy, test
+  fletch make module domains                custom domains: table, store, verify jobs, TLS ask, admin resource
   fletch make handler <module> <name> [--method GET] [--path /<module>/<name>]
                                             an HTTP handler, registered in the module's routes
   fletch make live <module> <name>          a Live component with its template
@@ -301,13 +302,28 @@ func (m *maker) module(ctx context.Context, name string, stderr io.Writer) error
 	gen := nockgen.GoName(name)
 	vars := []string{"{{pkg}}", name, "{{Pkg}}", pascal(name), "{{Gen}}", gen, "{{layouts}}", layoutsDir()}
 	dir := filepath.Join("modules", name)
-	for _, f := range moduleTemplates {
+	templates := moduleTemplates
+	if name == "domains" {
+		templates = domainsModuleTemplates
+		var rerr error
+		m.edit("go.mod", func() bool {
+			rerr = ensureRequires(domainsModule, adminModule, fletchModule+"/auth/rbac")
+			return rerr == nil
+		})
+		if rerr != nil {
+			return rerr
+		}
+	}
+	for _, f := range templates {
 		if err := m.write(filepath.Join(dir, filepath.FromSlash(f.path)), m.fill(f.content, vars...)); err != nil {
 			return err
 		}
 	}
 	if err := genNock(".", io.Discard); err != nil {
 		return err
+	}
+	if name == "domains" {
+		return m.domainsModule()
 	}
 	if err := genViews(ctx, "./modules/"+name+"/views", stderr); err != nil {
 		return err

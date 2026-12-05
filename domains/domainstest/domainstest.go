@@ -83,9 +83,10 @@ func RunWriterSuite(t *testing.T, newStore func(t *testing.T) StoreWriter) {
 		}
 		equal(t, got, d)
 	})
+	// A store may fill a zero CreatedAt; the optional times must stay zero.
 	t.Run("ZeroTimesRoundTrip", func(t *testing.T) {
 		s := newStore(t)
-		d := domains.Domain{Host: "bare.example.com", TenantID: "t", State: domains.StatePendingDNS, Token: "tok"}
+		d := domains.Domain{Host: "bare.example.com", TenantID: "t", State: domains.StatePendingDNS, Token: "tok", CreatedAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
 		save(t, s, d)
 		got, err := s.Lookup(t.Context(), d.Host)
 		if err != nil {
