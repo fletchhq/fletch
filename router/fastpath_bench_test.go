@@ -24,6 +24,7 @@ func (benchScope) ResponseWriter(_ context.Context, w http.ResponseWriter) http.
 }
 
 func benchServeFast(b *testing.B, r *Router, target string) {
+	b.Helper()
 	x := newFake("GET", target)
 	if !r.ServeFast(x, benchScope{}) {
 		b.Fatal("not served fast")

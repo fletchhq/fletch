@@ -19,18 +19,20 @@ func benchHandler(x *Context) bool {
 }
 
 func benchServer(b *testing.B, opts ...Option) string {
+	b.Helper()
 	opts = append([]Option{WithServerName("bench"), WithFastHandler(FastHandlerFunc(benchHandler))}, opts...)
 	srv := New(opts...)
 	ln, err := Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		b.Fatal(err)
 	}
-	go srv.Serve(ln)
-	b.Cleanup(func() { srv.Shutdown(context.Background()) })
+	go func() { _ = srv.Serve(ln) }()
+	b.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	return ln.Addr().String()
 }
 
 func benchDial(b *testing.B, addr string, depth int) (net.Conn, *bufio.Reader, []byte) {
+	b.Helper()
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		b.Fatal(err)
@@ -66,6 +68,7 @@ func benchRead(r *bufio.Reader) error {
 // pipelined batches of depth on one connection, or one request at a time on
 // parallel connections.
 func benchEngine(b *testing.B, depth int, opts ...Option) {
+	b.Helper()
 	addr := benchServer(b, opts...)
 	b.ReportAllocs()
 	if depth > 1 {

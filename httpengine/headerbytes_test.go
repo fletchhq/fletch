@@ -43,6 +43,8 @@ func TestSetHeaderBytesReusesStorage(t *testing.T) {
 // response of a pipelined batch intact, though one buffer serves them all.
 func TestSetHeaderBytesPipelined(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		fast := FastHandlerFunc(func(x *Context) bool {
 			var scratch [16]byte
 			v := append(scratch[:0], x.QueryBytes("v")...)

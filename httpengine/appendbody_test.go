@@ -91,6 +91,8 @@ func pipeline(t *testing.T, ts *testServer, method string, targets ...string) []
 // and later changes to the response still apply.
 func TestAppendBody(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, append([]Option{WithFastHandler(FastHandlerFunc(appendBodyHandler))}, d.opts...)...)
 		got := pipeline(t, ts, "GET", "/sized?n=5", "/sized?n=50", "/sized?n=5000", "/sized?n=0", "/sized?n=123456", "/sized?n=7")
 		for i, n := range []int{5, 50, 5000, 0, 123456, 7} {
@@ -123,6 +125,8 @@ func TestAppendBody(t *testing.T) {
 // gets no response; the connection closes after the earlier ones.
 func TestAppendBodyPanicSendsNothing(t *testing.T) {
 	forDrivers(t, func(t *testing.T, d driver) {
+		t.Helper()
+
 		ts := startServer(t, append([]Option{WithFastHandler(FastHandlerFunc(appendBodyHandler))}, d.opts...)...)
 		c, br := ts.dial(t)
 		_, _ = io.WriteString(c, "GET /sized?n=2 HTTP/1.1\r\nHost: x\r\n\r\nGET /panic?n=2 HTTP/1.1\r\nHost: x\r\n\r\n")

@@ -16,6 +16,7 @@ import (
 // serveFast serves the TFB app with httpengine on a loopback port, as
 // cmd/fletchapp does, and returns its address.
 func serveFast(b *testing.B, opts ...httpengine.Option) string {
+	b.Helper()
 	store := fletchapp.NewMemStore()
 	app := fletchapp.New(store)
 	if err := fletchapp.WarmCache(context.Background(), app, store); err != nil {
@@ -27,8 +28,8 @@ func serveFast(b *testing.B, opts ...httpengine.Option) string {
 	if err != nil {
 		b.Fatal(err)
 	}
-	go srv.Serve(ln)
-	b.Cleanup(func() { srv.Close() })
+	go func() { _ = srv.Serve(ln) }()
+	b.Cleanup(func() { _ = srv.Close() })
 	return ln.Addr().String()
 }
 
@@ -41,6 +42,7 @@ type wireClient struct {
 }
 
 func newWireClient(b *testing.B, addr, target string, depth int) *wireClient {
+	b.Helper()
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		b.Fatal(err)
@@ -92,6 +94,7 @@ func readResponse(r *bufio.Reader) error {
 // requests on one connection, as the Plaintext test sends them, or one
 // request at a time on parallel connections, as the JSON test does.
 func benchWire(b *testing.B, target string, depth int, opts ...httpengine.Option) {
+	b.Helper()
 	addr := serveFast(b, opts...)
 	if depth > 1 {
 		c := newWireClient(b, addr, target, depth)

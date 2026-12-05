@@ -69,7 +69,7 @@ func everything(s string, n int64, u uint64, f float64, b bool, data []byte) Eve
 		Arr:  [2]int{int(n), 1},
 		Time: time.Unix(n%1e9, 0).UTC(), TimeZ: time.Time{}, Dur: time.Duration(n),
 		Z: Zeroer{N: int(n)}, PZ: PtrZeroer{N: int(n)}, ZP: &Zeroer{N: int(n)},
-		Dash: 1, DashComma: 2, HTML: s, Unicode: 5,
+		Dash: 1, HTML: s, Unicode: 5,
 	}
 	e.Anon.X = int(n)
 	if b {

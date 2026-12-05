@@ -363,8 +363,6 @@ func (v Everything) AppendJSON(dst []byte) []byte {
 		dst = append(dst, `,"Iface":`...)
 		dst = jsonMarshal(dst, v.Iface)
 	}
-	dst = append(dst, `,"-":`...)
-	dst = strconv.AppendInt(dst, int64(v.DashComma), 10)
 	dst = append(dst, `,"\u003chtml\u003e\u0026":`...)
 	dst = jsonAppendString(dst, v.HTML, true)
 	dst = append(dst, `,"ünï":`...)

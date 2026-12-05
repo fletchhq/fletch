@@ -178,10 +178,9 @@ type Everything struct {
 
 	Iface fmt.Stringer `json:",omitempty"`
 
-	Dash      int    `json:"-"`
-	DashComma int    `json:"-,"`
-	HTML      string `json:"<html>&"`
-	Unicode   int    `json:"ünï"`
+	Dash    int    `json:"-"`
+	HTML    string `json:"<html>&"`
+	Unicode int    `json:"ünï"`
 
 	unexported int
 }

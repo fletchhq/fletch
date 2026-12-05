@@ -117,6 +117,7 @@ func TestAuthorizeIsPublicGeneric(t *testing.T) {
 		t.Error("a generic input's promoted Public.Authorize not recognized")
 	}
 	_, _ = genericPublic[int]{}.v, genericOwn[int]{}.v
+	_ = publicOverDeep{}.deepPolicy
 }
 
 func (*ownAuthPtr) Bind(*Ctx) error { return nil }
