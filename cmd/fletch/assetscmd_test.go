@@ -62,7 +62,9 @@ func TestAssetsBuildFingerprintsResources(t *testing.T) {
 		t.Fatal(errOut)
 	}
 	b, _ = os.ReadFile("public/dist/manifest.json")
-	json.Unmarshal(b, &m)
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if m.Entries["css/app.css"].URL == old {
 		t.Error("the fingerprint did not change with the content")
 	}

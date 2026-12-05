@@ -106,7 +106,7 @@ func buildWith(ctx context.Context, p pipeline.Pipeline, out string) (*assets.Ma
 		return nil, err
 	}
 	if err := os.Rename(stage, out); err != nil {
-		os.Rename(old, out)
+		_ = os.Rename(old, out)
 		return nil, err
 	}
 	os.RemoveAll(old)

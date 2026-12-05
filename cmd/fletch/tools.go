@@ -295,7 +295,7 @@ func inspectTool(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		switch name {
 		case "routes":
 			var routes []ax.RouteInfo
-			json.Unmarshal(out, &routes)
+			_ = json.Unmarshal(out, &routes)
 			for _, r := range routes {
 				fmt.Fprintf(stdout, "%-6s %s\n", r.Method, r.Pattern)
 			}
@@ -303,12 +303,12 @@ func inspectTool(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		case "components":
 			if *props {
 				var details []ax.ComponentDetail
-				json.Unmarshal(out, &details)
+				_ = json.Unmarshal(out, &details)
 				printComponentDetails(stdout, details)
 				return 0
 			}
 			var comps []ax.ComponentInfo
-			json.Unmarshal(out, &comps)
+			_ = json.Unmarshal(out, &comps)
 			for _, c := range comps {
 				fmt.Fprintf(stdout, "%-24s %s\n", c.Name, c.Package)
 			}

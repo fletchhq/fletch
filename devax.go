@@ -110,7 +110,7 @@ func writeDevAX(w http.ResponseWriter, status int, v any, terr *ax.ToolError) {
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	enc.Encode(v)
+	_ = enc.Encode(v)
 }
 
 // QueryResult is the answer of the query tool.

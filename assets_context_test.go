@@ -22,7 +22,7 @@ func TestRequestContextCarriesTheAssetResolver(t *testing.T) {
 					http.Error(w, "no resolver", http.StatusInternalServerError)
 					return
 				}
-				(assets.ImportMapTags{Entry: "app"}).Render(req.Context(), w)
+				_ = (assets.ImportMapTags{Entry: "app"}).Render(req.Context(), w)
 			}))
 		}),
 	)

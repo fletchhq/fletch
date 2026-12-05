@@ -148,7 +148,9 @@ func TestDNSSetupResolver(t *testing.T) {
 
 func TestDNSSetupHostsFile(t *testing.T) {
 	hosts := filepath.Join(t.TempDir(), "hosts")
-	os.WriteFile(hosts, []byte("127.0.0.1 localhost\r\n10.0.0.2 nas\r\n"), 0o644)
+	if err := os.WriteFile(hosts, []byte("127.0.0.1 localhost\r\n10.0.0.2 nas\r\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	d := DNSSetup{GOOS: "windows", HostsFile: hosts}
 	sites := []Site{{Name: "shop", Host: "shop.test"}, {Name: "blog", Host: "blog.test"}}
 	if _, err := d.Setup(sites); err != nil {
@@ -170,7 +172,9 @@ func TestDNSSetupHostsFile(t *testing.T) {
 	if b, _ := os.ReadFile(hosts); string(b) != "127.0.0.1 localhost\r\n10.0.0.2 nas\r\n" {
 		t.Errorf("after teardown:\n%q", b)
 	}
-	os.WriteFile(hosts, []byte("# BEGIN FLETCH\n1.2.3.4 x\n"), 0o644)
+	if err := os.WriteFile(hosts, []byte("# BEGIN FLETCH\n1.2.3.4 x\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if _, err := d.Setup(sites); err == nil {
 		t.Error("an unclosed block was overwritten")
 	}
@@ -181,7 +185,9 @@ func TestDNSSetupNeedsRoot(t *testing.T) {
 		t.Skip("needs a non-root Unix user")
 	}
 	dir := filepath.Join(t.TempDir(), "resolver")
-	os.Mkdir(dir, 0o555)
+	if err := os.Mkdir(dir, 0o555); err != nil {
+		t.Fatalf("os.Mkdir: %v", err)
+	}
 	_, err := DNSSetup{GOOS: "darwin", ResolverDir: dir}.Setup(nil)
 	if !errors.Is(err, ErrNeedsRoot) || !strings.Contains(err.Error(), "sudo fletch dns setup") {
 		t.Errorf("err = %v", err)

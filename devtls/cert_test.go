@@ -110,7 +110,7 @@ func TestTLSConfigServesPerName(t *testing.T) {
 			if err != nil {
 				return
 			}
-			go func() { c.(*tls.Conn).Handshake(); c.Close() }()
+			go func() { _ = c.(*tls.Conn).Handshake(); c.Close() }()
 		}
 	}()
 	dial := func(name string) (*x509.Certificate, error) {

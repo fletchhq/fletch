@@ -174,7 +174,9 @@ func TestDevBuilderSwapsTemplateText(t *testing.T) {
 	}
 
 	page := filepath.Join(dir, "views", "page.crest")
-	os.WriteFile(page, []byte("<main>\n  <h1>{p.Title}</h1>\n  <p>Updated</p>\n</main>\n"), 0o644)
+	if err := os.WriteFile(page, []byte("<main>\n  <h1>{p.Title}</h1>\n  <p>Updated</p>\n</main>\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	s.changed(t.Context(), []string{"views/page.crest"})
 	e := expectEvent(t, events, "statics")
 	if len(e.Patches) != 1 || e.Patches[0] != (textPatch{From: "Original", To: "Updated", Whole: true}) {
@@ -187,7 +189,9 @@ func TestDevBuilderSwapsTemplateText(t *testing.T) {
 		t.Fatalf("page after the text edit: %q", body)
 	}
 
-	os.WriteFile(page, []byte("<main>\n  <h1>{p.Title}</h1>\n  <p class=\"x\">Updated</p>\n</main>\n"), 0o644)
+	if err := os.WriteFile(page, []byte("<main>\n  <h1>{p.Title}</h1>\n  <p class=\"x\">Updated</p>\n</main>\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	s.changed(t.Context(), []string{"views/page.crest"})
 	expectEvent(t, events, "reload")
 	if cur := current(s); cur == running {

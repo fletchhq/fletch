@@ -260,11 +260,7 @@ func TestStatePlanTaskflow(t *testing.T) {
 
 func TestStatePlanToolAndDocs(t *testing.T) {
 	dir := stateApp(t)
-	wd, _ := os.Getwd()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(wd)
+	t.Chdir(dir)
 	var out, errOut bytes.Buffer
 	if code := run([]string{"inspect", "state_plan", "--json"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d %s", code, errOut.String())

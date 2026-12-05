@@ -416,7 +416,7 @@ func buildIsland(ctx context.Context, b islandBuild, log io.Writer) (islandResul
 func brotliSize(b []byte) int {
 	var buf bytes.Buffer
 	w := brotli.NewWriterLevel(&buf, brotli.BestCompression)
-	w.Write(b)
+	_, _ = w.Write(b)
 	w.Close()
 	return buf.Len()
 }
@@ -427,21 +427,22 @@ func brotliSize(b []byte) int {
 // field types are string, bool, int32, float64, and []string.
 func genCodec(dir, importPath, outPkg string, types []string) ([]byte, error) {
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	pkgs, err := parseGoDir(fset, dir, func(name string) bool { return !strings.HasSuffix(name, "_test.go") }, 0)
 	if err != nil {
 		return nil, err
 	}
-	var pkg *ast.Package
-	for name, p := range pkgs {
+	var pkgName string
+	var files []*ast.File
+	for name, pf := range pkgs {
 		if name != "main" {
-			pkg = p
+			pkgName, files = name, pf
 		}
 	}
-	if pkg == nil {
+	if files == nil {
 		return nil, fmt.Errorf("no package in %s", dir)
 	}
 	structs := map[string]*ast.StructType{}
-	for _, f := range pkg.Files {
+	for _, f := range files {
 		for _, decl := range f.Decls {
 			if gd, ok := decl.(*ast.GenDecl); ok {
 				for _, spec := range gd.Specs {
@@ -460,7 +461,7 @@ func genCodec(dir, importPath, outPkg string, types []string) ([]byte, error) {
 	for _, tn := range types {
 		st, ok := structs[tn]
 		if !ok {
-			return nil, fmt.Errorf("%s has no struct type %s", pkg.Name, tn)
+			return nil, fmt.Errorf("%s has no struct type %s", pkgName, tn)
 		}
 		var layout, enc, dec []string
 		for _, field := range st.Fields.List {
@@ -480,7 +481,7 @@ func genCodec(dir, importPath, outPkg string, types []string) ([]byte, error) {
 				dec = append(dec, fmt.Sprintf("v.%s = d.%s()", n.Name, method))
 			}
 		}
-		full := pkg.Name + "." + tn
+		full := pkgName + "." + tn
 		fmt.Fprintf(&b, "\n// %sCodec is the fixed wire layout of %s.\nvar %sCodec = wasm.Codec[%s]{\n\tLayout: %q,\n\tEncode: func(e *wasm.Encoder, v %s) {\n", tn, full, tn, full, strings.Join(layout, ","), full)
 		for _, s := range enc {
 			fmt.Fprintf(&b, "\t\t%s\n", s)
@@ -524,7 +525,7 @@ func wireKind(e ast.Expr) (kind, method string, err error) {
 
 func fieldTypeText(e ast.Expr) string {
 	var b bytes.Buffer
-	format.Node(&b, token.NewFileSet(), e)
+	_ = format.Node(&b, token.NewFileSet(), e)
 	return b.String()
 }
 
@@ -610,7 +611,7 @@ func islandCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int
 
 // packageNameOf is the package clause of the Go files in dir.
 func packageNameOf(dir string) (string, error) {
-	pkgs, err := parser.ParseDir(token.NewFileSet(), dir, nil, parser.PackageClauseOnly)
+	pkgs, err := parseGoDir(token.NewFileSet(), dir, nil, parser.PackageClauseOnly)
 	if err != nil {
 		return "", err
 	}
@@ -620,4 +621,27 @@ func packageNameOf(dir string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no Go package in %s", dir)
+}
+
+// parseGoDir parses the .go files in dir that include accepts (all when nil),
+// grouped by package name. Like the go/parser.ParseDir it replaces, it ignores
+// build constraints.
+func parseGoDir(fset *token.FileSet, dir string, include func(name string) bool, mode parser.Mode) (map[string][]*ast.File, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	pkgs := map[string][]*ast.File{}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || (include != nil && !include(name)) {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, mode)
+		if err != nil {
+			return nil, err
+		}
+		pkgs[f.Name.Name] = append(pkgs[f.Name.Name], f)
+	}
+	return pkgs, nil
 }

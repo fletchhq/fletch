@@ -259,7 +259,7 @@ func checkModuleSources(root, modPath string, m moduleInfo, byName map[string]mo
 	var diags []ax.Diagnostic
 	dir := filepath.Join(root, filepath.FromSlash(m.Dir))
 	fset := token.NewFileSet()
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}

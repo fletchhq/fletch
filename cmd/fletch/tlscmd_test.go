@@ -86,7 +86,9 @@ func sandbox(t *testing.T, goos string) *tlsSandbox {
 	t.Helper()
 	sb := &tlsSandbox{dir: t.TempDir(), home: t.TempDir(), resolverDir: t.TempDir(), runner: &fakeRunner{}}
 	sb.hosts = filepath.Join(t.TempDir(), "hosts")
-	os.WriteFile(sb.hosts, []byte("127.0.0.1 localhost\n"), 0o644)
+	if err := os.WriteFile(sb.hosts, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	t.Setenv("FLETCH_TLS_DIR", sb.dir)
 	t.Setenv("FLETCH_HOME", filepath.Join(sb.home, ".fletch"))
 	t.Setenv("HOME", sb.home)
@@ -132,7 +134,9 @@ func TestTLSStatusJSONBeforeAndAfterTheCA(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	st = tlsStatus{}
-	json.Unmarshal([]byte(out), &st)
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if !st.CA || !st.Trusted || st.Fingerprint != fp || st.NotAfter == "" || st.Expired {
 		t.Errorf("status = %+v", st)
 	}
@@ -351,7 +355,9 @@ func TestDNSSetupDryRunTeardownAndStatus(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	var ch devtls.DNSChange
-	json.Unmarshal([]byte(out), &ch)
+	if err := json.Unmarshal([]byte(out), &ch); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if ch.Path != resolver || !ch.DryRun || !strings.Contains(ch.Content, "port 53535") {
 		t.Errorf("change = %+v", ch)
 	}
@@ -368,7 +374,9 @@ func TestDNSSetupDryRunTeardownAndStatus(t *testing.T) {
 	}
 	var state dnsState
 	out, _, _ = runCLI(t, "dns", "status", "--json")
-	json.Unmarshal([]byte(out), &state)
+	if err := json.Unmarshal([]byte(out), &state); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if !state.Installed || state.Method != "resolver" || state.Port != 5300 {
 		t.Errorf("status = %+v", state)
 	}
@@ -386,7 +394,9 @@ func TestDNSSetupDryRunTeardownAndStatus(t *testing.T) {
 	}
 	out, _, _ = runCLI(t, "dns", "status", "--json")
 	state = dnsState{}
-	json.Unmarshal([]byte(out), &state)
+	if err := json.Unmarshal([]byte(out), &state); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if state.Installed {
 		t.Errorf("status after teardown = %+v", state)
 	}
@@ -405,7 +415,9 @@ func TestDNSSetupWritesTheHostsBlockOffMac(t *testing.T) {
 	}
 	var state dnsState
 	out, _, _ := runCLI(t, "dns", "status", "--json")
-	json.Unmarshal([]byte(out), &state)
+	if err := json.Unmarshal([]byte(out), &state); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if !state.Installed || state.Method != "hosts" || state.Sites == 0 {
 		t.Errorf("status = %+v", state)
 	}
@@ -421,7 +433,9 @@ func TestDNSSetupWritesTheHostsBlockOffMac(t *testing.T) {
 func TestLinkSitesUnlink(t *testing.T) {
 	sb := sandbox(t, "darwin")
 	app := filepath.Join(t.TempDir(), "My_Shop")
-	os.MkdirAll(app, 0o755)
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
 	t.Chdir(app)
 
 	out, errOut, code := runCLI(t, "link", "--app-addr", "127.0.0.1:3100", "--json")
@@ -429,7 +443,9 @@ func TestLinkSitesUnlink(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	var site devtls.Site
-	json.Unmarshal([]byte(out), &site)
+	if err := json.Unmarshal([]byte(out), &site); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if site.Name != "my-shop" || site.Host != "my-shop.test" || site.AppAddr != "127.0.0.1:3100" || site.DashAddr != "127.0.0.1:4100" {
 		t.Errorf("site = %+v", site)
 	}
@@ -442,7 +458,9 @@ func TestLinkSitesUnlink(t *testing.T) {
 
 	var sites []devtls.Site
 	out, _, _ = runCLI(t, "sites", "--json")
-	json.Unmarshal([]byte(out), &sites)
+	if err := json.Unmarshal([]byte(out), &sites); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if len(sites) != 2 {
 		t.Fatalf("sites = %+v", sites)
 	}
@@ -506,11 +524,11 @@ func dnsQuery(name string) []byte {
 func TestProxyEndToEnd(t *testing.T) {
 	sb := sandbox(t, "darwin")
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "app saw host "+r.Host+" proto "+r.Header.Get("X-Forwarded-Proto"))
+		_, _ = io.WriteString(w, "app saw host "+r.Host+" proto "+r.Header.Get("X-Forwarded-Proto"))
 	}))
 	defer app.Close()
 	dash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "dashboard saw host "+r.Host+" fwd "+r.Header.Get("X-Forwarded-Host"))
+		_, _ = io.WriteString(w, "dashboard saw host "+r.Host+" fwd "+r.Header.Get("X-Forwarded-Host"))
 	}))
 	defer dash.Close()
 	if _, errOut, code := runCLI(t, "link", "shop", "--app-addr", strings.TrimPrefix(app.URL, "http://"), "--dash-addr", strings.TrimPrefix(dash.URL, "http://")); code != 0 {
@@ -591,8 +609,8 @@ func TestProxyEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	conn.Write(dnsQuery("shop.test"))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = conn.Write(dnsQuery("shop.test"))
 	buf := make([]byte, 512)
 	n, err := conn.Read(buf)
 	if err != nil {
@@ -654,7 +672,9 @@ func TestProxyReportsAnAddressInUse(t *testing.T) {
 func TestDevHTTPSListenerServesTheLocalhostName(t *testing.T) {
 	sb := sandbox(t, "darwin")
 	app := filepath.Join(t.TempDir(), "Shop_App")
-	os.MkdirAll(app, 0o755)
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
 	t.Chdir(app)
 
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
@@ -675,9 +695,9 @@ func TestDevHTTPSListenerServesTheLocalhostName(t *testing.T) {
 		t.Errorf("store = %s, want the FLETCH_TLS_DIR %s", store.Dir, sb.dir)
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "proto "+r.Header.Get("X-Test")+r.Host)
+		_, _ = io.WriteString(w, "proto "+r.Header.Get("X-Test")+r.Host)
 	}), ReadHeaderTimeout: time.Second}
-	go srv.Serve(ln)
+	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 
 	caPEM, _ := os.ReadFile(store.CAFile())

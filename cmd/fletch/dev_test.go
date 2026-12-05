@@ -99,7 +99,7 @@ func (a *fakeAssets) Emit(context.Context, string, string, []byte) (assets.Asset
 func (a *fakeAssets) DevHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
-		io.WriteString(w, "body{color:red}")
+		_, _ = io.WriteString(w, "body{color:red}")
 	})
 }
 
@@ -236,7 +236,7 @@ func TestDevSwapsUpstreamWithoutDroppingRequests(t *testing.T) {
 					failures.Add(1)
 					continue
 				}
-				io.Copy(io.Discard, resp.Body)
+				_, _ = io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
 				if resp.StatusCode != http.StatusOK {
 					failures.Add(1)
@@ -453,7 +453,7 @@ func TestWatcher(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, src string) {
 		p := filepath.Join(dir, filepath.FromSlash(name))
-		os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -482,7 +482,9 @@ func TestWatcher(t *testing.T) {
 	}
 
 	later := time.Now().Add(time.Minute)
-	os.Chtimes(filepath.Join(dir, "assets", "app.css"), later, later)
+	if err := os.Chtimes(filepath.Join(dir, "assets", "app.css"), later, later); err != nil {
+		t.Fatalf("os.Chtimes: %v", err)
+	}
 	if got := w.scan(); len(got) != 0 {
 		t.Fatalf("a touch without a content change was reported: %v", got)
 	}
@@ -514,20 +516,28 @@ func TestDevBuilderRealApp(t *testing.T) {
 		t.Fatalf("templates were not generated: %v", err)
 	}
 
-	os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>\n  <h1>{p.Title}</h1>\n  <p>{p.Missing}</p>\n</main>\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>\n  <h1>{p.Title}</h1>\n  <p>{p.Missing}</p>\n</main>\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	_, diags, err := b.build(t.Context())
 	if err != nil || len(diags) != 1 || diags[0].Code != "GO" || diags[0].File != "views/page.crest" || diags[0].Line != 3 || !strings.Contains(diags[0].Message, "Missing") {
 		t.Fatalf("Go error in a template: %+v %v", diags, err)
 	}
 
-	os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>\n  {if p.Title != \"\"}\n</main>\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>\n  {if p.Title != \"\"}\n</main>\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	_, diags, err = b.build(t.Context())
 	if err != nil || len(diags) == 0 || diags[0].Code != "W0300" || diags[0].File != filepath.Join("views", "page.crest") {
 		t.Fatalf("template syntax error: %+v %v", diags, err)
 	}
 
-	os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>{p.Title}</main>\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "main.go"), []byte(strings.Replace(viewsMain, `w.Write([]byte("hello"))`, `w.Write(hello)`, 1)), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "views", "page.crest"), []byte("<main>{p.Title}</main>\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(strings.Replace(viewsMain, `w.Write([]byte("hello"))`, `w.Write(hello)`, 1)), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	_, diags, err = b.build(t.Context())
 	if err != nil || len(diags) != 1 || diags[0].Code != "GO" || diags[0].File != "main.go" || diags[0].Line != 18 || diags[0].Message != "undefined: hello" {
 		t.Fatalf("Go error: %+v %v", diags, err)
@@ -569,7 +579,7 @@ func TestDevRuntimeToolsNeedJSON(t *testing.T) {
 
 func TestSelectAssetPipeline(t *testing.T) {
 	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "vite "+r.URL.Path)
+		_, _ = io.WriteString(w, "vite "+r.URL.Path)
 	}))
 	defer vite.Close()
 	root := t.TempDir()
@@ -659,7 +669,7 @@ func TestDevStartsTheViteDevServer(t *testing.T) {
 // server, as it does for an app that calls HandleInspectFlag.
 func TestDevProxiesViteAssetsOfACLIApp(t *testing.T) {
 	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "vite "+r.URL.Path)
+		_, _ = io.WriteString(w, "vite "+r.URL.Path)
 	}))
 	defer vite.Close()
 	fletchApp(t, map[string]string{"main.go": `package main
@@ -805,7 +815,7 @@ type flushFailingStream struct {
 func (f *flushFailingStream) Header() http.Header         { return f.header }
 func (f *flushFailingStream) WriteHeader(int)             {}
 func (f *flushFailingStream) Write(b []byte) (int, error) { return len(b), nil }
-func (f *flushFailingStream) Flush()                      { f.FlushError() }
+func (f *flushFailingStream) Flush()                      { _ = f.FlushError() }
 func (f *flushFailingStream) FlushError() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -901,7 +911,7 @@ func TestDevCanceledRequestsLeaveNothingBehind(t *testing.T) {
 			defer cancel()
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+path, nil)
 			if resp, err := client.Do(req); err == nil {
-				io.Copy(io.Discard, resp.Body)
+				_, _ = io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
 			}
 		}()
@@ -947,7 +957,7 @@ func TestDevSIGTERMReapsTheApp(t *testing.T) {
 	pw.Close()
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
-	t.Cleanup(func() { cmd.Process.Kill() })
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
 	urlCh := make(chan string, 1)
 	go func() {
@@ -958,7 +968,7 @@ func TestDevSIGTERMReapsTheApp(t *testing.T) {
 				break
 			}
 		}
-		io.Copy(io.Discard, pr)
+		_, _ = io.Copy(io.Discard, pr)
 	}()
 	var base string
 	select {

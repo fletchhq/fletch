@@ -229,7 +229,9 @@ func multipartBody(t *testing.T, fields [][2]string, file, ct, content string) (
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	for _, f := range fields {
-		mw.WriteField(f[0], f[1])
+		if err := mw.WriteField(f[0], f[1]); err != nil {
+			t.Fatalf("mw.WriteField: %v", err)
+		}
 	}
 	hdr := textproto.MIMEHeader{}
 	hdr.Set("Content-Disposition", `form-data; name="file"; filename="`+file+`"`)
@@ -237,7 +239,7 @@ func multipartBody(t *testing.T, fields [][2]string, file, ct, content string) (
 		hdr.Set("Content-Type", ct)
 	}
 	w, _ := mw.CreatePart(hdr)
-	w.Write([]byte(content))
+	_, _ = w.Write([]byte(content))
 	mw.Close()
 	return &buf, mw.FormDataContentType()
 }
@@ -259,7 +261,7 @@ func (s *dashServer) raw(method, path string, body []byte, ctype string, withCSR
 	}
 	defer resp.Body.Close()
 	var b bytes.Buffer
-	b.ReadFrom(resp.Body)
+	_, _ = b.ReadFrom(resp.Body)
 	return resp.StatusCode, b.Bytes()
 }
 

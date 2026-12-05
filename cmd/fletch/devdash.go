@@ -61,7 +61,7 @@ func dashboardUnavailable(w http.ResponseWriter, r *http.Request, status int, ms
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

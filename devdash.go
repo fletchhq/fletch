@@ -442,7 +442,7 @@ func (d *dashboard) routesMux() *http.ServeMux {
 	m.HandleFunc("GET /static/app.css", page("devdash/app.css", "text/css; charset=utf-8"))
 	m.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
-		io.WriteString(w, dashIcon)
+		_, _ = io.WriteString(w, dashIcon)
 	})
 	m.HandleFunc("GET /api/panels", func(w http.ResponseWriter, _ *http.Request) {
 		out := make([]map[string]string, len(d.panels))
@@ -640,7 +640,7 @@ func (d *dashboard) static(w http.ResponseWriter, name, ctype string) {
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Write(b)
+	_, _ = w.Write(b)
 }
 
 func writeDashJSON(w http.ResponseWriter, status int, v any) {
@@ -648,7 +648,7 @@ func writeDashJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	enc.Encode(v)
+	_ = enc.Encode(v)
 }
 
 // dashError writes {"error": msg} with status.

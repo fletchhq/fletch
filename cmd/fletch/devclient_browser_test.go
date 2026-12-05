@@ -19,6 +19,8 @@ import (
 // findChrome returns a Chrome or Chromium binary. Without one the test
 // skips, except under CI, where ubuntu runners ship google-chrome.
 func findChrome(t *testing.T) string {
+	t.Helper()
+
 	if p := os.Getenv("FLETCH_CHROME"); p != "" {
 		return p
 	}
@@ -51,6 +53,8 @@ type chrome struct {
 }
 
 func launchChrome(t *testing.T) *chrome {
+	t.Helper()
+
 	bin := findChrome(t)
 	profile := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -63,7 +67,7 @@ func launchChrome(t *testing.T) *chrome {
 	}
 	t.Cleanup(func() {
 		cancel()
-		cmd.Wait()
+		_ = cmd.Wait()
 	})
 	found := make(chan string, 1)
 	go func() {
@@ -109,13 +113,13 @@ func (b *chrome) open(url string) *tab {
 		b.t.Fatalf("dial tab: %v", err)
 	}
 	c.SetReadLimit(16 << 20)
-	b.t.Cleanup(func() { c.CloseNow() })
+	b.t.Cleanup(func() { _ = c.CloseNow() })
 	return &tab{t: b.t, id: target.ID, c: c}
 }
 
 func (b *chrome) close(tb *tab) {
 	b.t.Helper()
-	tb.c.CloseNow()
+	_ = tb.c.CloseNow()
 	resp, err := http.Get("http://" + b.host + "/json/close/" + tb.id)
 	if err != nil {
 		b.t.Fatalf("close tab: %v", err)
@@ -143,7 +147,7 @@ func (tb *tab) call(method string, params map[string]any) json.RawMessage {
 			Result json.RawMessage
 			Error  *struct{ Message string }
 		}
-		json.Unmarshal(data, &m)
+		_ = json.Unmarshal(data, &m)
 		if m.ID != id {
 			continue
 		}
@@ -159,7 +163,7 @@ func (tb *tab) eval(expr string) string {
 	var r struct {
 		Result struct{ Value any }
 	}
-	json.Unmarshal(tb.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}), &r)
+	_ = json.Unmarshal(tb.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}), &r)
 	return fmt.Sprint(r.Result.Value)
 }
 

@@ -395,7 +395,7 @@ func credentialsShow(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "fletch credentials show: --get %s: %v\n", *get, err)
 			return 1
 		}
-		io.WriteString(stdout, out)
+		_, _ = io.WriteString(stdout, out)
 		return 0
 	}
 	if !*redact {

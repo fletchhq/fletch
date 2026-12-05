@@ -42,7 +42,7 @@ func (m testModule) Register(a *App) error {
 		return m.err
 	}
 	a.Router().Handle(http.MethodGet, "/"+m.name, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, m.name)
+		_, _ = io.WriteString(w, m.name)
 	}))
 	return nil
 }
@@ -102,7 +102,7 @@ func TestHealthEndpoints(t *testing.T) {
 	}
 
 	own := New(WithRoutes(func(r *router.Router) {
-		r.Handle(http.MethodGet, "/healthz", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "mine") }))
+		r.Handle(http.MethodGet, "/healthz", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "mine") }))
 	}))
 	if rec := get(own, "/healthz"); rec.Body.String() != "mine" {
 		t.Fatalf("app's own /healthz = %q", rec.Body.String())
@@ -228,9 +228,9 @@ func liveJoin(t *testing.T, base, path string, cookie *http.Cookie) *websocket.C
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.CloseNow() })
+	t.Cleanup(func() { _ = c.CloseNow() })
 	j, _ := json.Marshal(map[string]string{"t": "join", "sid": m[1], "fp": f[1]})
-	c.Write(ctx, websocket.MessageText, j)
+	_ = c.Write(ctx, websocket.MessageText, j)
 	if _, _, err := c.Read(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestGracefulStopSequence(t *testing.T) {
 	go func() {
 		res, err := http.Get(base + "/events")
 		if err == nil {
-			io.Copy(io.Discard, res.Body)
+			_, _ = io.Copy(io.Discard, res.Body)
 			res.Body.Close()
 		}
 	}()
@@ -344,7 +344,7 @@ func TestLogoutEvictsBoundLiveSessions(t *testing.T) {
 	a := New(WithRoutes(func(r *router.Router) {
 		MountLive(r, "counter", "/counter", func() live.Component { return &clickView{} },
 			live.WithSessionBinding(func(r *http.Request) string { return sc.BindingKey(r) }))
-		r.Handle(http.MethodPost, "/logout", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sc.Logout(w, r) }))
+		r.Handle(http.MethodPost, "/logout", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = sc.Logout(w, r) }))
 	}))
 	var err error
 	if sc, err = a.SessionCookie(secret, auth.WithSecure(false)); err != nil {
@@ -375,7 +375,7 @@ func TestLogoutEvictsBoundLiveSessions(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	wsBob.Write(ctx, websocket.MessageText, []byte(`{"t":"ping"}`))
+	_ = wsBob.Write(ctx, websocket.MessageText, []byte(`{"t":"ping"}`))
 	if _, b, err := wsBob.Read(ctx); err != nil || string(b) != `{"t":"pong"}` {
 		t.Fatalf("bob's socket: %s %v", b, err)
 	}
@@ -410,7 +410,7 @@ func TestAuditRecordsAuthorizedRoutes(t *testing.T) {
 		router.GetText(r, "invoice.void", "/invoices/{id}/void", func(*Ctx, *auditIn) (string, error) { return "ok", nil })
 		router.GetText(r, "", "/public", func(*Ctx, *publicIn) (string, error) { return "ok", nil })
 		r.Handle(http.MethodGet, "/plain", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			audit.Record(r.Context(), audit.Event{Action: "custom.event"})
+			_ = audit.Record(r.Context(), audit.Event{Action: "custom.event"})
 		}))
 	}))
 	if c := get(a, "/invoices/7/void").Code; c != 403 {

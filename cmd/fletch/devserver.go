@@ -244,7 +244,7 @@ func (r *logRing) tail(n int, contains string) []string {
 func (s *devServer) logf(format string, args ...any) {
 	line := fmt.Sprintf("fletch dev: "+format, args...)
 	fmt.Fprintln(s.log, line)
-	s.logs.Write([]byte(line + "\n"))
+	_, _ = s.logs.Write([]byte(line + "\n"))
 }
 
 // rebuild builds the app and, when the build is good, starts the new
@@ -557,14 +557,14 @@ func (s *devServer) stop(p *appProc) {
 		return
 	}
 	if runtime.GOOS == "windows" {
-		p.cmd.Process.Kill()
+		_ = p.cmd.Process.Kill()
 	} else {
-		p.cmd.Process.Signal(os.Interrupt)
+		_ = p.cmd.Process.Signal(os.Interrupt)
 	}
 	select {
 	case <-p.done:
 	case <-time.After(s.stopTimeout):
-		p.cmd.Process.Kill()
+		_ = p.cmd.Process.Kill()
 		<-p.done
 	}
 }
@@ -632,7 +632,7 @@ func (s *devServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/_fletch/dev.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		io.WriteString(w, devScript)
+		_, _ = io.WriteString(w, devScript)
 		return
 	case s.assetsProxy != nil && strings.HasPrefix(r.URL.Path, "/assets/"):
 		if s.serveDevAsset(w, r) {
@@ -810,7 +810,7 @@ func (s *devServer) overlay(w http.ResponseWriter, r *http.Request, status int, 
 	if strings.Contains(r.Header.Get("Accept"), "text/html") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(status)
-		overlayTmpl.Execute(w, diags)
+		_ = overlayTmpl.Execute(w, diags)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -821,7 +821,7 @@ func (s *devServer) overlay(w http.ResponseWriter, r *http.Request, status int, 
 func writeOverlayJSON(w io.Writer, kind string, diags []ax.Diagnostic) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	enc.Encode(map[string]any{"error": kind, "diagnostics": diags})
+	_ = enc.Encode(map[string]any{"error": kind, "diagnostics": diags})
 }
 
 // liveErrorHeader is set by a Live page (live.DevErrorHeader) when its Mount
@@ -842,7 +842,7 @@ func (s *devServer) liveErrorOverlay(resp *http.Response) error {
 	ct := "application/json"
 	if strings.Contains(resp.Request.Header.Get("Accept"), "text/html") {
 		ct = "text/html; charset=utf-8"
-		overlayTmpl.Execute(&out, diags)
+		_ = overlayTmpl.Execute(&out, diags)
 	} else {
 		writeOverlayJSON(&out, "live_mount_failed", diags)
 	}
@@ -991,7 +991,7 @@ func (s *devServer) forwardTool(w http.ResponseWriter, r *http.Request, name str
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(body)
+		_, _ = w.Write(body)
 	}
 }
 
@@ -1000,7 +1000,7 @@ func writeAX(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	enc.Encode(v)
+	_ = enc.Encode(v)
 }
 
 func writeAXError(w http.ResponseWriter, status int, e *ax.ToolError) {

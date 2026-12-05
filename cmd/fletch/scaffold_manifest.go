@@ -53,19 +53,9 @@ func isGeneratedOnly(rel, content string) bool {
 	return strings.HasPrefix(content, "// Code generated")
 }
 
-// scaffoldTargets splits the current scaffold templates for an app into the
-// editable files, which upgrade merges, and the generated-only paths.
-func scaffoldTargets(name, module string) (editable map[string]string, generated []string) {
-	return scaffoldTargetsFor(name, module, false)
-}
-
-// scaffoldTargetsFor is scaffoldTargets for an app made with or without
-// --single-config.
-func scaffoldTargetsFor(name, module string, single bool) (editable map[string]string, generated []string) {
-	return scaffoldTargetsWith(name, module, scaffoldVariant{single: single})
-}
-
-// scaffoldTargetsWith is scaffoldTargets for an app made with the variant v.
+// scaffoldTargetsWith splits the current scaffold templates for an app made
+// with the variant v into the editable files, which upgrade merges, and the
+// generated-only paths.
 func scaffoldTargetsWith(name, module string, v scaffoldVariant) (editable map[string]string, generated []string) {
 	editable = map[string]string{}
 	r := scaffoldReplacer(name, module, v)

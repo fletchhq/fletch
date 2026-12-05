@@ -516,12 +516,18 @@ func TestMainPackageDiscovery(t *testing.T) {
 	if _, _, err := mainPackage(); err == nil || !strings.Contains(err.Error(), "a, b") {
 		t.Fatalf("two commands, neither named after the module: %v", err)
 	}
-	os.MkdirAll("cmd/app", 0o755)
-	os.WriteFile("cmd/app/main.go", []byte("package main\n\nfunc main() {}\n"), 0o644)
+	if err := os.MkdirAll("cmd/app", 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := os.WriteFile("cmd/app/main.go", []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if pkg, files, err := mainPackage(); err != nil || pkg != "./cmd/app" || len(files) != 1 {
 		t.Fatalf("several commands, one named after the module: %q %v %v", pkg, files, err)
 	}
-	os.WriteFile("lib.go", []byte("package main\n\nfunc main() {}\n"), 0o644)
+	if err := os.WriteFile("lib.go", []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if pkg, _, err := mainPackage(); err != nil || pkg != "." {
 		t.Fatalf("root main package: %q %v", pkg, err)
 	}

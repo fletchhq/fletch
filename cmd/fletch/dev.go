@@ -97,7 +97,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	} else {
 		s.publicURL, networkURL = devURLs(ln.Addr().String(), net.InterfaceAddrs)
 	}
-	go srv.Serve(ln)
+	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	s.color = cli.ColorEnabled(stderr)
 	if !*noDash {
@@ -112,7 +112,7 @@ func devCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		dsrv := &http.Server{Handler: s.dashboardHandler(), ReadHeaderTimeout: 10 * time.Second}
-		go dsrv.Serve(dln)
+		go func() { _ = dsrv.Serve(dln) }()
 		defer dsrv.Close()
 		s.dashURL, _ = cli.LocalURL(dln.Addr().String())
 	}
@@ -280,7 +280,7 @@ func selectAssetPipelineAt(info ax.SubsystemInfo, srcRoot string, viteOpts ...pi
 func stylesheets() []string {
 	var out []string
 	for _, root := range []string{"resources", "assets"} {
-		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".css") && !strings.HasPrefix(filepath.ToSlash(p), root+"/gen/") {
 				out = append(out, filepath.ToSlash(p))
 			}
@@ -334,7 +334,7 @@ func (s *devServer) listenAX(root, proxyURL string) (func(), error) {
 		return nil, err
 	}
 	srv := &http.Server{Handler: s.axHandler(), ReadHeaderTimeout: 10 * time.Second}
-	go srv.Serve(ln)
+	go func() { _ = srv.Serve(ln) }()
 	info := filepath.Join(root, devInfoFile)
 	b, _ := json.Marshal(devInfo{Network: "unix", Address: sock, Proxy: proxyURL, PID: os.Getpid()})
 	if err := os.MkdirAll(filepath.Dir(info), 0o755); err != nil {

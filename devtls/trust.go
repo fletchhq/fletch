@@ -25,6 +25,7 @@ type CommandRunner interface {
 // the output for error messages does not hide the prompt.
 type ExecRunner struct{}
 
+// Run runs name with args and returns its combined output.
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin = os.Stdin

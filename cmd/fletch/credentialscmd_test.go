@@ -71,7 +71,9 @@ func TestCredentialsInitCreatesKeyFileAndGitignore(t *testing.T) {
 
 func TestCredentialsInitKeepsAnExistingGitignoreAndKey(t *testing.T) {
 	credentialsDir(t)
-	os.WriteFile(".gitignore", []byte("*.db\n/config/master.key"), 0o644)
+	if err := os.WriteFile(".gitignore", []byte("*.db\n/config/master.key"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	mustCLI(t, "credentials", "init")
 	if gi := readText(t, ".gitignore"); gi != "*.db\n/config/master.key\nconfig/credentials/*.key\n" {
 		t.Fatalf(".gitignore = %q", gi)
@@ -137,14 +139,18 @@ func TestCredentialsEditSetAndShow(t *testing.T) {
 func TestCredentialsEditFromFile(t *testing.T) {
 	credentialsDir(t)
 	mustCLI(t, "credentials", "init")
-	os.WriteFile("new.yaml", []byte("api:\n  key: abc\n"), 0o600)
+	if err := os.WriteFile("new.yaml", []byte("api:\n  key: abc\n"), 0o600); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	mustCLI(t, "credentials", "edit", "--from-file", "new.yaml")
 	if got := mustCLI(t, "credentials", "show", "--get", "api.key"); got != "abc\n" {
 		t.Fatalf("--get = %q", got)
 	}
 	before := readText(t, "config/credentials.yaml.enc")
 	for name, body := range map[string]string{"bad.yaml": "a: [unclosed\n", "list.yaml": "- a\n- b\n"} {
-		os.WriteFile(name, []byte(body), 0o600)
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatalf("os.WriteFile: %v", err)
+		}
 		if _, errOut, code := runCLI(t, "credentials", "edit", "--from-file", name); code != 1 || !strings.Contains(errOut, "not saved") {
 			t.Errorf("%s: exit %d %s", name, code, errOut)
 		}
@@ -203,7 +209,9 @@ func TestCredentialsEditInEditor(t *testing.T) {
 
 	script := filepath.Join(dir, "ed.sh")
 	record := filepath.Join(dir, "tmp-path")
-	os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > "+record+"\nstat -f %Lp \"$1\" >> "+record+" 2>/dev/null || stat -c %a \"$1\" >> "+record+"\nprintf 'db:\\n  password: from-editor\\n' > \"$1\"\n"), 0o755)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > "+record+"\nstat -f %Lp \"$1\" >> "+record+" 2>/dev/null || stat -c %a \"$1\" >> "+record+"\nprintf 'db:\\n  password: from-editor\\n' > \"$1\"\n"), 0o755); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	t.Setenv("EDITOR", "/bin/false")
 	t.Setenv("VISUAL", script)
 	mustCLI(t, "credentials", "edit")
@@ -218,7 +226,9 @@ func TestCredentialsEditInEditor(t *testing.T) {
 		t.Errorf("temporary file mode = %q, want 600", rec[1])
 	}
 
-	os.WriteFile(script, []byte("#!/bin/sh\nprintf 'a: [broken\\n' > \"$1\"\n"), 0o755)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'a: [broken\\n' > \"$1\"\n"), 0o755); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if _, errOut, code := runCLI(t, "credentials", "edit"); code != 1 || !strings.Contains(errOut, "not saved") {
 		t.Errorf("invalid edit: exit %d %s", code, errOut)
 	}
@@ -226,7 +236,9 @@ func TestCredentialsEditInEditor(t *testing.T) {
 		t.Errorf("an invalid edit changed the credentials: %q", got)
 	}
 
-	os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	if out := mustCLI(t, "credentials", "edit"); !strings.Contains(out, "no changes") {
 		t.Errorf("unchanged edit: %q", out)
 	}
@@ -270,13 +282,17 @@ func TestCredentialsEditRejectsMultiDocumentAndNonMapping(t *testing.T) {
 		"plain scalar\n":    "must be a mapping",
 	} {
 		src := filepath.Join(dir, "in.yaml")
-		os.WriteFile(src, []byte(body), 0o600)
+		if err := os.WriteFile(src, []byte(body), 0o600); err != nil {
+			t.Fatalf("os.WriteFile: %v", err)
+		}
 		if _, errOut, code := runCLI(t, "credentials", "edit", "--from-file", src); code != 1 || !strings.Contains(errOut, "not saved") || !strings.Contains(errOut, want) {
 			t.Errorf("--from-file %q: exit %d %s", body, code, errOut)
 		}
 		if runtime.GOOS != "windows" {
 			script := filepath.Join(dir, "ed.sh")
-			os.WriteFile(script, []byte("#!/bin/sh\ncp "+src+" \"$1\"\n"), 0o755)
+			if err := os.WriteFile(script, []byte("#!/bin/sh\ncp "+src+" \"$1\"\n"), 0o755); err != nil {
+				t.Fatalf("os.WriteFile: %v", err)
+			}
 			t.Setenv("VISUAL", script)
 			if _, errOut, code := runCLI(t, "credentials", "edit"); code != 1 || !strings.Contains(errOut, want) {
 				t.Errorf("editor %q: exit %d %s", body, code, errOut)
@@ -333,7 +349,9 @@ func TestCredentialsEditTempDirIsPrivateAndCleanupErrorsSurface(t *testing.T) {
 	mustCLI(t, "credentials", "init")
 	record := filepath.Join(dir, "rec")
 	script := filepath.Join(dir, "ed.sh")
-	os.WriteFile(script, []byte("#!/bin/sh\nd=$(dirname \"$1\")\nprintf '%s\\n' \"$d\" > "+record+"\n(stat -f %Lp \"$d\" 2>/dev/null || stat -c %a \"$d\") >> "+record+"\nprintf 'k: v1\\n' > \"$1\"\n"), 0o755)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nd=$(dirname \"$1\")\nprintf '%s\\n' \"$d\" > "+record+"\n(stat -f %Lp \"$d\" 2>/dev/null || stat -c %a \"$d\") >> "+record+"\nprintf 'k: v1\\n' > \"$1\"\n"), 0o755); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	t.Setenv("VISUAL", script)
 	mustCLI(t, "credentials", "edit")
 	rec := strings.Split(strings.TrimSpace(readText(t, "rec")), "\n")
@@ -344,10 +362,12 @@ func TestCredentialsEditTempDirIsPrivateAndCleanupErrorsSurface(t *testing.T) {
 		t.Fatalf("temp dir %s was left behind", rec[0])
 	}
 
-	os.WriteFile(script, []byte("#!/bin/sh\nd=$(dirname \"$1\")\nprintf '%s\\n' \"$d\" > "+record+"\nprintf 'k: v2\\n' > \"$1\"\nchmod 500 \"$d\"\n"), 0o755)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nd=$(dirname \"$1\")\nprintf '%s\\n' \"$d\" > "+record+"\nprintf 'k: v2\\n' > \"$1\"\nchmod 500 \"$d\"\n"), 0o755); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	t.Cleanup(func() {
 		if d := strings.TrimSpace(readText(t, record)); d != "" {
-			os.Chmod(d, 0o700)
+			_ = os.Chmod(d, 0o700)
 			os.RemoveAll(d)
 		}
 	})

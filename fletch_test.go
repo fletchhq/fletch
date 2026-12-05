@@ -132,7 +132,7 @@ func TestHandlerServesRoutesAssetsAndRuntime(t *testing.T) {
 		}})),
 		WithRoutes(func(r *router.Router) {
 			r.Handle(http.MethodGet, "/hello/{name}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				io.WriteString(w, "hi "+r.PathValue("name"))
+				_, _ = io.WriteString(w, "hi "+r.PathValue("name"))
 			}))
 		}),
 	)
@@ -153,7 +153,7 @@ type imagesWithHandler struct {
 }
 
 func (imagesWithHandler) Handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "img:"+r.URL.Path) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "img:"+r.URL.Path) })
 }
 
 func TestImagesHandlerIsMounted(t *testing.T) {
@@ -202,7 +202,7 @@ func TestRecoverAnswers500WithoutLeaking(t *testing.T) {
 			panic("secret-detail")
 		}))
 		r.Handle(http.MethodGet, "/late", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			io.WriteString(w, "partial")
+			_, _ = io.WriteString(w, "partial")
 			panic("late")
 		}))
 		r.Handle(http.MethodGet, "/abort", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -527,7 +527,7 @@ func renderBoth(ctx context.Context) string {
 func TestRenderContextReachesHTTPHandlers(t *testing.T) {
 	app := renderEnvApp(func(r *router.Router) {
 		r.Handle(http.MethodGet, "/page", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			io.WriteString(w, renderBoth(r.Context()))
+			_, _ = io.WriteString(w, renderBoth(r.Context()))
 		}))
 	})
 	body := get(app, "/page").Body.String()
@@ -670,7 +670,7 @@ func (f *fakeObservability) LiveObserver() live.Observer     { return f }
 func (f *fakeObservability) QuiverObserver() quiver.Observer { return f }
 func (f *fakeObservability) MetricsPath() string             { return "/metrics" }
 func (f *fakeObservability) MetricsHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "fake_metric 1\n") })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "fake_metric 1\n") })
 }
 func (f *fakeObservability) Describe() (string, map[string]string) {
 	return "obs.fake", map[string]string{"endpoint": "collector:4317", "api_key": "s3cret"}

@@ -95,7 +95,7 @@ func TestAppServeFastTakesTypedRoutesOnly(t *testing.T) {
 			return map[string]string{"message": "Hello, World!"}, nil
 		})
 		router.GetHTML(r, "", "/html", func(*router.Ctx, *fastNoInput) (router.Renderer, error) { return fastPage{"<b>hi</b>"}, nil })
-		r.Handle(http.MethodGet, "/std", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "std") }))
+		r.Handle(http.MethodGet, "/std", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "std") }))
 		g := r.Group("/mw", func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("X-Mw", "1")
@@ -117,8 +117,8 @@ func TestAppServeFastTakesTypedRoutesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Shutdown(context.Background()) })
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	base := "http://" + ln.Addr().String()
 
 	for i, tc := range []struct {
@@ -196,7 +196,7 @@ func TestFastServerLiveWebSocketSSEAndGracefulStop(t *testing.T) {
 	go func() {
 		res, err := http.Get(base + "/events")
 		if err == nil {
-			io.Copy(io.Discard, res.Body)
+			_, _ = io.Copy(io.Discard, res.Body)
 			res.Body.Close()
 		}
 	}()
@@ -354,7 +354,7 @@ func TestFastServerCSRFLiveSSE(t *testing.T) {
 		t.Fatalf("second event %s, want mount", d)
 	}
 	ev := post(context.Background(), map[string]any{"t": "evt", "c": open.C, "ref": 1, "h": "h0"}, true)
-	io.Copy(io.Discard, ev.Body)
+	_, _ = io.Copy(io.Discard, ev.Body)
 	ev.Body.Close()
 	if ev.StatusCode != http.StatusAccepted {
 		t.Fatalf("event POST = %d, want 202", ev.StatusCode)
@@ -414,9 +414,11 @@ func TestFastServerFormsMultipartAndSessions(t *testing.T) {
 
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	mw.WriteField("name", "report")
+	if err := mw.WriteField("name", "report"); err != nil {
+		t.Fatalf("mw.WriteField: %v", err)
+	}
 	fw, _ := mw.CreateFormFile("file", "data.bin")
-	fw.Write(bytes.Repeat([]byte{7}, 300<<10))
+	_, _ = fw.Write(bytes.Repeat([]byte{7}, 300<<10))
 	mw.Close()
 	res, err = http.Post(base+"/upload", mw.FormDataContentType(), &body)
 	if err != nil {

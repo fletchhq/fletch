@@ -49,7 +49,7 @@ func (a *App) jobsCommand() cli.Command {
 				return err
 			}
 			code := cli.ExitCode(err)
-			jobsJSON(c, map[string]*ax.ToolError{"error": jobsToolError(err, code)})
+			_ = jobsJSON(c, map[string]*ax.ToolError{"error": jobsToolError(err, code)})
 			return cli.Exit(code)
 		},
 	}

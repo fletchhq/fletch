@@ -188,7 +188,7 @@ func execApp(bin string, args []string, stdout, stderr io.Writer) int {
 	for {
 		select {
 		case s := <-sigs:
-			cmd.Process.Signal(s)
+			_ = cmd.Process.Signal(s)
 		case err := <-waited:
 			var ee *exec.ExitError
 			switch {

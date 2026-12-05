@@ -543,7 +543,7 @@ func TestDevRequestLogColorsStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go srv.Serve(ln)
+	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	for _, c := range []int{204, 302, 404, 503} {
 		req, _ := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/"+strconv.Itoa(c), nil)

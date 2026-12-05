@@ -91,7 +91,7 @@ func TestStreamCanceledAtShutdownOnly(t *testing.T) {
 		}))
 		r.Handle(http.MethodGet, "/plain", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			plainCtx = r.Context()
-			w.Write([]byte("ok"))
+			_, _ = w.Write([]byte("ok"))
 		}))
 	}))
 	get(app, "/plain")

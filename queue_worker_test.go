@@ -134,7 +134,7 @@ func TestServeRunsHTTPAndWorkersAndStopsOnCancel(t *testing.T) {
 					http.Error(w, err.Error(), 500)
 					return
 				}
-				io.WriteString(w, "pong")
+				_, _ = io.WriteString(w, "pong")
 			}))
 		}),
 	)

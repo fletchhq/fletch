@@ -128,7 +128,9 @@ func TestAxInspectModulesSchemaAndOpenAPI(t *testing.T) {
 	}
 	runCLI(t, "db", "generate", "init", "--non-interactive")
 	out, _, _ = runCLI(t, "ax", "inspect", "schema", "--json")
-	json.Unmarshal([]byte(out), &sch)
+	if err := json.Unmarshal([]byte(out), &sch); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
 	if sch.Snapshot == nil || !sch.Snapshot.InSync {
 		t.Errorf("snapshot after generate = %+v", sch.Snapshot)
 	}

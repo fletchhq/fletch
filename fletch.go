@@ -337,7 +337,7 @@ func New(opts ...Option) *App {
 	a.router = router.New(ropts...)
 	static := a.requestEnv(&renderEnv{assets: a.assets, images: a.images, alpine: a.alpine})
 	a.router.UseFastBypass(a.defaultMiddleware(static))
-	a.fast = newFastScope(a, static)
+	a.fast = newFastScope(static, a)
 	if a.obs != nil {
 		if path := a.obs.MetricsPath(); path != "" {
 			a.router.Handle(http.MethodGet, path, a.obs.MetricsHandler(), router.WithName("fletch.metrics"))
@@ -803,9 +803,9 @@ func (a *App) HandleInspectFlag(args []string, w io.Writer) bool {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		if v, ok := a.inspectSection(section); ok {
-			enc.Encode(v)
+			_ = enc.Encode(v)
 		} else {
-			enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
+			_ = enc.Encode(map[string]any{"error": "unknown section " + section, "sections": inspectSections})
 		}
 		return true
 	}

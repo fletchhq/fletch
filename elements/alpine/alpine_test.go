@@ -72,8 +72,12 @@ func TestAlpineRejectsUnknownAndDynamicMode(t *testing.T) {
 
 func TestUnregisteredAlpineNamesItsPlugin(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "page.go"), []byte("package views\n\ntype Page struct{}\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "page.crest"), []byte("<f:alpine />\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "page.go"), []byte("package views\n\ntype Page struct{}\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "page.crest"), []byte("<f:alpine />\n"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile: %v", err)
+	}
 	outs, err := compiler.New(compiler.WithCache(plugin.FileCache(filepath.Join(dir, "cache")))).CompileDir(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)

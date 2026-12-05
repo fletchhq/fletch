@@ -34,7 +34,7 @@ type dumpValue struct {
 // Dump shows values in the dev dashboard's Dumps panel with the file and
 // line of the call. It does nothing unless a dev dashboard is running, so
 // a stray call costs nothing in production.
-func Dump(values ...any) { dump(nil, values) }
+func Dump(values ...any) { dump(context.Background(), values) }
 
 // DumpCtx is Dump that also records the request ID of ctx.
 func DumpCtx(ctx context.Context, values ...any) { dump(ctx, values) }

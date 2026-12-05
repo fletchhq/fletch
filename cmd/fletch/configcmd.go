@@ -482,7 +482,7 @@ func configEnvExample(args []string, stdout, stderr io.Writer) int {
 	}
 	out := renderEnvExample(vars)
 	if !*write {
-		io.WriteString(stdout, out)
+		_, _ = io.WriteString(stdout, out)
 		return 0
 	}
 	if err := os.WriteFile(".env.example", []byte(out), 0o644); err != nil {

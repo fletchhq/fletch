@@ -82,7 +82,7 @@ type fastScope struct {
 	redact bool
 }
 
-func newFastScope(a *App, static context.Context) *fastScope {
+func newFastScope(static context.Context, a *App) *fastScope {
 	if a.obs != nil {
 		if _, wraps := a.obs.(interface {
 			Middleware() func(http.Handler) http.Handler

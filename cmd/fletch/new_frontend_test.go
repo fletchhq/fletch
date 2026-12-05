@@ -97,13 +97,15 @@ func newJSApp(t *testing.T, name string, flags ...string) string {
 func requireGenAndCheckClean(t *testing.T) {
 	t.Helper()
 	genned := map[string]string{}
-	filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, "_crest.go") {
 			b, _ := os.ReadFile(p)
 			genned[p] = string(b)
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("filepath.WalkDir: %v", err)
+	}
 	if out, errOut, code := runCLI(t, "gen"); code != 0 {
 		t.Fatalf("gen: exit %d %s %s", code, out, errOut)
 	}
@@ -362,7 +364,7 @@ func TestBuildReportsAMissingViteRuntime(t *testing.T) {
 
 func goExe(t *testing.T) string {
 	t.Helper()
-	p := filepath.Join(runtime.GOROOT(), "bin", "go")
+	p := filepath.Join(runtime.GOROOT(), "bin", "go") //nolint:staticcheck // SA1019: the test wants the toolchain that built it.
 	if runtime.GOOS == "windows" {
 		p += ".exe"
 	}
