@@ -136,9 +136,23 @@ func (c *Ctx) rw() http.ResponseWriter {
 	return c.w
 }
 
+// bodyAppender is a FastExchange that lets a response body be appended in
+// place, as httpengine.Context does: straight into the connection's output
+// when it can. StartBody returns the buffer to append to; EndBody takes it
+// back with the body, and AbortBody leaves the response as it was.
+type bodyAppender interface {
+	StartBody(status int, contentType string) []byte
+	EndBody(body []byte)
+	AbortBody()
+}
+
 // send writes a complete response body with its Content-Type and status.
 func (c *Ctx) send(status int, contentType string, b []byte) error {
 	if c.w == nil && c.fx != nil {
+		if ba, ok := c.fx.(bodyAppender); ok {
+			ba.EndBody(append(ba.StartBody(status, contentType), b...))
+			return nil
+		}
 		c.fx.SetContentType(contentType)
 		c.fx.SetStatus(status)
 		_, err := c.fx.Write(b)
@@ -154,6 +168,17 @@ func (c *Ctx) send(status int, contentType string, b []byte) error {
 // when encoding fails.
 func (c *Ctx) JSON(status int, v any) error {
 	c.check()
+	if c.w == nil && c.fx != nil {
+		if ba, ok := c.fx.(bodyAppender); ok {
+			b, err := appendJSONValue(ba.StartBody(status, "application/json"), v)
+			if err != nil {
+				ba.AbortBody()
+				return err
+			}
+			ba.EndBody(b)
+			return nil
+		}
+	}
 	e, b, err := encodeJSON(v)
 	if err != nil {
 		return err

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"testing"
@@ -68,3 +71,61 @@ func TestJSONAppenderRepanicsNonErrors(t *testing.T) {
 type panicky struct{}
 
 func (panicky) AppendJSON([]byte) []byte { panic("boom") }
+
+// appendFake is a fakeExchange that appends bodies in place, as
+// httpengine.Context does.
+type appendFake struct {
+	*fakeExchange
+	appended int
+	pending  [2]any
+}
+
+func (f *appendFake) StartBody(status int, ctype string) []byte {
+	f.pending = [2]any{status, ctype}
+	return f.body.Bytes()
+}
+
+func (f *appendFake) EndBody(b []byte) {
+	f.appended++
+	f.status, f.ctype = f.pending[0].(int), f.pending[1].(string)
+	f.body.Reset()
+	f.body.Write(b)
+}
+
+func (f *appendFake) AbortBody() { f.pending = [2]any{} }
+
+type failingPage struct{}
+
+func (failingPage) Render(_ context.Context, w io.Writer) error {
+	_, _ = io.WriteString(w, "half a page")
+	return errors.New("render failed")
+}
+
+func TestResponsesAppendInPlace(t *testing.T) {
+	r := New()
+	GetText(r, "", "/text", func(*Ctx, *bareIn) (string, error) { return "hi", nil })
+	GetJSON(r, "", "/json", func(*Ctx, *bareIn) (map[string]int, error) { return map[string]int{"a": 1}, nil })
+	GetJSON(r, "", "/row", func(*Ctx, *bareIn) (appendedRow, error) { return appendedRow{ID: 2}, nil })
+	GetJSON(r, "", "/bad", func(*Ctx, *bareIn) (float64, error) { return math.NaN(), nil })
+	GetHTML(r, "", "/page", func(*Ctx, *bareIn) (Renderer, error) {
+		return RenderFunc(func(_ context.Context, w io.Writer) error { _, err := io.WriteString(w, "<p>ok</p>"); return err }), nil
+	})
+	GetHTML(r, "", "/badpage", func(*Ctx, *bareIn) (Renderer, error) { return failingPage{}, nil })
+
+	for target, want := range map[string]string{
+		"/text":    "200 text/plain; charset=utf-8 hi",
+		"/json":    `200 application/json {"a":1}`,
+		"/row":     `200 application/json {"id":2}`,
+		"/bad":     `500 application/json {"error":"internal server error"}`,
+		"/page":    "200 text/html; charset=utf-8 <p>ok</p>",
+		"/badpage": `500 application/json {"error":"internal server error"}`,
+	} {
+		x := &appendFake{fakeExchange: newFake(http.MethodGet, target)}
+		if !r.ServeFast(x, nil) {
+			t.Fatalf("%s not served", target)
+		}
+		if got := fmt.Sprintf("%d %s %s", x.status, x.ctype, x.body.String()); got != want || x.appended != 1 {
+			t.Errorf("%s: %q after %d appends, want %q", target, got, x.appended, want)
+		}
+	}
+}

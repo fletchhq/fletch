@@ -59,6 +59,10 @@ type conn struct {
 
 	rc *reactorConn
 
+	// lenWidth is the Content-Length digit count StartBody reserves: the
+	// last one EndBody wrote on the connection.
+	lenWidth int
+
 	// Guarded by srv.mu: how Shutdown and Close reach the connection.
 	closeNC   net.Conn
 	closeLoop *loop
@@ -77,7 +81,7 @@ type bodyState struct {
 }
 
 func newConn(s *Server, nc net.Conn) *conn {
-	c := &conn{srv: s, nc: nc, rbuf: make([]byte, initialReadBuffer)}
+	c := &conn{srv: s, nc: nc, rbuf: make([]byte, initialReadBuffer), lenWidth: 2}
 	if nc != nil {
 		c.local = nc.LocalAddr()
 	}
@@ -331,6 +335,7 @@ func (c *conn) serveRequest() {
 func (c *conn) runFast(x *Context) (served bool) {
 	defer func() {
 		if v := recover(); v != nil {
+			x.dropDirect()
 			served = true
 			c.closeAfter = true
 			if v != http.ErrAbortHandler {
@@ -339,6 +344,7 @@ func (c *conn) runFast(x *Context) (served bool) {
 		}
 	}()
 	if !c.srv.cfg.fast.ServeFast(x) {
+		x.dropDirect()
 		return false
 	}
 	if !c.hijacked {
@@ -377,8 +383,18 @@ func (c *conn) discardBody() bool {
 	return c.body.done
 }
 
-// finishFast queues the response of a FastHandler.
+// finishFast queues the response of a FastHandler. One StartBody already
+// queued stays, unless the connection's fate changed since its head was
+// written.
 func (c *conn) finishFast(x *Context) {
+	x.AbortBody()
+	if x.direct {
+		if c.closeDecision() == x.dClose {
+			x.direct = false
+			return
+		}
+		x.undirect()
+	}
 	if x.useMap {
 		c.finishAdapter(x)
 		return
@@ -387,16 +403,7 @@ func (c *conn) finishFast(x *Context) {
 	if status == 0 {
 		status = http.StatusOK
 	}
-	b := appendStatusLine(c.out, c.req.minor, status)
-	b = c.appendCommonHeaders(b, x)
-	if x.ctype != "" {
-		b = appendHeaderLine(b, "Content-Type", x.ctype)
-	}
-	for _, h := range x.hdrs {
-		if validHeaderKey(h.key) {
-			b = appendHeaderLine(b, h.key, h.value)
-		}
-	}
+	b := c.appendHead(c.out, x, status)
 	if bodyAllowed(status) {
 		b = append(b, "Content-Length: "...)
 		b = strconv.AppendInt(b, int64(len(x.body)), 10)
@@ -408,6 +415,22 @@ func (c *conn) finishFast(x *Context) {
 	if bodyAllowed(status) && !c.isHead() {
 		c.appendBody(x.body)
 	}
+}
+
+// appendHead appends the status line and the header fields of x before
+// Content-Length.
+func (c *conn) appendHead(b []byte, x *Context, status int) []byte {
+	b = appendStatusLine(b, c.req.minor, status)
+	b = c.appendCommonHeaders(b, x)
+	if x.ctype != "" {
+		b = appendHeaderLine(b, "Content-Type", x.ctype)
+	}
+	for _, h := range x.hdrs {
+		if validHeaderKey(h.key) {
+			b = appendHeaderLine(b, h.key, h.value)
+		}
+	}
+	return b
 }
 
 func (c *conn) appendCommonHeaders(b []byte, x *Context) []byte {
@@ -435,10 +458,14 @@ func (x *Context) hasHeader(key string) bool {
 	return false
 }
 
+// closeDecision reports whether the response must say Connection: close,
+// as appendConnection decides it.
+func (c *conn) closeDecision() bool {
+	return c.closeAfter || c.srv.shuttingDown() || c.req.expect && !c.body.sent100 && !c.body.done
+}
+
 func (c *conn) appendConnection(b []byte) []byte {
-	if c.srv.shuttingDown() || c.req.expect && !c.body.sent100 && !c.body.done {
-		c.closeAfter = true
-	}
+	c.closeAfter = c.closeDecision()
 	if c.closeAfter {
 		return append(b, "Connection: close\r\n"...)
 	}

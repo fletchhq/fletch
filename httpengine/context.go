@@ -35,6 +35,19 @@ type Context struct {
 	body    []byte
 	jsonEnc *json.Encoder
 
+	// direct is set while StartBody has put the response, head and body,
+	// in the connection's output: dStart and dBody are where they begin,
+	// dLen is where the Content-Length digits go, and dClose is the
+	// connection decision the head carries. pending is set between
+	// StartBody and EndBody, with the status and Content-Type to restore
+	// on AbortBody.
+	direct              bool
+	dStart, dBody, dLen int
+	dClose              bool
+	pending             pendingBody
+	prevStatus          int
+	prevType            string
+
 	keyScratch []string
 	trailers   []kv
 
@@ -64,6 +77,7 @@ func (x *Context) reset(c *conn, req *request) {
 		x.body = nil
 	}
 	x.body = x.body[:0]
+	x.direct, x.pending = false, pendingNone
 	x.rw = responseWriter{x: x}
 	x.hreq, x.rctx = nil, nil
 	if x.trailers != nil {
@@ -220,6 +234,7 @@ func (x *Context) Context() context.Context { return x.requestContext() }
 
 // SetStatus sets the response status. Default 200.
 func (x *Context) SetStatus(code int) {
+	x.undirect()
 	if x.useMap {
 		x.rw.WriteHeader(code)
 		return
@@ -229,6 +244,7 @@ func (x *Context) SetStatus(code int) {
 
 // SetContentType sets the Content-Type of the response.
 func (x *Context) SetContentType(ct string) {
+	x.undirect()
 	if x.useMap {
 		x.hmap.Set("Content-Type", ct)
 		return
@@ -238,6 +254,7 @@ func (x *Context) SetContentType(ct string) {
 
 // SetHeader sets a response header, replacing any value it had.
 func (x *Context) SetHeader(key, value string) {
+	x.undirect()
 	if x.useMap {
 		x.hmap.Set(key, value)
 		return
@@ -249,6 +266,7 @@ func (x *Context) SetHeader(key, value string) {
 // storage the Context reuses for later requests, so a value built in a
 // scratch buffer costs no allocation.
 func (x *Context) SetHeaderBytes(key string, value []byte) {
+	x.undirect()
 	if x.useMap {
 		x.hmap.Set(key, string(value))
 		return
@@ -289,6 +307,7 @@ func (x *Context) ResponseHeader(key string) []byte {
 
 // Write appends b to the response body.
 func (x *Context) Write(b []byte) (int, error) {
+	x.undirect()
 	if x.useMap {
 		return x.rw.Write(b)
 	}
@@ -301,6 +320,7 @@ func (x *Context) WriteBytes(b []byte) { _, _ = x.Write(b) }
 
 // WriteString appends s to the response body.
 func (x *Context) WriteString(s string) {
+	x.undirect()
 	if x.useMap {
 		_, _ = x.rw.Write(unsafe.Slice(unsafe.StringData(s), len(s)))
 		return
@@ -311,6 +331,7 @@ func (x *Context) WriteString(s string) {
 // WriteJSON encodes v as JSON into the response body and sets the
 // Content-Type to application/json unless one is set.
 func (x *Context) WriteJSON(v any) error {
+	x.undirect()
 	if x.jsonEnc == nil {
 		x.jsonEnc = json.NewEncoder((*bodyAppender)(x))
 	}
@@ -332,11 +353,157 @@ func (x *Context) WriteJSON(v any) error {
 
 // ResponseBody returns the response body written so far, for a handler that
 // builds it in place.
-func (x *Context) ResponseBody() []byte { return x.body }
+func (x *Context) ResponseBody() []byte {
+	if x.direct {
+		out := x.c.out
+		return out[x.dBody:len(out):len(out)]
+	}
+	return x.body
+}
 
 // SetResponseBody replaces the response body with b, which the Context
 // keeps and reuses for later requests.
-func (x *Context) SetResponseBody(b []byte) { x.body = b }
+func (x *Context) SetResponseBody(b []byte) {
+	x.undirect()
+	x.body = b
+}
+
+// StartBody begins a response whose body the caller appends in place: it
+// sets the status and Content-Type and returns dst, the buffer to append
+// the body to. When the response has no body yet, dst is the connection's
+// output itself, after the response head, so the body is never copied.
+// Pass dst with the body appended to EndBody, or call AbortBody to leave
+// the response as it was, before calling any other method of x; later
+// changes to the response still apply.
+func (x *Context) StartBody(status int, contentType string) []byte {
+	x.undirect()
+	x.prevStatus, x.prevType = x.status, x.ctype
+	x.status, x.ctype = status, contentType
+	if !x.canAppendDirect(status) {
+		x.pending = pendingBuffered
+		if x.useMap {
+			x.pending = pendingMap
+			return nil
+		}
+		x.dBody = len(x.body)
+		return x.body
+	}
+	c := x.c
+	x.dStart = len(c.out)
+	b := c.appendHead(c.out, x, status)
+	b = append(b, "Content-Length: "...)
+	x.dLen = len(b)
+	b = append(b, lenPlaceholder[:c.lenWidth]...)
+	b = append(b, '\r', '\n')
+	b = c.appendConnection(b)
+	b = append(b, '\r', '\n')
+	x.dBody, x.dClose = len(b), c.closeAfter
+	x.direct, x.pending = true, pendingDirect
+	c.out = b
+	return b
+}
+
+// EndBody finishes the response StartBody began, with body: the buffer
+// StartBody returned, with the body appended.
+func (x *Context) EndBody(body []byte) {
+	switch x.pending {
+	case pendingMap:
+		x.pending = pendingNone
+		status, ctype := x.status, x.ctype
+		x.status, x.ctype = x.prevStatus, x.prevType
+		x.SetContentType(ctype)
+		x.SetStatus(status)
+		_, _ = x.rw.Write(body)
+		return
+	case pendingBuffered:
+		x.pending = pendingNone
+		x.body = body
+		return
+	case pendingNone:
+		return
+	}
+	x.pending = pendingNone
+	c := x.c
+	width := c.lenWidth
+	var digits [20]byte
+	n := strconv.AppendInt(digits[:0], int64(len(body)-x.dBody), 10)
+	if d := len(n) - width; d != 0 {
+		if d > 0 {
+			body = append(body, lenPlaceholder[:d]...)
+			copy(body[x.dLen+len(n):], body[x.dLen+width:len(body)-d])
+		} else {
+			copy(body[x.dLen+len(n):], body[x.dLen+width:])
+			body = body[:len(body)+d]
+		}
+		x.dBody += d
+		c.lenWidth = len(n)
+	}
+	copy(body[x.dLen:], n)
+	c.out = body
+}
+
+// AbortBody gives up the response StartBody began and leaves the response
+// as it was before.
+func (x *Context) AbortBody() {
+	switch x.pending {
+	case pendingNone:
+		return
+	case pendingBuffered:
+		x.body = x.body[:x.dBody]
+	case pendingDirect:
+		x.c.out = x.c.out[:x.dStart]
+		x.direct = false
+	}
+	x.pending = pendingNone
+	x.status, x.ctype = x.prevStatus, x.prevType
+}
+
+type pendingBody uint8
+
+const (
+	pendingNone pendingBody = iota
+	pendingDirect
+	pendingBuffered
+	pendingMap
+)
+
+// lenPlaceholder holds the Content-Length digits until the body is known.
+const lenPlaceholder = "00000000000000000000"
+
+// canAppendDirect reports whether StartBody can put the response in the
+// connection's output now: an HTTP/1.x response with nothing written yet,
+// a status with a body, and a request whose body is done, so nothing else
+// writes to the connection before the response is finished.
+func (x *Context) canAppendDirect(status int) bool {
+	c := x.c
+	return c != nil && !x.useMap && !x.direct && len(x.body) == 0 && !c.hijacked && !c.h2 &&
+		c.body.done && bodyAllowed(status) && !c.isHead()
+}
+
+// undirect moves a response StartBody put in the connection's output back
+// into the Context, for a change that needs it rebuilt. A body still being
+// appended is dropped.
+func (x *Context) undirect() {
+	if x.pending != pendingNone {
+		x.AbortBody()
+	}
+	if !x.direct {
+		return
+	}
+	c := x.c
+	x.body = append(x.body[:0], c.out[x.dBody:]...)
+	c.out = c.out[:x.dStart]
+	x.direct = false
+}
+
+// dropDirect discards a response StartBody put in the connection's output.
+func (x *Context) dropDirect() {
+	x.pending = pendingNone
+	if x.direct {
+		x.c.out = x.c.out[:x.dStart]
+		x.direct = false
+	}
+}
 
 // Started reports whether part of the response has gone to the
 // connection, through Flush or Hijack on the ResponseWriter. Until then the
@@ -349,6 +516,7 @@ func (x *Context) ResetResponse() {
 	if x.Started() {
 		return
 	}
+	x.dropDirect()
 	x.status, x.ctype = 0, ""
 	clear(x.hdrs)
 	x.hdrs = x.hdrs[:0]
@@ -364,6 +532,7 @@ type bodyAppender Context
 
 func (b *bodyAppender) Write(p []byte) (int, error) {
 	x := (*Context)(b)
+	x.undirect()
 	if x.useMap {
 		return x.rw.Write(p)
 	}
@@ -397,6 +566,7 @@ func (x *Context) toMap() {
 	if x.useMap {
 		return
 	}
+	x.undirect()
 	x.useMap = true
 	if x.hmap == nil {
 		x.hmap = make(http.Header, len(x.hdrs)+2)

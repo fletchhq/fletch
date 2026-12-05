@@ -103,6 +103,23 @@ func encodeJSON(v any) (*jsonEncoder, []byte, error) {
 	return e, b[:len(b)-1], nil
 }
 
+// appendJSONValue appends v encoded as json.Marshal encodes it.
+func appendJSONValue(dst []byte, v any) ([]byte, error) {
+	if raw, ok := v.(json.RawMessage); ok && rawIsCompact(raw) {
+		return append(dst, raw...), nil
+	}
+	if a, ok := asAppender(v); ok {
+		return appendJSON(a, dst)
+	}
+	e, b, err := encodeJSON(v)
+	if err != nil {
+		return dst, err
+	}
+	dst = append(dst, b...)
+	e.release()
+	return dst, nil
+}
+
 func (e *jsonEncoder) release() {
 	if e == nil || e.buf.Cap() > maxPooledBuffer || cap(e.out) > maxPooledBuffer {
 		return

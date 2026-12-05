@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 const maxBodyBytes = 1 << 20
@@ -150,16 +151,56 @@ func GetHTML[In any, P interface {
 			}
 			return
 		}
-		b := getBuffer()
-		defer putBuffer(b)
-		if err := page.Render(c.Context(), b); err != nil {
+		if err := c.sendPage(page); err != nil {
 			c.report(err)
 			c.Error(http.StatusInternalServerError, "internal server error")
-			return
 		}
-		_ = c.send(http.StatusOK, "text/html; charset=utf-8", b.Bytes())
 	})
 }
+
+// sendPage renders page as a 200 text/html response. Nothing is written
+// when it fails.
+func (c *Ctx) sendPage(page Renderer) error {
+	const ctype = "text/html; charset=utf-8"
+	if c.w == nil && c.fx != nil {
+		if ba, ok := c.fx.(bodyAppender); ok {
+			ctx := c.Context()
+			w := appendWriterPool.Get().(*appendWriter)
+			w.b = ba.StartBody(http.StatusOK, ctype)
+			err := page.Render(ctx, w)
+			b := w.b
+			w.b = nil
+			appendWriterPool.Put(w)
+			if err != nil {
+				ba.AbortBody()
+				return err
+			}
+			ba.EndBody(b)
+			return nil
+		}
+	}
+	b := getBuffer()
+	defer putBuffer(b)
+	if err := page.Render(c.Context(), b); err != nil {
+		return err
+	}
+	return c.send(http.StatusOK, ctype, b.Bytes())
+}
+
+// appendWriter is an io.Writer that appends to b.
+type appendWriter struct{ b []byte }
+
+func (w *appendWriter) Write(p []byte) (int, error) {
+	w.b = append(w.b, p...)
+	return len(p), nil
+}
+
+func (w *appendWriter) WriteString(s string) (int, error) {
+	w.b = append(w.b, s...)
+	return len(s), nil
+}
+
+var appendWriterPool = sync.Pool{New: func() any { return new(appendWriter) }}
 
 func addJSON[In any, Out any, P interface {
 	*In
