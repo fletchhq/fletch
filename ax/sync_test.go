@@ -29,7 +29,7 @@ func TestSyncModularAppGetsCurrentGuidance(t *testing.T) {
 	}}
 	rep.Jobs = &JobsInspect{Kinds: []string{"billing.charge"}}
 	rep.PubSub = &PubSubInspect{Topics: []string{"billing.paid"}}
-	if _, err := Sync(dir, SyncInput{Version: "0.1.0", Report: rep}); err != nil {
+	if _, err := Sync(dir, SyncInput{Version: "0.1.0", Report: rep, Skills: testSkills}); err != nil {
 		t.Fatal(err)
 	}
 	files := readTree(t, dir)

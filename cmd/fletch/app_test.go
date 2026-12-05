@@ -14,6 +14,7 @@ import (
 	"github.com/fletchhq/fletch/ax"
 	"github.com/fletchhq/fletch/data/migrate"
 	"github.com/fletchhq/fletch/data/sqlite"
+	fletchskills "github.com/fletchhq/fletch/skills"
 )
 
 // fletchApp writes a throwaway app module that requires this checkout of
@@ -143,7 +144,6 @@ func TestAxSyncDrift(t *testing.T) {
 	dir := fletchApp(t, map[string]string{
 		"main.go":   appMain,
 		"AGENTS.md": "# Team notes\n\nKeep PRs small.\n",
-		"CLAUDE.md": "custom\n",
 	})
 	out, errOut, code := runCLI(t, "ax", "sync")
 	if code != 0 {
@@ -164,19 +164,22 @@ func TestAxSyncDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files["CLAUDE.md"] != "custom\n" {
-		t.Fatalf("CLAUDE.md overwritten")
+	if _, ok := files["CLAUDE.md"]; ok {
+		t.Fatalf("fletch ax sync wrote CLAUDE.md")
 	}
 	agents := files["AGENTS.md"]
 	if !strings.HasPrefix(agents, "# Team notes\n\nKeep PRs small.\n\n<!-- fletch:begin v"+fletch.Version+" -->\n") || !strings.Contains(agents, "- Elements: `<f:icon>`") {
 		t.Fatalf("AGENTS.md:\n%s", agents)
 	}
-	delete(files, "CLAUDE.md")
 	app, err := loadApp(t.Context(), &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != len(ax.Topics)+1 {
+	skills, err := ax.LoadSkills(fletchskills.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != len(skills)+1 {
 		t.Fatalf("generated %d Markdown files", len(files))
 	}
 	for _, err := range ax.CheckDrift(files, &app.report) {

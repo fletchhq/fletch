@@ -18,7 +18,7 @@ func axSync(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	in := ax.SyncInput{Version: fletch.Version, Docs: docsFS(ctx)}
+	in := ax.SyncInput{Version: fletch.Version, Docs: docsFS(ctx), Skills: skillsFS(ctx)}
 	in.Module, _ = modulePath()
 	switch app, err := loadApp(ctx, stderr); {
 	case err != nil:
@@ -26,13 +26,16 @@ func axSync(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case app.fromApp:
 		in.Report = &app.report
 	}
-	wrote, err := ax.Sync(".", in)
+	res, err := ax.Sync(".", in)
 	if err != nil {
 		fmt.Fprintln(stderr, "fletch ax sync:", err)
 		return 1
 	}
-	for _, f := range wrote {
+	for _, f := range res.Wrote {
 		fmt.Fprintln(stdout, "wrote", f)
+	}
+	for _, f := range res.Removed {
+		fmt.Fprintln(stdout, "removed", f)
 	}
 	return 0
 }

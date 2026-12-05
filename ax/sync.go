@@ -36,6 +36,10 @@ type SyncInput struct {
 	Report *InspectReport
 	// Docs are the bundled docs to index; nil skips the index.
 	Docs fs.FS
+	// Skills is the skills tree (the skills/ directory of the fletch
+	// module) whose topic skills Sync writes; nil writes, lists, and
+	// prunes no skills.
+	Skills fs.FS
 	// Modular selects the guidance for the modular layout (`modules/`,
 	// `bootstrap/`). Sync sets it when the app root has either.
 	Modular bool
@@ -49,184 +53,6 @@ type SyncInput struct {
 func MarkerVersion(version string) string {
 	v, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), "-")
 	return "v" + v
-}
-
-// Topic is one generated skill.
-type Topic struct {
-	Name    string
-	Trigger string
-	Docs    []string
-	Tools   []string
-	Rules   []string
-}
-
-// Topics are the generated skills, in AGENTS.md order.
-var Topics = []Topic{
-	{
-		Name:    "live-components",
-		Trigger: "Use when building or changing a Live page or component: a .crest view with its Go state, actions, and signals.",
-		Docs:    []string{"live-components", "crest-templates"},
-		Tools:   []string{"components", "routes", "live_state", "last_error"},
-		Rules: []string{
-			"A page is a Go type with `Mount(*live.Ctx) error` plus a `.crest` file of the same name in the same package; mount it with `fletch.MountLive(r, name, path, fn)`.",
-			"Actions are methods taking `context.Context` and, optionally, one typed input pointer whose type has `Authorize`.",
-			"Client-only state is `live.Local[T]`; state the server also reads is `live.Shared[T]`. Templates use them as `$name`.",
-			"Lists need a key: `{for _, t := range c.Items key t.ID}`.",
-			"Run `fletch gen` after editing a `.crest` file; never edit `_crest.go` by hand.",
-			"Keep state that must survive a server restart in `Recover(*live.Ctx, live.Recovery)`.",
-		},
-	},
-	{
-		Name:    "multi-node",
-		Trigger: "Use when running Fletch on more than one node, choosing a pub/sub or session backend, or gating a deploy on Live state changes.",
-		Docs:    []string{"multi-node", "live-components"},
-		Tools:   []string{"state_plan", "live_state", "jobs"},
-		Rules: []string{
-			"Route each Live session to one node (cookie or IP affinity); a session that lands elsewhere calls `Recover`.",
-			"Fan out events across nodes with `pubsub/postgres` (Postgres, no extra infra, consumer groups) or `pubsub/nats` (JetStream, high fan-out).",
-			"Share sessions and cache through `auth/redis` and `cache/redis`; run jobs on `quiver/postgres` or `quiver/sqs` so any node can work the queue.",
-			"A restart or failover drops in-memory sessions; tabs rejoin through `Mount` + `Recover` whatever the plan says. `fletch state plan --fail-on-remount` flags state-shape changes that `Recover` may not handle.",
-			"After a release record the baseline with `fletch state plan --write-manifest` and commit `.fletch/state-manifest.json`.",
-		},
-	},
-	{
-		Name:    "modules",
-		Trigger: "Use when adding a feature, a module, or code that crosses modules: routes, handlers, services, views, jobs, events, or policies.",
-		Docs:    []string{"modules"},
-		Tools:   []string{"ax_inspect", "check"},
-		Rules: []string{
-			"Each domain is a vertical slice in `modules/<name>/` (`module.go`, `routes.go`, `handlers.go`, `service.go`, `schema.go`, `store.go`, `views/`, `jobs.go`, `events.go`, `policy.go`). Its `Register(a *fletch.App) error` adds routes, job handlers, and subscriptions; `bootstrap/app.go` mounts it with `app.Mount(...)`.",
-			"Generate parts instead of copying: `fletch make module|handler|live|job|command|policy|migration|seeder <name>`.",
-			"Other modules use a module's exported Service and events, never its `store.go`, `schema.go`, or tables; `fletch check` reports W0510 and W0511 for that, and W0512 for a module `bootstrap/app.go` does not mount.",
-			"`fletch ax inspect modules` lists each module's tables, routes, job kinds, topics, policies, and whether it is mounted.",
-		},
-	},
-	{
-		Name:    "data-and-migrations",
-		Trigger: "Use when changing the database schema, writing migrations, or querying data.",
-		Docs:    []string{"data-and-migrations"},
-		Tools:   []string{"schema", "query"},
-		Rules: []string{
-			"Each module declares its tables in `modules/<name>/schema.go` with the Nock schema DSL (shared ones in `database/schema.go`). Run `fletch db generate <name>` to diff them against `database/migrations/snapshot.json` and write a migration, then `fletch gen` to refresh `schema_gen.go`. Never edit an applied migration.",
-			"Hand-written SQL (extensions, triggers, backfills) goes in `fletch make migration <name> --sql`; `db generate` never touches it. Each file has `-- +fletch up` and `-- +fletch down` sections.",
-			"`fletch db migrate|rollback|status|fresh|seed` run the built-in migrator on SQLite and Postgres (`--dsn`, else `DATABASE_URL`, else `storage/app.db`); no external tool.",
-			"Query with the typed builder over the `schema_gen.go` columns: `nock.Select`, `nock.Insert`, `nock.Update`, `nock.Delete`, `nock.All[T]`, `nock.One[T]`; `nock.Raw` is the escape hatch. Load relations with `nock.Preload`, never in a loop.",
-			"Match errors with `errors.Is` against `nock.ErrNotFound`, `nock.ErrUniqueViolation`, and `nock.ErrForeignKey`.",
-			"`modules/<name>/schema_gen.go` is generated and committed; `fletch check` reports W0513 when the schema and the snapshot differ.",
-			"Use the `query` tool for read-only checks; it runs in a read-only transaction.",
-		},
-	},
-	{
-		Name:    "auth-and-inputs",
-		Trigger: "Use when adding a route, a typed input, an action input, or any authorization rule.",
-		Docs:    []string{"routing-and-auth"},
-		Tools:   []string{"routes", "check"},
-		Rules: []string{
-			"Every typed input implements `Authorize(context.Context) error` or embeds `fletch.Public` (`router.Public` without the meta-module) to say on purpose that anyone may call it.",
-			"Bind fields with tags: `path`, `query`, `form`, `json`, `validate`. Run `fletch gen` to write the `_bind.go` binder.",
-			"`Authorize` that only returns nil is a smell (W0207); embed `fletch.Public` instead.",
-			"Route names are unique; patterns start with `/` and a `{param}` fills a whole segment (W01xx).",
-			"`fletch check --json` reports W02xx when an input has no `Authorize`.",
-		},
-	},
-	{
-		Name:    "jobs-and-schedule",
-		Trigger: "Use when adding background jobs, retries, or periodic schedules.",
-		Docs:    []string{"jobs-and-schedule"},
-		Tools:   []string{"jobs", "logs"},
-		Rules: []string{
-			"A job's args type implements `Kind() string` on the struct value; register a worker with `quiver.Handle(q, func(ctx, job *quiver.Job[T]) error)`; return `quiver.Discard(err)` for failures a retry cannot fix and `quiver.Snooze(d)` to run later without using an attempt.",
-			"Enqueue with `quiver.Enqueue(ctx, q, args, quiver.In(d))`, inside a transaction with `quiver.EnqueueTx`; typed schedules use `quiver.Schedule(q, name, spec, func() T)`, function schedules `quiver.Every(q, name, spec, fn)`.",
-			"Workers must be idempotent: a job may run again after a crash.",
-			"Tests move time with `tk.Clock.Advance` and run work with `tk.Jobs.RunDue(ctx)`; never sleep.",
-			"`fletch jobs list|stats|retry|cancel|pause|resume` manages the queue from the app root; `fletch ax inspect jobs` lists the kinds with a handler and the schedules.",
-		},
-	},
-	{
-		Name:    "testing",
-		Trigger: "Use when writing or running tests for routes, Live pages, jobs, events, or mail.",
-		Docs:    []string{"testing"},
-		Tools:   []string{"check", "last_error"},
-		Rules: []string{
-			"`testkit.New(t, ...)` builds an in-process app with in-memory fakes and a virtual clock; no port, Docker, or Node. An app that builds its own `*fletch.App` uses `testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {...})` and passes `d.Options()` to `fletch.New`.",
-			"HTTP: `tk.Get`, `tk.PostJSON`, `tk.PostForm`. Live: `tk.Live(path)` then `Click`, `Fill`, `Submit`, and `Expect()`.",
-			"Databases: `testkit.WithMigrations(os.DirFS(\"../../database/migrations\"))` gives each test its own migrated in-memory SQLite as `tk.DB`, and `tk.Nock` for the query builder; build the template once per package with `testkit.NewTemplate` and `testkit.WithTemplate`.",
-			"`quiver.EnqueueTx` works in tests on a `tk.Nock` or `tk.DB` transaction; committed jobs run on the next `tk.Jobs.RunDue(ctx)`.",
-			"Mail lands in `tk.Mail`; storage, cache, pub/sub, and sessions are `tk.Storage`, `tk.Cache`, `tk.PubSub`, and `tk.Sessions`.",
-			"Run `go test ./...` and `fletch check --json` before calling a change done.",
-		},
-	},
-	{
-		Name:    "config-and-credentials",
-		Trigger: "Use when adding a setting, reading config, handling a secret, or changing an environment.",
-		Docs:    []string{"config"},
-		Tools:   []string{"ax_inspect", "check"},
-		Rules: []string{
-			"Settings live in a typed struct in `config/` loaded with `config.Load[T]`; values come from `config/*.yaml`, `config/environments/<env>.yaml`, encrypted credentials, `.env`, and the environment, each layer over the last.",
-			"Secrets go in encrypted credentials (`fletch credentials init|edit|show`) or the environment, typed as `config.Secret`; never in YAML or code. Commit `config/credentials.yaml.enc`, never `config/master.key`.",
-			"`fletch config show` prints each value with its source (secrets masked); `fletch config check --json` validates the YAML, interpolation, and credentials; `fletch check` reports W06xx for config it cannot load.",
-			"`fletch config env-example --write` refreshes `.env.example` after adding a setting.",
-		},
-	},
-	{
-		Name:    "storage",
-		Trigger: "Use when storing files or uploads, adding a storage disk, or serving stored objects.",
-		Docs:    []string{"storage"},
-		Tools:   []string{"ax_inspect"},
-		Rules: []string{
-			"Named disks are configured in `config/storage.yaml` (or a `storage:` block in `config/app.yaml`); reach them with `app.StorageManager().Disk(name)`, the default with `app.Storage()`.",
-			"Keys are relative and slash-separated; match `storage.ErrNotFound` and `storage.ErrInvalidKey` with `errors.Is`.",
-			"`fletch storage ls|stat|put|get|rm|sign [--disk <name>]` manages objects from the CLI; `fletch ax inspect storage` lists the disks with their providers and redacted settings.",
-		},
-	},
-	{
-		Name:    "pubsub-and-events",
-		Trigger: "Use when publishing or handling domain events, fanning out to Live pages, or choosing a pub/sub backend.",
-		Docs:    []string{"pubsub"},
-		Tools:   []string{"ax_inspect"},
-		Rules: []string{
-			"Declare a module's events in `events.go` as `pubsub.NewTopic[T](\"<module>.<event>\")`; publish with `pubsub.Publish(ctx, app.PubSub(), topic, evt)`, or `pubsub.PublishTx` inside a database transaction.",
-			"`pubsub.Subscribe` delivers to every replica (Live, cache invalidation); add `pubsub.WithGroup(name)` so one replica per group handles a domain event. `pubsub.SubscribePattern` takes wildcards such as `orders.*`.",
-			"Handlers take `(ctx, *pubsub.Message[T])` and must be idempotent; subscribe in the module's `Register`.",
-			"`fletch ax inspect pubsub` lists the broker, its capabilities, and the subscribed topics and groups.",
-		},
-	},
-	{
-		Name:    "assets-and-styles",
-		Trigger: "Use when changing CSS, Tailwind classes, JavaScript entry points, or static files.",
-		Docs:    []string{"assets-and-images"},
-		Tools:   []string{"ax_inspect", "check"},
-		Rules: []string{
-			"Sources live under `resources/` (`assets/` in older apps); templates reference them with `asset(\"css/app.css\")`. A missing file is W0401.",
-			"`fletch assets build` fingerprints, minifies, and compresses them into `public/dist/` with a manifest; commit nothing in `public/dist/`.",
-			"Tailwind v4 is pinned and SHA-256 checked; a stylesheet that starts with `@import \"tailwindcss\";` uses it.",
-			"Never build class names from strings (`text-{color}-600`): Tailwind cannot see them.",
-			"`fletch dev` swaps CSS in the browser without a reload; the production build fingerprints and compresses.",
-		},
-	},
-	{
-		Name:    "images-and-uploads",
-		Trigger: "Use when showing images, adding image presets, or handling uploads.",
-		Docs:    []string{"assets-and-images"},
-		Tools:   []string{"ax_inspect"},
-		Rules: []string{
-			"Render images with `<f:img src=... preset=... alt=...>`; `preset` must be a defined preset name.",
-			"Presets are Go values shared by `app.go` and `fletch.plugins.go`; add widths there, not in templates.",
-			"Uploads go to the storage subsystem (`app.Storage()`); reference them with `images.Stored(key)`.",
-		},
-	},
-	{
-		Name:    "crest-plugins",
-		Trigger: "Use when adding, configuring, or writing a Crest element plugin (<f:icon>, <f:img>, <f:markdown>, or your own).",
-		Docs:    []string{"crest-plugins"},
-		Tools:   []string{"ax_inspect", "check"},
-		Rules: []string{
-			"Plugins are listed in `fletch.plugins.go` (`//go:build fletchbuild`); the CLI builds `.fletch/bin/compiler` from it.",
-			"Attributes are checked against the element's `ElementSpec` (W0331); static-only attributes need constants (W0332).",
-			"Plugin output must be deterministic; `fletch check --cold-plugins` reports W0343.",
-			"Artifacts go to `assets/gen/` and are committed.",
-		},
-	},
 }
 
 // RenderAgentsBlock renders the generated AGENTS.md block, markers included.
@@ -382,11 +208,13 @@ func RenderAgentsBlock(in SyncInput) string {
 			}
 		}
 	}
-	line("")
-	line("### Skills")
-	line("")
-	for _, t := range Topics {
-		line("- `.agents/skills/%s/SKILL.md`: %s", t.Name, t.Trigger)
+	if skills, err := loadSkillsFrom(in.Skills); err == nil && len(skills) > 0 {
+		line("")
+		line("### Skills")
+		line("")
+		for _, s := range skills {
+			line("- `%s`: %s", skillPath(s.Name), s.Description)
+		}
 	}
 	line("%s", agentsEnd)
 	return b.String()
@@ -459,66 +287,6 @@ func AgentsBlock(agents []byte) (string, bool) {
 	return string(agents[start : start+rel+len(agentsEnd)]), true
 }
 
-// RenderSkill renders one topic's SKILL.md.
-func RenderSkill(t Topic, rep *InspectReport) string {
-	var b strings.Builder
-	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line("---")
-	line("name: %s", t.Name)
-	line("description: %s", yamlString(t.Trigger))
-	line("---")
-	line("")
-	line("# %s", strings.ToUpper(t.Name[:1])+strings.ReplaceAll(t.Name[1:], "-", " "))
-	line("")
-	line("Generated by `fletch ax sync`; it is rewritten on every sync.")
-	line("")
-	line("## Rules")
-	line("")
-	for _, r := range t.Rules {
-		line("- %s", r)
-	}
-	switch t.Name {
-	case "crest-plugins":
-		line("")
-		line("## Registered elements")
-		line("")
-		if rep == nil {
-			line("Run `fletch inspect ax_inspect --json` (section `elements`) to list them.")
-		} else {
-			for _, e := range rep.Elements {
-				line("- `<%s>` (%s): %s", e.Tag, e.Mode, attrList(e.Attrs))
-			}
-		}
-	case "images-and-uploads":
-		line("")
-		line("## Image presets")
-		line("")
-		if rep == nil || rep.Images == nil {
-			line("Run `fletch inspect ax_inspect --json` (section `images`) to list them.")
-		} else {
-			for _, p := range rep.Images.Presets {
-				line("- preset `%s`: widths %s", p.Name, ints(p.Widths))
-			}
-			if len(rep.Images.Presets) == 0 {
-				line("No presets are defined.")
-			}
-		}
-	}
-	line("")
-	line("## Tools")
-	line("")
-	for _, name := range t.Tools {
-		line("- `fletch inspect %s --json`, or %s", name, mcpRef(name))
-	}
-	line("")
-	line("## Docs")
-	line("")
-	for _, d := range t.Docs {
-		line("- `fletch docs search \"<words>\"`, or read `%s.md` under `fletch docs path`", d)
-	}
-	return b.String()
-}
-
 func attrList(attrs []AttrInspect) string {
 	parts := make([]string, 0, len(attrs))
 	for _, a := range attrs {
@@ -539,14 +307,6 @@ func ints(v []int) string {
 	return strings.Join(parts, ", ")
 }
 
-func yamlString(s string) string {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
-	return strings.TrimSuffix(b.String(), "\n")
-}
-
 // MergeMCPConfig adds the fletch server to a .mcp.json and keeps every
 // other server and key.
 func MergeMCPConfig(existing []byte) ([]byte, error) {
@@ -565,13 +325,21 @@ func MergeMCPConfig(existing []byte) ([]byte, error) {
 	return marshal(cfg)
 }
 
-// ClaudeMD is the CLAUDE.md that points Claude Code at AGENTS.md.
-const ClaudeMD = "@AGENTS.md\n"
+// SyncResult is what Sync changed under the app root.
+type SyncResult struct {
+	// Wrote lists the files written, slash-separated and relative.
+	Wrote []string
+	// Removed lists the managed skills pruned because the skills tree no
+	// longer has them.
+	Removed []string
+}
 
-// Sync writes AGENTS.md, CLAUDE.md (only when missing), the skills,
-// .mcp.json, and the docs index under dir, and returns the files it wrote.
-func Sync(dir string, in SyncInput) ([]string, error) {
-	var wrote []string
+// Sync writes AGENTS.md, the topic skills, .mcp.json, and the docs index
+// under dir. Skills that carry the managed marker are rewritten in place
+// and pruned when the skills tree drops them; any other skill directory is
+// left alone.
+func Sync(dir string, in SyncInput) (SyncResult, error) {
+	var res SyncResult
 	write := func(rel string, data []byte) error {
 		p := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -580,7 +348,7 @@ func Sync(dir string, in SyncInput) ([]string, error) {
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			return err
 		}
-		wrote = append(wrote, rel)
+		res.Wrote = append(res.Wrote, rel)
 		return nil
 	}
 	read := func(rel string) ([]byte, error) {
@@ -591,6 +359,10 @@ func Sync(dir string, in SyncInput) ([]string, error) {
 		return b, err
 	}
 
+	skills, err := loadSkillsFrom(in.Skills)
+	if err != nil {
+		return res, err
+	}
 	if in.Modules == nil {
 		in.Modules = appModules(dir)
 	}
@@ -599,60 +371,78 @@ func Sync(dir string, in SyncInput) ([]string, error) {
 	}
 	block := RenderAgentsBlock(in)
 	if n := strings.Count(block, "\n"); n > MaxAgentsLines {
-		return nil, fmt.Errorf("ax: generated AGENTS.md block is %d lines, over the %d-line budget", n, MaxAgentsLines)
+		return res, fmt.Errorf("ax: generated AGENTS.md block is %d lines, over the %d-line budget", n, MaxAgentsLines)
 	}
 	old, err := read("AGENTS.md")
 	if err != nil {
-		return nil, err
+		return res, err
 	}
 	agents, err := MergeAgents(old, block)
 	if err != nil {
-		return nil, err
+		return res, err
 	}
 	if err := write("AGENTS.md", agents); err != nil {
-		return nil, err
+		return res, err
 	}
 
-	if _, err := os.Lstat(filepath.Join(dir, "CLAUDE.md")); errors.Is(err, fs.ErrNotExist) {
-		if err := write("CLAUDE.md", []byte(ClaudeMD)); err != nil {
-			return nil, err
+	if in.Skills != nil {
+		plan, err := PlanSkills(dir, in.Skills)
+		if err != nil {
+			return res, err
 		}
-	} else if err != nil {
-		return nil, err
-	}
-
-	for _, t := range Topics {
-		if err := write(".agents/skills/"+t.Name+"/SKILL.md", []byte(RenderSkill(t, in.Report))); err != nil {
-			return nil, err
+		for _, st := range plan {
+			switch st.State {
+			case SkillUserOwned:
+			case SkillRetired:
+				p := filepath.Join(dir, filepath.FromSlash(st.Path))
+				if err := os.Remove(p); err != nil {
+					return res, err
+				}
+				// The directory stays when the user keeps other files in it.
+				_ = os.Remove(filepath.Dir(p))
+				res.Removed = append(res.Removed, st.Path)
+			default:
+				i := slices.IndexFunc(skills, func(s Skill) bool { return s.Name == st.Name })
+				if err := write(st.Path, []byte(RenderSkill(skills[i], in.Report))); err != nil {
+					return res, err
+				}
+			}
 		}
 	}
 
 	oldMCP, err := read(".mcp.json")
 	if err != nil {
-		return nil, err
+		return res, err
 	}
 	mcp, err := MergeMCPConfig(oldMCP)
 	if err != nil {
-		return nil, err
+		return res, err
 	}
 	if err := write(".mcp.json", mcp); err != nil {
-		return nil, err
+		return res, err
 	}
 
 	if in.Docs != nil {
 		ix, err := BuildDocIndex(in.Docs, in.Version)
 		if err != nil {
-			return nil, err
+			return res, err
 		}
 		b, err := json.Marshal(ix)
 		if err != nil {
-			return nil, err
+			return res, err
 		}
 		if err := write(DocsIndexFile, b); err != nil {
-			return nil, err
+			return res, err
 		}
 	}
-	return wrote, nil
+	return res, nil
+}
+
+func loadSkillsFrom(fsys fs.FS) ([]Skill, error) {
+	if fsys == nil {
+		return nil, nil
+	}
+	return LoadSkills(fsys)
 }
 
 // appModules lists the directories under dir/modules that hold a
