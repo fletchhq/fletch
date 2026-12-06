@@ -3,7 +3,7 @@ module github.com/fletchhq/fletch/nock/sqlite
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/nock v0.3.0
+	github.com/fletchhq/fletch/nock v0.4.0
 	modernc.org/sqlite v1.64.0
 )
 

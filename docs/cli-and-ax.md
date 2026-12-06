@@ -6,6 +6,8 @@
 
 `fletch new <name|path> [--dir <path>] [--module <path>] [--fletch-path <checkout>] [--single-config]` writes a runnable modular monolith (see [modules.md](modules.md)). A path such as `./shop` or `/tmp/shop` names the app after its last element and creates it there; use `--dir` when that element is not a valid name. The scaffold includes `AGENTS.md`, skills, and `.mcp.json` (what `fletch ax sync` writes), so agents can work in it at once. It prints the next step (`cd <dir> && go mod tidy && fletch dev`); `go test ./...` runs the tests.
 
+`fletch new <name> --site` writes a static marketing or docs site instead; see [Static site scaffolding](#static-site-scaffolding).
+
 ## fletch build
 
 `fletch build [-o <file>] [--os <goos>] [--arch <goarch>] [--ldflags <flags>] [--tags <tags>] [--skip-assets] [--json]` runs `fletch gen`, builds `resources/` into `public/dist` (`fletch assets build`), and compiles the app with `CGO_ENABLED=0` into one binary, `bin/<app name>` by default. `--os` and `--arch` cross-compile. `--json` prints the binary path, size, duration, and what ran.
@@ -22,7 +24,8 @@
 
 Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 
-- Watches `.go`, `.crest`, `go.mod`, `go.sum`, and `assets/` by polling; no CGO and no external watcher.
+- Watches `.go`, `.crest`, `go.mod`, `go.sum`, `assets/`, and `content/` by polling; no CGO and no external watcher.
+- `content/` change (Markdown and other content files): a `reload` event and no rebuild. Under `fletch dev` (`FLETCH_DEV=1`) a Static content collection reads `content/` from disk and picks up the edit itself.
 - `.go` or `.crest` change: `fletch gen`, `go build` of a new binary, start it on a fresh port, wait until it answers, swap the proxy to it, then stop the old process. Requests that arrive while no app is up wait for the next one instead of failing.
 - CSS change: Tailwind rebuild and a `css` event; the browser swaps stylesheets without a reload.
 - Build failure: every page shows an error overlay with the `.crest` or `.go` position (JSON for non-HTML clients). The next good build clears it.
@@ -301,7 +304,29 @@ Static tools work from source; runtime tools need `fletch dev`, and say so in a 
 fletch new <name> --site
 ```
 
-Writes a marketing or docs site with no database: `content/docs/*.md` (Markdown collection), Crest pages in `modules/site/` and `ui/layouts/`, and `bootstrap/static.go`, which wires `github.com/fletchhq/static` and registers its `export` and `preview` commands. `fletch dev` serves it live, `fletch export` writes `dist/`, and `fletch preview` serves `dist/` with the host's rules. The last export's report is kept at `.fletch/static/last-export.json` and shown in the dev dashboard's Static tab. `--site` cannot be combined with `--template`, `--single-config`, `--js`, or `--pm`.
+Writes a marketing or docs site with no database: `content/docs/*.md` (Markdown collection), Crest pages in `modules/site/` and `ui/layouts/`, and `bootstrap/static.go`, which wires `github.com/fletchhq/static` and registers its `export` and `preview` commands. `fletch dev` serves it live and reloads the browser when `content/` changes, `fletch export` writes `dist/`, and `fletch preview` serves `dist/` with the host's rules. The last export's report is kept at `.fletch/static/last-export.json` and shown in the dev dashboard's Static panel. `--site` cannot be combined with `--template`, `--single-config`, `--js`, or `--pm`.
+
+### fletch export
+
+Export the site to static files for a host:
+
+```sh
+fletch export --target cloudflare --url https://example.com
+```
+
+`fletch export [args...]` builds the app as `fletch build` does, then runs `bin/<app> export [args...]`. Build progress goes to stderr, so stdout carries only the export's own output, and the app's exit code is returned as is. The `export` command comes from `github.com/fletchhq/static`; an app that does not register it has no export.
+
+| Flag | Does |
+| --- | --- |
+| `--out <dir>` | Output directory (default `dist`). |
+| `--target <host>` | `cloudflare` (default), `vercel`, `netlify`, `github-pages`, or `plain`; writes that host's redirect, header, and config files. |
+| `--url <url>` | Public site URL for canonical links, the sitemap, and feeds (default: `static.URL`, then `APP_URL`). |
+| `--backend <url>` | Split deploy: the Fletch backend's origin that Live shells and dynamic routes point at (default: `static.Backend`, then `$FLETCH_BACKEND_URL`). With `--serve`, `auto` starts this app as the backend. |
+| `--verify-backend` | Split deploy: before writing, check over the network that the deployed backend serves this export's contract (`S031`–`S036`). `--require-build-match` turns a build mismatch (`S032`) into an error. |
+| `--verify` | Render every page twice and report differences (`S006`). |
+| `--json` | Print the export report as JSON. |
+
+`./app export --help` lists the rest (`--base`, `--drafts`, `--dry-run`, `--allow`, `--serve`, and the host-specific flags). The app also gets `verify-backend` and `topology` commands for split deploys; see [deployment.md](deployment.md#split-deploy-static-frontend--fletch-backend).
 
 ## Agent Kit Scaffolding
 

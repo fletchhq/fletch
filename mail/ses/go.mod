@@ -2,4 +2,4 @@ module github.com/fletchhq/fletch/mail/ses
 
 go 1.27
 
-require github.com/fletchhq/fletch/mail v0.3.0
+require github.com/fletchhq/fletch/mail v0.4.0

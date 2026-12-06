@@ -59,6 +59,29 @@ After a restart or a lost connection, the client rejoins. A page that implements
 
 `live.WithMaxSessions`, `live.WithMaxDetached`, `live.WithGrace`, `live.WithReplay`, and `live.WithMailbox` bound memory and reconnect behavior.
 
+## Static-frontend Live shells (`WithStaticFrontend`)
+
+Serve Live pages to a static site on another origin, such as one exported with `github.com/fletchhq/static`:
+
+```go
+app := fletch.New(
+	fletch.WithStaticFrontend(fletch.StaticFrontend{
+		Origins: []string{"https://example.com", "https://*.example.pages.dev"},
+		Forms:   []string{"/contact", "/app/*"},
+	}),
+)
+```
+
+- Every page mounted with `MountLive` also answers `GET` and `POST` at `/_fletch/live{path}` (`fletch.LivePrefix`), behind the page's own middleware. The static site serves a session-free shell of the page that joins that endpoint at run time.
+- `GET /_fletch/contract` (`fletch.ContractPath`) serves `app.Contract()`: the protocol, build id, Fletch version, transports, and each Live page's path and template fingerprint. The exporter and `verify-backend` check shells against it.
+- Live endpoints and the contract answer CORS for `Origins`. An origin is exact or a leading-label wildcard (`https://*.example.pages.dev`, subdomains only); `$FLETCH_STATIC_ORIGINS` adds more, comma-separated. `Credentials: true` lets those requests carry the user's cookies.
+- `fletch.CSRF` accepts a cross-origin POST to a Live endpoint or a `Forms` glob by its `Origin` instead of a token, when that origin is allowed. A POST there with no `Origin` and no `Sec-Fetch-Site: same-origin` is refused with 403.
+- Routes behind `auth.OriginProtection` need the same trust: pass `fletch.StaticOrigin` (signature `func(r *http.Request, origin string) bool`) to `auth.OriginProtectionFunc`.
+
+`fletch.BuildID()` names the running build: `$FLETCH_BUILD_ID`, else the binary's VCS revision (`-dirty` when uncommitted), else `unknown`. `fletch.Live` passes it to `live.WithBuildID(...)`, so shells and probe frames carry it and the exporter can warn when the static site and the backend come from different builds. The wire protocol is `live.Protocol` (currently `2`); a join from a runtime on another protocol is refused with `W6015` ("redeploy the static site").
+
+See [deployment.md](deployment.md#split-deploy-static-frontend--fletch-backend) for deploying the two halves.
+
 ## Debugging
 
 - `fletch inspect components --json` lists components.

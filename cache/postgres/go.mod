@@ -3,7 +3,7 @@ module github.com/fletchhq/fletch/cache/postgres
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/cache v0.3.0
+	github.com/fletchhq/fletch/cache v0.4.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

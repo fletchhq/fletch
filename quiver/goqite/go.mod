@@ -3,8 +3,8 @@ module github.com/fletchhq/fletch/quiver/goqite
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/quiver v0.3.0
-	github.com/fletchhq/fletch/quiver/sqlite v0.3.0
+	github.com/fletchhq/fletch/quiver v0.4.0
+	github.com/fletchhq/fletch/quiver/sqlite v0.4.0
 	modernc.org/sqlite v1.64.0
 )
 

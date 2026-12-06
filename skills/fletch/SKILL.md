@@ -14,6 +14,8 @@ This skill routes to one topic skill per task. Read the topic that matches the c
 - Pure Go: `CGO_ENABLED=0`, no Node on the default path.
 - In an app, `AGENTS.md` holds a generated block with the layout, commands, and tools of the Fletch version it pins. `fletch ax sync` rewrites that block and the topic skills under `.agents/skills/`.
 - `fletch docs search "<words>"` searches the docs of the pinned version; `fletch docs show <topic>` prints one.
+- Static sites (`github.com/fletchhq/static`): `fletch new <name> --site` scaffolds one; `fletch dev` reloads on `content/` edits; `fletch export --target <host>` writes `dist/`. See `fletch docs show cli-and-ax`.
+- Split deploy (static site + Fletch backend): `fletch.WithStaticFrontend` serves Live pages at `/_fletch/live/*` to the site's origins; keep `FLETCH_BUILD_ID` (`fletch.BuildID()`) equal on both sides and run `fletch export --verify-backend`. See `fletch docs show deployment`.
 - Before calling a change done: `fletch check --json` and `go test ./...`.
 
 ## Topics

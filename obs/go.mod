@@ -4,11 +4,11 @@ go 1.27
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/fletchhq/fletch/crest v0.3.0
-	github.com/fletchhq/fletch/data v0.3.0
-	github.com/fletchhq/fletch/live v0.3.0
-	github.com/fletchhq/fletch/quiver v0.3.0
-	github.com/fletchhq/fletch/router v0.3.0
+	github.com/fletchhq/fletch/crest v0.4.0
+	github.com/fletchhq/fletch/data v0.4.0
+	github.com/fletchhq/fletch/live v0.4.0
+	github.com/fletchhq/fletch/quiver v0.4.0
+	github.com/fletchhq/fletch/router v0.4.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0

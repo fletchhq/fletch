@@ -159,6 +159,30 @@ Small deployments can run web and worker workloads together on a single instance
 
 Once you run more than one web replica behind a load balancer, configure a shared PubSub backend (`pubsub/postgres`, `pubsub/nats`, or `pubsub/redis`) so Live component updates and domain events propagate across nodes. Run `fletch state plan` in CI to detect Live state schema changes that would force connected clients to remount during a rolling deploy. See [Multi-Node Deployments](multi-node.md) for the full multi-replica topology guide.
 
+## Split Deploy (Static Frontend + Fletch Backend)
+
+A site exported with `github.com/fletchhq/static` can sit on a CDN while its Live pages, forms, and dynamic routes run on a Fletch backend at another origin. Configure the backend with the site's origins:
+
+```go
+fletch.WithStaticFrontend(fletch.StaticFrontend{
+	Origins: []string{"https://example.com"},
+	Forms:   []string{"/contact"},
+})
+```
+
+Deploy the backend first, then export against it and check it before writing:
+
+```sh
+export FLETCH_BUILD_ID=$(git rev-parse --short=12 HEAD)
+./myapp serve   # on the backend, with the same FLETCH_BUILD_ID
+fletch export --backend https://app.example.com --verify-backend --require-build-match
+```
+
+- `WithStaticFrontend` mounts the Live endpoints under `/_fletch/live/` and the contract at `/_fletch/contract`, with CORS and Origin-based CSRF for the listed origins. See [Static-frontend Live shells](live-components.md#static-frontend-live-shells-withstaticfrontend).
+- Set `FLETCH_BUILD_ID` to the same value for the export and the backend. Without it each side falls back to its VCS revision, and a binary built without `.git` (a typical Docker build) reports `unknown`, which skips the check. The exported shells carry the build that rendered them; a mismatch with the running backend is `S032`, a warning unless `--require-build-match`.
+- `--verify-backend` checks the deployed backend over the network (`S031`–`S036`) before writing. `./myapp verify-backend --site-check` repeats the check after the site is live, including the host's proxy rules.
+- `./myapp topology` prints the backend, origins, dynamic paths, proxy rules, and Live shells the export would use.
+
 ## Example Dockerfile
 
 The following two-stage Dockerfile builds a static `CGO_ENABLED=0` binary and copies the binary along with `public/dist`, `config`, and `database/migrations` into a minimal `distroless` image. Swap the runtime base to `alpine` if you need a shell inside the container.
