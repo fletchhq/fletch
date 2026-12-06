@@ -734,6 +734,60 @@ func TestDevAssetsFallThroughToTheApp(t *testing.T) {
 	}
 }
 
+func TestDevContentChangeReloadsWithoutRebuild(t *testing.T) {
+	fb := &fakeBuild{}
+	s, ts := newTestDev(t, fb, nil)
+	events := sse(t, ts.URL)
+	s.rebuild(t.Context())
+	expectEvent(t, events, "reload")
+	running := current(s)
+	builds := fb.n
+
+	s.changed(t.Context(), []string{"content/posts/hello.md"})
+	if e := expectEvent(t, events, "reload"); !slices.Equal(e.Paths, []string{"content/posts/hello.md"}) {
+		t.Fatalf("reload event %+v", e)
+	}
+	if current(s) != running || fb.n != builds {
+		t.Fatal("a content change rebuilt or restarted the app")
+	}
+
+	s.changed(t.Context(), []string{"content/a.md", "main.go"})
+	expectEvent(t, events, "reload")
+	if fb.n != builds+1 || current(s) == running {
+		t.Fatalf("a .go change with content did not rebuild: builds %d", fb.n)
+	}
+	select {
+	case e := <-events:
+		t.Fatalf("extra event %+v", e)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestWatchedFileCoversContent(t *testing.T) {
+	for rel, want := range map[string]bool{
+		"content/posts/a.md": true, "content/data.yaml": true, "content/img/x.png": true,
+		"contents/a.md": false, "docs/a.md": false, "main.go": true, "page.crest": true,
+	} {
+		if watchedFile(rel) != want {
+			t.Errorf("watchedFile(%q) = %v, want %v", rel, !want, want)
+		}
+	}
+}
+
+func TestWatcherScanSeesContent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "content"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := newWatcher(dir)
+	if err := os.WriteFile(filepath.Join(dir, "content", "a.md"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.scan(); !slices.Equal(got, []string{"content/a.md"}) {
+		t.Fatalf("scan = %v", got)
+	}
+}
+
 func TestWatchedFileCoversResources(t *testing.T) {
 	for rel, want := range map[string]bool{
 		"resources/css/app.css": true, "resources/js/app.js": true, "resources/gen/x.svg": false, "assets/css/app.css": true,

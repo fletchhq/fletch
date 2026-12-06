@@ -314,16 +314,19 @@ func (s *devServer) fail(diags []ax.Diagnostic) {
 }
 
 // changed reacts to changed files: assets first, since a CSS swap needs no
-// restart, then a rebuild for Go, template, and module changes. A change to
+// restart, then a rebuild for Go, template, and module changes; a content file change
+// only reloads the browser. A change to
 // the static text of templates alone is patched into the page instead.
 func (s *devServer) changed(ctx context.Context, paths []string) {
 	if s.swapStatics(ctx, paths) {
 		return
 	}
-	var assetPaths []string
+	var assetPaths, contentPaths []string
 	rebuild := false
 	for _, p := range paths {
 		switch {
+		case isContentFile(p):
+			contentPaths = append(contentPaths, p)
 		case strings.HasPrefix(p, "assets/"), strings.HasPrefix(p, "resources/"):
 			assetPaths = append(assetPaths, p)
 		case strings.HasSuffix(p, ".crest"):
@@ -342,6 +345,10 @@ func (s *devServer) changed(ctx context.Context, paths []string) {
 	}
 	if rebuild {
 		s.rebuild(ctx)
+		return
+	}
+	if len(contentPaths) > 0 {
+		s.hub.broadcast(devEvent{Type: "reload", Paths: contentPaths})
 	}
 }
 

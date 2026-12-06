@@ -36,8 +36,8 @@ func newWatcher(root string) *watcher {
 }
 
 // watchedFile reports whether rel, a slash path under the app root, can
-// affect the dev app: Go sources, templates, go.mod and go.sum, and
-// assets. Generated _crest.go, _bind.go, and fletch_json.go files, tests,
+// affect the dev app: Go sources, templates, go.mod and go.sum,
+// assets, and content files. Generated _crest.go, _bind.go, and fletch_json.go files, tests,
 // and plugin artifacts in assets/gen are written by the build itself.
 func watchedFile(rel string) bool {
 	switch {
@@ -45,7 +45,7 @@ func watchedFile(rel string) bool {
 		return true
 	case strings.HasPrefix(rel, "assets/gen/"), strings.HasPrefix(rel, "resources/gen/"):
 		return false
-	case strings.HasPrefix(rel, "assets/"), strings.HasPrefix(rel, "resources/"):
+	case strings.HasPrefix(rel, "assets/"), strings.HasPrefix(rel, "resources/"), isContentFile(rel):
 		return true
 	case strings.HasSuffix(rel, ".crest"):
 		return true
@@ -54,6 +54,11 @@ func watchedFile(rel string) bool {
 	}
 	return false
 }
+
+// isContentFile reports whether rel, a slash path under the app root, is a
+// content file: anything under content/. A change to one reloads the browser
+// without rebuilding the app.
+func isContentFile(rel string) bool { return strings.HasPrefix(rel, "content/") }
 
 // scan returns the paths, relative to the root, that were added, removed,
 // or changed since the last scan.
