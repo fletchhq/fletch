@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/quivertest"
-	"github.com/fletchhq/fletch/quiver/sqs"
+	"fletch.page/quiver"
+	"fletch.page/quiver/quivertest"
+	"fletch.page/quiver/sqs"
 	_ "modernc.org/sqlite"
 )
 

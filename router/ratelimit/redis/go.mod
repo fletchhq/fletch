@@ -1,10 +1,10 @@
-module github.com/fletchhq/fletch/router/ratelimit/redis
+module fletch.page/router/ratelimit/redis
 
 go 1.27
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
-	github.com/fletchhq/fletch/router v0.4.0
+	fletch.page/router v0.5.0
 	github.com/redis/go-redis/v9 v9.24.1
 )
 

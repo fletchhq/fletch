@@ -12,13 +12,13 @@ import (
 
 // CoreModule is Fletch's own module. Its docs keep unprefixed topic names
 // and its skills come from the skills tree of SyncInput.Skills.
-const CoreModule = "github.com/fletchhq/fletch"
+const CoreModule = "fletch.page"
 
 // Source is a Go module other than Fletch whose docs/ and skills/
 // directories `fletch ax sync`, `fletch docs`, and `fletch mcp` serve beside
 // Fletch's own: sight, aikit, domains, tally, and any later module.
 type Source struct {
-	// Module is the module path, such as "github.com/fletchhq/sight".
+	// Module is the module path, such as "fletch.page/sight".
 	Module string
 	// Version is the version the app resolves, empty for a local replace.
 	Version string
@@ -32,7 +32,7 @@ var majorSuffix = regexp.MustCompile(`^v[0-9]+$`)
 
 // DocPrefix is the topic prefix of the source's docs: the last element of
 // its module path, skipping a /vN suffix ("sight" for
-// github.com/fletchhq/sight).
+// fletch.page/sight).
 func (s Source) DocPrefix() string {
 	elems := strings.Split(s.Module, "/")
 	last := elems[len(elems)-1]

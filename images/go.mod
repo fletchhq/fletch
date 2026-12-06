@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch/images
+module fletch.page/images
 
 go 1.27
 

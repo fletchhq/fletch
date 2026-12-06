@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/ax"
+	"fletch.page/router"
 )
 
 func hostApp(opts ...router.Option) *App {

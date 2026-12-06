@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/plugin"
 )
 
 func crestModuleDir(t *testing.T) string {
@@ -30,7 +30,7 @@ func crestModuleDir(t *testing.T) string {
 func writeModule(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	files["go.mod"] = "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/crest v0.0.0\n\nreplace github.com/fletchhq/fletch/crest => " + crestModuleDir(t) + "\n"
+	files["go.mod"] = "module example.com/app\n\ngo 1.27\n\nrequire fletch.page/crest v0.0.0\n\nreplace fletch.page/crest => " + crestModuleDir(t) + "\n"
 	for name, src := range files {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -61,7 +61,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 type Task struct {
@@ -132,8 +132,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest"
+	"fletch.page/crest/slot"
 )
 
 func newBoard() *Board {
@@ -222,7 +222,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/fletchhq/fletch/crest"
+	"fletch.page/crest"
 )
 
 func Img(ctx context.Context, src string, size int) crest.Component {

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 )
 
 const wait = 15 * time.Second

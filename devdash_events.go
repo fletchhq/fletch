@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 )
 
 // pubsubRingSize is how many pub/sub events the Events panel keeps.

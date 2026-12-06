@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
+	"fletch.page/ax"
+	"fletch.page/crest/slot"
+	"fletch.page/live"
 )
 
 type fakePanel struct {

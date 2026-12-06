@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/live"
+	"fletch.page/live/client"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/live/client"
 )
 
 type gatePage struct {

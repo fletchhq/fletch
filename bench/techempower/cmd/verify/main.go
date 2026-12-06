@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"fletch.page/bench/techempower/tfb"
 	"github.com/jackc/pgx/v5"
 )
 

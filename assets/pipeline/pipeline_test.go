@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/assets"
+	"fletch.page/assets"
 )
 
 type copyTransformer struct{}

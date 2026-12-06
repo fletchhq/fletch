@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/data/sqlite"
+	"fletch.page/ax"
+	"fletch.page/data/sqlite"
 )
 
 func TestDevAXSchemaAndDBConnections(t *testing.T) {

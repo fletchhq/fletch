@@ -1,6 +1,6 @@
 # Alpine.js & Live Interactivity
 
-The `github.com/fletchhq/fletch/alpine` package embeds official Alpine.js 3.17.6 (both `@alpinejs/csp` and standard `alpinejs`, MIT licensed) along with the `$fletch` Live bridge plugin. No Node.js, npm, or external CDN is required. Assets are served under `alpine.Prefix` (`/_fletch/alpine/<name>.<hash>.js`) with content-hashed URLs and CSP nonces from `router/secure`.
+The `fletch.page/alpine` package embeds official Alpine.js 3.17.6 (both `@alpinejs/csp` and standard `alpinejs`, MIT licensed) along with the `$fletch` Live bridge plugin. No Node.js, npm, or external CDN is required. Assets are served under `alpine.Prefix` (`/_fletch/alpine/<name>.<hash>.js`) with content-hashed URLs and CSP nonces from `router/secure`.
 
 Alpine is strictly opt-in. An application that omits `fletch.WithAlpine` mounts no `/_fletch/alpine/*` routes and links none of the embedded Alpine scripts into its binary.
 
@@ -36,9 +36,9 @@ Add `alpine.Element()` to the element list in `fletch.plugins.go`, next to the s
 package main
 
 import (
-	"github.com/fletchhq/fletch/cmd/fletchbuild"
-	"github.com/fletchhq/fletch/elements/alpine"
-	"github.com/fletchhq/fletch/elements/icon"
+	"fletch.page/cmd/fletchbuild"
+	"fletch.page/elements/alpine"
+	"fletch.page/elements/icon"
 )
 
 func main() {
@@ -240,7 +240,7 @@ To prevent script injection, Crest blocks dynamic Go expressions inside Alpine d
 
 ## Standalone Usage Without the `fletch` Meta-Module
 
-Applications using `crest`, `router`, and `live` directly without `github.com/fletchhq/fletch` can wire the Alpine bundle manually:
+Applications using `crest`, `router`, and `live` directly without `fletch.page` can wire the Alpine bundle manually:
 
 ```go
 b := alpine.New() // or alpine.New(alpine.Standard())
@@ -257,7 +257,7 @@ ctx = alpinert.WithTags(ctx, func(ctx context.Context, mode string) (string, err
 })
 ```
 
-`alpinert` is `github.com/fletchhq/fletch/elements/alpine/rt`. Its `TagsFunc` receives the render context and the `mode` attribute of `<f:alpine />` as a string (`""`, `"csp"`, or `"standard"`); convert it to `alpine.Mode` for `Bundle.Tags`. `nonce` is the CSP nonce of the current request.
+`alpinert` is `fletch.page/elements/alpine/rt`. Its `TagsFunc` receives the render context and the `mode` attribute of `<f:alpine />` as a string (`""`, `"csp"`, or `"standard"`); convert it to `alpine.Mode` for `Bundle.Tags`. `nonce` is the CSP nonce of the current request.
 
 When mounting standalone Live components, pass `live.WithSignalNames(...)` so Live writes `data-f-signals` on the root element for `$fletch.signal` lookups.
 

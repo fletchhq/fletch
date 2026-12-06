@@ -1,5 +1,5 @@
-module github.com/fletchhq/fletch/crest/tools
+module fletch.page/crest/tools
 
 go 1.27
 
-require github.com/fletchhq/fletch/crest v0.4.0
+require fletch.page/crest v0.5.0

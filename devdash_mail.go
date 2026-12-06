@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 )
 
 // dashMail is one sent message in the mail panel, newest first. Its

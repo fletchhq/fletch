@@ -8,14 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/sqlite"
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/auth"
+	"fletch.page/cache"
+	"fletch.page/images"
+	"fletch.page/mail"
+	"fletch.page/pubsub"
+	"fletch.page/quiver"
+	"fletch.page/quiver/sqlite"
+	"fletch.page/storage"
 )
 
 // The defaults of every subsystem. None does I/O until first use: disk

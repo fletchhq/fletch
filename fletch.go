@@ -27,35 +27,35 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fletchhq/fletch/alpine"
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/audit"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/config"
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/data"
-	alpinert "github.com/fletchhq/fletch/elements/alpine/rt"
-	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
-	imgrt "github.com/fletchhq/fletch/elements/img/rt"
-	"github.com/fletchhq/fletch/httpengine"
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/live/client"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/nock/migrate"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/alpine"
+	"fletch.page/assets"
+	"fletch.page/audit"
+	"fletch.page/auth"
+	"fletch.page/ax"
+	"fletch.page/cache"
+	"fletch.page/cli"
+	"fletch.page/config"
+	"fletch.page/crest"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/slot"
+	"fletch.page/data"
+	alpinert "fletch.page/elements/alpine/rt"
+	csrfrt "fletch.page/elements/csrf/rt"
+	imgrt "fletch.page/elements/img/rt"
+	"fletch.page/httpengine"
+	"fletch.page/images"
+	"fletch.page/live"
+	"fletch.page/live/client"
+	"fletch.page/mail"
+	"fletch.page/nock/migrate"
+	"fletch.page/pubsub"
+	"fletch.page/quiver"
+	"fletch.page/router"
+	"fletch.page/storage"
 )
 
 // Version is the Fletch version reported by fletch ax inspect.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 type (
 	// Ctx is the per-request context of a route handler.
@@ -225,7 +225,7 @@ func WithPubSub(b pubsub.Broker) Option { return func(a *App) { a.pubsub = b } }
 func WithMailer(m mail.Mailer) Option { return func(a *App) { a.mailer = m } }
 
 // Observability is a tracing and metrics provider, such as the one in
-// github.com/fletchhq/fletch/obs. Its methods use only types of the
+// fletch.page/obs. Its methods use only types of the
 // standard library and the leaf modules, so fletch itself does not depend
 // on OpenTelemetry or Prometheus.
 type Observability interface {

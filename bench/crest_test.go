@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
 )
 
 const views = 50
@@ -21,7 +21,7 @@ const viewGoHead = `package views
 import (
 	"context"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 type Task struct {

@@ -3,7 +3,7 @@
 // preset name means the same sizes at build time and at run time.
 package presets
 
-import "github.com/fletchhq/fletch/images"
+import "fletch.page/images"
 
 // All lists every preset.
 var All = []images.Preset{

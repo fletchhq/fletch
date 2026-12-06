@@ -20,8 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
 )
 
 type host struct {

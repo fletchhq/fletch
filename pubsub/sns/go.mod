@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch/pubsub/sns
+module fletch.page/pubsub/sns
 
 go 1.27
 
@@ -6,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/service/sns v1.48.3
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.3
-	github.com/fletchhq/fletch/pubsub v0.4.0
+	fletch.page/pubsub v0.5.0
 	modernc.org/sqlite v1.64.0
 )
 

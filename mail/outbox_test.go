@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	fmail "github.com/fletchhq/fletch/mail"
+	fmail "fletch.page/mail"
 )
 
 func TestOutboxEntries(t *testing.T) {

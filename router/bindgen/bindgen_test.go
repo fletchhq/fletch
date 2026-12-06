@@ -14,7 +14,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 type ListTasks struct {
@@ -55,7 +55,7 @@ type NotAnInput struct{ X int ` + "`query:\"x\"`" + ` }
 
 const sortGo = `package api
 
-import "github.com/fletchhq/fletch/router"
+import "fletch.page/router"
 
 type Sort struct {
 	router.Public
@@ -71,7 +71,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 func serve(r *router.Router, method, target, ct, body string) (int, string) {
@@ -121,7 +121,7 @@ func TestGenerate(t *testing.T) {
 	routerDir, _ := filepath.Abs("..")
 	mod := t.TempDir()
 	for name, src := range map[string]string{
-		"go.mod":            "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/router v0.0.0\n\nreplace github.com/fletchhq/fletch/router => " + routerDir + "\n",
+		"go.mod":            "module example.com/app\n\ngo 1.27\n\nrequire fletch.page/router v0.0.0\n\nreplace fletch.page/router => " + routerDir + "\n",
 		"api/tasks.go":      tasksGo,
 		"api/sort.go":       sortGo,
 		"api/tasks_test.go": tasksTest,
@@ -178,7 +178,7 @@ func TestGenerateRejectsUnsupportedTypes(t *testing.T) {
 
 const formGo = `package forms
 
-import "github.com/fletchhq/fletch/router"
+import "fletch.page/router"
 
 type Settings struct {
 	router.Public
@@ -205,7 +205,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 func TestGeneratedMatchesBindStruct(t *testing.T) {
@@ -249,7 +249,7 @@ func TestGeneratedFormBindingMatchesBindStruct(t *testing.T) {
 	routerDir, _ := filepath.Abs("..")
 	mod := t.TempDir()
 	for name, src := range map[string]string{
-		"go.mod":              "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/router v0.0.0\n\nreplace github.com/fletchhq/fletch/router => " + routerDir + "\n",
+		"go.mod":              "module example.com/app\n\ngo 1.27\n\nrequire fletch.page/router v0.0.0\n\nreplace fletch.page/router => " + routerDir + "\n",
 		"forms/forms.go":      formGo,
 		"forms/forms_test.go": formTest,
 	} {

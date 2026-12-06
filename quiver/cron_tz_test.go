@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/quiver"
 )
 
 func TestCronInFollowsDenverAcrossDaylightSaving(t *testing.T) {

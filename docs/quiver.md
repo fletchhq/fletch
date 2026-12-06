@@ -1,6 +1,6 @@
 # Quiver v2
 
-Quiver is Fletch's job queue and works without Fletch: `github.com/fletchhq/fletch/quiver` is stdlib-only, and each storage backend is a module of its own. This page is the reference; [jobs-and-schedule.md](jobs-and-schedule.md) is the short app-level guide.
+Quiver is Fletch's job queue and works without Fletch: `fletch.page/quiver` is stdlib-only, and each storage backend is a module of its own. This page is the reference; [jobs-and-schedule.md](jobs-and-schedule.md) is the short app-level guide.
 
 | Module | Storage | Notes |
 |---|---|---|
@@ -129,4 +129,4 @@ Each named queue keeps its configured concurrency, or the default concurrency wh
 
 ## Moving from goqite
 
-Change the import to `github.com/fletchhq/fletch/quiver/sqlite` and `goqite.New` to `sqlite.New`. The tables and v1 rows are unchanged and upgraded in place. The provider name in `fletch ax inspect` is now `quiver.sqlite`.
+Change the import to `fletch.page/quiver/sqlite` and `goqite.New` to `sqlite.New`. The tables and v1 rows are unchanged and upgraded in place. The provider name in `fletch ax inspect` is now `quiver.sqlite`.

@@ -12,7 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 
-	"github.com/fletchhq/fletch/config"
+	"fletch.page/config"
 )
 
 // SSMClient is the part of *ssm.Client the SSM provider uses.

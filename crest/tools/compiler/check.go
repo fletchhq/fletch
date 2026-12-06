@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/plugin"
 )
 
 // Check compiles the templates in dirs and, for each directory whose

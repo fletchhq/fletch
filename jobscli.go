@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/ax"
+	"fletch.page/cli"
+	"fletch.page/quiver"
 )
 
 func jobsUsageError(format string, args ...any) error {

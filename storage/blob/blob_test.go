@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/storage/blob"
+	"fletch.page/quiver"
+	"fletch.page/storage"
+	"fletch.page/storage/blob"
 	_ "modernc.org/sqlite"
 )
 

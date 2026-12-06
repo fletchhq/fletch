@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 type optsIn struct{ router.Public }

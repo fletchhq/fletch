@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/plugin"
 )
 
 const viewGo = "package views\n\ntype View struct {\n\tTitle string\n\tName  string\n\tItems []string\n}\n"

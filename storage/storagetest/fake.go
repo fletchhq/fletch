@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 // FakeStore is an in-memory store with assertions for tests.

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 // The IR sits between the template tree and codegen. Every node knows how
@@ -305,11 +305,11 @@ func isComponentTag(tag string) bool {
 // builtinElements maps each built-in f: tag to the registration that
 // provides it.
 var builtinElements = map[string]string{
-	"f:img":      "img.Element() from github.com/fletchhq/fletch/elements/img",
-	"f:icon":     "icon.Element() from github.com/fletchhq/fletch/elements/icon",
-	"f:markdown": "markdown.Element() from github.com/fletchhq/fletch/elements/markdown",
-	"f:csrf":     "csrf.Element() from github.com/fletchhq/fletch/elements/csrf",
-	"f:alpine":   "alpine.Element() from github.com/fletchhq/fletch/elements/alpine",
+	"f:img":      "img.Element() from fletch.page/elements/img",
+	"f:icon":     "icon.Element() from fletch.page/elements/icon",
+	"f:markdown": "markdown.Element() from fletch.page/elements/markdown",
+	"f:csrf":     "csrf.Element() from fletch.page/elements/csrf",
+	"f:alpine":   "alpine.Element() from fletch.page/elements/alpine",
 }
 
 // unregisteredElement reports an f: tag that no plugin claims, which would

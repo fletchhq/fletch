@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/examples/taskflow/app/data"
-	taskdb "github.com/fletchhq/fletch/examples/taskflow/db"
-	"github.com/fletchhq/fletch/testkit"
+	"fletch.page/examples/taskflow/app/data"
+	taskdb "fletch.page/examples/taskflow/db"
+	"fletch.page/testkit"
 )
 
 func TestQueries(t *testing.T) {

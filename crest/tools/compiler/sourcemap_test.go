@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const segView = "package views\n\nimport \"github.com/fletchhq/fletch/crest/slot\"\n\ntype Seg struct {\n\tName  string\n\tCls   string\n\tItems []string\n\tOpen  slot.Local[bool]\n}\n\nfunc (s *Seg) Save(ctx any) error { return nil }\n"
+const segView = "package views\n\nimport \"fletch.page/crest/slot\"\n\ntype Seg struct {\n\tName  string\n\tCls   string\n\tItems []string\n\tOpen  slot.Local[bool]\n}\n\nfunc (s *Seg) Save(ctx any) error { return nil }\n"
 
 const segCrest = "<div title={s.Cls}>\n  <p>{s.Name + \"!\"}</p>\n  {if $open && s.Name != \"\"}<b>{len(s.Items)}</b>{/if}\n  {for _, it := range s.Items key it}<i>{it}</i>{/for}\n  <button on:click={s.Save}>save</button>\n</div>\n"
 

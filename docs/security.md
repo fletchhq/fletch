@@ -41,7 +41,7 @@ Tests: `TestSidIDMustBeCanonical` in `live/security_test.go`, `TestSessionBindin
   - there is no `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, or `X-Real-IP` header.
 
   `fletch dev` calls the app directly and sends none of these headers.
-- The dev socket is a Unix socket in `os.TempDir()`, at a path derived from the app path, with permissions from the umask. On macOS the temp dir is per user. On Linux `/tmp` is shared, so another local user can see the path. Mode `0600`, or a per-user directory, would close that. This is a follow-up in `cmd/fletch`.
+- The dev socket is a Unix socket in `os.TempDir()`, at a path derived from the app path, with permissions from the umask. On macOS the temp dir is per user. On Linux `/tmp` is shared, so another local user can see the path. Mode `0600`, or a per-user directory, would close that. This is a follow-up in `cmd/fletch/runner`.
 
 Test: `TestDevAXRefusesRebindingBrowsersAndProxies` in `devax_test.go`.
 

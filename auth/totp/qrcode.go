@@ -1,6 +1,6 @@
 package totp
 
-import "github.com/fletchhq/fletch/auth/totp/qr"
+import "fletch.page/auth/totp/qr"
 
 // QRCodeSVG renders uri, usually from URI, as an SVG QR code at error
 // correction level M, titled "Scan with your authenticator app". The SVG

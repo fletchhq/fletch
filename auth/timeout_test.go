@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 type testClock struct {

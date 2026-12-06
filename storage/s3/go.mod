@@ -1,5 +1,5 @@
-module github.com/fletchhq/fletch/storage/s3
+module fletch.page/storage/s3
 
 go 1.27
 
-require github.com/fletchhq/fletch/storage v0.4.0
+require fletch.page/storage v0.5.0

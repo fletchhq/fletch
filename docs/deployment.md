@@ -46,7 +46,7 @@ package bootstrap
 import (
 	"io/fs"
 
-	"github.com/fletchhq/fletch/assets"
+	"fletch.page/assets"
 
 	"myapp/public"
 )
@@ -161,7 +161,7 @@ Once you run more than one web replica behind a load balancer, configure a share
 
 ## Split Deploy (Static Frontend + Fletch Backend)
 
-A site exported with `github.com/fletchhq/static` can sit on a CDN while its Live pages, forms, and dynamic routes run on a Fletch backend at another origin. Configure the backend with the site's origins:
+A site exported with `fletch.page/static` can sit on a CDN while its Live pages, forms, and dynamic routes run on a Fletch backend at another origin. Configure the backend with the site's origins:
 
 ```go
 fletch.WithStaticFrontend(fletch.StaticFrontend{
@@ -196,7 +196,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN go install github.com/fletchhq/fletch/cmd/fletch@latest
+RUN go install fletch.page/fletch@latest
 RUN fletch build --os linux --arch amd64 --ldflags "-s -w" -o /out/myapp
 
 FROM gcr.io/distroless/static-debian12:nonroot

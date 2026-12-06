@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -46,7 +47,7 @@ func dump(ctx context.Context, values []any) {
 	pc, file, line, _ := runtime.Caller(2)
 	fn := ""
 	if f := runtime.FuncForPC(pc); f != nil {
-		fn = f.Name()
+		fn = strings.ReplaceAll(f.Name(), "%2e", ".")
 	}
 	reqID := ""
 	if ctx != nil {

@@ -13,8 +13,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 // Compiler compiles templates with a fixed set of plugins.

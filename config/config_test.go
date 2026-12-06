@@ -14,7 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fletchhq/fletch/config"
+	"fletch.page/config"
 )
 
 func writeFiles(t *testing.T, root string, files map[string]string) {

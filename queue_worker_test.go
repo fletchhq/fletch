@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/data/sqlite"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/data/sqlite"
+	"fletch.page/quiver"
+	"fletch.page/router"
 )
 
 type workerPing struct{}

@@ -1,11 +1,11 @@
-module github.com/fletchhq/fletch/config/aws
+module fletch.page/config/aws
 
 go 1.27
 
 require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.3
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.3
-	github.com/fletchhq/fletch/config v0.4.0
+	fletch.page/config v0.5.0
 )
 
 require (

@@ -12,10 +12,10 @@ List plugins in `fletch.plugins.go` at the app root:
 package main
 
 import (
-	"github.com/fletchhq/fletch/cmd/fletchbuild"
-	"github.com/fletchhq/fletch/elements/icon"
-	"github.com/fletchhq/fletch/elements/img"
-	"github.com/fletchhq/fletch/elements/markdown"
+	"fletch.page/cmd/fletchbuild"
+	"fletch.page/elements/icon"
+	"fletch.page/elements/img"
+	"fletch.page/elements/markdown"
 )
 
 func main() {
@@ -50,7 +50,7 @@ Every attribute takes a literal or a Go expression:
 
 - All constant (a literal, or a constant expression such as `{2}`): the SVG is inlined at build time, and an unknown name fails the build (W0340).
 - `name` constant, another attribute a Go expression: the name is still checked at build time; the SVG read then is rendered through `iconset.Source` with the runtime values.
-- `name` a Go expression: the icon is looked up when the page renders, in the set the app installs once at startup with `github.com/fletchhq/fletch/elements/icon/iconset`:
+- `name` a Go expression: the icon is looked up when the page renders, in the set the app installs once at startup with `fletch.page/elements/icon/iconset`:
 
 ```go
 //go:embed assets/icons

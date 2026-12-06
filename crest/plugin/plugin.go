@@ -7,7 +7,7 @@ import (
 	"context"
 	goast "go/ast"
 
-	"github.com/fletchhq/fletch/crest/ast"
+	"fletch.page/crest/ast"
 )
 
 // ElementPlugin compiles one element tag (or tag prefix).

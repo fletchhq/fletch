@@ -10,8 +10,8 @@ import (
 
 	"database/sql"
 
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/data/postgres"
+	"fletch.page/data"
+	"fletch.page/data/postgres"
 )
 
 func TestOpenDoesNoIOAndRedacts(t *testing.T) {

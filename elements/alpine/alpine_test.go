@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
-	"github.com/fletchhq/fletch/elements/alpine"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
+	"fletch.page/elements/alpine"
 )
 
 func compile(t *testing.T, crest string) *compiler.Output {
@@ -50,7 +50,7 @@ func TestAlpineCompilesToRuntimeCall(t *testing.T) {
 	}
 	code := string(out.Code)
 	for _, want := range []string{
-		`"github.com/fletchhq/fletch/elements/alpine/rt"`,
+		`"fletch.page/elements/alpine/rt"`,
 		`alpinert.Tags("")`,
 		`alpinert.Tags("standard")`,
 		`alpinert.Tags("csp")`,
@@ -86,7 +86,7 @@ func TestUnregisteredAlpineNamesItsPlugin(t *testing.T) {
 	for _, d := range outs[0].Diagnostics {
 		msgs = append(msgs, d.Message)
 	}
-	if !strings.Contains(strings.Join(msgs, "\n"), "github.com/fletchhq/fletch/elements/alpine") {
+	if !strings.Contains(strings.Join(msgs, "\n"), "fletch.page/elements/alpine") {
 		t.Fatalf("diagnostics: %v", msgs)
 	}
 }

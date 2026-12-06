@@ -15,7 +15,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fletchhq/fletch/data"
+	"fletch.page/data"
 )
 
 // requestIDHeaderKey is RequestIDHeader in canonical form, for direct

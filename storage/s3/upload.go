@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 var _ storage.UploadSigner = (*Store)(nil)

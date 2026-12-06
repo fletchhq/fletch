@@ -6,8 +6,8 @@
 //	package main
 //
 //	import (
-//		"github.com/fletchhq/fletch/cmd/fletchbuild"
-//		"github.com/fletchhq/fletch/elements/icon"
+//		"fletch.page/cmd/fletchbuild"
+//		"fletch.page/elements/icon"
 //	)
 //
 //	func main() { fletchbuild.Main(fletchbuild.Elements(icon.Element())) }
@@ -16,8 +16,8 @@
 package fletchbuild
 
 import (
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compilerhost"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compilerhost"
 )
 
 // Option configures the compiler.

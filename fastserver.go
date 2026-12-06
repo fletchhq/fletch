@@ -10,8 +10,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fletchhq/fletch/httpengine"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/httpengine"
+	"fletch.page/router"
 )
 
 // WithFastServer serves the app with httpengine instead of net/http's

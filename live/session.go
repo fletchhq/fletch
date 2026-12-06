@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"fletch.page/crest/slot"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
 )
 
 const replayBytes = 256 << 10

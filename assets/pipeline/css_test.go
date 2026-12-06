@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/assets/pipeline"
+	"fletch.page/assets/pipeline"
 )
 
 func transformCSS(t *testing.T, src fstest.MapFS, logical string, mode pipeline.Mode) (string, error) {

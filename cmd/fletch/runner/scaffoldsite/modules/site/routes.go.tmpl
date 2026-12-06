@@ -1,0 +1,15 @@
+package site
+
+import (
+	"net/http"
+
+	"fletch.page"
+	"fletch.page/router"
+)
+
+func (m *Module) routes(a *fletch.App) {
+	r := a.Router()
+	r.Handle(http.MethodGet, "/", http.HandlerFunc(m.home), router.WithName("home"))
+	r.Handle(http.MethodGet, "/docs/{slug...}", http.HandlerFunc(m.doc), router.WithName("docs.show"))
+	r.Handle(http.MethodGet, "/not-found", http.HandlerFunc(m.notFound), router.WithName("not-found"))
+}

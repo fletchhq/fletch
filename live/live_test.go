@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
+	"fletch.page/live"
+	"fletch.page/live/client"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/live/client"
 )
 
 // page is written in the shape crest gen emits for a view with a counter,

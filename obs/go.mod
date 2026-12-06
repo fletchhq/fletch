@@ -1,14 +1,14 @@
-module github.com/fletchhq/fletch/obs
+module fletch.page/obs
 
 go 1.27
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/fletchhq/fletch/crest v0.4.0
-	github.com/fletchhq/fletch/data v0.4.0
-	github.com/fletchhq/fletch/live v0.4.0
-	github.com/fletchhq/fletch/quiver v0.4.0
-	github.com/fletchhq/fletch/router v0.4.0
+	fletch.page/crest v0.5.0
+	fletch.page/data v0.5.0
+	fletch.page/live v0.5.0
+	fletch.page/quiver v0.5.0
+	fletch.page/router v0.5.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0

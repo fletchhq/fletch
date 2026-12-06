@@ -7,9 +7,9 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/fletchhq/fletch/bench/techempower/internal/serve"
-	"github.com/fletchhq/fletch/bench/techempower/refapps/pgstore"
-	"github.com/fletchhq/fletch/bench/techempower/refapps/stdhandlers"
+	"fletch.page/bench/techempower/internal/serve"
+	"fletch.page/bench/techempower/refapps/pgstore"
+	"fletch.page/bench/techempower/refapps/stdhandlers"
 	"github.com/go-chi/chi/v5"
 )
 

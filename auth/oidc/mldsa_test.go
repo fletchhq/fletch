@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func newMLDSAKey(t *testing.T, kid, alg string) testKey {

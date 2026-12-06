@@ -14,7 +14,7 @@ import (
 )
 
 // ScopeName is the instrumentation scope of every span obs starts.
-const ScopeName = "github.com/fletchhq/fletch/obs"
+const ScopeName = "fletch.page/obs"
 
 type config struct {
 	tp            trace.TracerProvider

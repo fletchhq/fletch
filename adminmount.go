@@ -7,21 +7,21 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/fletchhq/fletch/alpine"
-	"github.com/fletchhq/fletch/audit"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/alpine"
+	"fletch.page/audit"
+	"fletch.page/auth"
+	"fletch.page/ax"
+	"fletch.page/images"
+	"fletch.page/live"
+	"fletch.page/nock"
+	"fletch.page/pubsub"
+	"fletch.page/quiver"
+	"fletch.page/router"
+	"fletch.page/storage"
 )
 
 // AdminHost is what MountAdmin hands a panel. sight.Host, from
-// github.com/fletchhq/sight, is the same interface literal, so the two types
+// fletch.page/sight, is the same interface literal, so the two types
 // are identical without either module importing the other.
 type AdminHost = interface {
 	NockDB() nock.DB
@@ -34,7 +34,7 @@ type AdminHost = interface {
 	Broker() pubsub.Broker
 }
 
-// AdminPanel is satisfied by *sight.Panel from github.com/fletchhq/sight.
+// AdminPanel is satisfied by *sight.Panel from fletch.page/sight.
 type AdminPanel interface {
 	Path() string
 	Handler() http.Handler

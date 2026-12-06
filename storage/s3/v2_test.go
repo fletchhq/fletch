@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/storage/storagetest"
+	"fletch.page/storage"
+	"fletch.page/storage/storagetest"
 )
 
 func newV2(t *testing.T, opts ...Option) (*fakeS3, *Store) {

@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/router
+module fletch.page/router
 
 go 1.27

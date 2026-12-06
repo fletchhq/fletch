@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )

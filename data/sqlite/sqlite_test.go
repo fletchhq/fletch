@@ -9,8 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/data/sqlite"
+	"fletch.page/data"
+	"fletch.page/data/sqlite"
 )
 
 var migrations = fstest.MapFS{

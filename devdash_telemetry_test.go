@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/cache"
+	"fletch.page/mail"
+	"fletch.page/nock"
+	"fletch.page/quiver"
+	"fletch.page/router"
 )
 
 func TestQueryShape(t *testing.T) {
@@ -66,7 +66,7 @@ func TestExplainable(t *testing.T) {
 const sampleStack = `goroutine 184 [running]:
 runtime/debug.Stack()
 	/usr/local/go/src/runtime/debug/stack.go:26 +0x5e
-github.com/fletchhq/fletch.Recover.func1.1()
+fletch.page.Recover.func1.1()
 	/src/fletch/fletch.go:1154 +0x8d
 panic({0x1, 0x2})
 	/usr/local/go/src/runtime/panic.go:785 +0x132
@@ -74,7 +74,7 @@ example.com/shop/modules/billing.(*Service).AdjustSeats(...)
 	/src/shop/modules/billing/service.go:118 +0x7c
 example.com/shop/modules/billing.(*Handlers).PostSeats(0x0)
 	/src/shop/modules/billing/handlers.go:64 +0x1a4
-github.com/fletchhq/fletch/router.(*Router).ServeHTTP(0x1)
+fletch.page/router.(*Router).ServeHTTP(0x1)
 	/src/fletch/router/router.go:211 +0x2d8
 net/http.(*conn).serve(0x2)
 	/usr/local/go/src/net/http/server.go:2092 +0x5c4`
@@ -87,7 +87,7 @@ func TestParseStackMarksAppFrames(t *testing.T) {
 	want := []stackFrame{
 		{"example.com/shop/modules/billing.(*Service).AdjustSeats", "/src/shop/modules/billing/service.go", 118, true},
 		{"example.com/shop/modules/billing.(*Handlers).PostSeats", "/src/shop/modules/billing/handlers.go", 64, true},
-		{"github.com/fletchhq/fletch/router.(*Router).ServeHTTP", "/src/fletch/router/router.go", 211, false},
+		{"fletch.page/router.(*Router).ServeHTTP", "/src/fletch/router/router.go", 211, false},
 		{"net/http.(*conn).serve", "/usr/local/go/src/net/http/server.go", 2092, false},
 	}
 	for i := range want {

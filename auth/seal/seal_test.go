@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth/seal"
+	"fletch.page/auth/seal"
 )
 
 var key = bytes.Repeat([]byte{7}, 32)

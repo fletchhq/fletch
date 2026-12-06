@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 )
 
 func deliveryMsg() mail.Message {

@@ -1,20 +1,21 @@
 ---
 name: fletch
-description: "Use when working in a Go app built on Fletch (github.com/fletchhq/fletch), or with Crest, Nock, Quiver, or another Fletch module on its own."
+description: "Use when working in a Go app built on Fletch (fletch.page), or with Crest, Nock, Quiver, or another Fletch module on its own."
 ---
 
 # Fletch
 
-Read when the code imports `github.com/fletchhq/fletch` or a module under it, or has `.crest` files.
+Read when the code imports `fletch.page` or a module under it, or has `.crest` files.
 
 This skill routes to one topic skill per task. Read the topic that matches the change before editing, and only that one unless the change crosses topics.
 
 ## First steps
 
 - Pure Go: `CGO_ENABLED=0`, no Node on the default path.
+- The CLI: `go install fletch.page/fletch@latest`. Apps on Fletch before v0.5.0 import `github.com/fletchhq/fletch`; v0.5.0 and later import `fletch.page`.
 - In an app, `AGENTS.md` holds a generated block with the layout, commands, and tools of the Fletch version it pins. `fletch ax sync` rewrites that block and the topic skills under `.agents/skills/`.
 - `fletch docs search "<words>"` searches the docs of the pinned version; `fletch docs show <topic>` prints one.
-- Static sites (`github.com/fletchhq/static`): `fletch new <name> --site` scaffolds one; `fletch dev` reloads on `content/` edits; `fletch export --target <host>` writes `dist/`. See `fletch docs show cli-and-ax`.
+- Static sites (`fletch.page/static`): `fletch new <name> --site` scaffolds one; `fletch dev` reloads on `content/` edits; `fletch export --target <host>` writes `dist/`. See `fletch docs show cli-and-ax`.
 - Split deploy (static site + Fletch backend): `fletch.WithStaticFrontend` serves Live pages at `/_fletch/live/*` to the site's origins; keep `FLETCH_BUILD_ID` (`fletch.BuildID()`) equal on both sides and run `fletch export --verify-backend`. See `fletch docs show deployment`.
 - Before calling a change done: `fletch check --json` and `go test ./...`.
 
@@ -39,7 +40,7 @@ This skill routes to one topic skill per task. Read the topic that matches the c
 
 ## Ecosystem modules
 
-Admin panels, AI, custom domains, and billing live in their own repositories: `github.com/fletchhq/sight`, `github.com/fletchhq/aikit`, `github.com/fletchhq/domains`, and `github.com/fletchhq/tally`. Each ships its own skills and docs. When the app's `go.mod` requires one, `fletch ax sync` writes its skills to `.agents/skills/` beside these topics and lists them in `AGENTS.md`, and `fletch docs` serves its docs as `<module>/<topic>`, such as `fletch docs show sight/plugins`.
+Admin panels, AI, custom domains, and billing live in their own repositories: `fletch.page/sight`, `fletch.page/aikit`, `fletch.page/domains`, and `fletch.page/tally`. Each ships its own skills and docs. When the app's `go.mod` requires one, `fletch ax sync` writes its skills to `.agents/skills/` beside these topics and lists them in `AGENTS.md`, and `fletch docs` serves its docs as `<module>/<topic>`, such as `fletch docs show sight/plugins`.
 
 ## Done when
 

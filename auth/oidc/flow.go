@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 type flowState struct {

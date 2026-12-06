@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/config"
+	"fletch.page/config"
 )
 
 type configPayload struct {

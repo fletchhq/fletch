@@ -7,7 +7,7 @@ Website: **[fletch.page](https://fletch.page)** · Documentation: **[fletch.page
 ## Quick start
 
 ```sh
-go install github.com/fletchhq/fletch/cmd/fletch@latest
+go install fletch.page/fletch@latest
 fletch new shop && cd shop     # a runnable app: modules, config, migrations, tests, AGENTS.md
 go mod tidy                    # fetch Fletch modules and populate go.sum
 fletch dev                     # rebuilds on save, CSS swap, error overlay, dev dashboard
@@ -65,7 +65,7 @@ Each subsystem is its own Go module and works without the rest:
 | `images` | Image service interfaces and presets | none |
 | `ax` | Inspect registry and diagnostics | none |
 | `cli` | Command runner for the app's own command line | none |
-| `github.com/fletchhq/fletch` | This meta-module: `fletch.New`, built-in elements, the `fletch` CLI | all of the above |
+| `fletch.page` | This meta-module: `fletch.New`, built-in elements, the `fletch` CLI | all of the above |
 
 `depgraph_test.go` enforces these rules with `go list` in module mode.
 
@@ -75,12 +75,12 @@ Larger features live in their own repositories and build on the leaf modules abo
 
 | Module | What it is | Docs and skill |
 | --- | --- | --- |
-| [`github.com/fletchhq/sight`](https://github.com/fletchhq/sight) | Sight: admin panels over Nock tables, plugins, `sighttest` (was `fletch/admin`) | `sight/sight`, `sight/plugins`; skill `sight` |
-| [`github.com/fletchhq/aikit`](https://github.com/fletchhq/aikit) | AI SDK: providers, tools, MCP, agents, Converse bots, evals (was `fletch/ai`) | `aikit/ai`, `aikit/mcp`, `aikit/agents`, `aikit/converse`; skills `ai`, `mcp`, `agents`, `converse` |
-| [`github.com/fletchhq/domains`](https://github.com/fletchhq/domains) | Custom domains: normalization, cached resolver, TLS ask, DNS verification (was `fletch/domains`) | `domains/domains`; skill `domains` |
-| [`github.com/fletchhq/tally`](https://github.com/fletchhq/tally) | Billing: `tally/stripe` (was `fletch/billing/stripe`) | `tally/stripe`; skill `tally` |
+| [`fletch.page/sight`](https://github.com/fletchhq/sight) | Sight: admin panels over Nock tables, plugins, `sighttest` (was `fletch/admin`) | `sight/sight`, `sight/plugins`; skill `sight` |
+| [`fletch.page/aikit`](https://github.com/fletchhq/aikit) | AI SDK: providers, tools, MCP, agents, Converse bots, evals (was `fletch/ai`) | `aikit/ai`, `aikit/mcp`, `aikit/agents`, `aikit/converse`; skills `ai`, `mcp`, `agents`, `converse` |
+| [`fletch.page/domains`](https://github.com/fletchhq/domains) | Custom domains: normalization, cached resolver, TLS ask, DNS verification (was `fletch/domains`) | `domains/domains`; skill `domains` |
+| [`fletch.page/tally`](https://github.com/fletchhq/tally) | Billing: `tally/stripe` (was `fletch/billing/stripe`) | `tally/stripe`; skill `tally` |
 
-Their docs and agent skills ship with each module. `fletch ax sync` (and `fletch upgrade`) discovers every `github.com/fletchhq/*` module in the app's `go.mod`, writes its skills to `.agents/skills/` and lists them in `AGENTS.md`, and prunes them when the module goes away; `fletch docs list|show|search` and `fletch mcp` serve their docs as `<module>/<topic>`.
+Their docs and agent skills ship with each module. `fletch ax sync` (and `fletch upgrade`) discovers every ecosystem module (`fletch.page/sight`, `fletch.page/aikit`, ...) in the app's `go.mod`, writes its skills to `.agents/skills/` and lists them in `AGENTS.md`, and prunes them when the module goes away; `fletch docs list|show|search` and `fletch mcp` serve their docs as `<module>/<topic>`.
 
 The CLI side of v1.4 to v1.8: `fletch make` generators, `fletch db generate|migrate|rollback|status|fresh|seed`, `fletch gen`, `fletch build` (generate, assets, and a `CGO_ENABLED=0` compile in one step), `fletch mod sync` (point a local-checkout app's `go.mod` at every Fletch module), `fletch upgrade`, `fletch storage`, `fletch jobs`, and `fletch config`.
 
@@ -100,11 +100,11 @@ Every subsystem has a default that needs no external service: disk storage under
 
 ## Configuration
 
-`github.com/fletchhq/fletch/config` loads layered, typed settings into a struct: `default` tags, `config/*.yaml` (one file or one per section), `config/environments/<env>.yaml`, AES-256-GCM encrypted credentials (`fletch credentials`), `.env` files, providers such as AWS SSM, then the OS environment, with `${VAR:-default}` interpolation and every problem reported at once. A provenance report with secrets masked feeds `fletch config show`, `fletch config check`, `fletch config env-example`, `fletch ax inspect config`, and the dev dashboard's Config panel. See `docs/config.md`.
+`fletch.page/config` loads layered, typed settings into a struct: `default` tags, `config/*.yaml` (one file or one per section), `config/environments/<env>.yaml`, AES-256-GCM encrypted credentials (`fletch credentials`), `.env` files, providers such as AWS SSM, then the OS environment, with `${VAR:-default}` interpolation and every problem reported at once. A provenance report with secrets masked feeds `fletch config show`, `fletch config check`, `fletch config env-example`, `fletch ax inspect config`, and the dev dashboard's Config panel. See `docs/config.md`.
 
 ## Storage
 
-`github.com/fletchhq/fletch/storage` is a stdlib-only object storage contract with a multi-disk `Manager` (`fletch.WithStorageManager`), optional interfaces for listing, copying, batch deletes, ranges, options, and metadata, HMAC-signed local disks with direct uploads, and `Disk`, `Memory`, and `storagetest.Fake`. `storage/s3` adds S3, R2, MinIO, and Spaces; `storage/blob` adds attachments with direct uploads; `storage/variants` adds cached image variants. `fletch storage ls|stat|put|get|rm|sign`, `fletch ax inspect storage`, and the dev dashboard's Storage panel work on the disks in `config/storage.yaml`. See `docs/storage.md`.
+`fletch.page/storage` is a stdlib-only object storage contract with a multi-disk `Manager` (`fletch.WithStorageManager`), optional interfaces for listing, copying, batch deletes, ranges, options, and metadata, HMAC-signed local disks with direct uploads, and `Disk`, `Memory`, and `storagetest.Fake`. `storage/s3` adds S3, R2, MinIO, and Spaces; `storage/blob` adds attachments with direct uploads; `storage/variants` adds cached image variants. `fletch storage ls|stat|put|get|rm|sign`, `fletch ax inspect storage`, and the dev dashboard's Storage panel work on the disks in `config/storage.yaml`. See `docs/storage.md`.
 
 ## Crest element plugins
 
@@ -116,8 +116,8 @@ List plugins in `fletch.plugins.go` at the app root:
 package main
 
 import (
-	"github.com/fletchhq/fletch/cmd/fletchbuild"
-	"github.com/fletchhq/fletch/elements/icon"
+	"fletch.page/cmd/fletchbuild"
+	"fletch.page/elements/icon"
 )
 
 func main() { fletchbuild.Main(fletchbuild.Elements(icon.Element())) }

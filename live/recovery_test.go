@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
+	"fletch.page/live"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
 )
 
 // topic is a pub/sub source shaped like pubsub.Topic[string].

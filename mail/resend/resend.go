@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 )
 
 // DefaultEndpoint is Resend's send URL.

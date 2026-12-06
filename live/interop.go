@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"fletch.page/live/client"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/live/client"
 )
 
 // PushEvent sends a named event with a JSON-encodable payload to the

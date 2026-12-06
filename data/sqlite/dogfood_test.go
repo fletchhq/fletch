@@ -9,8 +9,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/data/sqlite"
+	"fletch.page/data"
+	"fletch.page/data/sqlite"
 )
 
 func noHang(t *testing.T) context.Context {

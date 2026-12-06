@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"

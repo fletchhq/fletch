@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
+	csrfrt "fletch.page/elements/csrf/rt"
 )
 
 func render(ctx context.Context, name string) (string, error) {

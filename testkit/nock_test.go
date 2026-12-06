@@ -6,10 +6,10 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/testkit"
+	"fletch.page"
+	"fletch.page/nock"
+	"fletch.page/quiver"
+	"fletch.page/testkit"
 )
 
 func TestNockAndEnqueueTxShareTheTestDatabase(t *testing.T) {

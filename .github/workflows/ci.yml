@@ -22,6 +22,7 @@ jobs:
         module:
           - crest
           - crest/tools
+          - fletch
           - router
           - httpengine
           - live
@@ -365,7 +366,7 @@ jobs:
       - name: Reject root module in the module graph
         working-directory: ${{ matrix.module }}
         run: |
-          if go list -m all | grep -E '^github.com/fletchhq/fletch( |$)'; then
+          if go list -m all | grep -E '^fletch.page( |$)'; then
             echo "root module found in ${{ matrix.module }}" >&2
             exit 1
           fi
@@ -381,7 +382,7 @@ jobs:
           cache: false
       - name: No replace, one version, go.work coverage, license files
         run: |
-          v=$(awk '$1 == "github.com/fletchhq/fletch/crest" {print $2; exit}' go.mod)
+          v=$(awk '$1 == "fletch.page/crest" {print $2; exit}' go.mod)
           scripts/release-tags.sh --check "$v"
 
   router-fletchdebug:
@@ -508,7 +509,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
           FLETCH_TEST_TINYGO: "1"
-        run: go test -count=1 -v -timeout 20m -run '^TestBuildQuickParse$' ./cmd/fletch
+        run: go test -count=1 -v -timeout 20m -run '^TestBuildQuickParse$' ./cmd/fletch/runner
 
   fuzz-smoke:
     name: fuzz ${{ matrix.target }} (${{ matrix.module }})

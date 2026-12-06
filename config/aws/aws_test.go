@@ -12,8 +12,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 
-	"github.com/fletchhq/fletch/config"
-	cfgaws "github.com/fletchhq/fletch/config/aws"
+	"fletch.page/config"
+	cfgaws "fletch.page/config/aws"
 )
 
 var (

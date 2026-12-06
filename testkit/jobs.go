@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/quiver"
 )
 
 // Jobs runs the queue's due work on the caller's goroutine, under the

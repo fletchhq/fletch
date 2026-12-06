@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/imagestest"
+	"fletch.page/images"
+	"fletch.page/images/imagestest"
 )
 
 type countingProc struct {

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/fletchhq/fletch/images/vips"
+	"fletch.page/images/vips"
 )
 
 func TestNewWithoutCGO(t *testing.T) {

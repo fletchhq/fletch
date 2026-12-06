@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 type emitter struct{ runs *atomic.Int32 }

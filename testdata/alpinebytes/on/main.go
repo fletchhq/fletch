@@ -3,8 +3,8 @@ package main
 import (
 	"net/http"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/router"
 )
 
 func main() {

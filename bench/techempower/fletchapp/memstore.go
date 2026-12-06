@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"fletch.page/bench/techempower/tfb"
 )
 
 // MemStore is a Store in memory, for tests and microbenchmarks that

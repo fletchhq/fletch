@@ -1,6 +1,6 @@
 # Nock Database Toolkit
 
-Nock (`github.com/fletchhq/fletch/nock`) is Fletch's standalone, pure-Go database toolkit. It combines a declarative Go schema DSL, an offline SQL migration generator, a built-in migrator for SQLite and Postgres, and a compile-time-typed SQL query builder. Nock has zero upward framework dependencies and can be used outside Fletch in any Go project.
+Nock (`fletch.page/nock`) is Fletch's standalone, pure-Go database toolkit. It combines a declarative Go schema DSL, an offline SQL migration generator, a built-in migrator for SQLite and Postgres, and a compile-time-typed SQL query builder. Nock has zero upward framework dependencies and can be used outside Fletch in any Go project.
 
 ## Declarative Schema DSL (`nock/schema`)
 
@@ -11,7 +11,7 @@ Define tables in Go with `schema.Table(name, parts...)` and `schema.Col(name)`. 
 ```go
 package billing
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 var Tables = []*schema.TableDef{
 	schema.Table("invoices",
@@ -376,4 +376,4 @@ Migration generation handles dialect differences automatically:
 - **Postgres**: emits `CREATE EXTENSION IF NOT EXISTS vector` once and generates `CREATE INDEX ... USING <method> (<col> <opclass>)`.
 - **SQLite**: skips the `IndexUsing` statement (the column remains a `BLOB` for exact in-process cosine scans).
 
-If you want a ready-made `aikit.VectorStore` on Nock without hand-rolling a table, use `ainock.Vectors(db, dim)` along with `ainock.VectorTable(dim)`, `ainock.VectorSQL(dialect, dim)` (returns `up, down, err`), or `ainock.CreateVectorTable(ctx, db, dim)` from `github.com/fletchhq/aikit/nock`.
+If you want a ready-made `aikit.VectorStore` on Nock without hand-rolling a table, use `ainock.Vectors(db, dim)` along with `ainock.VectorTable(dim)`, `ainock.VectorSQL(dialect, dim)` (returns `up, down, err`), or `ainock.CreateVectorTable(ctx, db, dim)` from `fletch.page/aikit/nock`.

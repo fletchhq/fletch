@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
+	"fletch.page/cache"
 )
 
 func TestMemoryShardedStaysWithinBudget(t *testing.T) {

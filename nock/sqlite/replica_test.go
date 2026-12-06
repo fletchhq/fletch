@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/sqlite"
+	"fletch.page/nock"
+	"fletch.page/nock/sqlite"
 )
 
 func TestReplicaRouting(t *testing.T) {

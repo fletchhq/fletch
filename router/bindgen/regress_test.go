@@ -26,8 +26,8 @@ const itemsGo = `package items
 import (
 	"mime/multipart"
 
+	"fletch.page/router"
 	"qa.invalid/app/helpers"
-	"github.com/fletchhq/fletch/router"
 )
 
 type Named struct {
@@ -101,7 +101,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 var collected = map[string]string{}
@@ -216,7 +216,7 @@ func TestGenerateRegressions(t *testing.T) {
 	routerDir, _ := filepath.Abs("..")
 	mod := t.TempDir()
 	for name, src := range map[string]string{
-		"go.mod":              "module qa.invalid/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/router v0.0.0\n\nreplace github.com/fletchhq/fletch/router => " + routerDir + "\n",
+		"go.mod":              "module qa.invalid/app\n\ngo 1.27\n\nrequire fletch.page/router v0.0.0\n\nreplace fletch.page/router => " + routerDir + "\n",
 		"helpers/helpers.go":  helpersGo,
 		"items/items.go":      itemsGo,
 		"items/items_test.go": itemsTest,
@@ -273,7 +273,7 @@ type Distinct int64
 const limitsGo = `package limits
 
 import (
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 	"qa.invalid/app/units"
 )
 
@@ -319,7 +319,7 @@ func TestFormLimitThroughAliases(t *testing.T) {
 	routerDir, _ := filepath.Abs("..")
 	mod := t.TempDir()
 	for name, src := range map[string]string{
-		"go.mod":           "module qa.invalid/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/router v0.0.0\n\nreplace github.com/fletchhq/fletch/router => " + routerDir + "\n",
+		"go.mod":           "module qa.invalid/app\n\ngo 1.27\n\nrequire fletch.page/router v0.0.0\n\nreplace fletch.page/router => " + routerDir + "\n",
 		"units/units.go":   unitsGo,
 		"limits/limits.go": limitsGo,
 	} {

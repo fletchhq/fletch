@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/cache/cachetest"
+	"fletch.page/cache"
+	"fletch.page/cache/cachetest"
 )
 
 func TestMemory(t *testing.T) {

@@ -1,7 +1,7 @@
 // Package db is the Nock schema of the TFB tables.
 package db
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 var Tables = []*schema.TableDef{
 	schema.Table("world",

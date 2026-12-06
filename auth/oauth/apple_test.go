@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func pkcs8PEM(t *testing.T, key any) []byte {

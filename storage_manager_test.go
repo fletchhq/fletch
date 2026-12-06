@@ -3,7 +3,7 @@ package fletch
 import (
 	"testing"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 func TestStorageManagerWiring(t *testing.T) {

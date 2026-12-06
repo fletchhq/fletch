@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/bench/techempower/fletchapp"
-	"github.com/fletchhq/fletch/httpengine"
+	"fletch.page/bench/techempower/fletchapp"
+	"fletch.page/httpengine"
 )
 
 // TestEveryWorkloadServesFast serves the app with httpengine and checks

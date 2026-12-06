@@ -14,8 +14,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/assets/pipeline"
+	"fletch.page/assets"
+	"fletch.page/assets/pipeline"
 )
 
 func main() {

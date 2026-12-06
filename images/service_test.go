@@ -10,8 +10,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/imagestest"
+	"fletch.page/images"
+	"fletch.page/images/imagestest"
 )
 
 func TestCacheControlByRefKind(t *testing.T) {

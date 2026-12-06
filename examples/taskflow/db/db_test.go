@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/fletchhq/fletch/examples/taskflow/db"
+	"fletch.page/examples/taskflow/db"
 )
 
 func TestSchemaMatchesTheMigrations(t *testing.T) {

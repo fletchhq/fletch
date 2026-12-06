@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func TestSessionCookieSessionAndMiddleware(t *testing.T) {

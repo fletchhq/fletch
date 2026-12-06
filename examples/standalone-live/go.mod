@@ -3,12 +3,12 @@ module example.com/standalone-live
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/crest v0.4.0
-	github.com/fletchhq/fletch/live v0.4.0
+	fletch.page/crest v0.5.0
+	fletch.page/live v0.5.0
 )
 
 require github.com/coder/websocket v1.8.15 // indirect
 
-replace github.com/fletchhq/fletch/crest => ../../crest
+replace fletch.page/crest => ../../crest
 
-replace github.com/fletchhq/fletch/live => ../../live
+replace fletch.page/live => ../../live

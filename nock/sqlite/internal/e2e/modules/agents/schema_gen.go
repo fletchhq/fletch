@@ -5,7 +5,7 @@ package agents
 import (
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 // AgentsRow is a row of agents.

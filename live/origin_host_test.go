@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/live"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/live"
 )
 
 // newHostHarness serves a Live page whose requests take their Host from the

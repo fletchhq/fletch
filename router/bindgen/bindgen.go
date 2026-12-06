@@ -236,7 +236,7 @@ type gen struct {
 }
 
 func render(pkg, from string, ins []*input) ([]byte, error) {
-	g := &gen{imports: map[string]bool{"github.com/fletchhq/fletch/router": true}}
+	g := &gen{imports: map[string]bool{"fletch.page/router": true}}
 	names := map[string]string{"router": routerPath, "strconv": "strconv", "strings": "strings", "utf8": "unicode/utf8"}
 	var body strings.Builder
 	for _, in := range ins {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/storage/storagetest"
+	"fletch.page/storage"
+	"fletch.page/storage/storagetest"
 )
 
 func TestMemory(t *testing.T) {

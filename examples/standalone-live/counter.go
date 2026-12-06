@@ -4,7 +4,7 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/fletchhq/fletch/live"
+	"fletch.page/live"
 )
 
 type Todo struct {

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 // WithOpenAPI serves spec, an OpenAPI document such as the one fletch gen

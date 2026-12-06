@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 // RunExtendedSuite exercises the optional interfaces (Lister, Copier,

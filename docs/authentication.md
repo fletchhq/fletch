@@ -1,6 +1,6 @@
 # Authentication
 
-Fletch ships its authentication stack as standalone Go modules with zero external runtime dependencies and `CGO_ENABLED=0` defaults. Core sessions, password hashing, throttling, and impersonation live in `github.com/fletchhq/fletch/auth`. Social OAuth (`auth/oauth`), TOTP (`auth/totp`), WebAuthn passkeys (`auth/passkey`), JWTs (`auth/jwt`), OIDC (`auth/oidc`), signed URLs (`auth/signedurl`), and token sealing (`auth/seal`) are separate packages you pull in only when you need them.
+Fletch ships its authentication stack as standalone Go modules with zero external runtime dependencies and `CGO_ENABLED=0` defaults. Core sessions, password hashing, throttling, and impersonation live in `fletch.page/auth`. Social OAuth (`auth/oauth`), TOTP (`auth/totp`), WebAuthn passkeys (`auth/passkey`), JWTs (`auth/jwt`), OIDC (`auth/oidc`), signed URLs (`auth/signedurl`), and token sealing (`auth/seal`) are separate packages you pull in only when you need them.
 
 If you want a working setup without wiring every piece by hand, start with [`fletch make auth`](#starter-auth-scaffold-fletch-make-auth).
 
@@ -65,7 +65,7 @@ _ = throttle.Reset(ctx, email, clientIP)
 
 ## Social OAuth and Account Linking
 
-`github.com/fletchhq/fletch/auth/oauth` is a pure-Go, stdlib-only OAuth 2.0 client and multi-provider router.
+`fletch.page/auth/oauth` is a pure-Go, stdlib-only OAuth 2.0 client and multi-provider router.
 
 ### Provider Presets
 
@@ -148,7 +148,7 @@ State tokens are bound to the originating provider and carry separate login-vs-l
 
 Both MFA packages are standalone, stdlib-only leaf modules with no external dependencies.
 
-### TOTP (`github.com/fletchhq/fletch/auth/totp`)
+### TOTP (`fletch.page/auth/totp`)
 
 `auth/totp` implements RFC 6238 TOTP (`SHA1` default, with `SHA256` and `SHA512` supported; 6 or 8 digits; 30-second period; ±1 step default clock skew).
 
@@ -188,7 +188,7 @@ matchedIdx, err := totp.VerifyRecoveryCode(norm, storedHashes)
 
 Remove the hash at `matchedIdx` once accepted so each recovery code can be used only once.
 
-### Passkeys (`github.com/fletchhq/fletch/auth/passkey`)
+### Passkeys (`fletch.page/auth/passkey`)
 
 `auth/passkey` implements WebAuthn Level 2/3 registration and authentication ceremonies in pure Go using a minimal CBOR decoder and COSE verification for `ES256`, `Ed25519`, and `RS256`.
 

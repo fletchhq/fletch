@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/auth"
+	"fletch.page/quiver"
 )
 
 type clockE2EJob struct{}

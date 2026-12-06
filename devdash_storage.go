@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 // Limits of the Storage panel.

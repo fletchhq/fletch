@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/crest/ast"
+	"fletch.page/crest"
+	"fletch.page/crest/ast"
 )
 
 func TestDirSinkConcurrentIdempotent(t *testing.T) {

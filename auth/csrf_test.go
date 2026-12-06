@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func csrfHandler(t *testing.T, opts ...auth.CSRFOption) (http.Handler, *string) {

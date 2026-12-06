@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 // User is what a MapUserFunc turns verified claims into. Subject becomes the

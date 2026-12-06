@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/config"
+	"fletch.page/config"
 	"gopkg.in/yaml.v3"
 )
 

@@ -97,7 +97,7 @@ func sampleRegistry() *Registry {
 		},
 	})
 	r.AddElement(ElementInspect{
-		Tag: "f:img", Source: "github.com/fletchhq/fletch/elements/img", Mode: "static_or_runtime",
+		Tag: "f:img", Source: "fletch.page/elements/img", Mode: "static_or_runtime",
 		Description: "Responsive image from a repo asset or an upload, through an image preset.",
 		Attrs: []AttrInspect{
 			{Name: "src", Type: "images.Ref", Required: true, Doc: "A string literal is a repo asset path"},
@@ -126,7 +126,7 @@ func TestInspectReportJSON(t *testing.T) {
    {"name":"avatar","widths":[48,96,192],"aspect":"1:1","fit":"cover","formats":["webp","jpeg"],"placeholder":"none"},
    {"name":"hero","widths":[640,960,1280,1920,2560],"fit":"within","formats":["webp","jpeg"],"placeholder":"blur"}]},
  "elements":[
-  {"tag":"f:img","source":"github.com/fletchhq/fletch/elements/img","mode":"static_or_runtime","raw_body":false,
+  {"tag":"f:img","source":"fletch.page/elements/img","mode":"static_or_runtime","raw_body":false,
    "description":"Responsive image from a repo asset or an upload, through an image preset.",
    "attrs":[{"name":"src","type":"images.Ref","required":true,"doc":"A string literal is a repo asset path"},
             {"name":"preset","type":"enum","enum":["avatar","hero"],"required":true},

@@ -1,8 +1,8 @@
 package fletch
 
 import (
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/config"
+	"fletch.page/ax"
+	"fletch.page/config"
 )
 
 // WithConfigReport keeps a redacted copy of r, the provenance report of

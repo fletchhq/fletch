@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
+	"fletch.page/crest/ast"
 )
 
 // Mapping ties a line of the generated Go file to a template position.

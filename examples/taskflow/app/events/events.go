@@ -1,7 +1,7 @@
 // Package events holds the pub/sub topics of TaskFlow.
 package events
 
-import "github.com/fletchhq/fletch/pubsub"
+import "fletch.page/pubsub"
 
 // TaskRef names one change of one task. Seq is the task's change counter
 // after the change, so a view that already shows that Seq can skip it.

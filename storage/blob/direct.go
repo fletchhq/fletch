@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 var sha256HexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)

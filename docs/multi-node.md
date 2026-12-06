@@ -30,7 +30,7 @@ Where a proxy blocks WebSocket upgrades, the client falls back to server-sent ev
 | Best for | Small and medium fan-out, zero extra infrastructure | High fan-out, many topics, many nodes |
 
 ```go
-broker := postgres.New(os.Getenv("DATABASE_URL"), // github.com/fletchhq/fletch/pubsub/postgres
+broker := postgres.New(os.Getenv("DATABASE_URL"), // fletch.page/pubsub/postgres
 	postgres.WithRetention(24*time.Hour))
 app := fletch.New(fletch.WithPubSub(broker))
 ```

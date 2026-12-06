@@ -12,8 +12,8 @@ import (
 
 	"github.com/evanw/esbuild/pkg/api"
 
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/assets/pipeline"
+	"fletch.page/assets"
+	"fletch.page/assets/pipeline"
 )
 
 // fixedOutput ignores its input and returns one file at path.

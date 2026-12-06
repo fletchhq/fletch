@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/assets
+module fletch.page/assets
 
 go 1.27

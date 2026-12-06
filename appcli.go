@@ -18,13 +18,13 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/migrate"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/ax"
+	"fletch.page/cli"
+	"fletch.page/data"
+	"fletch.page/nock"
+	"fletch.page/nock/migrate"
+	"fletch.page/quiver"
+	"fletch.page/router"
 )
 
 // WithCommands adds commands to the app's command line (see RunCLI). A

@@ -12,8 +12,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/images"
+	"fletch.page/quiver"
 )
 
 // ErrNotPrewarmer is returned by Register for a Service that cannot make

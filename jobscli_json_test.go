@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/quiver/sqlite"
+	"fletch.page/ax"
+	"fletch.page/cli"
+	"fletch.page/quiver/sqlite"
 )
 
 func TestJobsJSONErrors(t *testing.T) {

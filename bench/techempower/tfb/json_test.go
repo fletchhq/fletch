@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/fletchhq/fletch/router/jsongen"
+	"fletch.page/router/jsongen"
 )
 
 // TestGeneratedJSONIsCurrent: fletch_json.go is what fletch gen writes for

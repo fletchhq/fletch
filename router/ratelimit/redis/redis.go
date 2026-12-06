@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fletchhq/fletch/router/ratelimit"
+	"fletch.page/router/ratelimit"
 	goredis "github.com/redis/go-redis/v9"
 )
 

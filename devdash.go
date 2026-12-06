@@ -25,9 +25,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/cli"
+	"fletch.page/mail"
+	"fletch.page/quiver"
 )
 
 // DevDashboard configures the development dashboard: a local web UI with

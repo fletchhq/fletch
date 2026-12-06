@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/live/client"
+	"fletch.page/live"
+	"fletch.page/live/client"
 )
 
 func newMux(opts ...live.Option) *http.ServeMux {

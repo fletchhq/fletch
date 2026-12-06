@@ -37,12 +37,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fletch.page/pubsub"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssns "github.com/aws/aws-sdk-go-v2/service/sns"
 	snstypes "github.com/aws/aws-sdk-go-v2/service/sns/types"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
-	"github.com/fletchhq/fletch/pubsub"
 )
 
 // EnvelopeAttribute is the message attribute carrying the envelope.

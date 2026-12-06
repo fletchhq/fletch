@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/quivertest"
+	"fletch.page/quiver"
+	"fletch.page/quiver/quivertest"
 )
 
 // poisonDriver refuses any enqueue that includes a job with Meta n=poison

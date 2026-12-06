@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch
+module fletch.page
 
 go 1.27
 
@@ -6,32 +6,32 @@ require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.15
 	github.com/fletchhq/aikit/mcp v0.1.0
-	github.com/fletchhq/fletch/alpine v0.4.0
-	github.com/fletchhq/fletch/assets v0.4.0
-	github.com/fletchhq/fletch/assets/pipeline v0.4.0
-	github.com/fletchhq/fletch/audit v0.4.0
-	github.com/fletchhq/fletch/auth v0.4.0
-	github.com/fletchhq/fletch/ax v0.4.0
-	github.com/fletchhq/fletch/cache v0.4.0
-	github.com/fletchhq/fletch/cli v0.4.0
-	github.com/fletchhq/fletch/config v0.4.0
-	github.com/fletchhq/fletch/crest v0.4.0
-	github.com/fletchhq/fletch/crest/tools v0.4.0
-	github.com/fletchhq/fletch/data v0.4.0
-	github.com/fletchhq/fletch/data/sqlite v0.4.0
-	github.com/fletchhq/fletch/httpengine v0.4.0
-	github.com/fletchhq/fletch/images v0.4.0
-	github.com/fletchhq/fletch/live v0.4.0
-	github.com/fletchhq/fletch/mail v0.4.0
-	github.com/fletchhq/fletch/nock v0.4.0
-	github.com/fletchhq/fletch/nock/postgres v0.4.0
-	github.com/fletchhq/fletch/nock/sqlite v0.4.0
-	github.com/fletchhq/fletch/pubsub v0.4.0
-	github.com/fletchhq/fletch/quiver v0.4.0
-	github.com/fletchhq/fletch/quiver/sqlite v0.4.0
-	github.com/fletchhq/fletch/router v0.4.0
-	github.com/fletchhq/fletch/storage v0.4.0
-	github.com/fletchhq/fletch/storage/s3 v0.4.0
+	fletch.page/alpine v0.5.0
+	fletch.page/assets v0.5.0
+	fletch.page/assets/pipeline v0.5.0
+	fletch.page/audit v0.5.0
+	fletch.page/auth v0.5.0
+	fletch.page/ax v0.5.0
+	fletch.page/cache v0.5.0
+	fletch.page/cli v0.5.0
+	fletch.page/config v0.5.0
+	fletch.page/crest v0.5.0
+	fletch.page/crest/tools v0.5.0
+	fletch.page/data v0.5.0
+	fletch.page/data/sqlite v0.5.0
+	fletch.page/httpengine v0.5.0
+	fletch.page/images v0.5.0
+	fletch.page/live v0.5.0
+	fletch.page/mail v0.5.0
+	fletch.page/nock v0.5.0
+	fletch.page/nock/postgres v0.5.0
+	fletch.page/nock/sqlite v0.5.0
+	fletch.page/pubsub v0.5.0
+	fletch.page/quiver v0.5.0
+	fletch.page/quiver/sqlite v0.5.0
+	fletch.page/router v0.5.0
+	fletch.page/storage v0.5.0
+	fletch.page/storage/s3 v0.5.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

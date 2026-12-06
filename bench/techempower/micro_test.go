@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fletchhq/fletch/bench/techempower/fletchapp"
+	"fletch.page/bench/techempower/fletchapp"
 )
 
 // discardWriter is a reusable ResponseWriter, so a benchmark counts the

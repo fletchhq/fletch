@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/schema"
 )
 
 // Dialect is the SQL flavor of a generated migration.

@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/fletchhq/fletch/bench/techempower/refapps/pgstore"
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"fletch.page/bench/techempower/refapps/pgstore"
+	"fletch.page/bench/techempower/tfb"
 )
 
 // Handlers serve the seven workloads from a store.

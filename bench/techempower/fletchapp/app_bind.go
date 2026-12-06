@@ -4,7 +4,7 @@
 package fletchapp
 
 import (
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 func (in *NoInput) Bind(c *router.Ctx) error {

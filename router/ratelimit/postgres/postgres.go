@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fletchhq/fletch/router/ratelimit"
+	"fletch.page/router/ratelimit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )

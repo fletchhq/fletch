@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/data
+module fletch.page/data
 
 go 1.27

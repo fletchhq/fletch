@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/slot"
 )
 
 type gen struct {
@@ -507,7 +507,7 @@ func (g *gen) file(nodes []irNode) string {
 	g.live(root, nodes)
 	rootTpl, _ := g.template(root)
 
-	imports := []string{`"context"`, `"io"`, `"github.com/fletchhq/fletch/crest/slot"`}
+	imports := []string{`"context"`, `"io"`, `"fletch.page/crest/slot"`}
 	var std, extra []string
 	for imp, name := range u.imports {
 		spec := strconv.Quote(imp)
@@ -579,7 +579,7 @@ func (g *gen) file(nodes []irNode) string {
 	}
 	body := b.String()
 	if usesPackage(body, "crest") {
-		head = strings.Replace(head, `"github.com/fletchhq/fletch/crest/slot"`, `"github.com/fletchhq/fletch/crest"`+"\n"+`"github.com/fletchhq/fletch/crest/slot"`, 1)
+		head = strings.Replace(head, `"fletch.page/crest/slot"`, `"fletch.page/crest"`+"\n"+`"fletch.page/crest/slot"`, 1)
 	}
 	return head + body
 }

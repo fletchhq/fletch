@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/skills"
+	"fletch.page/ax"
+	"fletch.page/skills"
 )
 
 var (

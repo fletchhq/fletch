@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/data"
+	"fletch.page/data"
 )
 
 type spanKey struct{}

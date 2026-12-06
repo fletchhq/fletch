@@ -1,19 +1,19 @@
-module github.com/fletchhq/fletch/bench
+module fletch.page/bench
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/crest v0.4.0
-	github.com/fletchhq/fletch/crest/tools v0.4.0
-	github.com/fletchhq/fletch/live v0.4.0
-	github.com/fletchhq/fletch/router v0.4.0
+	fletch.page/crest v0.5.0
+	fletch.page/crest/tools v0.5.0
+	fletch.page/live v0.5.0
+	fletch.page/router v0.5.0
 )
 
 require github.com/coder/websocket v1.8.15 // indirect
 
 replace (
-	github.com/fletchhq/fletch/crest => ../crest
-	github.com/fletchhq/fletch/crest/tools => ../crest/tools
-	github.com/fletchhq/fletch/live => ../live
-	github.com/fletchhq/fletch/router => ../router
+	fletch.page/crest => ../crest
+	fletch.page/crest/tools => ../crest/tools
+	fletch.page/live => ../live
+	fletch.page/router => ../router
 )

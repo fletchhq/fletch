@@ -12,14 +12,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/examples/taskflow/app/data"
-	"github.com/fletchhq/fletch/examples/taskflow/app/events"
-	"github.com/fletchhq/fletch/examples/taskflow/app/policy"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page"
+	"fletch.page/auth"
+	"fletch.page/crest/slot"
+	"fletch.page/examples/taskflow/app/data"
+	"fletch.page/examples/taskflow/app/events"
+	"fletch.page/examples/taskflow/app/policy"
+	"fletch.page/live"
+	"fletch.page/pubsub"
 )
 
 // actor is ctx with the signed-in user of the request that attached the

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 )
 
 func devMsg(subject string) mail.Message {

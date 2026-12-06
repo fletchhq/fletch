@@ -11,11 +11,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/bench/techempower/fletchapp"
-	"github.com/fletchhq/fletch/bench/techempower/internal/serve"
-	"github.com/fletchhq/fletch/httpengine"
-	"github.com/fletchhq/fletch/nock/postgres"
+	"fletch.page"
+	"fletch.page/bench/techempower/fletchapp"
+	"fletch.page/bench/techempower/internal/serve"
+	"fletch.page/httpengine"
+	"fletch.page/nock/postgres"
 )
 
 func main() {

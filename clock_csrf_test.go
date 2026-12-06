@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
-	csrfrt "github.com/fletchhq/fletch/elements/csrf/rt"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/auth"
+	csrfrt "fletch.page/elements/csrf/rt"
+	"fletch.page/router"
 )
 
 func TestWithClockIsSharedByDefaultSessionsAndCookie(t *testing.T) {

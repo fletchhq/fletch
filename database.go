@@ -8,11 +8,11 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/migrate"
+	"fletch.page/ax"
+	"fletch.page/data"
+	"fletch.page/live"
+	"fletch.page/nock"
+	"fletch.page/nock/migrate"
 )
 
 // NockDB is a Nock database: a *nock.Database, or a driver's database that

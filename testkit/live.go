@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
 )
 
 // waitTimeout bounds every wait for the server: a reply to an event, a

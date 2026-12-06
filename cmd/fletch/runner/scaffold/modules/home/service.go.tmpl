@@ -1,0 +1,44 @@
+package home
+
+import (
+	"context"
+
+	"fletch.page/nock"
+
+	"{{module}}/modules/home/views"
+)
+
+// Service is the module's public API: other modules import it, never the
+// module's tables.
+type Service struct {
+	db   nock.DB
+	name string
+}
+
+// NewService returns a Service that reads notes through db.
+func NewService(db nock.DB, appName string) *Service {
+	return &Service{db: db, name: appName}
+}
+
+// Name is the app's name.
+func (s *Service) Name() string { return s.name }
+
+// Recent returns the newest notes, newest first.
+func (s *Service) Recent(ctx context.Context, limit int) ([]views.Note, error) {
+	rows, err := nock.All[NotesRow](ctx, s.db,
+		nock.Select(Notes.AllColumns()...).From(Notes).OrderBy(Notes.ID.Desc()).Limit(limit))
+	if err != nil {
+		return nil, err
+	}
+	notes := make([]views.Note, len(rows))
+	for i, r := range rows {
+		notes[i] = views.Note{ID: r.ID, Body: r.Body}
+	}
+	return notes, nil
+}
+
+// Add stores a note.
+func (s *Service) Add(ctx context.Context, body string) error {
+	_, err := nock.Exec(ctx, s.db, nock.Insert(Notes).Row(NotesNew{Body: body}))
+	return err
+}

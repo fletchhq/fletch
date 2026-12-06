@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/sqlite"
+	"fletch.page/nock"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/sqlite"
 )
 
 // A SQLite table rebuild drops every index on the old table. Indexes from a

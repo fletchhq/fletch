@@ -3,10 +3,10 @@
 package main
 
 import (
-	"github.com/fletchhq/fletch/cmd/fletchbuild"
-	"github.com/fletchhq/fletch/elements/icon"
-	"github.com/fletchhq/fletch/elements/img"
-	"github.com/fletchhq/fletch/examples/taskflow/app/presets"
+	"fletch.page/cmd/fletchbuild"
+	"fletch.page/elements/icon"
+	"fletch.page/elements/img"
+	"fletch.page/examples/taskflow/app/presets"
 )
 
 func main() {

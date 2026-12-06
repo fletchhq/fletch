@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 func newStorageDash(t *testing.T) (*dashServer, *storage.Manager) {

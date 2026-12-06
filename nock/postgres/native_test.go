@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/postgres"
+	"fletch.page/nock"
+	"fletch.page/nock/postgres"
 )
 
 var (

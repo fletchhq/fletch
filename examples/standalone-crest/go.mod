@@ -2,6 +2,6 @@ module example.com/standalone-crest
 
 go 1.27
 
-require github.com/fletchhq/fletch/crest v0.4.0
+require fletch.page/crest v0.5.0
 
-replace github.com/fletchhq/fletch/crest => ../../crest
+replace fletch.page/crest => ../../crest

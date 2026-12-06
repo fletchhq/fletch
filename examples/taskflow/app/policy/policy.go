@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/examples/taskflow/app/data"
+	"fletch.page/auth"
+	"fletch.page/examples/taskflow/app/data"
 )
 
 // Errors of the policy functions. Callers map them to a response:

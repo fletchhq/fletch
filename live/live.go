@@ -25,9 +25,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fletch.page/crest/slot"
+	"fletch.page/live/client"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live/client"
 )
 
 // Local is a client-owned signal.

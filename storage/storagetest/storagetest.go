@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 var sensitive = regexp.MustCompile(`(?i)secret|password|passwd|token|credential|api.?key|access.?key|private`)

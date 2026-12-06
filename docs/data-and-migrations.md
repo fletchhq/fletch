@@ -1,6 +1,6 @@
 # Data and migrations
 
-Fletch's data layer is Nock (`github.com/fletchhq/fletch/nock`): a declarative Go schema, an offline differ that writes SQL migrations, a built-in migrator, and a typed query builder. It is a toolkit, not an ORM, and it works without the rest of Fletch. SQLite is pure Go (`modernc.org/sqlite`, `nock/sqlite`); Postgres uses a native pgx v5 pool (`nock/postgres`). No Atlas, Goose, or Bob binary is needed.
+Fletch's data layer is Nock (`fletch.page/nock`): a declarative Go schema, an offline differ that writes SQL migrations, a built-in migrator, and a typed query builder. It is a toolkit, not an ORM, and it works without the rest of Fletch. SQLite is pure Go (`modernc.org/sqlite`, `nock/sqlite`); Postgres uses a native pgx v5 pool (`nock/postgres`). No Atlas, Goose, or Bob binary is needed.
 
 ## The flow
 
@@ -15,7 +15,7 @@ Fletch's data layer is Nock (`github.com/fletchhq/fletch/nock`): a declarative G
 ```go
 package schema
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 var Tables = []*schema.TableDef{
 	schema.Table("posts",
@@ -106,7 +106,7 @@ page, err := nock.Paginate[PostsRow](ctx, db, q, pageNum, 25)
 ## Opening a database
 
 ```go
-db, err := sqlite.Open("storage/app.db") // github.com/fletchhq/fletch/nock/sqlite
+db, err := sqlite.Open("storage/app.db") // fletch.page/nock/sqlite
 app := fletch.New(fletch.WithDB(db.StdDB()))
 ```
 

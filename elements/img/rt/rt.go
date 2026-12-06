@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/images"
 )
 
 // Component is the shape of crest.Component, declared here so this package

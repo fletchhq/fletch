@@ -1,6 +1,6 @@
 # PubSub v2
 
-`github.com/fletchhq/fletch/pubsub` is Fletch's in-app message bus. It is stdlib-only and works without Fletch; each distributed backend is a module of its own. In an app, `a.PubSub()` is always a `*pubsub.Bus` around the broker you chose.
+`fletch.page/pubsub` is Fletch's in-app message bus. It is stdlib-only and works without Fletch; each distributed backend is a module of its own. In an app, `a.PubSub()` is always a `*pubsub.Bus` around the broker you chose.
 
 | Module | Transport | Groups | Patterns | `PublishTx` |
 |---|---|---|---|---|

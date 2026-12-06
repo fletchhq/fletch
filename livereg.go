@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/fletchhq/fletch/live"
+	"fletch.page/live"
 )
 
 // liveEntry is a Live page as Live returns it. A page is built before any

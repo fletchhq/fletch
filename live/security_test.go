@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
 )
 
 func TestSidIDMustBeCanonical(t *testing.T) {

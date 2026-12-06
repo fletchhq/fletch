@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/quiver"
 )
 
 type welcomeJob struct{}

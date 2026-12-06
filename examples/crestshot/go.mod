@@ -1,10 +1,10 @@
-module github.com/fletchhq/fletch/examples/crestshot
+module fletch.page/examples/crestshot
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/crest v0.4.0
-	github.com/fletchhq/fletch/crest/tools v0.4.0
+	fletch.page/crest v0.5.0
+	fletch.page/crest/tools v0.5.0
 	github.com/watzon/goshot v0.8.1
 )
 
@@ -20,6 +20,6 @@ require (
 	golang.org/x/text v0.21.0 // indirect
 )
 
-replace github.com/fletchhq/fletch/crest => ../../crest
+replace fletch.page/crest => ../../crest
 
-replace github.com/fletchhq/fletch/crest/tools => ../../crest/tools
+replace fletch.page/crest/tools => ../../crest/tools

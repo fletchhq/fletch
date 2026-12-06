@@ -40,11 +40,11 @@ import (
 	"strings"
 	"time"
 
+	"fletch.page/quiver"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/aws/smithy-go"
-	"github.com/fletchhq/fletch/quiver"
 )
 
 // API is the part of *sqs.Client the driver uses.

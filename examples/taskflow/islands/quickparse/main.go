@@ -6,9 +6,9 @@
 package main
 
 import (
-	"github.com/fletchhq/fletch/examples/taskflow/app/quick"
-	_ "github.com/fletchhq/fletch/examples/taskflow/islands/quickparse/wire"
-	"github.com/fletchhq/fletch/live/wasm"
+	"fletch.page/examples/taskflow/app/quick"
+	_ "fletch.page/examples/taskflow/islands/quickparse/wire"
+	"fletch.page/live/wasm"
 )
 
 var (

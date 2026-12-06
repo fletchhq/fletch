@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 	goredis "github.com/redis/go-redis/v9"
 )
 

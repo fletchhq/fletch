@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/devtls"
+	"fletch.page/devtls"
 )
 
 func TestServeDevHTTPS(t *testing.T) {

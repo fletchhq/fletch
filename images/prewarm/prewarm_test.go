@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/imagestest"
-	"github.com/fletchhq/fletch/images/prewarm"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/images"
+	"fletch.page/images/imagestest"
+	"fletch.page/images/prewarm"
+	"fletch.page/quiver"
 )
 
 type countingProc struct {

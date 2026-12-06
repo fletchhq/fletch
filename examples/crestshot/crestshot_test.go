@@ -15,11 +15,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
-	"github.com/fletchhq/fletch/crest/tools/compilerhost"
-	"github.com/fletchhq/fletch/examples/crestshot"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
+	"fletch.page/crest/tools/compilerhost"
+	"fletch.page/examples/crestshot"
 )
 
 const snippet = `<CodeShot lang="go">
@@ -304,17 +304,17 @@ func TestStandaloneGuard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs the go command")
 	}
-	if m := regexp.MustCompile(`(?m)^github\.com/fletchhq/fletch( |$)`).FindString(goCmd(t, "list", "-m", "all")); m != "" {
+	if m := regexp.MustCompile(`(?m)^fletch\.page( |$)`).FindString(goCmd(t, "list", "-m", "all")); m != "" {
 		t.Fatalf("module graph contains the root fletch module: %q", m)
 	}
-	allowed := []string{"github.com/fletchhq/fletch/crest/ast", "github.com/fletchhq/fletch/crest/plugin", "github.com/fletchhq/fletch/examples/crestshot"}
+	allowed := []string{"fletch.page/crest/ast", "fletch.page/crest/plugin", "fletch.page/examples/crestshot"}
 	for _, imp := range strings.Fields(goCmd(t, "list", "-f", `{{join .Imports "\n"}}`, ".")) {
-		if strings.HasPrefix(imp, "github.com/fletchhq/") && !slices.Contains(allowed, imp) {
+		if (strings.HasPrefix(imp, "fletch.page/") || strings.HasPrefix(imp, "github.com/fletchhq/")) && !slices.Contains(allowed, imp) {
 			t.Errorf("plugin package imports %s", imp)
 		}
 	}
 	for _, dep := range strings.Fields(goCmd(t, "list", "-deps", "-f", "{{.ImportPath}}", ".")) {
-		if strings.HasPrefix(dep, "github.com/fletchhq/") && !slices.Contains(allowed, dep) {
+		if (strings.HasPrefix(dep, "fletch.page/") || strings.HasPrefix(dep, "github.com/fletchhq/")) && !slices.Contains(allowed, dep) {
 			t.Errorf("plugin package depends on %s", dep)
 		}
 	}

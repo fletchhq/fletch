@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 type namedView struct {

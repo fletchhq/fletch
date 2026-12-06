@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/alpine
+module fletch.page/alpine
 
 go 1.27

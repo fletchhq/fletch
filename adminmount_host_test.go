@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/live/client"
+	"fletch.page/live/client"
 )
 
 func getHost(app *App, host, path string) *httptest.ResponseRecorder {

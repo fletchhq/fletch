@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fletchhq/fletch/bench/techempower/internal/serve"
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"fletch.page/bench/techempower/internal/serve"
+	"fletch.page/bench/techempower/tfb"
 	"github.com/panjf2000/gnet/v2"
 )
 

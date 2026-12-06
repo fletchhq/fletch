@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/storage/variants"
+	"fletch.page/storage"
+	"fletch.page/storage/variants"
 )
 
 // gatedStore counts Opens and holds each one until release is closed.

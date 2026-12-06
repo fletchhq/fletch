@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/migrate"
-	"github.com/fletchhq/fletch/nock/schema"
-	"github.com/fletchhq/fletch/nock/sqlite"
-	"github.com/fletchhq/fletch/nock/sqlite/internal/e2e/database"
-	shared "github.com/fletchhq/fletch/nock/sqlite/internal/e2e/database/schema"
-	"github.com/fletchhq/fletch/nock/sqlite/internal/e2e/modules/agents"
-	"github.com/fletchhq/fletch/nock/sqlite/internal/e2e/modules/listings"
+	"fletch.page/nock"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/migrate"
+	"fletch.page/nock/schema"
+	"fletch.page/nock/sqlite"
+	"fletch.page/nock/sqlite/internal/e2e/database"
+	shared "fletch.page/nock/sqlite/internal/e2e/database/schema"
+	"fletch.page/nock/sqlite/internal/e2e/modules/agents"
+	"fletch.page/nock/sqlite/internal/e2e/modules/listings"
 )
 
 type queryLog struct {

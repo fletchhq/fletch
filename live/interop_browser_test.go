@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
+	"fletch.page/live/client"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live/client"
 )
 
 var payTpl = func() slot.Template {

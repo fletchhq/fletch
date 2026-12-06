@@ -23,7 +23,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 )
 
 const (

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
-	"github.com/fletchhq/fletch/elements/csrf"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
+	"fletch.page/elements/csrf"
 )
 
 func compile(t *testing.T, crest string) *compiler.Output {
@@ -50,7 +50,7 @@ func TestCSRFCompilesToRuntimeCall(t *testing.T) {
 	}
 	code := string(out.Code)
 	for _, want := range []string{
-		`"github.com/fletchhq/fletch/elements/csrf/rt"`,
+		`"fletch.page/elements/csrf/rt"`,
 		`csrfrt.Field("_csrf")`,
 		`csrfrt.Field("tok")`,
 	} {

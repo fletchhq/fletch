@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/mail/mailtest"
+	"fletch.page/mail"
+	"fletch.page/mail/mailtest"
 )
 
 const testToken = "server-token-123"

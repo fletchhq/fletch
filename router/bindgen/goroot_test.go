@@ -21,9 +21,9 @@ func TestGenerateWithoutGOROOT(t *testing.T) {
 	for name, src := range map[string]string{
 		"mixin/go.mod":   "module example.com/mixin\n\ngo 1.27\n",
 		"mixin/mixin.go": "package mixin\n\ntype Fields struct {\n\tName string `form:\"name\" validate:\"required\"`\n}\n",
-		"app/go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch/router v0.0.0\n\texample.com/mixin v0.0.0\n)\n\n" +
-			"replace github.com/fletchhq/fletch/router => " + routerDir + "\n\nreplace example.com/mixin => ../mixin\n",
-		"app/shop/shop.go": "package shop\n\nimport (\n\t\"example.com/mixin\"\n\t\"github.com/fletchhq/fletch/router\"\n)\n\n" +
+		"app/go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tfletch.page/router v0.0.0\n\texample.com/mixin v0.0.0\n)\n\n" +
+			"replace fletch.page/router => " + routerDir + "\n\nreplace example.com/mixin => ../mixin\n",
+		"app/shop/shop.go": "package shop\n\nimport (\n\t\"example.com/mixin\"\n\t\"fletch.page/router\"\n)\n\n" +
 			"type Create struct {\n\trouter.Public\n\tmixin.Fields\n\tQ string `query:\"q\"`\n}\n",
 	} {
 		p := filepath.Join(root, name)

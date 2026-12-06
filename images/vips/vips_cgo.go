@@ -86,7 +86,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/images"
 )
 
 type processor struct {

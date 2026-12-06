@@ -1,10 +1,10 @@
-module github.com/fletchhq/fletch/storage/blob
+module fletch.page/storage/blob
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/quiver v0.4.0
-	github.com/fletchhq/fletch/storage v0.4.0
+	fletch.page/quiver v0.5.0
+	fletch.page/storage v0.5.0
 	modernc.org/sqlite v1.64.0
 )
 

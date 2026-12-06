@@ -1,12 +1,12 @@
 # Fletch docs
 
-These docs ship with the `github.com/fletchhq/fletch` module, so the copy in your module cache matches the version in your `go.mod`.
+These docs ship with the `fletch.page` module, so the copy in your module cache matches the version in your `go.mod`.
 
 - `fletch docs` lists these topics and `fletch docs show <topic>` prints one.
 - `fletch docs path` prints this directory for the Fletch version the app uses.
 - `fletch docs search "keyed list"` searches them offline (BM25). `fletch ax sync` writes the index to `.fletch/docs.index.json`.
 - Agents can call the `docs_search` tool: `fletch inspect docs_search --json` or MCP server "fletch".
-- The docs of every `github.com/fletchhq` module in the app's `go.mod` join these as `<module>/<topic>`; see [Ecosystem modules](#ecosystem-modules).
+- The docs of every ecosystem module (`fletch.page/sight`, `fletch.page/aikit`, ...) in the app's `go.mod` join these as `<module>/<topic>`; see [Ecosystem modules](#ecosystem-modules).
 
 | Doc | Covers |
 | --- | --- |
@@ -46,9 +46,9 @@ These modules live in their own repositories and ship their own docs and agent s
 
 | Module | What it is | Docs and skill |
 | --- | --- | --- |
-| [`github.com/fletchhq/sight`](https://github.com/fletchhq/sight) | Sight: admin panels over Nock tables, plugins, `sighttest` (was `fletch/admin`) | `sight/sight`, `sight/plugins`; skill `sight` |
-| [`github.com/fletchhq/aikit`](https://github.com/fletchhq/aikit) | AI SDK: providers, tools, MCP, agents, Converse bots, evals (was `fletch/ai`) | `aikit/ai`, `aikit/mcp`, `aikit/agents`, `aikit/converse`; skills `ai`, `mcp`, `agents`, `converse` |
-| [`github.com/fletchhq/domains`](https://github.com/fletchhq/domains) | Custom domains: normalization, cached resolver, TLS ask, DNS verification (was `fletch/domains`) | `domains/domains`; skill `domains` |
-| [`github.com/fletchhq/tally`](https://github.com/fletchhq/tally) | Billing: `tally/stripe` (was `fletch/billing/stripe`) | `tally/stripe`; skill `tally` |
+| [`fletch.page/sight`](https://github.com/fletchhq/sight) | Sight: admin panels over Nock tables, plugins, `sighttest` (was `fletch/admin`) | `sight/sight`, `sight/plugins`; skill `sight` |
+| [`fletch.page/aikit`](https://github.com/fletchhq/aikit) | AI SDK: providers, tools, MCP, agents, Converse bots, evals (was `fletch/ai`) | `aikit/ai`, `aikit/mcp`, `aikit/agents`, `aikit/converse`; skills `ai`, `mcp`, `agents`, `converse` |
+| [`fletch.page/domains`](https://github.com/fletchhq/domains) | Custom domains: normalization, cached resolver, TLS ask, DNS verification (was `fletch/domains`) | `domains/domains`; skill `domains` |
+| [`fletch.page/tally`](https://github.com/fletchhq/tally) | Billing: `tally/stripe` (was `fletch/billing/stripe`) | `tally/stripe`; skill `tally` |
 
 `fletch docs list`, `fletch docs show <module>/<topic>`, `fletch docs search`, and `fletch mcp` read the docs of each one the app's `go.mod` resolves, from the module cache at the pinned version. `fletch ax sync` and `fletch upgrade` write their skills to `.agents/skills/`, list them in `AGENTS.md`, rewrite them in place when the module is upgraded, and remove them when it leaves `go.mod`. Skills without the `fletch:managed` marker are never touched.

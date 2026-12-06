@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/gen"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/gen"
 )
 
 var update = flag.Bool("update", false, "rewrite the generated code of internal/e2e")

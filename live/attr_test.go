@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
+	"fletch.page/crest/slot"
+	"fletch.page/live"
 )
 
 var linkTpl = tpl([]string{`<a data-fa="0:href 1:onclick"`, ``, `>x</a>`}, []slot.SlotKind{slot.Attr, slot.Attr}, []string{"href", "onclick"})

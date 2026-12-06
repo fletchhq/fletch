@@ -18,11 +18,11 @@ import (
 	"go/token"
 	"strconv"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
-const runtimePkg = "github.com/fletchhq/fletch/elements/alpine/rt"
+const runtimePkg = "fletch.page/elements/alpine/rt"
 
 type element struct{}
 

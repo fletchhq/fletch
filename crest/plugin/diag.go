@@ -1,6 +1,6 @@
 package plugin
 
-import "github.com/fletchhq/fletch/crest/ast"
+import "fletch.page/crest/ast"
 
 // Severity of a diagnostic.
 type Severity string

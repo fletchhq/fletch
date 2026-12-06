@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/cli"
+	"fletch.page/mail"
+	"fletch.page/quiver"
 )
 
 // clearDevEnv keeps the developer's own environment out of a test.

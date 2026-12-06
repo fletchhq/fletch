@@ -145,4 +145,4 @@ fletch docs show modules
 fletch docs search "W0511"
 ```
 
-When run inside a project, `fletch docs` reads the documentation bundled with your pinned `github.com/fletchhq/fletch` module version first. Outside a Fletch project, it falls back to the copy embedded in the `fletch` CLI binary.
+When run inside a project, `fletch docs` reads the documentation bundled with your pinned `fletch.page` module version first. Outside a Fletch project, it falls back to the copy embedded in the `fletch` CLI binary.

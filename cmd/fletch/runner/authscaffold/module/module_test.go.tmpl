@@ -1,0 +1,354 @@
+package auth_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"fletch.page"
+	fauth "fletch.page/auth"
+	"fletch.page/auth/totp"
+	"fletch.page/mail"
+	"fletch.page/nock/migrate"
+	"fletch.page/nock/sqlite"
+	"fletch.page/testkit"
+
+	"[[.Module]]/modules/auth"
+)
+
+const password = "correct horse battery"
+
+var (
+	csrfRE = regexp.MustCompile(`name="_csrf"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*name="_csrf"`)
+	linkRE = regexp.MustCompile(`https?://\S+`)
+)
+
+type env struct {
+	tk     *testkit.TK
+	outbox *mail.OutboxMailer
+	mod    *auth.Module
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db := sqlite.Memory(t)
+	if _, err := migrate.New(db.Database, os.DirFS("../../database/migrations")).Up(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := &env{outbox: mail.Outbox()}
+	e.mod = auth.New(db,
+		auth.WithSecret([]byte("a-test-secret-of-at-least-32-bytes!!")),
+		auth.WithBaseURL("https://example.com"),
+		auth.WithAppName("demo"),
+		auth.WithHomePath("/auth/account"),
+		auth.WithPasswordHasher(fauth.NewPasswordHasher(fauth.WithArgon2(8, 1, 1))),
+	)
+	e.tk = testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
+		app := fletch.New(append(d.Options(), fletch.WithMailer(e.outbox))...)
+		return app, app.Mount(e.mod)
+	})
+	return e
+}
+
+func token(t *testing.T, b *testkit.Browser, page string) string {
+	t.Helper()
+	m := csrfRE.FindStringSubmatch(b.Get(page).Text())
+	if m == nil {
+		t.Fatalf("%s has no CSRF field", page)
+	}
+	return m[1] + m[2]
+}
+
+func post(t *testing.T, b *testkit.Browser, page, action string, form map[string]string) *testkit.Response {
+	t.Helper()
+	form["_csrf"] = token(t, b, page)
+	return b.PostForm(action, form)
+}
+
+// waitLink returns the link in the n-th email sent (1-based), as a path.
+func (e *env) waitLink(t *testing.T, n int) string {
+	t.Helper()
+	for range 200 {
+		if msgs := e.outbox.Messages(); len(msgs) >= n {
+			u, err := url.Parse(linkRE.FindString(msgs[n-1].Text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return u.RequestURI()
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("email %d was not sent", n)
+	return ""
+}
+
+func (e *env) signUp(t *testing.T, email string) *testkit.Browser {
+	t.Helper()
+	b := e.tk.Browser()
+	post(t, b, "/auth/register", "/auth/register", map[string]string{"email": email, "password": password}).RequireStatus(200)
+	return b
+}
+
+func TestRegisterVerifyAndLogout(t *testing.T) {
+	e := newEnv(t)
+	b := e.signUp(t, "Ada@Example.com")
+	if body := b.Get("/auth/account").RequireStatus(200).Text(); !strings.Contains(body, "ada@example.com") || strings.Contains(body, "(verified)") {
+		t.Fatalf("account page: %s", body)
+	}
+	if body := e.tk.Browser().Get("/auth/account").Text(); !strings.Contains(body, "Sign in") {
+		t.Fatalf("a visitor should land on the login page: %s", body)
+	}
+	link := e.waitLink(t, 1)
+	if body := b.Get(link + "x").Text(); !strings.Contains(body, "invalid or has expired") {
+		t.Fatalf("a tampered link was accepted: %s", body)
+	}
+	b.Get(link).RequireStatus(200)
+	if body := b.Get("/auth/account").Text(); !strings.Contains(body, "(verified)") {
+		t.Fatalf("email not verified: %s", body)
+	}
+	if res := post(t, e.tk.Browser(), "/auth/register", "/auth/register", map[string]string{"email": "ada@example.com", "password": password}); res.Status != 422 {
+		t.Fatalf("a second registration got %d", res.Status)
+	}
+	post(t, b, "/auth/account", "/auth/logout", map[string]string{}).RequireStatus(200)
+	if body := b.Get("/auth/account").Text(); !strings.Contains(body, "Sign in") {
+		t.Fatalf("still signed in after logout: %s", body)
+	}
+}
+
+func TestLoginThrottleAndCSRF(t *testing.T) {
+	e := newEnv(t)
+	e.signUp(t, "ada@example.com")
+	b := e.tk.Browser()
+	if res := b.PostForm("/auth/login", map[string]string{"email": "ada@example.com", "password": password}); res.Status != 403 {
+		t.Fatalf("a login without a CSRF token got %d", res.Status)
+	}
+	for range 5 {
+		if res := post(t, b, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": "wrong password!"}); res.Status != 401 {
+			t.Fatalf("a wrong password got %d", res.Status)
+		}
+	}
+	res := post(t, b, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password})
+	if res.Status != 429 || res.Header.Get("Retry-After") == "" {
+		t.Fatalf("a locked-out login got %d", res.Status)
+	}
+}
+
+func TestRememberMeRotatesAndDetectsTheft(t *testing.T) {
+	e := newEnv(t)
+	e.signUp(t, "ada@example.com")
+	b := e.tk.Browser()
+	post(t, b, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password, "remember": "on"}).RequireStatus(200)
+	first := b.Cookie("fletch_remember")
+	if first == "" {
+		t.Fatal("no remember-me cookie")
+	}
+
+	device := e.tk.Browser()
+	device.Do(cookieRequest(t, "/auth/account", "fletch_remember", first)).RequireStatus(200)
+	if body := device.Get("/auth/account").Text(); !strings.Contains(body, "ada@example.com") {
+		t.Fatalf("remember-me did not sign in: %s", body)
+	}
+	second := device.Cookie("fletch_remember")
+	if second == "" || second == first {
+		t.Fatalf("the remember-me token did not rotate: %q", second)
+	}
+
+	thief := e.tk.Browser()
+	if body := thief.Do(cookieRequest(t, "/auth/account", "fletch_remember", first)).Text(); strings.Contains(body, "ada@example.com") {
+		t.Fatal("a rotated remember-me token signed someone in")
+	}
+	if body := e.tk.Browser().Do(cookieRequest(t, "/auth/account", "fletch_remember", second)).Text(); strings.Contains(body, "ada@example.com") {
+		t.Fatal("a token of a user whose old token was replayed still works")
+	}
+}
+
+func TestPasswordResetIsSingleUseAndEndsSessions(t *testing.T) {
+	e := newEnv(t)
+	b := e.signUp(t, "ada@example.com")
+	other := e.tk.Browser()
+	post(t, other, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password}).RequireStatus(200)
+
+	anon := e.tk.Browser()
+	post(t, anon, "/auth/forgot-password", "/auth/forgot-password", map[string]string{"email": "nobody@example.com"}).RequireStatus(200)
+	post(t, anon, "/auth/forgot-password", "/auth/forgot-password", map[string]string{"email": "ada@example.com"}).RequireStatus(200)
+	link := e.waitLink(t, 2)
+	if got := len(e.outbox.Messages()); got != 2 {
+		t.Fatalf("%d emails, want the verification and one reset", got)
+	}
+	if body := anon.Get(link).RequireStatus(200).Text(); !strings.Contains(body, "Choose a new password") {
+		t.Fatalf("reset page: %s", body)
+	}
+	newPassword := "a brand new passphrase"
+	form := map[string]string{"password": newPassword, "confirm": newPassword}
+	post(t, anon, link, link, form).RequireStatus(200)
+	if res := post(t, anon, link, link, form); res.Status != 400 {
+		t.Fatalf("a used reset link got %d", res.Status)
+	}
+	for name, br := range map[string]*testkit.Browser{"first": b, "second": other} {
+		if body := br.Get("/auth/account").Text(); strings.Contains(body, "ada@example.com") {
+			t.Fatalf("the %s session survived a password reset", name)
+		}
+	}
+	login := e.tk.Browser()
+	if res := post(t, login, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password}); res.Status != 401 {
+		t.Fatalf("the old password got %d", res.Status)
+	}
+	post(t, login, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": newPassword}).RequireStatus(200)
+}
+
+func TestMagicLinkSignsInOnce(t *testing.T) {
+	e := newEnv(t)
+	e.signUp(t, "ada@example.com")
+	b := e.tk.Browser()
+	post(t, b, "/auth/magic-link", "/auth/magic-link", map[string]string{"email": "ada@example.com"}).RequireStatus(200)
+	link := e.waitLink(t, 2)
+	b.Get(link).RequireStatus(200)
+	if body := b.Get("/auth/account").Text(); !strings.Contains(body, "ada@example.com") {
+		t.Fatalf("the magic link did not sign in: %s", body)
+	}
+	if res := e.tk.Browser().Get(link); res.Status != 400 {
+		t.Fatalf("a used magic link got %d", res.Status)
+	}
+}
+
+func TestTwoFactorChallengeAndRecoveryCodes(t *testing.T) {
+	e := newEnv(t)
+	b := e.signUp(t, "ada@example.com")
+	setup := b.Get("/auth/mfa/setup").RequireStatus(200).Text()
+	secret := regexp.MustCompile(`<code[^>]*>([A-Z2-7]{16,})`).FindStringSubmatch(setup)
+	if secret == nil || !strings.Contains(setup, "<svg") {
+		t.Fatalf("setup page lacks the QR code or the secret: %s", setup)
+	}
+	gen, _ := totp.New()
+	res := post(t, b, "/auth/mfa/setup", "/auth/mfa/setup", map[string]string{"code": "000000"})
+	if res.Status != 422 {
+		t.Fatalf("a wrong setup code got %d", res.Status)
+	}
+	codes := post(t, b, "/auth/mfa/setup", "/auth/mfa/setup", map[string]string{"code": mustCode(t, gen, secret[1], 0)}).RequireStatus(200).Text()
+	recovery := regexp.MustCompile(`[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}`).FindAllString(codes, -1)
+	if len(recovery) != totp.DefaultRecoveryCodes {
+		t.Fatalf("%d recovery codes shown, want %d", len(recovery), totp.DefaultRecoveryCodes)
+	}
+
+	login := func(code string) *testkit.Browser {
+		br := e.tk.Browser()
+		br.FollowRedirects(false)
+		post(t, br, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password}).RequireStatus(303)
+		if body := br.Get("/auth/account"); strings.Contains(body.Text(), "ada@example.com") {
+			t.Fatal("the password alone signed in a user who has two-factor on")
+		}
+		br.FollowRedirects(true)
+		_ = post(t, br, "/auth/mfa/challenge", "/auth/mfa/challenge", map[string]string{"code": code})
+		return br
+	}
+	signedIn := func(br *testkit.Browser) bool { return strings.Contains(br.Get("/auth/account").Text(), "ada@example.com") }
+
+	if signedIn(login("123456")) {
+		t.Fatal("a wrong code signed in")
+	}
+	next := mustCode(t, gen, secret[1], 1)
+	if !signedIn(login(next)) {
+		t.Fatal("a right code did not sign in")
+	}
+	if signedIn(login(next)) {
+		t.Fatal("a TOTP code worked twice")
+	}
+	if !signedIn(login(recovery[0])) {
+		t.Fatal("a recovery code did not sign in")
+	}
+	if signedIn(login(recovery[0])) {
+		t.Fatal("a recovery code worked twice")
+	}
+}
+
+func TestSessionsPageAndRevokeOthers(t *testing.T) {
+	e := newEnv(t)
+	first := e.signUp(t, "ada@example.com")
+	second := e.tk.Browser()
+	post(t, second, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password}).RequireStatus(200)
+	if body := second.Get("/auth/sessions").RequireStatus(200).Text(); strings.Count(body, "<tr>") < 3 || !strings.Contains(body, "this device") {
+		t.Fatalf("sessions page: %s", body)
+	}
+	post(t, second, "/auth/sessions", "/auth/sessions/revoke-others", map[string]string{}).RequireStatus(200)
+	if strings.Contains(first.Get("/auth/account").Text(), "ada@example.com") {
+		t.Fatal("the other device is still signed in")
+	}
+	if !strings.Contains(second.Get("/auth/account").Text(), "ada@example.com") {
+		t.Fatal("this device was signed out")
+	}
+}
+
+func TestRevokeOneSession(t *testing.T) {
+	e := newEnv(t)
+	first := e.signUp(t, "ada@example.com")
+	second := e.tk.Browser()
+	post(t, second, "/auth/login", "/auth/login", map[string]string{"email": "ada@example.com", "password": password}).RequireStatus(200)
+	page := first.Get("/auth/sessions").RequireStatus(200).Text()
+	m := regexp.MustCompile(`name="handle" value="([0-9a-f]+)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("no revoke form for the other device: %s", page)
+	}
+	post(t, first, "/auth/sessions", "/auth/sessions/revoke", map[string]string{"handle": m[1]}).RequireStatus(200)
+	if strings.Contains(second.Get("/auth/account").Text(), "ada@example.com") {
+		t.Fatal("the revoked device is still signed in")
+	}
+	if !strings.Contains(first.Get("/auth/account").Text(), "ada@example.com") {
+		t.Fatal("this device was signed out")
+	}
+}
+
+func mustCode(t *testing.T, g *totp.TOTP, secret string, steps int) string {
+	t.Helper()
+	code, err := g.Generate(secret, time.Now().Add(time.Duration(steps)*30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+func cookieRequest(t *testing.T, path, name, value string) *http.Request {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r.AddCookie(&http.Cookie{Name: name, Value: value})
+	return r
+}
+[[- if .Social]]
+
+func TestSocialProviderStartsAndShowsOnLogin(t *testing.T) {
+	t.Setenv("GITHUB_CLIENT_ID", "client-id")
+	t.Setenv("GITHUB_CLIENT_SECRET", "client-secret")
+	e := newEnv(t)
+	b := e.tk.Browser().FollowRedirects(false)
+	if body := b.Get("/auth/login").Text(); !strings.Contains(body, "/auth/oauth/github") {
+		t.Fatalf("the login page does not offer GitHub: %s", body)
+	}
+	res := b.Get("/auth/oauth/github")
+	if loc := res.Header.Get("Location"); res.Status/100 != 3 || !strings.HasPrefix(loc, "https://github.com/login/oauth/authorize") {
+		t.Fatalf("starting GitHub sign-in: %d %q", res.Status, loc)
+	}
+}
+[[- end]]
+[[- if .Passkeys]]
+
+func TestPasskeyLoginBeginReturnsAChallenge(t *testing.T) {
+	e := newEnv(t)
+	b := e.tk.Browser()
+	res := b.Post("/auth/passkeys/login/begin", "application/json", []byte("{}"), "X-CSRF-Token", token(t, b, "/auth/login")).RequireStatus(200)
+	var opts struct {
+		Challenge string `json:"challenge"`
+		RPID      string `json:"rpId"`
+	}
+	res.JSON(&opts)
+	if opts.Challenge == "" || opts.RPID != "example.com" {
+		t.Fatalf("login options = %+v", opts)
+	}
+	if res := b.Post("/auth/passkeys/login/begin", "application/json", []byte("{}")); res.Status != 403 {
+		t.Fatalf("a passkey request without a CSRF token got %d", res.Status)
+	}
+}
+[[- end]]

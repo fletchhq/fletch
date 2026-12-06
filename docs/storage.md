@@ -1,6 +1,6 @@
 # Storage
 
-`github.com/fletchhq/fletch/storage` is Fletch's object storage contract: a keyed blob store, a manager of named disks, and the optional interfaces providers add on top. It needs nothing outside the standard library. Cloud providers, attachments, and image variants are modules of their own, so an app pays only for what it imports.
+`fletch.page/storage` is Fletch's object storage contract: a keyed blob store, a manager of named disks, and the optional interfaces providers add on top. It needs nothing outside the standard library. Cloud providers, attachments, and image variants are modules of their own, so an app pays only for what it imports.
 
 ```go
 disks := storage.NewManager("local", storage.Disk("storage/uploads"))
@@ -82,7 +82,7 @@ The handler answers signed `GET` and `HEAD` (through `ServeObject`), signed `PUT
 
 ## S3, R2, MinIO, and Spaces
 
-`github.com/fletchhq/fletch/storage/s3` is stdlib-only: SigV4, the AWS credential chain (environment, container role, instance profile), multipart uploads, SSE-KMS, `List` (ListObjectsV2 with delimiter and continuation tokens), `Copy`, `DeleteMany` (batches of 1000), `OpenRange`, `PutWithOptions`, `StatMeta`, and presigned `PresignPut` and `PresignPost`.
+`fletch.page/storage/s3` is stdlib-only: SigV4, the AWS credential chain (environment, container role, instance profile), multipart uploads, SSE-KMS, `List` (ListObjectsV2 with delimiter and continuation tokens), `Copy`, `DeleteMany` (batches of 1000), `OpenRange`, `PutWithOptions`, `StatMeta`, and presigned `PresignPut` and `PresignPost`.
 
 ```go
 s, _ := s3.R2(accountID, "uploads", s3.Credentials(key, secret))
@@ -97,7 +97,7 @@ s  = s3.New(s3.Bucket("uploads"), s3.Region("eu-west-1"), s3.WithSSEKMS("alias/a
 
 ## Attachments: storage/blob
 
-`github.com/fletchhq/fletch/storage/blob` records uploaded files as blobs and attaches them to application records, in the spirit of Active Storage. Bytes live on a disk; rows live in a `Repository`, and `blob.NewSQLRepository(db, blob.DialectSQLite|DialectPostgres)` implements it on `database/sql`.
+`fletch.page/storage/blob` records uploaded files as blobs and attaches them to application records, in the spirit of Active Storage. Bytes live on a disk; rows live in a `Repository`, and `blob.NewSQLRepository(db, blob.DialectSQLite|DialectPostgres)` implements it on `database/sql`.
 
 ```go
 repo, _ := blob.NewSQLRepository(db, blob.DialectSQLite)
@@ -119,7 +119,7 @@ Two tables: `fletch_storage_blobs` (`id`, `key`, `disk`, `filename`, `content_ty
 
 ## Image variants: storage/variants
 
-`github.com/fletchhq/fletch/storage/variants` makes resized copies of stored images in pure Go (JPEG, PNG, GIF, and WebP in; JPEG or PNG out), caches them under content-addressed keys, and serves them through HMAC-signed URLs.
+`fletch.page/storage/variants` makes resized copies of stored images in pure Go (JPEG, PNG, GIF, and WebP in; JPEG or PNG out), caches them under content-addressed keys, and serves them through HMAC-signed URLs.
 
 ```go
 vs, _ := variants.New(variants.Config{
@@ -161,7 +161,7 @@ disks:
     signing_secret: ${STORAGE_SIGNING_KEY:-dev-local-storage-secret}
 ```
 
-The scaffolded `bootstrap/storage.go` builds those disks into a `*storage.Manager`, passes it to `fletch.WithStorageManager`, and mounts each signed disk's handler at its `url`. It refuses the public development secret in production. The local disk lives in `storage/uploads`, not `storage/`, because the SQLite database is `storage/app.db` and must not be listable or signable. To add an S3-compatible disk, `go get github.com/fletchhq/fletch/storage/s3` and add a case to `newDisks` that calls `s3.New`, `s3.R2`, `s3.MinIO`, or `s3.Spaces`.
+The scaffolded `bootstrap/storage.go` builds those disks into a `*storage.Manager`, passes it to `fletch.WithStorageManager`, and mounts each signed disk's handler at its `url`. It refuses the public development secret in production. The local disk lives in `storage/uploads`, not `storage/`, because the SQLite database is `storage/app.db` and must not be listable or signable. To add an S3-compatible disk, `go get fletch.page/storage/s3` and add a case to `newDisks` that calls `s3.New`, `s3.R2`, `s3.MinIO`, or `s3.Spaces`.
 
 The `fletch` CLI reads the same file, so a disk configured once is available to `fletch storage` and the dev dashboard.
 

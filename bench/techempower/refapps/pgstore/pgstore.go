@@ -7,8 +7,8 @@ import (
 	"html/template"
 	"os"
 
-	"github.com/fletchhq/fletch/bench/techempower/internal/serve"
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"fletch.page/bench/techempower/internal/serve"
+	"fletch.page/bench/techempower/tfb"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

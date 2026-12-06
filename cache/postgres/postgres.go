@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
+	"fletch.page/cache"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )

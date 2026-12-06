@@ -2,13 +2,13 @@
 // imports build. Its Broker is a postgres.Broker and uses the same table
 // and channel defaults, upgrading a pgnotify table in place on Start.
 //
-// Deprecated: use github.com/fletchhq/fletch/pubsub/postgres.
+// Deprecated: use fletch.page/pubsub/postgres.
 package pgnotify
 
 import (
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub/postgres"
+	"fletch.page/pubsub/postgres"
 )
 
 // Broker is a postgres.Broker.

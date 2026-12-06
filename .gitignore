@@ -19,6 +19,6 @@ coverage.out
 *.swp
 *~
 
-# go build ./cmd/fletch at the repo root
-/fletch
+# go build in a command directory
 /cmd/fletch/fletch
+/fletch/fletch

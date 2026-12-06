@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/httpengine"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/httpengine"
+	"fletch.page/router"
 )
 
 // TestFastServerHostRoutingParity serves one host table through a real

@@ -4,7 +4,7 @@ import (
 	"context"
 	"reflect"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 // Observer receives Live lifecycle events for traces and metrics. Its

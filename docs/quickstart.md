@@ -72,7 +72,7 @@ Replace the generated table in `modules/tasks/schema/schema.go`:
 ```go
 package schema
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 var Tables = []*schema.TableDef{
 	schema.Table("tasks",
@@ -122,7 +122,7 @@ package tasks
 import (
 	"context"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 
 	"myapp/modules/tasks/schema"
 )
@@ -154,7 +154,7 @@ package tasks
 import (
 	"context"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 
 	"myapp/modules/tasks/schema"
 )
@@ -186,8 +186,8 @@ The generated `Register` method in `module.go` calls `m.routes(a)`. Keep that me
 package tasks
 
 import (
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/router"
 )
 
 func (m *Module) routes(a *fletch.App) {
@@ -205,8 +205,8 @@ Define the input structs and handlers in `modules/tasks/handlers.go`. Embedding 
 package tasks
 
 import (
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/router"
 
 	"myapp/modules/tasks/schema"
 	"myapp/modules/tasks/views"
@@ -319,10 +319,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/nock/migrate"
-	"github.com/fletchhq/fletch/nock/sqlite"
-	"github.com/fletchhq/fletch/testkit"
+	"fletch.page"
+	"fletch.page/nock/migrate"
+	"fletch.page/nock/sqlite"
+	"fletch.page/testkit"
 
 	"myapp/modules/tasks"
 )

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/assets"
+	"fletch.page/crest"
+	"fletch.page/router"
 )
 
 // SiteAssets returns middleware that picks the asset resolver of each

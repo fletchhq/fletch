@@ -1,6 +1,6 @@
 # Emails & Mailers
 
-The `github.com/fletchhq/fletch/mail` package defines a provider-independent `Mailer` interface, renders Crest components to HTML, classifies transport failures for safe retries, and includes an in-memory outbox wired into the dev dashboard.
+The `fletch.page/mail` package defines a provider-independent `Mailer` interface, renders Crest components to HTML, classifies transport failures for safe retries, and includes an in-memory outbox wired into the dev dashboard.
 
 ## Messages and attachments
 
@@ -101,7 +101,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 	"myapp/ui/emails"
 )
 
@@ -173,14 +173,14 @@ if err != nil {
 
 ## Providers
 
-SMTP is built directly into the core `github.com/fletchhq/fletch/mail` package. There is no `mail/smtp` submodule. Hosted API providers live in standalone submodules so apps only pull the SDK dependencies they actually use.
+SMTP is built directly into the core `fletch.page/mail` package. There is no `mail/smtp` submodule. Hosted API providers live in standalone submodules so apps only pull the SDK dependencies they actually use.
 
 | Provider | Import path | Constructor |
 | :--- | :--- | :--- |
-| SMTP | `github.com/fletchhq/fletch/mail` | `mail.SMTP(mail.SMTPConfig{...})` |
-| Resend | `github.com/fletchhq/fletch/mail/resend` | `resend.New(...)` |
-| Postmark | `github.com/fletchhq/fletch/mail/postmark` | `postmark.New(...)` |
-| Amazon SES | `github.com/fletchhq/fletch/mail/ses` | `ses.New(...)` |
+| SMTP | `fletch.page/mail` | `mail.SMTP(mail.SMTPConfig{...})` |
+| Resend | `fletch.page/mail/resend` | `resend.New(...)` |
+| Postmark | `fletch.page/mail/postmark` | `postmark.New(...)` |
+| Amazon SES | `fletch.page/mail/ses` | `ses.New(...)` |
 
 ### Core SMTP
 
@@ -202,7 +202,7 @@ m := mail.SMTP(mail.SMTPConfig{
 ### Resend
 
 ```go
-import "github.com/fletchhq/fletch/mail/resend"
+import "fletch.page/mail/resend"
 
 m := resend.New(
 	resend.APIKey(cfg.ResendAPIKey),
@@ -215,7 +215,7 @@ m := resend.New(
 ### Postmark
 
 ```go
-import "github.com/fletchhq/fletch/mail/postmark"
+import "fletch.page/mail/postmark"
 
 m := postmark.New(
 	postmark.Token(cfg.PostmarkToken),
@@ -229,7 +229,7 @@ m := postmark.New(
 ### Amazon SES
 
 ```go
-import "github.com/fletchhq/fletch/mail/ses"
+import "fletch.page/mail/ses"
 
 m := ses.New(
 	ses.Region("us-east-1"),
@@ -285,7 +285,7 @@ When running `fletch dev` with `mail.Outbox()`, the Dev Dashboard (`http://127.0
 
 ### Contract tests for custom mailers
 
-If you implement a custom `mail.Mailer` adapter, run the built-in contract suite from `github.com/fletchhq/fletch/mail/mailtest` in your test file:
+If you implement a custom `mail.Mailer` adapter, run the built-in contract suite from `fletch.page/mail/mailtest` in your test file:
 
 ```go
 package mymailer_test
@@ -293,8 +293,8 @@ package mymailer_test
 import (
 	"testing"
 
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/mail/mailtest"
+	"fletch.page/mail"
+	"fletch.page/mail/mailtest"
 )
 
 func TestMailerContract(t *testing.T) {

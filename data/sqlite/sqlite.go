@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/data"
+	"fletch.page/data"
 	msqlite "modernc.org/sqlite"
 )
 

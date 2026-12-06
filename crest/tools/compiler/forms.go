@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 // formBinding is how a handler without arguments builds its action input:

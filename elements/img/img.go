@@ -27,14 +27,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
+	"fletch.page/images"
 )
 
 const (
-	runtimePkg = "github.com/fletchhq/fletch/elements/img/rt"
-	imagesPkg  = "github.com/fletchhq/fletch/images"
+	runtimePkg = "fletch.page/elements/img/rt"
+	imagesPkg  = "fletch.page/images"
 	version    = "1"
 )
 

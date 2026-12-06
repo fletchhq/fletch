@@ -12,7 +12,7 @@ seoTitle: "Crest Templates · Fletch"
 ogTitle: "Crest Templates"
 ogSubtitle: "HTML-like templates compiled to zero-reflection Go"
 ogImageAlt: "Crest template syntax compiled into Go functions"
-package: "github.com/fletchhq/fletch/crest"
+package: "fletch.page/crest"
 badge: "crest"
 offline: "crest"
 ---
@@ -23,7 +23,7 @@ offline: "crest"
 Open with one plain sentence naming the Go import path in backticks, state the pain removed in `## Introduction`, then lead each task section with an imperative line and immediate code.
 
 ````markdown
-Crest (`github.com/fletchhq/fletch/crest`) is Fletch's standalone HTML template language.
+Crest (`fletch.page/crest`) is Fletch's standalone HTML template language.
 
 ## Introduction
 
@@ -90,8 +90,8 @@ Use GitHub-style callouts sparingly, and format diagnostic codes inline in backt
 
 | Avoid | Prefer |
 | --- | --- |
-| "Simply drop in this blazing-fast, game-changing template engine!" | "Crest (`github.com/fletchhq/fletch/crest`) compiles `.crest` templates into plain Go functions." |
-| "It's not just a job runner, it's a complete background processing paradigm." | "Quiver (`github.com/fletchhq/fletch/quiver`) runs typed background jobs on SQLite, Postgres, or SQS." |
+| "Simply drop in this blazing-fast, game-changing template engine!" | "Crest (`fletch.page/crest`) compiles `.crest` templates into plain Go functions." |
+| "It's not just a job runner, it's a complete background processing paradigm." | "Quiver (`fletch.page/quiver`) runs typed background jobs on SQLite, Postgres, or SQS." |
 | "Just run `fletch generate` and edit `CLAUDE.md`." | "Run `fletch gen` and update `AGENTS.md`." |
 | "Wave 3 cut render time per RFC-014." | "Crest compiles templates ahead of time with zero reflection at render time." |
 

@@ -15,10 +15,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
-	"github.com/fletchhq/fletch/elements/img"
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
+	"fletch.page/elements/img"
+	"fletch.page/images"
 )
 
 var presets = []images.Preset{
@@ -122,9 +122,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/elements/img/rt"
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/crest"
+	"fletch.page/elements/img/rt"
+	"fletch.page/images"
 )
 
 type uploads map[string]string
@@ -171,14 +171,14 @@ func (a *app) render(t *testing.T, code []byte) string {
 	t.Helper()
 	root := repoRoot(t)
 	mods := map[string]string{
-		"github.com/fletchhq/fletch":             ".",
-		"github.com/fletchhq/fletch/assets":      "assets",
-		"github.com/fletchhq/fletch/ax":          "ax",
-		"github.com/fletchhq/fletch/crest":       "crest",
-		"github.com/fletchhq/fletch/crest/tools": "crest/tools",
-		"github.com/fletchhq/fletch/images":      "images",
-		"github.com/fletchhq/fletch/live":        "live",
-		"github.com/fletchhq/fletch/router":      "router",
+		"fletch.page":             ".",
+		"fletch.page/assets":      "assets",
+		"fletch.page/ax":          "ax",
+		"fletch.page/crest":       "crest",
+		"fletch.page/crest/tools": "crest/tools",
+		"fletch.page/images":      "images",
+		"fletch.page/live":        "live",
+		"fletch.page/router":      "router",
 	}
 	var gomod strings.Builder
 	gomod.WriteString("module example.com/app\n\ngo 1.27\n\nrequire (\n")

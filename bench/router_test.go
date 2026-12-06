@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 const matchPattern = "/tasks/{id}/comments/{cid}"

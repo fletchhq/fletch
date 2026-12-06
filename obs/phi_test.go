@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/obs"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/obs"
+	"fletch.page/router"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )

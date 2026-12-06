@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
+	"fletch.page/cache"
 	goredis "github.com/redis/go-redis/v9"
 )
 

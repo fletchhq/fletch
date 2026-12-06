@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/fletchhq/fletch/audit"
+	"fletch.page/audit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 

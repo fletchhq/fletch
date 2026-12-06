@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/pubsub"
+	"fletch.page/pubsub/pubsubtest"
 	"github.com/alicebob/miniredis/v2"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/pubsub/pubsubtest"
 	goredis "github.com/redis/go-redis/v9"
 )
 

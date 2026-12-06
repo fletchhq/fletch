@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fletchhq/fletch/examples/taskflow/app/quick"
+	"fletch.page/examples/taskflow/app/quick"
 )
 
 var (

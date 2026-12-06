@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/live"
+	"fletch.page/ax"
+	"fletch.page/data"
+	"fletch.page/live"
 )
 
 // devLive tracks mounted Live views for the live_state tool. It is nil,

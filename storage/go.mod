@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/storage
+module fletch.page/storage
 
 go 1.27

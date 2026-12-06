@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/schema"
 )
 
 // SnapshotFile is the file in the migrations directory that records the

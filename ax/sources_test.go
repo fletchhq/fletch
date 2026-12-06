@@ -16,7 +16,7 @@ func skillMD(name, desc, body string) *fstest.MapFile {
 // sightSource is a single-skill module: skills/sight/SKILL.md.
 func sightSource(version, body string) Source {
 	return Source{
-		Module: "github.com/fletchhq/sight", Version: version,
+		Module: "fletch.page/sight", Version: version,
 		Skills: fstest.MapFS{"sight/SKILL.md": skillMD("sight", "Use when building an admin panel.", body)},
 		Docs: fstest.MapFS{
 			"sight.md":   {Data: []byte("# Sight\n\nPanels over Nock tables.\n")},
@@ -29,7 +29,7 @@ func sightSource(version, body string) Source {
 // with a router SKILL.md that is not a topic.
 func aikitSource(version string) Source {
 	return Source{
-		Module: "github.com/fletchhq/aikit", Version: version,
+		Module: "fletch.page/aikit", Version: version,
 		Skills: fstest.MapFS{
 			"aikit/SKILL.md":               skillMD("aikit", "Use when choosing an aikit topic.", "Router."),
 			"aikit/topics/ai/SKILL.md":     skillMD("ai", "Use when calling a model.", "# AI\n\nCall models with aikit.Generate."),
@@ -71,9 +71,9 @@ func TestLoadModuleSkillsReadsBothLayouts(t *testing.T) {
 
 func TestDocPrefix(t *testing.T) {
 	for mod, want := range map[string]string{
-		"github.com/fletchhq/sight":    "sight",
-		"github.com/fletchhq/tally/v2": "tally",
-		"example.com/flags":            "flags",
+		"fletch.page/sight":    "sight",
+		"fletch.page/tally/v2": "tally",
+		"example.com/flags":    "flags",
 	} {
 		if got := (Source{Module: mod}).DocPrefix(); got != want {
 			t.Errorf("DocPrefix(%s) = %q, want %q", mod, got, want)
@@ -99,19 +99,19 @@ func TestSyncSourcesLifecycle(t *testing.T) {
 	sync(sightSource("v0.1.0", "# Sight\n\nOld text."), aikitSource("v0.1.0"))
 	files := readTree(t, dir)
 	sight := files[skillPath("sight")]
-	if !strings.Contains(sight, "<!-- fletch:managed skill=sight source=github.com/fletchhq/sight@v0.1.0 ") || !strings.Contains(sight, "Old text.") {
+	if !strings.Contains(sight, "<!-- fletch:managed skill=sight source=fletch.page/sight@v0.1.0 ") || !strings.Contains(sight, "Old text.") {
 		t.Fatalf("sight skill:\n%s", sight)
 	}
-	if !IsManagedSkill("sight", sight) || ManagedSkillSource(sight) != "github.com/fletchhq/sight" {
+	if !IsManagedSkill("sight", sight) || ManagedSkillSource(sight) != "fletch.page/sight" {
 		t.Errorf("the new marker is not recognized: %q", ManagedSkillSource(sight))
 	}
 	if _, ok := files[skillPath("aikit")]; ok {
 		t.Error("aikit's router SKILL.md was written as a topic skill")
 	}
-	if !strings.Contains(files[skillPath("ai")], "source=github.com/fletchhq/aikit@v0.1.0") {
+	if !strings.Contains(files[skillPath("ai")], "source=fletch.page/aikit@v0.1.0") {
 		t.Errorf("ai skill:\n%s", files[skillPath("ai")])
 	}
-	if live := files[skillPath("live-components")]; !strings.Contains(live, "skill=live-components source=github.com/fletchhq/fletch (") {
+	if live := files[skillPath("live-components")]; !strings.Contains(live, "skill=live-components source=fletch.page (") {
 		t.Errorf("core marker:\n%.300s", live)
 	}
 	agents := files["AGENTS.md"]
@@ -133,7 +133,7 @@ func TestSyncSourcesLifecycle(t *testing.T) {
 	if hits := ix.Search("keyed lists", 1); len(hits) == 0 || strings.Contains(hits[0].ID, "/") {
 		t.Errorf("core docs lost their unprefixed ids: %+v", hits)
 	}
-	if !slices.Equal(ix.Modules, []string{"github.com/fletchhq/sight@v0.1.0", "github.com/fletchhq/aikit@v0.1.0"}) {
+	if !slices.Equal(ix.Modules, []string{"fletch.page/sight@v0.1.0", "fletch.page/aikit@v0.1.0"}) {
 		t.Errorf("index modules %v", ix.Modules)
 	}
 
@@ -199,7 +199,7 @@ func TestSyncSourcesLeavesUserSkillsAlone(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, filepath.FromSlash(skillPath("ai")))); err != nil {
 		t.Fatal(err)
 	}
-	clash := Source{Module: "github.com/fletchhq/tally", Version: "v1", Skills: fstest.MapFS{"testing/SKILL.md": skillMD("testing", "x", "theirs")}}
+	clash := Source{Module: "fletch.page/tally", Version: "v1", Skills: fstest.MapFS{"testing/SKILL.md": skillMD("testing", "x", "theirs")}}
 	res, err := Sync(dir, SyncInput{Version: "0.3.0", Skills: testSkills, Sources: []Source{sightSource("v1", "x"), aikitSource("v1"), clash}})
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestSyncSourcesLeavesUserSkillsAlone(t *testing.T) {
 		t.Errorf("Sync wrote through a symlink: %q", b)
 	}
 	if strings.Contains(files[skillPath("testing")], "theirs") || !slices.ContainsFunc(res.Warnings, func(w string) bool {
-		return strings.Contains(w, `skill "testing" of github.com/fletchhq/tally@v1`)
+		return strings.Contains(w, `skill "testing" of fletch.page/tally@v1`)
 	}) {
 		t.Errorf("a module took a Fletch skill's name; warnings %v", res.Warnings)
 	}
@@ -252,7 +252,7 @@ func TestSyncMovesOldCoreSkillsToTheirModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ai := readTree(t, dir)[skillPath("ai")]; !strings.Contains(ai, "Call models with aikit.Generate.") || !strings.Contains(ai, "source=github.com/fletchhq/aikit@v1") {
+	if ai := readTree(t, dir)[skillPath("ai")]; !strings.Contains(ai, "Call models with aikit.Generate.") || !strings.Contains(ai, "source=fletch.page/aikit@v1") {
 		t.Errorf("ai skill:\n%s", ai)
 	}
 	if !slices.Equal(res.Removed, []string{skillPath("admin-dashboards")}) {

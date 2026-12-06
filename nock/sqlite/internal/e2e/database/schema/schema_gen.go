@@ -3,7 +3,7 @@
 package schema
 
 import (
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 // SettingsRow is a row of settings.

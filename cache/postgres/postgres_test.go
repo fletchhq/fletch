@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/cache/cachetest"
-	"github.com/fletchhq/fletch/cache/postgres"
+	"fletch.page/cache"
+	"fletch.page/cache/cachetest"
+	"fletch.page/cache/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

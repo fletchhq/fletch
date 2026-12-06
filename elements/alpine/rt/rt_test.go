@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	alpinert "github.com/fletchhq/fletch/elements/alpine/rt"
+	alpinert "fletch.page/elements/alpine/rt"
 )
 
 func render(ctx context.Context, mode string) (string, error) {

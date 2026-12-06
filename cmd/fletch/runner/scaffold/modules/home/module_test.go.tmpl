@@ -1,0 +1,40 @@
+package home_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"fletch.page"
+	"fletch.page/nock/migrate"
+	"fletch.page/nock/sqlite"
+	"fletch.page/testkit"
+
+	"{{module}}/modules/home"
+)
+
+func newModule(t *testing.T) *home.Module {
+	t.Helper()
+	db := sqlite.Memory(t)
+	if _, err := migrate.New(db.Database, os.DirFS("../../database/migrations")).Up(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return home.New(db, "{{name}}")
+}
+
+func TestHomePageListsNotes(t *testing.T) {
+	m := newModule(t)
+	if err := m.Service().Add(t.Context(), "first note"); err != nil {
+		t.Fatal(err)
+	}
+	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
+		app := fletch.New(d.Options()...)
+		return app, app.Mount(m)
+	})
+	body := tk.Get("/").RequireStatus(200).Text()
+	for _, want := range []string{"Welcome to {{name}}", "first note", `<nav class="nav">`, `<meta name="description" content="The home page of {{name}}">`, `<span class="badge">1</span>`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("home page lacks %q:\n%s", want, body)
+		}
+	}
+}

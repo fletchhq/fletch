@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/pubsub/pubsubtest"
+	"fletch.page/pubsub"
+	"fletch.page/pubsub/pubsubtest"
 )
 
 func recv[T any](t *testing.T, ch <-chan T) T {

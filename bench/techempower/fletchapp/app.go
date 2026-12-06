@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/bench/techempower/fletchapp/views"
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/httpengine"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/bench/techempower/fletchapp/views"
+	"fletch.page/bench/techempower/tfb"
+	"fletch.page/cache"
+	"fletch.page/httpengine"
+	"fletch.page/router"
 )
 
 // Store is where the app reads and writes World and Fortune rows.

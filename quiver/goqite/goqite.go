@@ -1,14 +1,14 @@
 // Package goqite is the former name of quiver/sqlite.
 //
-// Deprecated: use github.com/fletchhq/fletch/quiver/sqlite. This package
+// Deprecated: use fletch.page/quiver/sqlite. This package
 // delegates to it and will be removed in a later major version.
 package goqite
 
 import (
 	"database/sql"
 
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/sqlite"
+	"fletch.page/quiver"
+	"fletch.page/quiver/sqlite"
 )
 
 // Table names of the default queue.

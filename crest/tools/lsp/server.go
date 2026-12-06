@@ -20,9 +20,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
 )
 
 // TriggerCharacters are the completion triggers the server adds to gopls's.

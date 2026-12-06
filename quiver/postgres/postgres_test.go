@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/postgres"
-	"github.com/fletchhq/fletch/quiver/quivertest"
+	"fletch.page/nock"
+	"fletch.page/quiver"
+	"fletch.page/quiver/postgres"
+	"fletch.page/quiver/quivertest"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 )

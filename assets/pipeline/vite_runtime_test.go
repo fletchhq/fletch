@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/assets/pipeline"
+	"fletch.page/assets/pipeline"
 )
 
 func TestDetectViteRuntime(t *testing.T) {

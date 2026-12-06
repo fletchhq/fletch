@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 func TestDiskRejectsReservedKeys(t *testing.T) {

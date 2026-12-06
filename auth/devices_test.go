@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 // userOnlyStore hides the SessionManager methods of a store, like auth/redis.

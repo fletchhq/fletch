@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/audit"
+	"fletch.page/audit"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

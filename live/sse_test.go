@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/live"
+	"fletch.page/live"
 )
 
 type sseEvent struct{ id, data string }

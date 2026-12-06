@@ -16,7 +16,7 @@
 
 `fletch make module|handler|live|job|command|policy|migration|seeder|email|auth|resource|admin-page <name...> [--json] [--force]` generates a module or one of its parts and registers it. `make handler` takes `--method` and `--path`. The output lists the files created, the existing files it updated (such as `routes.go`), and the next steps; with `--json` a failure is `{"error":{"code","message","hint"}}`. `make email <name>` writes `ui/emails/<name>.{go,crest}` plus a table-based `ui/emails/layout.{go,crest}` the first time, and compiles them. See [modules.md](modules.md).
 
-- `fletch make resource <Name> [--module m] [--table t] [--panel p] [--json]` reads the module's Nock schema and scaffolds `modules/<m>/admin_<table>.go`, `modules/<m>/admin_<table>_test.go`, `AdminResources()` in `modules/<m>/admin.go`, and `bootstrap/admin.go` on first use. It adds `github.com/fletchhq/sight` and `github.com/fletchhq/fletch/auth/rbac` to `go.mod`; run `go mod tidy`, then `fletch ax sync` for Sight's skill. `fletch make sight <Name>` and `fletch make admin <Name>` are the same command. See `fletch docs show sight/sight`.
+- `fletch make resource <Name> [--module m] [--table t] [--panel p] [--json]` reads the module's Nock schema and scaffolds `modules/<m>/admin_<table>.go`, `modules/<m>/admin_<table>_test.go`, `AdminResources()` in `modules/<m>/admin.go`, and `bootstrap/admin.go` on first use. It adds `fletch.page/sight` and `fletch.page/auth/rbac` to `go.mod`; run `go mod tidy`, then `fletch ax sync` for Sight's skill. `fletch make sight <Name>` and `fletch make admin <Name>` are the same command. See `fletch docs show sight/sight`.
 - `fletch make auth [--social] [--passkeys] [--json] [--force]` writes `modules/auth/` (register, login with `LoginThrottle` and remember-me rotation, email verification, password reset, magic links, TOTP two-factor with recovery codes, active sessions, and with the flags `oauth.Registry` social sign-in and WebAuthn passkeys), Crest views, `ui/emails/` templates, a `create_auth` migration, and mounts the module. It refuses an existing `modules/auth` without `--force`. See [authentication.md](authentication.md).
 - `fletch make admin-page <Name> [--module m] [--panel p] [--record <resource>] [--json]` scaffolds a custom Sight `CustomPage`, or a per-record `RecordPage` on `<resource>` with `--record` (also `fletch make sight-page`). See `fletch docs show sight/sight`.
 
@@ -36,12 +36,12 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - The dev dashboard (see below) gets its own stable port, `127.0.0.1` on the `--addr` port plus 1000 (`4000` by default), or `--dashboard-addr`; `--no-dashboard` turns it off. fletch dev forwards that port to the dashboard of whichever build is current, so its URL survives rebuilds and nothing binds twice. Each build gets `FLETCH_DASHBOARD_ADDR` (a private port), `FLETCH_DEV_PROXY` (the proxy's URL, used for links), or `FLETCH_NO_DASHBOARD=1`.
 - After the first build it prints a banner with the app's name (the module's last path element), the app URL, the dashboard URL, the time to ready in ms, and the app's routes, database, jobs, mail, Live pages, and assets, read from the running build. The build's own time is logged before it as `built in N ms`. The app itself prints no banner under fletch dev, only its request log, prefixed `app[n]`.
 
-- A `go.mod` or `go.sum` that is out of sync (`missing go.sum entry`, `updates to go.mod needed`, `no required module provides package`) is shown once, with the raw `go build` output and a hint, in the terminal and in the overlay. When `go.mod` replaces `github.com/fletchhq/fletch` with a local checkout that has modules `go.mod` does not replace yet, the hint names them. `fletch check` and every command that builds the app give the same hint.
+- A `go.mod` or `go.sum` that is out of sync (`missing go.sum entry`, `updates to go.mod needed`, `no required module provides package`) is shown once, with the raw `go build` output and a hint, in the terminal and in the overlay. When `go.mod` replaces `fletch.page` with a local checkout that has modules `go.mod` does not replace yet, the hint names them. `fletch check` and every command that builds the app give the same hint.
 - `--tidy` runs `fletch mod sync` before the first build.
 
 ## fletch mod sync
 
-`fletch mod sync [--dir <app>] [--dry-run] [--json]` makes `go.mod` and `go.sum` match a local Fletch checkout. When `go.mod` has `replace github.com/fletchhq/fletch => <path>`, it adds or updates a `replace` for every module under `<path>` (not `examples/`, `bench/`, `testdata/`, or dot directories), with relative paths when the root replace is relative, then runs `go mod tidy`. With no local replace it runs `go mod tidy`. `--dry-run` prints the replaces and writes nothing. `fletch upgrade` does the same replace step for an app with a local checkout (and only plans it under `--dry-run`).
+`fletch mod sync [--dir <app>] [--dry-run] [--json]` makes `go.mod` and `go.sum` match a local Fletch checkout. When `go.mod` has `replace fletch.page => <path>`, it adds or updates a `replace` for every module under `<path>` (not `examples/`, `bench/`, `testdata/`, or dot directories), with relative paths when the root replace is relative, then runs `go mod tidy`. With no local replace it runs `go mod tidy`. `--dry-run` prints the replaces and writes nothing. `fletch upgrade` does the same replace step for an app with a local checkout (and only plans it under `--dry-run`).
 
 ## fletch upgrade
 
@@ -56,7 +56,9 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - Generated files are rebuilt with `fletch gen` and `fletch ax sync` (Regenerated), then `fletch check` runs. Fletch-managed skills count as generated: they are rewritten in place, and the ones this Fletch no longer ships are pruned (Removed). `--dry-run` lists the skills it would rewrite or prune.
 - A file the template no longer has is left on disk and no longer tracked. An app made before shared UI moved under `ui/` keeps its top-level `layouts/` and `ui/badge.*`, gains `ui/layouts/`, `ui/components/`, and `ui/partials/`, and can move its own code over when it likes; `fletch make module` imports `layouts/` while `ui/layouts/` does not exist.
 
-`--to` sets the `github.com/fletchhq/fletch*` requirements in `go.mod`, `--fletch-path` points its local replaces at a checkout. `--dry-run` prints the plan and diffs and writes nothing. `--adopt` starts tracking an app made before `.fletch/scaffold.json` existed. The exit code is 1 when a file could not merge or the check failed. `--json` prints the whole report as JSON.
+`--to` sets the requirements of `fletch.page` and its submodules in `go.mod` (not ecosystem modules such as `fletch.page/sight`), `--fletch-path` points its local replaces at a checkout. `--dry-run` prints the plan and diffs and writes nothing. `--adopt` starts tracking an app made before `.fletch/scaffold.json` existed. The exit code is 1 when a file could not merge or the check failed. `--json` prints the whole report as JSON.
+
+Fletch moved from `github.com/fletchhq/fletch` to `fletch.page` in v0.5.0. On an app that still requires the old path, `fletch upgrade` and `fletch mod sync` stop with an error that says so: rewrite `github.com/fletchhq/fletch` to `fletch.page` in `go.mod` and in every import first. `fletch docs` and `fletch ax sync` still read its docs and skills, but `fletch gen` (and so `fletch dev` and `fletch build`) writes `fletch.page` imports; until the app moves, use the CLI of its version: `go install github.com/fletchhq/fletch/cmd/fletch@v0.4.0`.
 
 ## Terminal output
 
@@ -157,11 +159,11 @@ Prints diagnostics in one shape: `code`, `severity`, `file`, `line`, `col`, `mes
 | W04xx | Assets: `asset("...")` naming a missing file |
 | W05xx | Layout: W0510 module boundary, W0511 table ownership, W0512 unmounted module, W0513 schema drift, W0514 stale OpenAPI, W0515 invalid schema, W0516 Fletch-managed skills, Fletch's or an ecosystem module's, stale, missing, or retired (run `fletch ax sync`); islands (W0501 to W0503). See [modules.md](modules.md) |
 | W08xx | Hosts: W0800 invalid or ambiguous Host pattern, or a host and path parameter with one name; W0801 (warning) non-infrastructure root routes while Host groups fall through; W0802 the ask endpoint inside a Host group; W0803 `domains.AskHandler` without a guard option; W0804 (warning) a Live handler without `live.WithHostBinding()`. See [hosting.md](hosting.md) |
-| W07xx | Sight admin panels (runs when `go.mod` requires `github.com/fletchhq/sight`): W0700–W0709, every diagnostic links to `Doc: sight/sight`. See the table below and `fletch docs show sight/sight` |
+| W07xx | Sight admin panels (runs when `go.mod` requires `fletch.page/sight`): W0700–W0709, every diagnostic links to `Doc: sight/sight`. See the table below and `fletch docs show sight/sight` |
 
 ### Admin checks (`W0700`–`W0709`)
 
-When `go.mod` requires `github.com/fletchhq/sight`, `fletch check` validates panel wiring, schema columns, actions, relations, and security defaults:
+When `go.mod` requires `fletch.page/sight`, `fletch check` validates panel wiring, schema columns, actions, relations, and security defaults:
 
 | Code | Severity | Checks |
 | --- | --- | --- |
@@ -199,7 +201,7 @@ Built-in commands:
 | `routes [--host <host>] [--json]` | Lists the registered routes. When any route is in a Host group a `HOST` column appears; an app without Host groups prints the same columns as before. `--host` lists only what a request for that host reaches (its group, then, with fallthrough on, the host-agnostic routes), using the router's own matcher. See [hosting.md](hosting.md). |
 | `help [command]` | Lists the commands, or one command's flags. |
 
-Add commands with `fletch.WithCommands(...)` or `app.Command(...)`. A command is a `cli.Command` from `github.com/fletchhq/fletch/cli`, a standard-library-only module: a name, a summary, a usage line, a `Flags func(*flag.FlagSet)`, and `Run(ctx, *cli.Context) error`. Flags may come before or after positional arguments. `fletch.AppFrom(ctx)` returns the app and `fletch.DB(ctx)` its database. Return `cli.Exit(code)` to exit with a specific code; a bad command line exits 2 and any other error 1. A command named like a built-in replaces it.
+Add commands with `fletch.WithCommands(...)` or `app.Command(...)`. A command is a `cli.Command` from `fletch.page/cli`, a standard-library-only module: a name, a summary, a usage line, a `Flags func(*flag.FlagSet)`, and `Run(ctx, *cli.Context) error`. Flags may come before or after positional arguments. `fletch.AppFrom(ctx)` returns the app and `fletch.DB(ctx)` its database. Return `cli.Exit(code)` to exit with a specific code; a bad command line exits 2 and any other error 1. A command named like a built-in replaces it.
 
 Put commands in `commands/` (`fletch make command <name>`): every exported `func X() cli.Command`, and every exported type with a `Command() cli.Command` method, is collected by `fletch gen` into `commands/commands_gen.go`, which provides `All() []cli.Command` and `Register(*fletch.App)`. The app passes `fletch.WithCommands(commands.All()...)`.
 
@@ -252,7 +254,7 @@ Agent files, by agent:
 
 The skills come from the `skills/` directory of the Fletch module the app pins (`go list -m`), or the copy built into the CLI. `skills/fletch/` is also a standalone skill you can install anywhere: `skills/fletch/SKILL.md` routes to the topic skills under `skills/fletch/topics/`. Each skill `fletch ax sync` writes carries a `<!-- fletch:managed skill=<name> ... -->` line after its frontmatter. Sync rewrites those files in place and deletes managed skills this version no longer ships. A skill directory without the line is yours: sync never changes or deletes it, even under a Fletch skill's name, so deleting the line is how you keep your own edits. `fletch check` warns (W0516) when a managed skill is out of date, missing, or retired.
 
-Every other `github.com/fletchhq/*` module the app resolves (`go list -m all`), such as `sight`, `aikit`, `domains`, or `tally`, adds the skills of its own `skills/` directory: `skills/<name>/SKILL.md` for one skill, or `skills/<pkg>/topics/<name>/SKILL.md` for several. They are written beside Fletch's, listed in `AGENTS.md` with the module's name, and their marker records the module and version (`<!-- fletch:managed skill=sight source=github.com/fletchhq/sight@v0.3.0 ... -->`). Upgrading the module rewrites them in place; removing it from `go.mod` prunes them. When `go list` fails, sync leaves module skills as they are. A module's skill never replaces a Fletch skill of the same name; sync warns instead.
+Every ecosystem module the app resolves (`go list -m all`), such as `sight`, `aikit`, `domains`, or `tally`, adds the skills of its own `skills/` directory: `skills/<name>/SKILL.md` for one skill, or `skills/<pkg>/topics/<name>/SKILL.md` for several. They are written beside Fletch's, listed in `AGENTS.md` with the module's name, and their marker records the module and version (`<!-- fletch:managed skill=sight source=fletch.page/sight@v0.3.0 ... -->`). Upgrading the module rewrites them in place; removing it from `go.mod` prunes them. When `go list` fails, sync leaves module skills as they are. A module's skill never replaces a Fletch skill of the same name; sync warns instead.
 
 The app's `main` must end with `app.Main(ctx)` or `app.RunCLI(ctx, args)`, or call `app.HandleInspectFlag(os.Args[1:], os.Stdout)` before serving, so `--fletch-inspect` answers without starting the server.
 
@@ -274,7 +276,7 @@ Tier 3 islands are small Go packages under `islands/<name>` that TinyGo compiles
 
 ## fletch inspect and fletch mcp
 
-`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP, through `github.com/fletchhq/aikit/mcp`. It also offers the docs as resources (`fletch-docs://<id>`, for example `fletch-docs://quiver`, and `fletch-docs://sight/plugins` for an ecosystem module in `go.mod`) and the topic skills, Fletch's and those modules', as prompts. `fletch mcp` lives in `cmd/fletch`, so compiled app binaries do not link `aikit/mcp`.
+`fletch inspect <tool> --json [--args '{"key":"value"}']` runs one tool. `fletch mcp` serves the same tools over stdio MCP, through `fletch.page/aikit/mcp`. It also offers the docs as resources (`fletch-docs://<id>`, for example `fletch-docs://quiver`, and `fletch-docs://sight/plugins` for an ecosystem module in `go.mod`) and the topic skills, Fletch's and those modules', as prompts. `fletch mcp` lives in the fletch command (`cmd/fletch/runner`), so compiled app binaries do not link `aikit/mcp`.
 
 Static tools work from source; runtime tools need `fletch dev`, and say so in a structured error when it is not running.
 
@@ -296,7 +298,7 @@ Static tools work from source; runtime tools need `fletch dev`, and say so in a 
 
 ## fletch docs
 
-`fletch docs` (or `fletch docs list [--json]`) lists the doc topics bundled with this Fletch version, then those of every `github.com/fletchhq/*` module in `go.mod` as `<module>/<topic>` (for example `sight/plugins` or `aikit/agents`). `fletch docs show <topic>` prints one, such as `fletch docs show quiver` or `fletch docs show sight/plugins`. `fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them all offline; `fletch ax sync` writes the index, and search rebuilds it when the modules in `go.mod` changed since.
+`fletch docs` (or `fletch docs list [--json]`) lists the doc topics bundled with this Fletch version, then those of every ecosystem module (`fletch.page/sight`, `fletch.page/aikit`, ...) in `go.mod` as `<module>/<topic>` (for example `sight/plugins` or `aikit/agents`). `fletch docs show <topic>` prints one, such as `fletch docs show quiver` or `fletch docs show sight/plugins`. `fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them all offline; `fletch ax sync` writes the index, and search rebuilds it when the modules in `go.mod` changed since.
 
 ## Static Site Scaffolding
 
@@ -304,7 +306,7 @@ Static tools work from source; runtime tools need `fletch dev`, and say so in a 
 fletch new <name> --site
 ```
 
-Writes a marketing or docs site with no database: `content/docs/*.md` (Markdown collection), Crest pages in `modules/site/` and `ui/layouts/`, and `bootstrap/static.go`, which wires `github.com/fletchhq/static` and registers its `export` and `preview` commands. `fletch dev` serves it live and reloads the browser when `content/` changes, `fletch export` writes `dist/`, and `fletch preview` serves `dist/` with the host's rules. The last export's report is kept at `.fletch/static/last-export.json` and shown in the dev dashboard's Static panel. `--site` cannot be combined with `--template`, `--single-config`, `--js`, or `--pm`.
+Writes a marketing or docs site with no database: `content/docs/*.md` (Markdown collection), Crest pages in `modules/site/` and `ui/layouts/`, and `bootstrap/static.go`, which wires `fletch.page/static` and registers its `export` and `preview` commands. `fletch dev` serves it live and reloads the browser when `content/` changes, `fletch export` writes `dist/`, and `fletch preview` serves `dist/` with the host's rules. The last export's report is kept at `.fletch/static/last-export.json` and shown in the dev dashboard's Static panel. `--site` cannot be combined with `--template`, `--single-config`, `--js`, or `--pm`.
 
 ### fletch export
 
@@ -314,7 +316,7 @@ Export the site to static files for a host:
 fletch export --target cloudflare --url https://example.com
 ```
 
-`fletch export [args...]` builds the app as `fletch build` does, then runs `bin/<app> export [args...]`. Build progress goes to stderr, so stdout carries only the export's own output, and the app's exit code is returned as is. The `export` command comes from `github.com/fletchhq/static`; an app that does not register it has no export.
+`fletch export [args...]` builds the app as `fletch build` does, then runs `bin/<app> export [args...]`. Build progress goes to stderr, so stdout carries only the export's own output, and the app's exit code is returned as is. The `export` command comes from `fletch.page/static`; an app that does not register it has no export.
 
 | Flag | Does |
 | --- | --- |

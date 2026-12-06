@@ -1,9 +1,9 @@
-module github.com/fletchhq/fletch/pubsub/nats
+module fletch.page/pubsub/nats
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/pubsub v0.4.0
+	fletch.page/pubsub v0.5.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
 )

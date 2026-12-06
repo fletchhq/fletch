@@ -1,0 +1,12 @@
+package home
+
+import (
+	"net/http"
+
+	"fletch.page"
+	"fletch.page/router"
+)
+
+func (m *Module) routes(a *fletch.App) {
+	a.Router().Handle(http.MethodGet, "/", http.HandlerFunc(m.index), router.WithName("home.index"))
+}

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/alpine"
+	"fletch.page/alpine"
 )
 
 // The embedded builds are the unmodified cdn.min.js files of the npm

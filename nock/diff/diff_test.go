@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/schema"
 )
 
 const agentsSrc = `package agents
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 const agentsTable = "agents"
 
@@ -31,7 +31,7 @@ var Tables = []*schema.TableDef{
 
 const listingsSrc = `package listings
 
-import s "github.com/fletchhq/fletch/nock/schema"
+import s "fletch.page/nock/schema"
 
 func Tables() []*s.TableDef {
 	return []*s.TableDef{
@@ -115,20 +115,20 @@ func contains(ss []string, s string) bool {
 func TestParseErrors(t *testing.T) {
 	for name, c := range map[string]struct{ src, want string }{
 		"non-const ident": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var name = "x"
 var T = schema.Table(name, schema.Col("id").Text())`, "not a constant"},
 		"unknown method": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("x", schema.Col("id").Txt())`, "has no method Txt"},
 		"bad arg": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("x", schema.Col("id").VarChar("a"))`, "argument 1 of VarChar"},
 		"no type": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("x", schema.Col("id"))`, "has no type"},
 		"unknown fk": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("x", schema.Col("y_id").Int().References("y.id"))`, "unknown table"},
 	} {
 		_, err := diff.ParseProject(writeProject(t, map[string]string{"modules/m/schema.go": c.src}))
@@ -138,10 +138,10 @@ var T = schema.Table("x", schema.Col("y_id").Int().References("y.id"))`, "unknow
 	}
 	_, err := diff.ParseProject(writeProject(t, map[string]string{
 		"modules/a/schema.go": `package a
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("dup", schema.Col("id").Text())`,
 		"database/schema.go": `package database
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("dup", schema.Col("id").Text())`,
 	}))
 	if err == nil || !strings.Contains(err.Error(), "declared in both modules/a and database") {

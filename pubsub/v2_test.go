@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 )
 
 func TestMatchPattern(t *testing.T) {

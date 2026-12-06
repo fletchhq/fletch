@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func login(t *testing.T, c *auth.SessionCookie, prev *http.Cookie, subject string) *http.Cookie {

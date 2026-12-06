@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func newBearer(t *testing.T, h *harness, opts ...BearerOption) *BearerAuthenticator {

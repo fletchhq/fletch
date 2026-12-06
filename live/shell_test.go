@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
+	"fletch.page/live"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
 )
 
 var shellTpl = tpl([]string{`<p><!--f0-->`, `<!--/f0--></p>`}, []slot.SlotKind{slot.Text}, []string{""})

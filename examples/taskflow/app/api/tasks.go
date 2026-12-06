@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/examples/taskflow/app/data"
-	"github.com/fletchhq/fletch/examples/taskflow/app/events"
-	"github.com/fletchhq/fletch/examples/taskflow/app/policy"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/examples/taskflow/app/data"
+	"fletch.page/examples/taskflow/app/events"
+	"fletch.page/examples/taskflow/app/policy"
+	"fletch.page/pubsub"
+	"fletch.page/router"
 )
 
 // TaskDTO is a task as the API sends it.

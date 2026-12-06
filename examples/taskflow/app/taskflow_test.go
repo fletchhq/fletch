@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/data/sqlite"
-	"github.com/fletchhq/fletch/examples/taskflow/app"
-	"github.com/fletchhq/fletch/examples/taskflow/app/api"
-	"github.com/fletchhq/fletch/examples/taskflow/app/policy"
-	taskdb "github.com/fletchhq/fletch/examples/taskflow/db"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/testkit"
+	"fletch.page/auth"
+	"fletch.page/data/sqlite"
+	"fletch.page/examples/taskflow/app"
+	"fletch.page/examples/taskflow/app/api"
+	"fletch.page/examples/taskflow/app/policy"
+	taskdb "fletch.page/examples/taskflow/db"
+	"fletch.page/live"
+	"fletch.page/testkit"
 )
 
 // Users: 1 ada owns the board, 2 bo has tasks on it, 3 cy has no access.

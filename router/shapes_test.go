@@ -105,7 +105,7 @@ func TestGroupMiddlewareAndRouteTable(t *testing.T) {
 	}
 
 	want := []Route{
-		{Name: "api.tasks.list", Method: "GET", Path: "/api/v1/boards/{id}/tasks", Kind: "json", Handler: "github.com/fletchhq/fletch/router.listTasks",
+		{Name: "api.tasks.list", Method: "GET", Path: "/api/v1/boards/{id}/tasks", Kind: "json", Handler: "fletch.page/router.listTasks",
 			Input: "router.idIn", Output: "[]string", Authorize: &AuthorizeInfo{Method: "router.Public.Authorize", Public: true}, Middleware: []string{"router.session", "router.bearer"}},
 		{Method: "PUT", Path: "/api/v1/edit/{id}", Kind: "json", Input: "router.editIn", Output: "int",
 			Authorize: &AuthorizeInfo{Method: "router.(*editIn).Authorize"}, Middleware: []string{"router.session", "router.bearer"}},

@@ -22,16 +22,16 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/elements/icon/iconset"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
+	"fletch.page/elements/icon/iconset"
 )
 
 // DefaultDir is where icons are read from, relative to the directory the
 // compiler runs in (the app root).
 var DefaultDir = filepath.Join("assets", "icons")
 
-const iconsetPkg = "github.com/fletchhq/fletch/elements/icon/iconset"
+const iconsetPkg = "fletch.page/elements/icon/iconset"
 
 type element struct {
 	dir string

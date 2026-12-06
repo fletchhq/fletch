@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/goqite"
-	"github.com/fletchhq/fletch/quiver/sqlite"
+	"fletch.page/quiver"
+	"fletch.page/quiver/goqite"
+	"fletch.page/quiver/sqlite"
 	_ "modernc.org/sqlite"
 )
 

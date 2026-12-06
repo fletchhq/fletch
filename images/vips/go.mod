@@ -1,7 +1,7 @@
-module github.com/fletchhq/fletch/images/vips
+module fletch.page/images/vips
 
 go 1.27
 
-require github.com/fletchhq/fletch/images v0.4.0
+require fletch.page/images v0.5.0
 
 require golang.org/x/image v0.48.0 // indirect

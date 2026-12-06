@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )

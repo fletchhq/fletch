@@ -1,0 +1,137 @@
+// Package config loads the app's typed settings and opens its database.
+//
+// Settings come from config/*.yaml, the config/environments/<env>.yaml
+// overlay, encrypted credentials, .env files, and the process environment,
+// lowest to highest. Run fletch config show to see every value and where it
+// came from; secrets are always masked.
+package config
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+
+	fconfig "fletch.page/config"
+	"fletch.page/nock"
+	"fletch.page/nock/migrate"
+	"fletch.page/nock/postgres"
+	"fletch.page/nock/sqlite"
+)
+
+// Config is the app's settings.
+type Config struct {
+	// Env is the environment name: development, test, or production. It
+	// comes from FLETCH_ENV or APP_ENV and selects the environment overlay.
+	Env      string         `yaml:"-"`
+	App      AppConfig      `yaml:"app"`
+	Database DatabaseConfig `yaml:"database"`
+	Mail     MailConfig     `yaml:"mail"`
+	Storage  StorageConfig  `yaml:"storage"`
+}
+
+// AppConfig is the app section.
+type AppConfig struct {
+	Name string `yaml:"name" env:"APP_NAME" default:"{{name}}"`
+	URL  string `yaml:"url" env:"APP_URL" default:"http://localhost:3000"`
+}
+
+// DatabaseConfig is the database section.
+type DatabaseConfig struct {
+	// URL is a postgres:// URL, or a SQLite file. It may hold a password,
+	// so it is masked in reports.
+	URL string `yaml:"url" env:"DATABASE_URL" default:"storage/app.db" secret:"true"`
+	// AutoMigrate applies pending migrations at startup; production.yaml
+	// turns it off.
+	AutoMigrate bool `yaml:"auto_migrate" env:"DATABASE_AUTO_MIGRATE" default:"true"`
+	// MigrationsDir holds the *.sql migrations.
+	MigrationsDir string `yaml:"migrations_dir" env:"MIGRATIONS_DIR" default:"database/migrations"`
+}
+
+// MailConfig is the mail section.
+type MailConfig struct {
+	From     string         `yaml:"from" default:"hello@localhost"`
+	Host     string         `yaml:"host" env:"MAIL_HOST"`
+	Password fconfig.Secret `yaml:"password" env:"MAIL_PASSWORD"`
+}
+
+// StorageConfig is the storage section: named disks and the default one.
+type StorageConfig struct {
+	Default string                `yaml:"default" default:"local"`
+	Disks   map[string]DiskConfig `yaml:"disks"`
+}
+
+// DiskConfig is one storage disk. Driver is local or memory here; see
+// bootstrap/storage.go to add s3, r2, minio, or spaces.
+type DiskConfig struct {
+	Driver string `yaml:"driver"`
+	// Root is the directory of a local disk.
+	Root string `yaml:"root"`
+	// URL is where the app serves the local disk's signed URLs, a path such
+	// as /_fletch/storage/local.
+	URL string `yaml:"url"`
+	// SigningSecret keys the HMAC of the local disk's signed URLs. A disk
+	// without one cannot sign.
+	SigningSecret fconfig.Secret `yaml:"signing_secret"`
+}
+
+// Load reads the configuration. The report says where every value came
+// from, with secrets masked; pass it to fletch.WithConfigReport. On an
+// error the report still lists what was loaded.
+func Load() (Config, *fconfig.Report, error) {
+	cfg, report, err := fconfig.LoadWithReport[Config]()
+	if report != nil {
+		cfg.Env = report.Env
+	}
+	return cfg, report, err
+}
+
+// Production reports whether the app runs in production.
+func (c Config) Production() bool { return c.Env == "production" }
+
+// DB is the app's nock database.
+type DB struct {
+	*nock.Database
+	closeFn func() error
+}
+
+// Close closes the database.
+func (d *DB) Close() error { return d.closeFn() }
+
+// OpenDB opens Postgres for a postgres:// URL and SQLite for anything else,
+// creating the SQLite file's directory when it is missing.
+func OpenDB(ctx context.Context, c Config) (*DB, error) {
+	url := c.Database.URL
+	if url == "" {
+		url = "storage/app.db"
+	}
+	if strings.HasPrefix(url, "postgres://") || strings.HasPrefix(url, "postgresql://") {
+		db, err := postgres.Open(ctx, url)
+		if err != nil {
+			return nil, err
+		}
+		return &DB{Database: db.Database, closeFn: db.Close}, nil
+	}
+	for _, p := range []string{"sqlite3://", "sqlite://", "sqlite:"} {
+		url = strings.TrimPrefix(url, p)
+	}
+	if url != "" && url != ":memory:" && !strings.HasPrefix(url, "file:") {
+		if err := os.MkdirAll(filepath.Dir(url), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	db, err := sqlite.Open(url)
+	if err != nil {
+		return nil, err
+	}
+	return &DB{Database: db.Database, closeFn: db.Close}, nil
+}
+
+// Migrate applies the pending migrations in dir.
+func Migrate(ctx context.Context, db *DB, dir string) error {
+	if _, err := os.Stat(dir); err != nil {
+		return nil
+	}
+	_, err := migrate.New(db.Database, os.DirFS(dir)).Up(ctx)
+	return err
+}

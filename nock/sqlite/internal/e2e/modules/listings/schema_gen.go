@@ -5,7 +5,7 @@ package listings
 import (
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 // ListingPhotosRow is a row of listing_photos.

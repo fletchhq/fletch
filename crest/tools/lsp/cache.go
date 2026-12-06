@@ -4,7 +4,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fletchhq/fletch/crest/tools/compiler"
+	"fletch.page/crest/tools/compiler"
 )
 
 // generated is Go code that compiled from a template, with its map.

@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 )
 
 var errRedirect = errors.New("ses: refusing to follow redirect")

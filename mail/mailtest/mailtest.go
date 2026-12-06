@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 )
 
 var sensitive = regexp.MustCompile(`(?i)secret|password|passwd|token|credential|api.?key|access.?key|private`)

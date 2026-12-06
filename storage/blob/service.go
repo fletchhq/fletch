@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/quiver"
+	"fletch.page/storage"
 )
 
 const purgeBatch = 200

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth/seal"
+	"fletch.page/auth/seal"
 )
 
 const kemHeaderLen = 1 + mlkem.CiphertextSize768 + 12 + 8

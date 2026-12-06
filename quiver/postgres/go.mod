@@ -1,10 +1,10 @@
-module github.com/fletchhq/fletch/quiver/postgres
+module fletch.page/quiver/postgres
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/nock v0.4.0
-	github.com/fletchhq/fletch/quiver v0.4.0
+	fletch.page/nock v0.5.0
+	fletch.page/quiver v0.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

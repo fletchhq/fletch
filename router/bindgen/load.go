@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	routerPath = "github.com/fletchhq/fletch/router"
-	fletchPath = "github.com/fletchhq/fletch"
+	routerPath = "fletch.page/router"
+	fletchPath = "fletch.page"
 )
 
 // baseContext is build.Default; a test clears its GOROOT to act as a

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/alpine"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/alpine"
+	"fletch.page/live"
+	"fletch.page/router"
 )
 
 func alpineApp(opts ...fletch.Option) *fletch.App {

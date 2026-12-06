@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 // Wire format (JSON text frames).

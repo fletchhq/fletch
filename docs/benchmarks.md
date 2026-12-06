@@ -1,6 +1,6 @@
 # Benchmarks
 
-Fletch keeps a repeatable benchmark suite in the standalone `bench` module (`github.com/fletchhq/fletch/bench`). It is pure Go (`CGO_ENABLED=0`), needs no Node, and builds with `GOWORK=off`. Three budgets are also enforced as guards that run on every `go test ./...` in `bench/`.
+Fletch keeps a repeatable benchmark suite in the standalone `bench` module (`fletch.page/bench`). It is pure Go (`CGO_ENABLED=0`), needs no Node, and builds with `GOWORK=off`. Three budgets are also enforced as guards that run on every `go test ./...` in `bench/`.
 
 ## Reproduce
 
@@ -93,7 +93,7 @@ On macOS the database sits in Docker's VM, whose network caps `/db` and `/fortun
 
 ### The server: httpengine
 
-`httpengine` (`github.com/fletchhq/fletch/httpengine`) is a standalone module with no Fletch dependencies, only `golang.org/x/net/http2/hpack` and `golang.org/x/sys`, and builds with `CGO_ENABLED=0`.
+`httpengine` (`fletch.page/httpengine`) is a standalone module with no Fletch dependencies, only `golang.org/x/net/http2/hpack` and `golang.org/x/sys`, and builds with `CGO_ENABLED=0`.
 
 - **HTTP/1.1.** A strict parser works on the connection's read buffer without allocating. Every complete request in a read is served in order and the responses leave in one `write(2)`, flushed early past 64 KiB. The `Date` line is rebuilt once a second and copied. Requests that smuggling relies on are refused before a handler runs: `Content-Length` with `Transfer-Encoding`, differing lengths, obs-fold, bare CR or LF, control bytes, bad field names, bad chunk framing. Header, body, read, header-read, write, and idle limits apply; keep-alive, HTTP/1.0, `HEAD`, `Expect: 100-continue`, chunked bodies both ways, and graceful `Shutdown` work as in `net/http`.
 - **Two paths in.** A `FastHandler` sees each request first on a pooled `Context` (method, path, query, headers, body, and a buffered response) and serves it, or returns false. The request then goes to the `http.Handler` through an adapter with `Flusher`, `Hijacker`, and `ResponseController` deadlines, so SSE and WebSockets work. A fast handler can also ask its `Context` for an `*http.Request` and a `ResponseWriter`, built on demand.
@@ -161,7 +161,7 @@ Measured by compiling `examples/taskflow/islands/quickparse` for real with the p
 | TinyGo | 0.45.0 (linux/arm64, go1.27.4, LLVM 22.1.4), image `tinygo/tinygo:0.45.0@sha256:55310a4043437608fe15e75b8dfbd4df2681664e9d563b38d3e9d60f138a1353` |
 | Host | Apple M5 Pro, Docker 29.8.2 (Linux VM), image already pulled |
 | Flags | `-target=wasm-unknown -no-debug -opt=z -panic=trap -gc=conservative` |
-| Reproduce | `FLETCH_TEST_TINYGO=1 GOWORK=off go test ./cmd/fletch -run TestBuildQuickParse -v` |
+| Reproduce | `FLETCH_TEST_TINYGO=1 GOWORK=off go test ./cmd/fletch/runner -run TestBuildQuickParse -v` |
 
 | Build | Raw `.wasm` | Brotli (quality 11) | Build time |
 |---|---|---|---|

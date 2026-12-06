@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/auth"
+	"fletch.page/auth/authtest"
+	"fletch.page/auth/redis"
 	"github.com/alicebob/miniredis/v2"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/auth/authtest"
-	"github.com/fletchhq/fletch/auth/redis"
 )
 
 func TestConformance(t *testing.T) {

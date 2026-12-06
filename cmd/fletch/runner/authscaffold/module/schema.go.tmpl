@@ -1,0 +1,77 @@
+package auth
+
+import "fletch.page/nock/schema"
+
+// Tables are the tables this module owns. fletch db generate diffs them
+// against database/migrations/snapshot.json, and fletch gen writes
+// schema_gen.go from them.
+var Tables = []*schema.TableDef{
+	schema.Table("users",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("email").Text().NotNull(),
+		schema.Col("password_hash").Text().Null(),
+		schema.Col("email_verified_at").Timestamptz().Null(),
+		schema.Col("totp_secret").Text().Null(),
+		schema.Col("totp_enabled").Bool().NotNull().Default("false"),
+		schema.Col("totp_last_step").BigInt().Null(),
+		schema.Timestamps(),
+		schema.SoftDeletes(),
+	).UniquePartialIndex("users_email_live", "deleted_at IS NULL", "email"),
+
+	schema.Table("auth_recovery_codes",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("user_id").BigInt().NotNull().References("users.id").OnDelete("CASCADE"),
+		schema.Col("code_hash").Text().NotNull(),
+		schema.Timestamps(),
+	).Index("user_id"),
+
+	schema.Table("auth_remember_tokens",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("user_id").BigInt().NotNull().References("users.id").OnDelete("CASCADE"),
+		schema.Col("selector").Text().NotNull().Unique(),
+		schema.Col("validator_hash").Text().NotNull(),
+		schema.Col("expires_at").Timestamptz().NotNull(),
+		schema.Timestamps(),
+	).Index("user_id"),
+
+	// Single-use link nonces: password resets and magic links. A link is
+	// valid once, and issuing a new one for the same purpose voids the old.
+	schema.Table("auth_password_resets",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("user_id").BigInt().NotNull().References("users.id").OnDelete("CASCADE"),
+		schema.Col("purpose").Text().NotNull().Default("'reset'"),
+		schema.Col("nonce_hash").Text().NotNull().Unique(),
+		schema.Col("expires_at").Timestamptz().NotNull(),
+		schema.Col("used_at").Timestamptz().Null(),
+		schema.Timestamps(),
+	).Index("user_id"),
+[[- if .Social]]
+
+	schema.Table("auth_oauth_identities",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("user_id").BigInt().NotNull().References("users.id").OnDelete("CASCADE"),
+		schema.Col("provider").Text().NotNull(),
+		schema.Col("subject").Text().NotNull(),
+		schema.Col("email").Text().Null(),
+		schema.Timestamps(),
+	).Unique("provider", "subject").Index("user_id"),
+[[- end]]
+[[- if .Passkeys]]
+
+	schema.Table("auth_passkeys",
+		schema.Col("id").BigInt().PrimaryKey(),
+		schema.Col("user_id").BigInt().NotNull().References("users.id").OnDelete("CASCADE"),
+		schema.Col("name").Text().NotNull().Default("'Passkey'"),
+		schema.Col("credential_id").Bytes().NotNull().Unique(),
+		schema.Col("user_handle").Bytes().NotNull(),
+		schema.Col("public_key").Bytes().NotNull(),
+		schema.Col("algorithm").Int().NotNull(),
+		schema.Col("sign_count").BigInt().NotNull().Default("0"),
+		schema.Col("transports").Text().NotNull().Default("''"),
+		schema.Col("backup_eligible").Bool().NotNull().Default("false"),
+		schema.Col("backup_state").Bool().NotNull().Default("false"),
+		schema.Col("user_verified").Bool().NotNull().Default("false"),
+		schema.Timestamps(),
+	).Index("user_id"),
+[[- end]]
+}

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/sqlite"
+	"fletch.page/nock"
+	"fletch.page/nock/sqlite"
 )
 
 func TestSendBatchRunsOneAtATimeWithoutBatchRunner(t *testing.T) {

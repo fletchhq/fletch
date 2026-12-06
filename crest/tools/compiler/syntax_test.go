@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/plugin"
 )
 
 const taskBoardGo = `package views
@@ -15,8 +15,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest"
+	"fletch.page/crest/slot"
 )
 
 type Card struct {
@@ -117,7 +117,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 var liveOnly = regexp.MustCompile(` + "`" + `<!--/?f\w*-->| data-f[\w-]*="[^"]*"` + "`" + `)

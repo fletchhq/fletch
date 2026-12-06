@@ -4,13 +4,13 @@ import (
 	"maps"
 	"regexp"
 
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/auth"
+	"fletch.page/ax"
+	"fletch.page/cache"
+	"fletch.page/mail"
+	"fletch.page/pubsub"
+	"fletch.page/quiver"
+	"fletch.page/storage"
 )
 
 // Each subsystem lives in its own module and has its own Description type;

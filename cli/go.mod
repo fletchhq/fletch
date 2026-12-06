@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/cli
+module fletch.page/cli
 
 go 1.27

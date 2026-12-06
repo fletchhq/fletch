@@ -15,8 +15,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/data/postgres"
+	"fletch.page/data"
+	"fletch.page/data/postgres"
 )
 
 // PostgresEnv names the variable that holds the admin URL of the Postgres

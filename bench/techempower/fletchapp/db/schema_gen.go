@@ -3,7 +3,7 @@
 package db
 
 import (
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 // CachedWorldRow is a row of cached_world.

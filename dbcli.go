@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/nock/migrate"
+	"fletch.page/cli"
+	"fletch.page/nock/migrate"
 )
 
 // nockMigrationsDir is where the app's db command reads migrations without

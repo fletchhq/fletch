@@ -26,7 +26,7 @@ import (
 
 	"github.com/andybalholm/brotli"
 
-	"github.com/fletchhq/fletch/assets"
+	"fletch.page/assets"
 )
 
 const (

@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/fletchhq/fletch/crest"
+	"fletch.page/crest"
 )
 
 type Badge struct {
@@ -79,7 +79,7 @@ import (
 	"testing"
 
 	"example.com/app/ui"
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 var liveOnly = regexp.MustCompile(` + "`" + `<!--/?f\w*-->| data-f[\w-]*="[^"]*"` + "`" + `)
@@ -193,7 +193,7 @@ func TestV11Diagnostics(t *testing.T) {
 		{"reserved receiver", "page.crest", "{receiver ctx}\n<p></p>", "W0307", "{receiver ctx}: ctx is used by generated code"},
 		{"directive after markup", "page.crest", "<p></p>\n{type Page}", "W0307", "{type Page} must come before any markup"},
 		{"f:img without plugin", "page.crest", `<f:img src="a.jpg" alt="" />`, "W0344",
-			"<f:img> is not a registered element, so it would render as literal <f:img> markup; register img.Element() from github.com/fletchhq/fletch/elements/img in fletch.plugins.go"},
+			"<f:img> is not a registered element, so it would render as literal <f:img> markup; register img.Element() from fletch.page/elements/img in fletch.plugins.go"},
 		{"unknown f: tag", "page.crest", `<f:thing></f:thing>`, "W0344", "the f: namespace is for element plugins"},
 		{"spread on an HTML element", "page.crest", `<div {...p.Card}></div>`, "W0306", "<div> is not a component"},
 		{"optional prop", "page.crest", `<Badge tone?={p.Tone} />`, "W0306", "prop tone?= is not supported"},

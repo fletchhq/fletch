@@ -18,7 +18,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/images"
 )
 
 // ErrCGOUnavailable is returned by New in a build without cgo.

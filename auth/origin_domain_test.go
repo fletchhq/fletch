@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func TestOriginProtectionFunc(t *testing.T) {

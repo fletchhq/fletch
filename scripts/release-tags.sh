@@ -32,15 +32,16 @@ tags() {
 }
 
 check() {
-  local v=$1 d mod path disk work fail=0
+  local v=$1 d mod path disk work core fail=0
   work=$(go work edit -json)
+  core=$(for d in $(modules); do awk '$1 == "module" {print $2}' "$d/go.mod"; done | sed 's/[.]/\\./g' | paste -sd'|' -)
   for d in $(modules); do
     mod=$(go mod edit -json "$d/go.mod")
     path=$(awk '$1 == "module" {print $2}' "$d/go.mod")
     if grep -q '"Replace"' <<<"$mod"; then
       echo "$d/go.mod: has replace directives" >&2; fail=1
     fi
-    if grep -A1 '"Path": "github.com/fletchhq/fletch' <<<"$mod" | grep '"Version"' | grep -vqF "\"$v\""; then
+    if grep -E -A1 "\"Path\": \"($core)\",\$" <<<"$mod" | grep '"Version"' | grep -vqF "\"$v\""; then
       echo "$d/go.mod: requires a Fletch module at a version other than $v" >&2; fail=1
     fi
     for f in LICENSE-MIT LICENSE-APACHE; do

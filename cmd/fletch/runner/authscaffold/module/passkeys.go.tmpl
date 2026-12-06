@@ -1,0 +1,217 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"fletch.page/auth/passkey"
+	"fletch.page/nock"
+	"fletch.page/router"
+
+	"[[.Module]]/modules/auth/views"
+)
+
+// passkeyAuth is the passkey side of the module. The relying party's ID is
+// the host of APP_URL and its only origin is APP_URL, so passkeys made on
+// localhost work only on localhost. Its challenges live in memory: behind
+// several instances, give passkey.New a shared WithChallengeStore.
+//
+// Browsers do the ceremonies with resources/js/passkeys.js.
+type passkeyAuth struct {
+	rp     *passkey.RelyingParty
+	handle func(userID int64) []byte
+}
+
+func (m *Module) registerPasskeys(secret []byte) error {
+	u, err := url.Parse(m.cfg.baseURL)
+	if err != nil {
+		return err
+	}
+	rp, err := passkey.New(u.Hostname(), passkey.WithRPName(m.cfg.appName), passkey.WithOrigins(m.cfg.baseURL))
+	if err != nil {
+		return err
+	}
+	m.passkeys = &passkeyAuth{rp: rp, handle: func(id int64) []byte {
+		return derive(secret, "passkey-user:"+strconv.FormatInt(id, 10))
+	}}
+	return nil
+}
+
+func (m *Module) passkeyRoutes(r *router.Router) {
+	h := func(f http.HandlerFunc) http.Handler { return f }
+	r.Handle(http.MethodPost, "/passkeys/register/begin", m.RequireUser(h(m.passkeyRegisterBegin)))
+	r.Handle(http.MethodPost, "/passkeys/register/finish", m.RequireUser(h(m.passkeyRegisterFinish)))
+	r.Handle(http.MethodPost, "/passkeys/login/begin", h(m.passkeyLoginBegin))
+	r.Handle(http.MethodPost, "/passkeys/login/finish", h(m.passkeyLoginFinish))
+	r.Handle(http.MethodPost, "/passkeys/{id}/delete", m.RequireUser(h(m.passkeyDelete)))
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func jsonError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (m *Module) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	user, err := m.svc.UserByID(r.Context(), id)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	existing, err := m.svc.passkeyCredentials(r.Context(), id)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	opts, err := m.passkeys.rp.BeginRegistration(r.Context(), passkey.User{ID: m.passkeys.handle(id), Name: user.Email, DisplayName: user.Email}, existing)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	writeJSON(w, http.StatusOK, opts)
+}
+
+func (m *Module) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, "unreadable request")
+		return
+	}
+	cred, err := m.passkeys.rp.FinishRegistration(r.Context(), m.passkeys.handle(id), body)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, "the passkey could not be verified")
+		return
+	}
+	if err := m.svc.savePasskey(r.Context(), id, cred); err != nil {
+		if errors.Is(err, nock.ErrUniqueViolation) {
+			jsonError(w, http.StatusConflict, "that passkey is already registered")
+			return
+		}
+		jsonError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"redirect": "/auth/account"})
+}
+
+func (m *Module) passkeyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	opts, err := m.passkeys.rp.BeginDiscoverableLogin(r.Context())
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	writeJSON(w, http.StatusOK, opts)
+}
+
+func (m *Module) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, "unreadable request")
+		return
+	}
+	var row AuthPasskeysRow
+	cred, err := m.passkeys.rp.FinishLogin(r.Context(), body, func(ctx context.Context, credID, _ []byte) (*passkey.Credential, error) {
+		var err error
+		if row, err = nock.One[AuthPasskeysRow](ctx, m.svc.db, nock.Select(AuthPasskeys.AllColumns()...).
+			From(AuthPasskeys).Where(AuthPasskeys.CredentialID.Eq(credID)).Limit(1)); err != nil {
+			return nil, err
+		}
+		return row.credential(), nil
+	})
+	if err != nil {
+		jsonError(w, http.StatusUnauthorized, "the passkey could not be verified")
+		return
+	}
+	if err := m.svc.updatePasskey(r.Context(), row.ID, cred); err != nil {
+		jsonError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	user, err := m.svc.userRow(r.Context(), Users.ID.Eq(row.UserID))
+	if err != nil {
+		jsonError(w, http.StatusUnauthorized, "the passkey could not be verified")
+		return
+	}
+	amr := []string{"passkey"}
+	if cred.UserVerified {
+		amr = append(amr, "mfa")
+	}
+	next := safeNext(r.URL.Query().Get("next"), m.cfg.home)
+	if err := m.startSession(w, r, toUser(user), amr, false); err != nil {
+		jsonError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"redirect": next})
+}
+
+func (m *Module) passkeyDelete(w http.ResponseWriter, r *http.Request) {
+	id, _ := UserID(r.Context())
+	keyID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := nock.Exec(r.Context(), m.svc.db, nock.Delete(AuthPasskeys).Where(AuthPasskeys.ID.Eq(keyID), AuthPasskeys.UserID.Eq(id))); err != nil {
+		m.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/auth/account", http.StatusSeeOther)
+}
+
+func (m *Module) accountPasskeys(r *http.Request, userID int64, v *views.Account) error {
+	rows, err := nock.All[AuthPasskeysRow](r.Context(), m.svc.db, nock.Select(AuthPasskeys.AllColumns()...).
+		From(AuthPasskeys).Where(AuthPasskeys.UserID.Eq(userID)).OrderBy(AuthPasskeys.ID.Asc()))
+	for _, k := range rows {
+		v.Passkeys = append(v.Passkeys, views.Passkey{ID: k.ID, Name: k.Name, Added: k.CreatedAt.Format("2006-01-02")})
+	}
+	return err
+}
+
+func (r AuthPasskeysRow) credential() *passkey.Credential {
+	c := &passkey.Credential{
+		ID: r.CredentialID, PublicKey: r.PublicKey, Algorithm: passkey.Algorithm(r.Algorithm), SignCount: uint32(r.SignCount),
+		UserID: r.UserHandle, BackupEligible: r.BackupEligible, BackupState: r.BackupState, UserVerified: r.UserVerified,
+	}
+	if r.Transports != "" {
+		c.Transports = strings.Split(r.Transports, ",")
+	}
+	return c
+}
+
+func (s *Service) passkeyCredentials(ctx context.Context, userID int64) ([]passkey.Credential, error) {
+	rows, err := nock.All[AuthPasskeysRow](ctx, s.db, nock.Select(AuthPasskeys.AllColumns()...).From(AuthPasskeys).Where(AuthPasskeys.UserID.Eq(userID)))
+	out := make([]passkey.Credential, len(rows))
+	for i, r := range rows {
+		out[i] = *r.credential()
+	}
+	return out, err
+}
+
+func (s *Service) savePasskey(ctx context.Context, userID int64, c *passkey.Credential) error {
+	_, err := nock.Exec(ctx, s.db, nock.Insert(AuthPasskeys).Row(AuthPasskeysNew{
+		UserID: userID, CredentialID: c.ID, UserHandle: c.UserID, PublicKey: c.PublicKey, Algorithm: int32(c.Algorithm),
+		SignCount: nock.Some(int64(c.SignCount)), Transports: nock.Some(strings.Join(c.Transports, ",")),
+		BackupEligible: nock.Some(c.BackupEligible), BackupState: nock.Some(c.BackupState), UserVerified: nock.Some(c.UserVerified),
+	}))
+	return err
+}
+
+func (s *Service) updatePasskey(ctx context.Context, id int64, c *passkey.Credential) error {
+	_, err := nock.Exec(ctx, s.db, nock.Update(AuthPasskeys).Set(
+		AuthPasskeys.SignCount.Set(int64(c.SignCount)), AuthPasskeys.BackupState.Set(c.BackupState),
+		AuthPasskeys.UserVerified.Set(c.UserVerified), AuthPasskeys.UpdatedAt.Set(s.now()),
+	).Where(AuthPasskeys.ID.Eq(id)))
+	return err
+}
+

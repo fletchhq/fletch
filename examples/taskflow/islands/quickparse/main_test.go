@@ -4,9 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/fletchhq/fletch/examples/taskflow/app/quick"
-	"github.com/fletchhq/fletch/examples/taskflow/islands/quickparse/wire"
-	"github.com/fletchhq/fletch/live/wasm"
+	"fletch.page/examples/taskflow/app/quick"
+	"fletch.page/examples/taskflow/islands/quickparse/wire"
+	"fletch.page/live/wasm"
 )
 
 func TestIslandPreviewMatchesServerParse(t *testing.T) {

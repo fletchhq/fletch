@@ -7,7 +7,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/fletchhq/fletch/devtls"
+	"fletch.page/devtls"
 )
 
 // devHostLabel turns a program name into one DNS label: lower-case letters,

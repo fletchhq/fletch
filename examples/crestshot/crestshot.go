@@ -21,8 +21,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 	"github.com/watzon/goshot"
 	"github.com/watzon/goshot/chrome"
 	"github.com/watzon/goshot/code"

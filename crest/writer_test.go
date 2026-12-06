@@ -5,7 +5,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 func TestWriterAttrNeutralizesUnsafeValues(t *testing.T) {

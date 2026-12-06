@@ -1,10 +1,10 @@
-module github.com/fletchhq/fletch/examples/taskflow/tools/buildassets
+module fletch.page/examples/taskflow/tools/buildassets
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/assets v0.4.0
-	github.com/fletchhq/fletch/assets/pipeline v0.4.0
+	fletch.page/assets v0.5.0
+	fletch.page/assets/pipeline v0.5.0
 )
 
 require (
@@ -14,6 +14,6 @@ require (
 )
 
 replace (
-	github.com/fletchhq/fletch/assets => ../../../../assets
-	github.com/fletchhq/fletch/assets/pipeline => ../../../../assets/pipeline
+	fletch.page/assets => ../../../../assets
+	fletch.page/assets/pipeline => ../../../../assets/pipeline
 )

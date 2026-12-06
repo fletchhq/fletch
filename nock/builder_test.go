@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 type listingsTable struct {

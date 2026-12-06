@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/cli"
+	"fletch.page/cli"
 )
 
 func TestLocalURL(t *testing.T) {

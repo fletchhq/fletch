@@ -6,8 +6,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/migrate"
+	"fletch.page/nock"
+	"fletch.page/nock/migrate"
 )
 
 func TestParse(t *testing.T) {

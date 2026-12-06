@@ -27,7 +27,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/images"
 )
 
 // Suite says what to test. Nil parts are skipped.

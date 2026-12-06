@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/testkit"
+	"fletch.page/testkit"
 )
 
 func TestPostgresClonesAreIsolated(t *testing.T) {

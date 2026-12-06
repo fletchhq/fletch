@@ -27,7 +27,7 @@ func TestRealGopls(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
-		"go.mod":        "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/crest v0.0.0\n\nreplace github.com/fletchhq/fletch/crest => " + crestDir + "\n",
+		"go.mod":        "module example.com/app\n\ngo 1.27\n\nrequire fletch.page/crest v0.0.0\n\nreplace fletch.page/crest => " + crestDir + "\n",
 		"views/view.go": viewGo,
 	})
 	t.Setenv("GOWORK", "off")

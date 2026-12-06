@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 	goredis "github.com/redis/go-redis/v9"
 )
 

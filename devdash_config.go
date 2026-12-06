@@ -3,7 +3,7 @@ package fletch
 import (
 	"net/http"
 
-	"github.com/fletchhq/fletch/config"
+	"fletch.page/config"
 )
 
 // config answers GET /api/config with the app's redacted configuration

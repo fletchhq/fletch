@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/assets/pipeline"
+	"fletch.page/assets"
+	"fletch.page/assets/pipeline"
 )
 
 var (

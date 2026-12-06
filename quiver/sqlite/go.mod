@@ -1,9 +1,9 @@
-module github.com/fletchhq/fletch/quiver/sqlite
+module fletch.page/quiver/sqlite
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/quiver v0.4.0
+	fletch.page/quiver v0.5.0
 	modernc.org/sqlite v1.64.0
 )
 

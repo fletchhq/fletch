@@ -1,0 +1,15 @@
+// Package views holds the templates of the assistant module.
+package views
+
+import (
+	"fletch.page/crest"
+
+	_ "{{module}}/ui/layouts"
+)
+
+// Chat is the assistant page: the app layout around the Live chat. Its
+// template is chat.crest.
+type Chat struct {
+	// Embed is the Live root of the chat, from live.EmbedHTML.
+	Embed crest.Component
+}

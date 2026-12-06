@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/testkit"
+	"fletch.page"
+	"fletch.page/router"
+	"fletch.page/testkit"
 )
 
 func authRoutes(r *router.Router) {

@@ -334,13 +334,18 @@ func writeErr(c *Ctx, err error, fallback int, msg string) {
 	c.Error(status, msg)
 }
 
+// unescapeFuncName undoes the linker's escaping of dots in the last
+// element of an import path: fletch.page's functions are named
+// "fletch%2epage.F" at run time.
+func unescapeFuncName(name string) string { return strings.ReplaceAll(name, "%2e", ".") }
+
 func funcName(f any) string {
 	v := reflect.ValueOf(f)
 	if v.Kind() != reflect.Func || v.IsNil() {
 		return ""
 	}
 	if fn := runtime.FuncForPC(v.Pointer()); fn != nil {
-		return fn.Name()
+		return unescapeFuncName(fn.Name())
 	}
 	return ""
 }

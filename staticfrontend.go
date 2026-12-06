@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/router/cors"
+	"fletch.page/live"
+	"fletch.page/router"
+	"fletch.page/router/cors"
 )
 
 // LivePrefix is where WithStaticFrontend serves every Live page's endpoint:

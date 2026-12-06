@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/httpengine"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/httpengine"
+	"fletch.page/router"
 )
 
 // TestFastServerTypedClientCancel: a typed route on the fast path that waits

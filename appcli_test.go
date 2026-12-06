@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/sqlite"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/ax"
+	"fletch.page/cli"
+	"fletch.page/quiver"
+	"fletch.page/quiver/sqlite"
+	"fletch.page/router"
 )
 
 func cliApp(opts ...Option) *App {

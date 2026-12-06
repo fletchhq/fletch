@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/live/client"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/live/client"
+	"fletch.page/router"
 )
 
 // TestBrowserSplitDeployCounter serves shells from a static site on

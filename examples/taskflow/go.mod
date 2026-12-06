@@ -1,47 +1,47 @@
-module github.com/fletchhq/fletch/examples/taskflow
+module fletch.page/examples/taskflow
 
 go 1.27
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
-	github.com/fletchhq/fletch v0.4.0
-	github.com/fletchhq/fletch/assets v0.4.0
-	github.com/fletchhq/fletch/auth v0.4.0
-	github.com/fletchhq/fletch/auth/oidc v0.4.0
-	github.com/fletchhq/fletch/auth/redis v0.4.0
-	github.com/fletchhq/fletch/cache v0.4.0
-	github.com/fletchhq/fletch/cache/redis v0.4.0
-	github.com/fletchhq/fletch/crest v0.4.0
-	github.com/fletchhq/fletch/data v0.4.0
-	github.com/fletchhq/fletch/data/sqlite v0.4.0
-	github.com/fletchhq/fletch/images v0.4.0
-	github.com/fletchhq/fletch/images/prewarm v0.4.0
-	github.com/fletchhq/fletch/live v0.4.0
-	github.com/fletchhq/fletch/live/wasm v0.4.0
-	github.com/fletchhq/fletch/mail v0.4.0
-	github.com/fletchhq/fletch/mail/postmark v0.4.0
-	github.com/fletchhq/fletch/pubsub v0.4.0
-	github.com/fletchhq/fletch/quiver v0.4.0
-	github.com/fletchhq/fletch/quiver/sqlite v0.4.0
-	github.com/fletchhq/fletch/router v0.4.0
-	github.com/fletchhq/fletch/storage v0.4.0
-	github.com/fletchhq/fletch/storage/s3 v0.4.0
-	github.com/fletchhq/fletch/testkit v0.4.0
+	fletch.page v0.5.0
+	fletch.page/assets v0.5.0
+	fletch.page/auth v0.5.0
+	fletch.page/auth/oidc v0.5.0
+	fletch.page/auth/redis v0.5.0
+	fletch.page/cache v0.5.0
+	fletch.page/cache/redis v0.5.0
+	fletch.page/crest v0.5.0
+	fletch.page/data v0.5.0
+	fletch.page/data/sqlite v0.5.0
+	fletch.page/images v0.5.0
+	fletch.page/images/prewarm v0.5.0
+	fletch.page/live v0.5.0
+	fletch.page/live/wasm v0.5.0
+	fletch.page/mail v0.5.0
+	fletch.page/mail/postmark v0.5.0
+	fletch.page/pubsub v0.5.0
+	fletch.page/quiver v0.5.0
+	fletch.page/quiver/sqlite v0.5.0
+	fletch.page/router v0.5.0
+	fletch.page/storage v0.5.0
+	fletch.page/storage/s3 v0.5.0
+	fletch.page/testkit v0.5.0
 )
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/fletchhq/fletch/alpine v0.4.0 // indirect
-	github.com/fletchhq/fletch/audit v0.4.0 // indirect
-	github.com/fletchhq/fletch/ax v0.4.0 // indirect
-	github.com/fletchhq/fletch/cli v0.4.0 // indirect
-	github.com/fletchhq/fletch/config v0.4.0 // indirect
-	github.com/fletchhq/fletch/crest/tools v0.4.0 // indirect
-	github.com/fletchhq/fletch/data/postgres v0.4.0 // indirect
-	github.com/fletchhq/fletch/httpengine v0.4.0 // indirect
-	github.com/fletchhq/fletch/nock v0.4.0 // indirect
+	fletch.page/alpine v0.5.0 // indirect
+	fletch.page/audit v0.5.0 // indirect
+	fletch.page/ax v0.5.0 // indirect
+	fletch.page/cli v0.5.0 // indirect
+	fletch.page/config v0.5.0 // indirect
+	fletch.page/crest/tools v0.5.0 // indirect
+	fletch.page/data/postgres v0.5.0 // indirect
+	fletch.page/httpengine v0.5.0 // indirect
+	fletch.page/nock v0.5.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
@@ -67,39 +67,39 @@ require (
 )
 
 replace (
-	github.com/fletchhq/fletch => ../..
-	github.com/fletchhq/fletch/alpine => ../../alpine
-	github.com/fletchhq/fletch/assets => ../../assets
-	github.com/fletchhq/fletch/assets/pipeline => ../../assets/pipeline
-	github.com/fletchhq/fletch/audit => ../../audit
-	github.com/fletchhq/fletch/auth => ../../auth
-	github.com/fletchhq/fletch/auth/oidc => ../../auth/oidc
-	github.com/fletchhq/fletch/auth/redis => ../../auth/redis
-	github.com/fletchhq/fletch/ax => ../../ax
-	github.com/fletchhq/fletch/cache => ../../cache
-	github.com/fletchhq/fletch/cache/redis => ../../cache/redis
-	github.com/fletchhq/fletch/cli => ../../cli
-	github.com/fletchhq/fletch/config => ../../config
-	github.com/fletchhq/fletch/crest => ../../crest
-	github.com/fletchhq/fletch/crest/tools => ../../crest/tools
-	github.com/fletchhq/fletch/data => ../../data
-	github.com/fletchhq/fletch/data/postgres => ../../data/postgres
-	github.com/fletchhq/fletch/data/sqlite => ../../data/sqlite
-	github.com/fletchhq/fletch/httpengine => ../../httpengine
-	github.com/fletchhq/fletch/images => ../../images
-	github.com/fletchhq/fletch/images/prewarm => ../../images/prewarm
-	github.com/fletchhq/fletch/live => ../../live
-	github.com/fletchhq/fletch/live/wasm => ../../live/wasm
-	github.com/fletchhq/fletch/mail => ../../mail
-	github.com/fletchhq/fletch/mail/postmark => ../../mail/postmark
-	github.com/fletchhq/fletch/nock => ../../nock
-	github.com/fletchhq/fletch/nock/postgres => ../../nock/postgres
-	github.com/fletchhq/fletch/nock/sqlite => ../../nock/sqlite
-	github.com/fletchhq/fletch/pubsub => ../../pubsub
-	github.com/fletchhq/fletch/quiver => ../../quiver
-	github.com/fletchhq/fletch/quiver/sqlite => ../../quiver/sqlite
-	github.com/fletchhq/fletch/router => ../../router
-	github.com/fletchhq/fletch/storage => ../../storage
-	github.com/fletchhq/fletch/storage/s3 => ../../storage/s3
-	github.com/fletchhq/fletch/testkit => ../../testkit
+	fletch.page => ../..
+	fletch.page/alpine => ../../alpine
+	fletch.page/assets => ../../assets
+	fletch.page/assets/pipeline => ../../assets/pipeline
+	fletch.page/audit => ../../audit
+	fletch.page/auth => ../../auth
+	fletch.page/auth/oidc => ../../auth/oidc
+	fletch.page/auth/redis => ../../auth/redis
+	fletch.page/ax => ../../ax
+	fletch.page/cache => ../../cache
+	fletch.page/cache/redis => ../../cache/redis
+	fletch.page/cli => ../../cli
+	fletch.page/config => ../../config
+	fletch.page/crest => ../../crest
+	fletch.page/crest/tools => ../../crest/tools
+	fletch.page/data => ../../data
+	fletch.page/data/postgres => ../../data/postgres
+	fletch.page/data/sqlite => ../../data/sqlite
+	fletch.page/httpengine => ../../httpengine
+	fletch.page/images => ../../images
+	fletch.page/images/prewarm => ../../images/prewarm
+	fletch.page/live => ../../live
+	fletch.page/live/wasm => ../../live/wasm
+	fletch.page/mail => ../../mail
+	fletch.page/mail/postmark => ../../mail/postmark
+	fletch.page/nock => ../../nock
+	fletch.page/nock/postgres => ../../nock/postgres
+	fletch.page/nock/sqlite => ../../nock/sqlite
+	fletch.page/pubsub => ../../pubsub
+	fletch.page/quiver => ../../quiver
+	fletch.page/quiver/sqlite => ../../quiver/sqlite
+	fletch.page/router => ../../router
+	fletch.page/storage => ../../storage
+	fletch.page/storage/s3 => ../../storage/s3
+	fletch.page/testkit => ../../testkit
 )

@@ -16,8 +16,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/imagestest"
+	"fletch.page/images"
+	"fletch.page/images/imagestest"
 )
 
 func TestDefaultStaticSourceStaysInsideAssets(t *testing.T) {

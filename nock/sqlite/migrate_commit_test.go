@@ -6,8 +6,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/sqlite"
+	"fletch.page/nock"
+	"fletch.page/nock/sqlite"
 )
 
 func TestFailedMigrationCommitDoesNotLeaveTxOpen(t *testing.T) {

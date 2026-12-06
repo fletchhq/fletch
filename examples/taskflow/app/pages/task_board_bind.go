@@ -4,7 +4,7 @@
 package pages
 
 import (
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 func (in *ToggleTask) Bind(c *router.Ctx) error {

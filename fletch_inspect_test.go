@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/ax"
+	"fletch.page/live"
+	"fletch.page/pubsub"
+	"fletch.page/quiver"
+	"fletch.page/router"
 )
 
 type inspectPing struct{}

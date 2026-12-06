@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/fletchhq/fletch/alpine"
-	"github.com/fletchhq/fletch/ax"
-	alpinert "github.com/fletchhq/fletch/elements/alpine/rt"
-	"github.com/fletchhq/fletch/router/secure"
+	"fletch.page/alpine"
+	"fletch.page/ax"
+	alpinert "fletch.page/elements/alpine/rt"
+	"fletch.page/router/secure"
 )
 
 // WithAlpine serves Alpine.js and the $fletch Live bridge under

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 const (

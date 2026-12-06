@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/cli"
+	"fletch.page/cli"
 )
 
 // dashCommand is one command in the commands panel.

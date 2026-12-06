@@ -9,7 +9,7 @@ import (
 
 const menuGo = `package views
 
-import "github.com/fletchhq/fletch/crest/slot"
+import "fletch.page/crest/slot"
 
 type Menu struct {
 	Label  string
@@ -41,7 +41,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 var liveOnly = regexp.MustCompile(` + "`" + `<!--/?f\w*-->| data-f[\w-]*="[^"]*"` + "`" + `)
@@ -98,7 +98,7 @@ func TestSignalNames(t *testing.T) {
 // escaped HTML attributes.
 func TestAlpineAttributesBuildAndRun(t *testing.T) {
 	mod := writeModule(t, map[string]string{
-		"views/menu.go":      strings.Replace(menuGo, `import "github.com/fletchhq/fletch/crest/slot"`, "import (\n\t\"context\"\n\n\t\"github.com/fletchhq/fletch/crest/slot\"\n)", 1),
+		"views/menu.go":      strings.Replace(menuGo, `import "fletch.page/crest/slot"`, "import (\n\t\"context\"\n\n\t\"fletch.page/crest/slot\"\n)", 1),
 		"views/menu.crest":   menuCrest,
 		"views/menu_test.go": menuTest,
 	})

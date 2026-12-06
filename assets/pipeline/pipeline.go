@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 
-	"github.com/fletchhq/fletch/assets"
+	"fletch.page/assets"
 )
 
 // Mode selects between development and production behavior.

@@ -21,11 +21,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/data/sqlite"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/cli"
+	"fletch.page/data/sqlite"
+	"fletch.page/mail"
+	"fletch.page/quiver"
+	"fletch.page/router"
 )
 
 // dashServer serves a's dashboard on an ephemeral loopback port with the

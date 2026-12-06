@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 func newThrottle(t *testing.T, clk *testClock, opts ...auth.ThrottleOption) *auth.LoginThrottle {

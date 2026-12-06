@@ -1,9 +1,9 @@
-module github.com/fletchhq/fletch/router/ratelimit/postgres
+module fletch.page/router/ratelimit/postgres
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/router v0.4.0
+	fletch.page/router v0.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

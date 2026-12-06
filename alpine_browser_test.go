@@ -20,14 +20,14 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page"
+	"fletch.page/alpine"
+	"fletch.page/crest/slot"
+	alpinert "fletch.page/elements/alpine/rt"
+	"fletch.page/live"
+	"fletch.page/router"
+	"fletch.page/router/secure"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/alpine"
-	"github.com/fletchhq/fletch/crest/slot"
-	alpinert "github.com/fletchhq/fletch/elements/alpine/rt"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/router/secure"
 )
 
 // findChrome returns a Chrome or Chromium binary. Without one the test

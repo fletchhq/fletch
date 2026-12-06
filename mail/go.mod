@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/mail
+module fletch.page/mail
 
 go 1.27

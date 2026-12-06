@@ -12,15 +12,15 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/testkit"
+	"fletch.page"
+	"fletch.page/auth"
+	"fletch.page/live"
+	"fletch.page/mail"
+	"fletch.page/pubsub"
+	"fletch.page/quiver"
+	"fletch.page/router"
+	"fletch.page/storage"
+	"fletch.page/testkit"
 )
 
 var messages = pubsub.NewTopic[string]("messages")

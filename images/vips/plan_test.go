@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/imagestest"
+	"fletch.page/images"
+	"fletch.page/images/imagestest"
 )
 
 // plan must size every op as the pure-Go processor does, or swapping

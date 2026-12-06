@@ -4,14 +4,14 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/examples/taskflow/app/api"
-	"github.com/fletchhq/fletch/examples/taskflow/app/data"
-	"github.com/fletchhq/fletch/examples/taskflow/app/pages"
-	"github.com/fletchhq/fletch/examples/taskflow/app/policy"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page"
+	"fletch.page/auth"
+	"fletch.page/examples/taskflow/app/api"
+	"fletch.page/examples/taskflow/app/data"
+	"fletch.page/examples/taskflow/app/pages"
+	"fletch.page/examples/taskflow/app/policy"
+	"fletch.page/live"
+	"fletch.page/router"
 )
 
 // Health is the input of GET /healthz. Anyone may call it.

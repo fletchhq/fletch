@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/fletchhq/fletch/data"
+	"fletch.page/data"
 )
 
 const (

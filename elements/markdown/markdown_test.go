@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
-	"github.com/fletchhq/fletch/elements/markdown"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
+	"fletch.page/elements/markdown"
 )
 
 func compile(t *testing.T, dir, crest string) *compiler.Output {

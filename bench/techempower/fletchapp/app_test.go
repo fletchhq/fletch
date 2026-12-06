@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/bench/techempower/fletchapp"
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"fletch.page/bench/techempower/fletchapp"
+	"fletch.page/bench/techempower/tfb"
 )
 
 func newHandler(t *testing.T) http.Handler {

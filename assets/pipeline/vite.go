@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fletchhq/fletch/assets"
+	"fletch.page/assets"
 )
 
 const viteAssetsDir = "assets"

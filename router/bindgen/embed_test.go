@@ -52,7 +52,7 @@ import (
 	mp "mime/multipart"
 
 	"example.com/app/web"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 type signedIn struct{}
@@ -125,7 +125,7 @@ import (
 	"testing"
 
 	"example.com/app/web"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 type fileSummary struct {
@@ -280,7 +280,7 @@ func TestGenerateEmbedded(t *testing.T) {
 	routerDir, _ := filepath.Abs("..")
 	mod := t.TempDir()
 	for name, src := range map[string]string{
-		"go.mod":                    "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch/router v0.0.0\n\nreplace github.com/fletchhq/fletch/router => " + routerDir + "\n",
+		"go.mod":                    "module example.com/app\n\ngo 1.27\n\nrequire fletch.page/router v0.0.0\n\nreplace fletch.page/router => " + routerDir + "\n",
 		"web/web.go":                webGo,
 		"contacts/contacts.go":      contactsGo,
 		"contacts/contacts_test.go": contactsTest,

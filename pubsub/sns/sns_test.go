@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/pubsub/pubsubtest"
-	"github.com/fletchhq/fletch/pubsub/sns"
+	"fletch.page/pubsub"
+	"fletch.page/pubsub/pubsubtest"
+	"fletch.page/pubsub/sns"
 	_ "modernc.org/sqlite"
 )
 

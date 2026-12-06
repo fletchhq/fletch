@@ -1,10 +1,10 @@
-module github.com/fletchhq/fletch/cache/redis
+module fletch.page/cache/redis
 
 go 1.27
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
-	github.com/fletchhq/fletch/cache v0.4.0
+	fletch.page/cache v0.5.0
 	github.com/redis/go-redis/v9 v9.24.1
 )
 

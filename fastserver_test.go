@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/auth"
+	"fletch.page/httpengine"
+	"fletch.page/live"
+	"fletch.page/router"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/httpengine"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/router"
 )
 
 type fastNoInput struct{ router.Public }

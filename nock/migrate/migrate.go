@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 // Table is the default name of the table that records applied migrations.

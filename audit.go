@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/fletchhq/fletch/audit"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/audit"
+	"fletch.page/auth"
+	"fletch.page/router"
 )
 
 // WithAudit records every request to a typed route that runs an Authorize

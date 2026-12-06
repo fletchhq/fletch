@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 const shotsGo = `package shots
@@ -21,8 +21,8 @@ import (
 	"context"
 	"html"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 type codeShot struct{}
@@ -47,7 +47,7 @@ package main
 
 import (
 	"example.com/app/shots"
-	"github.com/fletchhq/fletch/crest/tools/compilerhost"
+	"fletch.page/crest/tools/compilerhost"
 )
 
 func main() { compilerhost.Main(compilerhost.Elements(shots.CodeShot())) }
@@ -59,8 +59,8 @@ func fixture(t *testing.T) string {
 	crest, _ := filepath.Abs("../..")
 	dir := t.TempDir()
 	files := map[string]string{
-		"go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch/crest v0.4.0\n\tgithub.com/fletchhq/fletch/crest/tools v0.4.0\n)\n\n" +
-			"replace github.com/fletchhq/fletch/crest => " + crest + "\n\nreplace github.com/fletchhq/fletch/crest/tools => " + tools + "\n",
+		"go.mod": "module example.com/app\n\ngo 1.27\n\nrequire (\n\tfletch.page/crest v0.5.0\n\tfletch.page/crest/tools v0.5.0\n)\n\n" +
+			"replace fletch.page/crest => " + crest + "\n\nreplace fletch.page/crest/tools => " + tools + "\n",
 		"crest.plugins.go": pluginsGo,
 		"shots/shots.go":   shotsGo,
 		"views/page.go":    "package views\n\ntype Page struct{ Title string }\n",

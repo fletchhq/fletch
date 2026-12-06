@@ -14,7 +14,7 @@ import (
 // forbidden requirement. Fletch modules resolve from this checkout through
 // localModFile.
 
-const root = "github.com/fletchhq/fletch"
+const root = "fletch.page"
 
 type listedPkg struct {
 	path, module string
@@ -65,7 +65,24 @@ func deps(t *testing.T, dir string, withTests bool, patterns ...string) []listed
 	return pkgs
 }
 
-func isFletch(path string) bool { return path == root || strings.HasPrefix(path, root+"/") }
+// repoDir is this checkout, the working directory the tests start in.
+var repoDir, _ = os.Getwd()
+
+// isFletch reports whether path belongs to this repository: fletch.page, or
+// a path under it whose first element is a directory here. Every other path
+// under fletch.page is an ecosystem module, such as fletch.page/sight.
+func isFletch(path string) bool {
+	if path == root {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, root+"/")
+	if !ok {
+		return false
+	}
+	first, _, _ := strings.Cut(rest, "/")
+	st, err := os.Stat(filepath.Join(repoDir, first))
+	return err == nil && st.IsDir()
+}
 
 func modulePath(t *testing.T, dir string) string {
 	t.Helper()
@@ -269,12 +286,17 @@ func TestAdaptersDependOnlyOnTheirContract(t *testing.T) {
 	}
 }
 
-// ecosystemModule is the module path prefix of the standalone ecosystem
-// repositories: sight, aikit, domains, tally, and the ones after them.
-const ecosystemModule = "github.com/fletchhq/"
+// legacyEcosystemModule is the module path prefix of the standalone
+// ecosystem repositories (sight, aikit, domains, tally, ...) before they
+// moved under fletch.page.
+const legacyEcosystemModule = "github.com/fletchhq/"
 
 func isEcosystem(path string) bool {
-	return strings.HasPrefix(path, ecosystemModule) && !isFletch(path)
+	return (strings.HasPrefix(path, root+"/") || strings.HasPrefix(path, legacyEcosystemModule)) && !isFletch(path)
+}
+
+func isAikit(path string) bool {
+	return strings.HasPrefix(path, "github.com/fletchhq/aikit") || path == root+"/aikit" || strings.HasPrefix(path, root+"/aikit/")
 }
 
 // TestRootRequiresNoEcosystemModule: the meta-module takes admin panels,
@@ -293,7 +315,7 @@ const aikitMCP = "github.com/fletchhq/aikit/mcp"
 
 // TestRootNeverImportsAI: the dev dashboard's AI panel takes its data
 // through DevPanel funcs, so no library package of the meta-module imports
-// aikit. Only the fletch CLI (cmd/fletch) imports aikit/mcp, for `fletch
+// aikit. Only the fletch CLI (cmd/fletch/runner) imports aikit/mcp, for `fletch
 // mcp`; ax and obs stay free of it.
 func TestRootNeverImportsAI(t *testing.T) {
 	linked := false
@@ -302,22 +324,22 @@ func TestRootNeverImportsAI(t *testing.T) {
 			continue
 		}
 		for _, imp := range p.imports {
-			if !strings.HasPrefix(imp, "github.com/fletchhq/aikit") {
+			if !isAikit(imp) {
 				continue
 			}
-			if p.path == root+"/cmd/fletch" && (imp == aikitMCP || strings.HasPrefix(imp, aikitMCP+"/")) {
+			if p.path == root+"/cmd/fletch/runner" && (imp == aikitMCP || strings.HasPrefix(imp, aikitMCP+"/")) {
 				linked = true
 				continue
 			}
-			t.Errorf("%s imports %s; only cmd/fletch may import %s", p.path, imp, aikitMCP)
+			t.Errorf("%s imports %s; only cmd/fletch/runner may import %s", p.path, imp, aikitMCP)
 		}
 	}
 	if !linked {
-		t.Error("cmd/fletch does not import aikit/mcp; drop the requirement from go.mod")
+		t.Error("cmd/fletch/runner does not import aikit/mcp; drop the requirement from go.mod")
 	}
 	for _, dir := range []string{"ax", "obs"} {
 		for _, m := range requiredModules(t, dir) {
-			if strings.HasPrefix(m, "github.com/fletchhq/aikit") {
+			if isAikit(m) {
 				t.Errorf("%s requires %s", dir, m)
 			}
 		}
@@ -382,5 +404,34 @@ func TestNoOtelInLeavesOrRoot(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestFletchCommandsShareTheRunner: fletch.page/fletch and
+// fletch.page/cmd/fletch are the same command, so each main package imports
+// only the shared runner.
+func TestFletchCommandsShareTheRunner(t *testing.T) {
+	want := []string{root + "/cmd/fletch/runner"}
+	for _, c := range []struct{ dir, pkg string }{{"fletch", root + "/fletch"}, {".", root + "/cmd/fletch"}} {
+		pattern := "."
+		if c.dir == "." {
+			pattern = "./cmd/fletch"
+		}
+		var found bool
+		for _, p := range deps(t, c.dir, false, pattern) {
+			if p.path != c.pkg {
+				continue
+			}
+			found = true
+			if !slices.Equal(p.imports, want) {
+				t.Errorf("%s imports %v, want only %v", p.path, p.imports, want)
+			}
+		}
+		if !found {
+			t.Errorf("go list did not list %s", c.pkg)
+		}
+	}
+	if m := modulePath(t, "fletch"); m != root+"/fletch" {
+		t.Errorf("fletch/go.mod declares %s, want %s/fletch", m, root)
 	}
 }

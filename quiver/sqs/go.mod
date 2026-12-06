@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch/quiver/sqs
+module fletch.page/quiver/sqs
 
 go 1.27
 
@@ -6,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.3
 	github.com/aws/smithy-go v1.28.11
-	github.com/fletchhq/fletch/quiver v0.4.0
+	fletch.page/quiver v0.5.0
 	modernc.org/sqlite v1.64.0
 )
 

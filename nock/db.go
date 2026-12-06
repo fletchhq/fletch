@@ -345,12 +345,12 @@ func (t *Transaction) Rollback() error {
 }
 
 var internalPkgs = map[string]bool{
-	"github.com/fletchhq/fletch/nock":          true,
-	"github.com/fletchhq/fletch/nock/sqlite":   true,
-	"github.com/fletchhq/fletch/nock/postgres": true,
-	"github.com/fletchhq/fletch/nock/migrate":  true,
-	"database/sql": true,
-	"runtime":      true,
+	"fletch.page/nock":          true,
+	"fletch.page/nock/sqlite":   true,
+	"fletch.page/nock/postgres": true,
+	"fletch.page/nock/migrate":  true,
+	"database/sql":              true,
+	"runtime":                   true,
 }
 
 // Caller returns file:line of the innermost stack frame outside nock, its

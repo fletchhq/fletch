@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fletchhq/fletch/examples/taskflow/app/data"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/examples/taskflow/app/data"
+	"fletch.page/mail"
+	"fletch.page/quiver"
 )
 
 // From is the sender of the digest.

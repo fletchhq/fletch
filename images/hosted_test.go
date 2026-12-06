@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/images"
 )
 
 type hostedCase struct {

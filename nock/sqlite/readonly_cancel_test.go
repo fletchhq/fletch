@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/sqlite"
+	"fletch.page/nock"
+	"fletch.page/nock/sqlite"
 )
 
 func TestCancelledReadOnlyTxLeavesPoolWritable(t *testing.T) {

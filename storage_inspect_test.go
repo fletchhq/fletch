@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/ax"
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/ax"
+	"fletch.page/storage"
 )
 
 func TestInspectReportsStorageDisks(t *testing.T) {

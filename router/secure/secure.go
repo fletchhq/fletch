@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 )
 
 // NonceSource is a CSP source value that New replaces with 'nonce-<value>'

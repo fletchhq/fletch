@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/plugin"
 )
 
 // codeShotSpec is the spec GoShot's <CodeShot> plugin registers; the fake

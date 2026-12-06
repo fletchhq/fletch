@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch"
-	alpinert "github.com/fletchhq/fletch/elements/alpine/rt"
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/router/secure"
+	"fletch.page"
+	alpinert "fletch.page/elements/alpine/rt"
+	"fletch.page/router"
+	"fletch.page/router/secure"
 )
 
 type precogSignup struct {

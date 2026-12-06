@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
-	"github.com/fletchhq/fletch/elements/icon"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
+	"fletch.page/elements/icon"
 )
 
 const checkSVG = `<?xml version="1.0"?>
@@ -80,7 +80,7 @@ func TestIconDynamicNameRendersFromIconset(t *testing.T) {
 		t.Fatalf("diagnostics: %+v", out.Diagnostics)
 	}
 	code := string(out.Code)
-	if !strings.Contains(code, `iconset.Icon(p.Icon, iconset.Options{Size: 20})`) || !strings.Contains(code, `"github.com/fletchhq/fletch/elements/icon/iconset"`) {
+	if !strings.Contains(code, `iconset.Icon(p.Icon, iconset.Options{Size: 20})`) || !strings.Contains(code, `"fletch.page/elements/icon/iconset"`) {
 		t.Fatalf("no iconset.Icon call:\n%s", code)
 	}
 }
@@ -295,7 +295,7 @@ func main() {
 func appGoMod(t *testing.T, root string) string {
 	t.Helper()
 	var b strings.Builder
-	b.WriteString("module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/fletchhq/fletch v0.0.0\n\tgithub.com/fletchhq/fletch/crest v0.0.0\n)\n\nreplace (\n")
+	b.WriteString("module example.com/app\n\ngo 1.27\n\nrequire (\n\tfletch.page v0.0.0\n\tfletch.page/crest v0.0.0\n)\n\nreplace (\n")
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -314,7 +314,7 @@ func appGoMod(t *testing.T, root string) string {
 			return err
 		}
 		for line := range strings.Lines(string(src)) {
-			if f := strings.Fields(line); len(f) == 2 && f[0] == "module" && strings.HasPrefix(f[1], "github.com/fletchhq/fletch") {
+			if f := strings.Fields(line); len(f) == 2 && f[0] == "module" && strings.HasPrefix(f[1], "fletch.page") {
 				b.WriteString("\t" + f[1] + " => " + filepath.Dir(p) + "\n")
 			}
 		}

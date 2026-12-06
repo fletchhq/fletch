@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 )
 
 // poisonBroker refuses every message whose payload is "poison".

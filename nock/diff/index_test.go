@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/schema"
 )
 
 const usersSrc = `package users
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 var Tables = []*schema.TableDef{
 	schema.Table("users",
@@ -122,22 +122,22 @@ func TestNamedAndUniquePartialIndexes(t *testing.T) {
 func TestIndexAndGoNameValidation(t *testing.T) {
 	for name, c := range map[string]struct{ src, want string }{
 		"duplicate index name across tables": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = []*schema.TableDef{
 	schema.Table("a", schema.Col("x").Int()).IndexNamed("shared_idx", "x"),
 	schema.Table("b", schema.Col("x").Int()).IndexNamed("shared_idx", "x"),
 }`, `index "shared_idx" is declared on both "a" and "b"`},
 		"column unique and table unique": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("a", schema.Col("x").Int().Unique()).Unique("x")`, `index "a_x_key" is declared on both`},
 		"index with no columns": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("a", schema.Col("x").Int()).IndexNamed("a_idx")`, "needs a name and at least one column"},
 		"lowercase go name": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("a", schema.Col("x").Int()).GoName("aRows")`, `GoName "aRows" is not an exported Go identifier`},
 		"go name not an identifier": {`package m
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 var T = schema.Table("a", schema.Col("x").Int()).GoName("A-Rows")`, "not an exported Go identifier"},
 	} {
 		_, err := diff.ParseProject(writeProject(t, map[string]string{"modules/m/schema.go": c.src}))
@@ -149,7 +149,7 @@ var T = schema.Table("a", schema.Col("x").Int()).GoName("A-Rows")`, "not an expo
 
 const softSrc = `package accounts
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 var Tables = []*schema.TableDef{
 	schema.Table("accounts",

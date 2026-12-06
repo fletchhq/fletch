@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/pubsub/pubsubtest"
+	"fletch.page/pubsub"
+	"fletch.page/pubsub/pubsubtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )

@@ -3,9 +3,9 @@ package fletchapp
 import (
 	"context"
 
-	"github.com/fletchhq/fletch/bench/techempower/fletchapp/db"
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/bench/techempower/fletchapp/db"
+	"fletch.page/bench/techempower/tfb"
+	"fletch.page/nock"
 )
 
 // NockStore reads and writes the TFB tables through Nock.

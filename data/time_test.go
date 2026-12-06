@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/data"
+	"fletch.page/data"
 )
 
 func TestScanTimeLayouts(t *testing.T) {

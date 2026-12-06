@@ -1,10 +1,10 @@
-module github.com/fletchhq/fletch/pubsub/pgnotify
+module fletch.page/pubsub/pgnotify
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/pubsub v0.4.0
-	github.com/fletchhq/fletch/pubsub/postgres v0.4.0
+	fletch.page/pubsub v0.5.0
+	fletch.page/pubsub/postgres v0.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

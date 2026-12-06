@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/router/ratelimit"
 	"github.com/alicebob/miniredis/v2"
-	"github.com/fletchhq/fletch/router/ratelimit"
 	goredis "github.com/redis/go-redis/v9"
 )
 

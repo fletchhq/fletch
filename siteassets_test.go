@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/crest"
+	"fletch.page/assets"
+	"fletch.page/crest"
 )
 
 func cssResolver(url string) assets.Resolver {

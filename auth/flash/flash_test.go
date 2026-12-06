@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth/flash"
+	"fletch.page/auth/flash"
 )
 
 var secret = []byte("0123456789abcdef0123456789abcdef")

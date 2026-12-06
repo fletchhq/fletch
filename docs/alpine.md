@@ -14,7 +14,7 @@ fletch.New(
 
 ```go
 // fletch.plugins.go
-alpine "github.com/fletchhq/fletch/elements/alpine"
+alpine "fletch.page/elements/alpine"
 ...
 alpine.Element(),
 ```
@@ -99,7 +99,7 @@ A Go value in an Alpine directive (`x-data={...}`, `@click={...}`, `:class={...}
 
 ## Without the fletch meta-module
 
-`github.com/fletchhq/fletch/alpine` is a standalone, stdlib-only module:
+`fletch.page/alpine` is a standalone, stdlib-only module:
 
 ```go
 b := alpine.New()                    // alpine.New(alpine.Standard())

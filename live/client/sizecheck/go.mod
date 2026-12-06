@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch/live/client/sizecheck
+module fletch.page/live/client/sizecheck
 
 go 1.27
 

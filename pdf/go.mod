@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/pdf
+module fletch.page/pdf
 
 go 1.27

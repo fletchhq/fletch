@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 const fuzzMaxInput = 64 << 10

@@ -18,10 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/cache"
+	"fletch.page/data"
+	"fletch.page/mail"
+	"fletch.page/quiver"
 )
 
 // spanRingSize is how many watcher entries the dashboard keeps.
@@ -542,21 +542,22 @@ func appFrame(fn, module string) bool {
 		return pkg == module || strings.HasPrefix(pkg, module+"/")
 	}
 	first, _, _ := strings.Cut(pkg, "/")
-	return strings.Contains(first, ".") && pkg != fletchModule && !strings.HasPrefix(pkg, "github.com/fletchhq/")
+	return strings.Contains(first, ".") && pkg != fletchModule && !strings.HasPrefix(pkg, fletchModule+"/") && !strings.HasPrefix(pkg, "github.com/fletchhq/")
 }
 
-// fletchModule is the Fletch module path.
-const fletchModule = "github.com/fletchhq/fletch"
+// fletchModule is the Fletch module path. Ecosystem modules sit under it
+// too, and under github.com/fletchhq before v0.5.0.
+const fletchModule = "fletch.page"
 
 // funcPackage is the import path of a function name such as
 // "github.com/a/b.(*T).M" or "net/http.(*conn).serve".
 func funcPackage(fn string) string {
 	slash := strings.LastIndexByte(fn, '/')
 	dot := strings.IndexByte(fn[slash+1:], '.')
-	if dot < 0 {
-		return fn
+	if dot >= 0 {
+		fn = fn[:slash+1+dot]
 	}
-	return fn[:slash+1+dot]
+	return strings.ReplaceAll(fn, "%2e", ".")
 }
 
 func baseFile(p string) string {

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 // ErrFlow means the login-flow cookie or state did not match.

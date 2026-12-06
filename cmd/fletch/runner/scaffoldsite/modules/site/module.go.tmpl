@@ -1,0 +1,39 @@
+// Package site is the site's module: the home page, the docs, and a 404.
+package site
+
+import (
+	"fletch.page"
+	scontent "fletch.page/static/content"
+
+	"{{module}}/content"
+)
+
+var _ fletch.Module = (*Module)(nil)
+
+// DocMeta is the frontmatter of a doc. Unknown keys are an error, so add a
+// field here before using a new one.
+type DocMeta struct {
+	scontent.Base `yaml:",inline"`
+}
+
+// LoadDocs reads the docs collection.
+func LoadDocs() (*scontent.Collection[DocMeta], error) {
+	return scontent.New[DocMeta]("docs", content.Docs())
+}
+
+// Module is the site slice of the app.
+type Module struct {
+	docs *scontent.Collection[DocMeta]
+}
+
+// New returns the module.
+func New(docs *scontent.Collection[DocMeta]) *Module { return &Module{docs: docs} }
+
+// Name implements fletch.Module.
+func (m *Module) Name() string { return "site" }
+
+// Register implements fletch.Module.
+func (m *Module) Register(a *fletch.App) error {
+	m.routes(a)
+	return nil
+}

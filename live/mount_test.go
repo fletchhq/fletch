@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/live"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/live"
 )
 
 // eager emits to every subscriber during Subscribe, before Mount returns.

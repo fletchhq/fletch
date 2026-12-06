@@ -1,6 +1,6 @@
 package listings
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 const activeOnly = "status = 'active'"
 

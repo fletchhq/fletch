@@ -2,7 +2,7 @@ package secure
 
 import (
 	"crypto/tls"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 	"net/http"
 	"net/http/httptest"
 	"regexp"

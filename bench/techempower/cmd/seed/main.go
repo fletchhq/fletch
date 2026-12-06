@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/fletchhq/fletch/bench/techempower/tfb"
+	"fletch.page/bench/techempower/tfb"
 )
 
 func main() {

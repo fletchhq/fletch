@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/pubsub"
 )
 
 func TestWebhookRejectsStaleAndReplayedNotifications(t *testing.T) {

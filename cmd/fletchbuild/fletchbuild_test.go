@@ -15,8 +15,8 @@ const pluginsGo = `//go:build fletchbuild
 package main
 
 import (
-	"github.com/fletchhq/fletch/cmd/fletchbuild"
-	"github.com/fletchhq/fletch/elements/icon"
+	"fletch.page/cmd/fletchbuild"
+	"fletch.page/elements/icon"
 )
 
 func main() { fletchbuild.Main(fletchbuild.Elements(icon.Element())) }
@@ -31,9 +31,9 @@ func appModule(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gomod := "module example.com/app\n\ngo 1.27\n\nrequire github.com/fletchhq/fletch v0.0.0\n"
+	gomod := "module example.com/app\n\ngo 1.27\n\nrequire fletch.page v0.0.0\n"
 	for _, m := range localModules {
-		path := strings.TrimSuffix("github.com/fletchhq/fletch/"+m, "/")
+		path := strings.TrimSuffix("fletch.page/"+m, "/")
 		gomod += "\nreplace " + path + " => " + filepath.Join(root, filepath.FromSlash(m)) + "\n"
 	}
 	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/assets"
+	"fletch.page/router"
 )
 
 // TestRequestContextCarriesTheAssetResolver: a template component such as

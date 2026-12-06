@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/live"
+	"fletch.page/obs"
+	"fletch.page/quiver"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/obs"
-	"github.com/fletchhq/fletch/quiver"
 )
 
 var (

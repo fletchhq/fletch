@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
+	"fletch.page/crest/ast"
 )
 
 // KeyOf hashes the plugin tag and Version, the element's static attributes

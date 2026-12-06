@@ -1,0 +1,32 @@
+package catalog
+
+import (
+	"time"
+
+	"fletch.page/sight"
+
+	"example.com/demo/modules/catalog/schema"
+)
+
+// ProductResource is the admin resource over the products table. fletch make resource
+// wrote it; it is yours to change.
+func ProductResource(categoriesResource *sight.Resource[schema.CategoriesRow, int64]) *sight.Resource[schema.ProductsRow, int64] {
+	return sight.NewResource("products", sight.NockRepo[schema.ProductsRow](schema.Products, schema.Products.ID, sight.Unscoped(), sight.Version(schema.Products.UpdatedAt)),
+		sight.Labels("Product", "Products"), sight.Kind("product")).
+		Key(func(r *schema.ProductsRow) int64 { return r.ID }).
+		Title(func(r *schema.ProductsRow) string { return r.Name }).
+		Fields(
+			sight.Text("name", sight.Get(func(r *schema.ProductsRow) string { return r.Name })).Col(schema.Products.Name).Required().Searchable(),
+			sight.Text("sku", sight.Get(func(r *schema.ProductsRow) string { return r.SKU })).MaxLen(32).Col(schema.Products.SKU).Required().Sortable().Searchable(),
+			sight.Money("price_cents", sight.Get(func(r *schema.ProductsRow) int64 { return r.PriceCents }), "USD").Col(schema.Products.PriceCents).Required().Sortable(),
+			sight.Number("stock", sight.Get(func(r *schema.ProductsRow) int32 { return r.Stock })).Col(schema.Products.Stock),
+			sight.Toggle("active", sight.Get(func(r *schema.ProductsRow) bool { return r.Active })).Col(schema.Products.Active),
+			sight.Status("status", sight.Get(func(r *schema.ProductsRow) string { return r.Status }), sight.Opt("draft", "Draft"), sight.Opt("active", "Active")).Editable().Col(schema.Products.Status).Required(),
+			sight.BelongsTo("category_id", sight.GetNull(func(r *schema.ProductsRow) *int64 { return r.CategoryID }), categoriesResource).Col(schema.Products.CategoryID).Nullable(),
+			sight.Text("notes", sight.GetNull(func(r *schema.ProductsRow) *string { return r.Notes })).Col(schema.Products.Notes).Nullable(),
+			sight.Date("released_on", sight.GetNull(func(r *schema.ProductsRow) *time.Time { return r.ReleasedOn })).Col(schema.Products.ReleasedOn).Nullable(),
+			sight.JSON("specs", sight.Get(func(r *schema.ProductsRow) []byte { return r.Specs })).Col(schema.Products.Specs).Nullable(),
+			sight.DateTime("created_at", sight.Get(func(r *schema.ProductsRow) time.Time { return r.CreatedAt })).Col(schema.Products.CreatedAt).ExceptOnForms().Sortable(),
+			sight.DateTime("updated_at", sight.Get(func(r *schema.ProductsRow) time.Time { return r.UpdatedAt })).Col(schema.Products.UpdatedAt).ExceptOnForms().Sortable(),
+		)
+}

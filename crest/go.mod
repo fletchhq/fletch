@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/crest
+module fletch.page/crest
 
 go 1.27

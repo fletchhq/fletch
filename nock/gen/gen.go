@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/schema"
 )
 
 // File is one generated file.
@@ -296,7 +296,7 @@ func (g *fileGen) render() ([]byte, error) {
 	if needTime {
 		g.p("\t\"time\"\n\n")
 	}
-	g.p("\t\"github.com/fletchhq/fletch/nock\"\n)\n\n")
+	g.p("\t\"fletch.page/nock\"\n)\n\n")
 
 	for _, t := range g.tables {
 		if err := g.table(t, rowFields[t.Name], rels); err != nil {

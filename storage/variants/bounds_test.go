@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/fletchhq/fletch/storage/variants"
+	"fletch.page/storage/variants"
 )
 
 func TestFillCropsBeforeScaling(t *testing.T) {

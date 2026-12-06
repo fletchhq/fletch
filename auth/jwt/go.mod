@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/auth/jwt
+module fletch.page/auth/jwt
 
 go 1.27

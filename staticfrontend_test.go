@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page"
+	"fletch.page/crest/slot"
+	"fletch.page/live"
+	"fletch.page/router"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/router"
 )
 
 var splitTpl = tpl([]slot.SlotKind{slot.Text}, `<button id="inc" data-f-click="h0">+</button><b id="n"><!--f0-->`, `<!--/f0--></b>`)

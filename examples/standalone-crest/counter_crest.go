@@ -8,8 +8,8 @@ package main
 
 import (
 	"context"
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest"
+	"fletch.page/crest/slot"
 	"io"
 	"strconv"
 )

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/data/sqlite"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/data/sqlite"
+	"fletch.page/live"
+	"fletch.page/quiver"
+	"fletch.page/router"
 )
 
 type pingJob struct{}

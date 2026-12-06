@@ -19,8 +19,8 @@ import (
 
 	"github.com/andybalholm/brotli"
 
-	"github.com/fletchhq/fletch/assets"
-	"github.com/fletchhq/fletch/assets/pipeline"
+	"fletch.page/assets"
+	"fletch.page/assets/pipeline"
 )
 
 // plainCSS stands in for Tailwind so Build runs without downloading it.

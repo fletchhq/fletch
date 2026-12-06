@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 // BearerOption configures NewBearer.

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/elements/icon/iconset"
+	"fletch.page/elements/icon/iconset"
 )
 
 var icons = fstest.MapFS{

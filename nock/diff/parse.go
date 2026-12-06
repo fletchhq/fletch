@@ -18,11 +18,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/schema"
 )
 
 // SchemaImport is the import path schema files use.
-const SchemaImport = "github.com/fletchhq/fletch/nock/schema"
+const SchemaImport = "fletch.page/nock/schema"
 
 // Module is a directory whose schema.go declares tables.
 type Module struct {

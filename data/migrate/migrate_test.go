@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/data/migrate"
+	"fletch.page/data/migrate"
 )
 
 type recorder struct {

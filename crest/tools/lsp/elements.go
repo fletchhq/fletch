@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
 )
 
 // specPlugin stands in for a registered element while the LSP compiles:

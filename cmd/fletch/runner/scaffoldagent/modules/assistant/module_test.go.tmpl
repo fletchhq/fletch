@@ -1,0 +1,35 @@
+package assistant_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"fletch.page"
+	"fletch.page/nock/migrate"
+	"fletch.page/nock/sqlite"
+	"fletch.page/testkit"
+
+	"{{module}}/config"
+	"{{module}}/modules/assistant"
+	"{{module}}/modules/home"
+)
+
+func TestChatPageEmbedsLiveChat(t *testing.T) {
+	db := sqlite.Memory(t)
+	if _, err := migrate.New(db.Database, os.DirFS("../../database/migrations")).Up(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m, err := assistant.New(t.Context(), config.AIConfig{}, db, home.NewService(db, "{{name}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := testkit.NewFor(t, func(d testkit.Deps) (*fletch.App, error) {
+		app := fletch.New(d.Options()...)
+		return app, app.Mount(m)
+	})
+	body := tk.Get("/assistant").RequireStatus(200).Text()
+	if !strings.Contains(body, `data-f-endpoint="/assistant/live"`) {
+		t.Fatalf("chat page lacks the Live root:\n%s", body)
+	}
+}

@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/ax
+module fletch.page/ax
 
 go 1.27

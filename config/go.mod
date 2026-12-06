@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch/config
+module fletch.page/config
 
 go 1.27
 

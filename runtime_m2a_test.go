@@ -20,15 +20,15 @@ import (
 	"testing/fstest"
 	"time"
 
+	"fletch.page/audit"
+	"fletch.page/auth"
+	"fletch.page/crest/slot"
+	"fletch.page/data/sqlite"
+	"fletch.page/live"
+	"fletch.page/nock"
+	"fletch.page/nock/migrate"
+	"fletch.page/router"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/audit"
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/data/sqlite"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/migrate"
-	"github.com/fletchhq/fletch/router"
 )
 
 type testModule struct {

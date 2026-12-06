@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
+	"fletch.page/live"
+	"fletch.page/live/client"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/live/client"
 )
 
 var cartTpl = tpl([]string{`<p id="n"><!--f0-->`, `<!--/f0--></p><div id="widget" data-f-ignore data-f-hook="Pay"></div>`},

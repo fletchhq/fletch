@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 type regHarness struct {

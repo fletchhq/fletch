@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fletchhq/fletch/cli"
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/quiver"
+	"fletch.page/cli"
+	"fletch.page/mail"
+	"fletch.page/quiver"
 )
 
 // banner is what the startup banner reports about one serve call.

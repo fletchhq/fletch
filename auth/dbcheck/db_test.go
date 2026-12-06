@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/auth/authtest"
+	"fletch.page/auth"
+	"fletch.page/auth/authtest"
 	_ "modernc.org/sqlite"
 )
 

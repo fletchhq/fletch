@@ -2,7 +2,7 @@
 
 The seven [TFB](https://github.com/TechEmpower/FrameworkBenchmarks/wiki/Project-Information-Framework-Tests-Overview) workloads, served by Fletch and by four reference servers on the same machine and the same Postgres, measured with a pipelining load generator, with CPU and allocation profiles of Fletch per workload.
 
-This is its own module (`github.com/fletchhq/fletch/bench/techempower`) so that chi, fasthttp, gnet, and the rest stay out of Fletch's modules, `go.work`, and the module graph tests. Run every Go command here with `GOWORK=off`.
+This is its own module (`fletch.page/bench/techempower`) so that chi, fasthttp, gnet, and the rest stay out of Fletch's modules, `go.work`, and the module graph tests. Run every Go command here with `GOWORK=off`.
 
 ## Run
 

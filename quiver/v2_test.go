@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/quiver"
-	"github.com/fletchhq/fletch/quiver/quivertest"
+	"fletch.page/quiver"
+	"fletch.page/quiver/quivertest"
 )
 
 type slowArgs struct{}

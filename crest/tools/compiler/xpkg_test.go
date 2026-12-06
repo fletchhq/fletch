@@ -10,7 +10,7 @@ import (
 
 const panelGo = `package components
 
-import "github.com/fletchhq/fletch/crest"
+import "fletch.page/crest"
 
 type Panel struct {
 	Title    string
@@ -54,7 +54,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 var liveOnly = regexp.MustCompile(` + "`" + `<!--/?f\w*-->| data-f[\w-]*="[^"]*"` + "`" + `)

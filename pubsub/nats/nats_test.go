@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/pubsub"
-	"github.com/fletchhq/fletch/pubsub/pubsubtest"
+	"fletch.page/pubsub"
+	"fletch.page/pubsub/pubsubtest"
 	"github.com/nats-io/nats-server/v2/server"
 )
 

@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch/httpengine
+module fletch.page/httpengine
 
 go 1.27
 

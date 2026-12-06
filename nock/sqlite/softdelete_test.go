@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 func TestSoftDeleteRestoreAndForceDeleteOnSQLite(t *testing.T) {

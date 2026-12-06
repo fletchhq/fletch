@@ -10,8 +10,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/elements/img/rt"
-	"github.com/fletchhq/fletch/images"
+	"fletch.page/elements/img/rt"
+	"fletch.page/images"
 )
 
 func TestPictureErrors(t *testing.T) {

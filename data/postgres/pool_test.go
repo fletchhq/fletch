@@ -14,8 +14,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fletchhq/fletch/data"
-	"github.com/fletchhq/fletch/data/postgres"
+	"fletch.page/data"
+	"fletch.page/data/postgres"
 )
 
 func TestOpenPoolDoesNoIOAndRedacts(t *testing.T) {

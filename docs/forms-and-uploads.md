@@ -4,7 +4,7 @@ Fletch binds path parameters, query parameters, URL-encoded forms, JSON bodies, 
 
 ## Page and form route helpers
 
-Register HTML page and form handlers with the typed helpers in `github.com/fletchhq/fletch/router`:
+Register HTML page and form handlers with the typed helpers in `fletch.page/router`:
 
 | Helper | HTTP Method |
 | :--- | :--- |
@@ -164,7 +164,7 @@ The view props live in `views/signup.go`:
 package views
 
 import (
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/router"
 
 	_ "myapp/ui/layouts"
 )
@@ -282,8 +282,8 @@ import (
 	"net/http"
 	"path/filepath"
 
-	"github.com/fletchhq/fletch/router"
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/router"
+	"fletch.page/storage"
 	"myapp/modules/profile/views"
 )
 

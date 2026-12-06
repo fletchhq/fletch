@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fletchhq/fletch/data"
+	"fletch.page/data"
 )
 
 func TestWithDB(t *testing.T) {

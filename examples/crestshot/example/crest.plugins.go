@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/fletchhq/fletch/crest/tools/compilerhost"
-	"github.com/fletchhq/fletch/examples/crestshot"
+	"fletch.page/crest/tools/compilerhost"
+	"fletch.page/examples/crestshot"
 )
 
 func main() { compilerhost.Main(compilerhost.Elements(crestshot.Element())) }

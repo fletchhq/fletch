@@ -1,4 +1,4 @@
-module github.com/fletchhq/fletch/auth
+module fletch.page/auth
 
 go 1.27
 

@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/audit
+module fletch.page/audit
 
 go 1.27

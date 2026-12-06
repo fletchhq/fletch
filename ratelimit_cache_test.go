@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/router/ratelimit"
+	"fletch.page/cache"
+	"fletch.page/router/ratelimit"
 )
 
 var _ ratelimit.Cache = cache.Cache(nil)

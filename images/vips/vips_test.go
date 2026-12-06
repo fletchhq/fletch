@@ -16,9 +16,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/imagestest"
-	"github.com/fletchhq/fletch/images/vips"
+	"fletch.page/images"
+	"fletch.page/images/imagestest"
+	"fletch.page/images/vips"
 )
 
 const testMaxBytes = 1 << 20

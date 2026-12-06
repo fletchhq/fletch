@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/mail"
+	"fletch.page/mail"
 )
 
 func TestDeliveryError(t *testing.T) {

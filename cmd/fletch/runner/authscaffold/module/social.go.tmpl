@@ -1,0 +1,183 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+
+	"fletch.page"
+	fauth "fletch.page/auth"
+	"fletch.page/auth/oauth"
+	"fletch.page/nock"
+
+	"[[.Module]]/modules/auth/views"
+)
+
+// socialAuth is the social sign-in side of the module. Providers are
+// configured with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, and
+// GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET. Add another by calling
+// oauth.New with its preset and Registry.Add in registerSocial; its
+// callback is APP_URL/auth/oauth/<name>/callback.
+//
+// A social sign-in does not ask for a two-factor code: the provider is the
+// second factor.
+type socialAuth struct {
+	registry *oauth.Registry
+	names    []string
+}
+
+func (m *Module) registerSocial(a *fletch.App, secret []byte) error {
+	reg, err := oauth.NewRegistry(a.Sessions(), secret,
+		oauth.BasePath("/auth/oauth"),
+		oauth.WithLoginOptions(oauth.Secure(m.secure)),
+		oauth.OnLogin(m.socialLogin),
+		oauth.OnLink(m.svc.linkIdentity),
+		oauth.OnUnlink(m.svc.unlinkIdentity),
+	)
+	if err != nil {
+		return err
+	}
+	m.social = &socialAuth{registry: reg}
+	for _, p := range []struct {
+		env    string
+		preset oauth.Preset
+	}{{"GOOGLE", oauth.Google()}, {"GITHUB", oauth.GitHub()}} {
+		id := os.Getenv(p.env + "_CLIENT_ID")
+		if id == "" {
+			continue
+		}
+		c, err := oauth.New(oauth.Config{
+			Preset: p.preset, ClientID: id, ClientSecret: os.Getenv(p.env + "_CLIENT_SECRET"),
+			RedirectURL: m.cfg.baseURL + "/auth/oauth/" + p.preset.Name + "/callback",
+		})
+		if err != nil {
+			return fmt.Errorf("auth: %s sign-in: %w", p.preset.Name, err)
+		}
+		if err := reg.Add(c); err != nil {
+			return err
+		}
+		m.social.names = append(m.social.names, p.preset.Name)
+	}
+	return nil
+}
+
+// mountSocial mounts the registry outside the /auth group: a provider's
+// callback is not a form post of this site, so the CSRF check would refuse
+// it. The registry checks the origin of link and unlink requests itself.
+func (m *Module) mountSocial(a *fletch.App) {
+	a.Router().Mount("/auth/oauth", m.social.registry)
+}
+
+func (m *Module) providerNames() []string { return m.social.names }
+
+func (m *Module) socialLogin(ctx context.Context, p oauth.Profile) (oauth.User, error) {
+	user, err := m.svc.userForIdentity(ctx, p)
+	if err != nil {
+		return oauth.User{}, err
+	}
+	return oauth.User{Subject: user.Subject(), Data: map[string]string{"email": user.Email}}, nil
+}
+
+func (m *Module) accountSocial(r *http.Request, userID int64, v *views.Account) error {
+	linked, err := m.svc.identityProviders(r.Context(), userID)
+	if err != nil {
+		return err
+	}
+	for _, name := range m.social.names {
+		v.Providers = append(v.Providers, views.Provider{Name: name, Linked: slices.Contains(linked, name)})
+	}
+	return nil
+}
+
+// userForIdentity finds the account of a provider identity, or makes one.
+// An existing account is linked by email only when the provider vouches for
+// the address and the account's address is verified too; otherwise a
+// stranger could take over an account by registering its address first.
+func (s *Service) userForIdentity(ctx context.Context, p oauth.Profile) (User, error) {
+	ident, err := nock.One[AuthOauthIdentitiesRow](ctx, s.db, nock.Select(AuthOauthIdentities.AllColumns()...).
+		From(AuthOauthIdentities).Where(AuthOauthIdentities.Provider.Eq(p.Provider), AuthOauthIdentities.Subject.Eq(p.Subject)).Limit(1))
+	if err == nil {
+		return s.UserByID(ctx, ident.UserID)
+	}
+	if !errors.Is(err, nock.ErrNotFound) {
+		return User{}, err
+	}
+	email, nerr := NormalizeEmail(p.Email)
+	if nerr != nil || !p.EmailVerified {
+		return User{}, fmt.Errorf("%w: the provider did not give a verified email", fauth.ErrForbidden)
+	}
+	var user User
+	err = nock.Tx(ctx, s.db, func(tx nock.Executor) error {
+		row, err := nock.One[UsersRow](ctx, tx, nock.Select(Users.AllColumns()...).From(Users).Where(Users.Email.Eq(email), Users.DeletedAt.IsNull()).Limit(1))
+		switch {
+		case err == nil:
+			if row.EmailVerifiedAt == nil {
+				return fmt.Errorf("%w: sign in with your password, then link the account", fauth.ErrForbidden)
+			}
+			user = toUser(row)
+		case errors.Is(err, nock.ErrNotFound):
+			id, err := nock.Scalar[int64](ctx, tx, nock.Insert(Users).Row(UsersNew{Email: email, EmailVerifiedAt: nock.Some(s.now())}).Returning(Users.ID))
+			if err != nil {
+				return err
+			}
+			user = User{ID: id, Email: email, EmailVerified: true}
+		default:
+			return err
+		}
+		_, err = nock.Exec(ctx, tx, nock.Insert(AuthOauthIdentities).Row(AuthOauthIdentitiesNew{
+			UserID: user.ID, Provider: p.Provider, Subject: p.Subject, Email: nock.Some(email),
+		}))
+		return err
+	})
+	return user, err
+}
+
+func (s *Service) identityProviders(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := nock.All[AuthOauthIdentitiesRow](ctx, s.db, nock.Select(AuthOauthIdentities.AllColumns()...).
+		From(AuthOauthIdentities).Where(AuthOauthIdentities.UserID.Eq(userID)))
+	names := make([]string, len(rows))
+	for i, r := range rows {
+		names[i] = r.Provider
+	}
+	return names, err
+}
+
+func (s *Service) linkIdentity(ctx context.Context, userID string, p oauth.Profile) error {
+	id, err := parseSubject(userID)
+	if err != nil {
+		return err
+	}
+	_, err = nock.Exec(ctx, s.db, nock.Insert(AuthOauthIdentities).Row(AuthOauthIdentitiesNew{
+		UserID: id, Provider: p.Provider, Subject: p.Subject, Email: nock.Some(strings.ToLower(p.Email)),
+	}))
+	if errors.Is(err, nock.ErrUniqueViolation) {
+		return fmt.Errorf("%w: that account is linked to another user", fauth.ErrForbidden)
+	}
+	return err
+}
+
+// unlinkIdentity refuses to remove the last way to sign in.
+func (s *Service) unlinkIdentity(ctx context.Context, userID, provider string) error {
+	id, err := parseSubject(userID)
+	if err != nil {
+		return err
+	}
+	user, err := s.UserByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	linked, err := s.identityProviders(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !user.HasPassword && len(linked) < 2 {
+		return fmt.Errorf("%w: set a password before unlinking your only sign-in method", fauth.ErrForbidden)
+	}
+	_, err = nock.Exec(ctx, s.db, nock.Delete(AuthOauthIdentities).
+		Where(AuthOauthIdentities.UserID.Eq(id), AuthOauthIdentities.Provider.Eq(provider)))
+	return err
+}

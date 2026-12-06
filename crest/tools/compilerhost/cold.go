@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/ast"
-	"github.com/fletchhq/fletch/crest/plugin"
-	"github.com/fletchhq/fletch/crest/tools/compiler"
+	"fletch.page/crest/ast"
+	"fletch.page/crest/plugin"
+	"fletch.page/crest/tools/compiler"
 )
 
 // coldPlugins compiles dirs twice, each time with an empty build cache and

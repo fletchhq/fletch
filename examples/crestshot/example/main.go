@@ -9,8 +9,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/fletchhq/fletch/crest"
-	"github.com/fletchhq/fletch/crest/plugin"
+	"fletch.page/crest"
+	"fletch.page/crest/plugin"
 )
 
 func newMux(assetsDir string) *http.ServeMux {

@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/crest/slot"
+	"fletch.page/live/client"
 	"github.com/coder/websocket"
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live/client"
 )
 
 // findChrome returns a Chrome or Chromium binary. Without one the test

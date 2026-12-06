@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/auth/passkey
+module fletch.page/auth/passkey
 
 go 1.27

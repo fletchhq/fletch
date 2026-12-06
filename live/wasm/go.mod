@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/live/wasm
+module fletch.page/live/wasm
 
 go 1.27

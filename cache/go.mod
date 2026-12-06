@@ -1,3 +1,3 @@
-module github.com/fletchhq/fletch/cache
+module fletch.page/cache
 
 go 1.27

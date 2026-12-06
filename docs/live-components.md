@@ -61,7 +61,7 @@ After a restart or a lost connection, the client rejoins. A page that implements
 
 ## Static-frontend Live shells (`WithStaticFrontend`)
 
-Serve Live pages to a static site on another origin, such as one exported with `github.com/fletchhq/static`:
+Serve Live pages to a static site on another origin, such as one exported with `fletch.page/static`:
 
 ```go
 app := fletch.New(

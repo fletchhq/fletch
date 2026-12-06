@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch"
-	"github.com/fletchhq/fletch/config"
+	"fletch.page"
+	"fletch.page/config"
 )
 
 func TestWithConfigReportKeepsARedactedCopy(t *testing.T) {

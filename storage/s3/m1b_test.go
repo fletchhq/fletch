@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
+	"fletch.page/storage"
 )
 
 type mpServer struct {

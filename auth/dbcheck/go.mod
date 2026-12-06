@@ -1,9 +1,9 @@
-module github.com/fletchhq/fletch/auth/dbcheck
+module fletch.page/auth/dbcheck
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/auth v0.4.0
+	fletch.page/auth v0.5.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -20,4 +20,4 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/fletchhq/fletch/auth => ../
+replace fletch.page/auth => ../

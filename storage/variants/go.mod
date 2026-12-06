@@ -1,8 +1,8 @@
-module github.com/fletchhq/fletch/storage/variants
+module fletch.page/storage/variants
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/storage v0.4.0
+	fletch.page/storage v0.5.0
 	golang.org/x/image v0.48.0
 )

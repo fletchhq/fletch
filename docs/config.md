@@ -1,6 +1,6 @@
 # Configuration
 
-`github.com/fletchhq/fletch/config` loads layered, typed settings into a Go struct and records where every value came from. It is a standalone module (stdlib plus `yaml.v3`) and works without Fletch. `fletch.WithConfigReport` hands its report to the dev dashboard, `fletch config show`, and `fletch ax inspect`, with every secret masked.
+`fletch.page/config` loads layered, typed settings into a Go struct and records where every value came from. It is a standalone module (stdlib plus `yaml.v3`) and works without Fletch. `fletch.WithConfigReport` hands its report to the dev dashboard, `fletch config show`, and `fletch ax inspect`, with every secret masked.
 
 ```go
 type Config struct {
@@ -114,7 +114,7 @@ A report value is masked when the field is a `config.Secret`, is tagged `secret:
 
 ## AWS
 
-`github.com/fletchhq/fletch/config/aws` is a separate module with two providers, so the core stays free of the AWS SDK:
+`fletch.page/config/aws` is a separate module with two providers, so the core stays free of the AWS SDK:
 
 ```go
 cfg, rep, err := config.LoadWithReport[Config](config.WithProviders(

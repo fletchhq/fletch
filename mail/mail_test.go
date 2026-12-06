@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fletchhq/fletch/mail"
-	"github.com/fletchhq/fletch/mail/mailtest"
+	"fletch.page/mail"
+	"fletch.page/mail/mailtest"
 )
 
 func TestOutbox(t *testing.T) {

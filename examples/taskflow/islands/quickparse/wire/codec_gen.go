@@ -3,8 +3,8 @@
 package wire
 
 import (
-	"github.com/fletchhq/fletch/examples/taskflow/app/quick"
-	"github.com/fletchhq/fletch/live/wasm"
+	"fletch.page/examples/taskflow/app/quick"
+	"fletch.page/live/wasm"
 )
 
 // TaskCodec is the fixed wire layout of quick.Task.

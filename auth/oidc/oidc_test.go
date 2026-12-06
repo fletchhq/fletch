@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/auth"
+	"fletch.page/auth"
 )
 
 var testSecret = []byte("0123456789abcdef0123456789abcdef-signing")

@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/storage/variants"
+	"fletch.page/storage"
+	"fletch.page/storage/variants"
 )
 
 // 1x1 lossless WebP.

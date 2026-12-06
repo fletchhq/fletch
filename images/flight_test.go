@@ -10,8 +10,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fletchhq/fletch/images"
-	"github.com/fletchhq/fletch/images/imagestest"
+	"fletch.page/images"
+	"fletch.page/images/imagestest"
 )
 
 // gatedProcessor blocks Process until release is closed or its ctx ends,

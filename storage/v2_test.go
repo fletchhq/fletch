@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/storage/storagetest"
+	"fletch.page/storage"
+	"fletch.page/storage/storagetest"
 )
 
 // plainStore hides every optional interface of the store it wraps, so the

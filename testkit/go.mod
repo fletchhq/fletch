@@ -1,37 +1,37 @@
-module github.com/fletchhq/fletch/testkit
+module fletch.page/testkit
 
 go 1.27
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/fletchhq/fletch v0.4.0
-	github.com/fletchhq/fletch/auth v0.4.0
-	github.com/fletchhq/fletch/cache v0.4.0
-	github.com/fletchhq/fletch/crest v0.4.0
-	github.com/fletchhq/fletch/data v0.4.0
-	github.com/fletchhq/fletch/data/postgres v0.4.0
-	github.com/fletchhq/fletch/data/sqlite v0.4.0
-	github.com/fletchhq/fletch/images v0.4.0
-	github.com/fletchhq/fletch/live v0.4.0
-	github.com/fletchhq/fletch/mail v0.4.0
-	github.com/fletchhq/fletch/nock v0.4.0
-	github.com/fletchhq/fletch/pubsub v0.4.0
-	github.com/fletchhq/fletch/quiver v0.4.0
-	github.com/fletchhq/fletch/router v0.4.0
-	github.com/fletchhq/fletch/storage v0.4.0
+	fletch.page v0.5.0
+	fletch.page/auth v0.5.0
+	fletch.page/cache v0.5.0
+	fletch.page/crest v0.5.0
+	fletch.page/data v0.5.0
+	fletch.page/data/postgres v0.5.0
+	fletch.page/data/sqlite v0.5.0
+	fletch.page/images v0.5.0
+	fletch.page/live v0.5.0
+	fletch.page/mail v0.5.0
+	fletch.page/nock v0.5.0
+	fletch.page/pubsub v0.5.0
+	fletch.page/quiver v0.5.0
+	fletch.page/router v0.5.0
+	fletch.page/storage v0.5.0
 	modernc.org/sqlite v1.64.0
 )
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/fletchhq/fletch/alpine v0.4.0 // indirect
-	github.com/fletchhq/fletch/assets v0.4.0 // indirect
-	github.com/fletchhq/fletch/audit v0.4.0 // indirect
-	github.com/fletchhq/fletch/ax v0.4.0 // indirect
-	github.com/fletchhq/fletch/cli v0.4.0 // indirect
-	github.com/fletchhq/fletch/config v0.4.0 // indirect
-	github.com/fletchhq/fletch/httpengine v0.4.0 // indirect
-	github.com/fletchhq/fletch/quiver/sqlite v0.4.0 // indirect
+	fletch.page/alpine v0.5.0 // indirect
+	fletch.page/assets v0.5.0 // indirect
+	fletch.page/audit v0.5.0 // indirect
+	fletch.page/ax v0.5.0 // indirect
+	fletch.page/cli v0.5.0 // indirect
+	fletch.page/config v0.5.0 // indirect
+	fletch.page/httpengine v0.5.0 // indirect
+	fletch.page/quiver/sqlite v0.5.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect

@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/migrate"
-	"github.com/fletchhq/fletch/nock/postgres"
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/migrate"
+	"fletch.page/nock/postgres"
+	"fletch.page/nock/schema"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 

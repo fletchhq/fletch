@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
+	"fletch.page/nock"
 )
 
 var (

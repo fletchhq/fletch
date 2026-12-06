@@ -1,5 +1,5 @@
-module github.com/fletchhq/fletch/mail/ses
+module fletch.page/mail/ses
 
 go 1.27
 
-require github.com/fletchhq/fletch/mail v0.4.0
+require fletch.page/mail v0.5.0

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"fletch.page/cache"
+	"fletch.page/cache/cachetest"
+	"fletch.page/cache/redis"
 	"github.com/alicebob/miniredis/v2"
-	"github.com/fletchhq/fletch/cache"
-	"github.com/fletchhq/fletch/cache/cachetest"
-	"github.com/fletchhq/fletch/cache/redis"
 )
 
 type synced struct {

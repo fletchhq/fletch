@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/cli"
+	"fletch.page/cli"
 )
 
 type got struct {

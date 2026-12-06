@@ -9,7 +9,7 @@ import (
 
 const noteGo = `package views
 
-import "github.com/fletchhq/fletch/crest/slot"
+import "fletch.page/crest/slot"
 
 type Note struct {
 	Link  string
@@ -28,7 +28,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/crest/slot"
+	"fletch.page/crest/slot"
 )
 
 var liveOnly = regexp.MustCompile(` + "`" + `<!--/?f\w*-->| data-f[\w-]*="[^"]*"` + "`" + `)

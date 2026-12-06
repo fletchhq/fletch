@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/storage"
-	"github.com/fletchhq/fletch/storage/blob"
+	"fletch.page/storage"
+	"fletch.page/storage/blob"
 )
 
 func readBlob(t *testing.T, svc *blob.Service, id string) string {

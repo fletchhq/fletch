@@ -1,9 +1,9 @@
-module github.com/fletchhq/fletch/data/postgres
+module fletch.page/data/postgres
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/data v0.4.0
+	fletch.page/data v0.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

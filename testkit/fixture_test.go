@@ -4,9 +4,9 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
-	"github.com/fletchhq/fletch/pubsub"
+	"fletch.page/crest/slot"
+	"fletch.page/live"
+	"fletch.page/pubsub"
 )
 
 // board is written in the shape crest gen emits: a counter, a keyed list,

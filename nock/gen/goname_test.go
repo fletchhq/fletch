@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/gen"
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/gen"
+	"fletch.page/nock/schema"
 )
 
 func TestGoNameSetsGeneratedPrefix(t *testing.T) {

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/nock"
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/schema"
-	"github.com/fletchhq/fletch/nock/sqlite"
+	"fletch.page/nock"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/schema"
+	"fletch.page/nock/sqlite"
 )
 
 type postsTable struct {

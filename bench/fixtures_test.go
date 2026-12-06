@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/crest/slot"
-	"github.com/fletchhq/fletch/live"
+	"fletch.page/crest/slot"
+	"fletch.page/live"
 )
 
 // nopWriter is a ResponseWriter that discards everything, so a benchmark

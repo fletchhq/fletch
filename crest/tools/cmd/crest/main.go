@@ -27,8 +27,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fletchhq/fletch/crest/tools/compilerhost"
-	"github.com/fletchhq/fletch/crest/tools/lsp"
+	"fletch.page/crest/tools/compilerhost"
+	"fletch.page/crest/tools/lsp"
 )
 
 const pluginsFile = "crest.plugins.go"

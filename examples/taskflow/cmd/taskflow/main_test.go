@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/fletchhq/fletch/auth"
-	"github.com/fletchhq/fletch/examples/taskflow/app"
+	"fletch.page/auth"
+	"fletch.page/examples/taskflow/app"
 )
 
 func TestListenAddrOrder(t *testing.T) {

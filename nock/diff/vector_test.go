@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fletchhq/fletch/nock/diff"
-	"github.com/fletchhq/fletch/nock/schema"
+	"fletch.page/nock/diff"
+	"fletch.page/nock/schema"
 )
 
 const docsSrc = `package docs
 
-import "github.com/fletchhq/fletch/nock/schema"
+import "fletch.page/nock/schema"
 
 const dim = 3
 

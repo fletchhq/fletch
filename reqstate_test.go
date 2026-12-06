@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fletchhq/fletch/data/sqlite"
-	"github.com/fletchhq/fletch/router"
+	"fletch.page/data/sqlite"
+	"fletch.page/router"
 )
 
 func TestDefaultMiddlewareContextValues(t *testing.T) {

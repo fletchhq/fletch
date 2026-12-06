@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/fletchhq/fletch/bench/techempower/fletchapp"
-	"github.com/fletchhq/fletch/httpengine"
+	"fletch.page/bench/techempower/fletchapp"
+	"fletch.page/httpengine"
 )
 
 // serveFast serves the TFB app with httpengine on a loopback port, as

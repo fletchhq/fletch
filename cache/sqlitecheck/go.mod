@@ -1,9 +1,9 @@
-module github.com/fletchhq/fletch/cache/sqlitecheck
+module fletch.page/cache/sqlitecheck
 
 go 1.27
 
 require (
-	github.com/fletchhq/fletch/cache v0.4.0
+	fletch.page/cache v0.5.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -19,4 +19,4 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/fletchhq/fletch/cache => ../
+replace fletch.page/cache => ../
