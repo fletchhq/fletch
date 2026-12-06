@@ -124,7 +124,17 @@ func TestRemountRecoversDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.CloseNow() })
-	send(t, c, `{"t":"join","sid":"from-a-restart.sig","fp":"x","sig":{"2":"half typed","0":true}}`)
+	res, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	fp := fpRE.FindStringSubmatch(string(page))
+	if fp == nil {
+		t.Fatalf("no data-f-fp in the dead render:\n%s", page)
+	}
+	send(t, c, `{"t":"join","sid":"from-a-restart.sig","fp":"`+fp[1]+`","sig":{"2":"half typed","0":true}}`)
 	got := recv(t, c)
 	if !strings.Contains(got, `"rec":"remount"`) || !strings.Contains(got, `"2":"half typed"`) || strings.Contains(got, `"0":true`) {
 		t.Fatalf("remount should restore only the draft: %s", got)
