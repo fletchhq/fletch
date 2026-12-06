@@ -1,0 +1,11 @@
+// Command {{name}} is a static site: serve renders it live, export writes
+// dist/ for a static host, and preview serves dist/ with the host's rules.
+package main
+
+import (
+	"context"
+
+	"{{module}}/bootstrap"
+)
+
+func main() { bootstrap.App().Main(context.Background()) }

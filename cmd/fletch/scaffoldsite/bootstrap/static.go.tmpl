@@ -1,0 +1,30 @@
+package bootstrap
+
+import (
+	"net/http"
+
+	"github.com/fletchhq/fletch"
+	"github.com/fletchhq/static"
+	scontent "github.com/fletchhq/static/content"
+
+	"{{module}}/modules/site"
+)
+
+// Static configures the export of the site: ./app export writes dist/ and
+// ./app preview serves it. Set the public URL here (or with --url or APP_URL)
+// so the sitemap and absolute URLs are right.
+func Static(app *fletch.App, docs *scontent.Collection[site.DocMeta]) *static.Site {
+	return static.New(app, StaticOptions(docs)...)
+}
+
+// StaticOptions are the export options of the site, shared with the tests.
+func StaticOptions(docs *scontent.Collection[site.DocMeta]) []static.Option {
+	return []static.Option{
+		static.URL("https://{{name}}.example.com"),
+		static.Public("public"),
+		static.Paths("docs.show", docs.Params("slug")),
+		static.Redirect("/docs", "/docs/getting-started", http.StatusFound),
+		static.NotFound("/not-found"),
+		static.Exclude("/not-found"),
+	}
+}

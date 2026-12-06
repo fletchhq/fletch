@@ -19,7 +19,7 @@ import (
 )
 
 const newUsage = `usage:
-  fletch new <name|path> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config] [--js esbuild|importmap|vite] [--pm npm|pnpm|bun] [--template web|agent]`
+  fletch new <name|path> [--dir <path>] [--module <go module path>] [--fletch-path <fletch checkout>] [--single-config] [--js esbuild|importmap|vite] [--pm npm|pnpm|bun] [--template web|agent] [--site]`
 
 var appNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
@@ -33,7 +33,8 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	js := fl.String("js", "esbuild", "front end: esbuild (bundled by Fletch, no Node), importmap (unbundled ES modules, no Node), or vite (a Vite project in web/, needs Node or Bun)")
 	pm := fl.String("pm", "", "with --js vite: the package manager that runs Vite, npm, pnpm, or bun (default npm)")
 	template := fl.String("template", "web", "web, or agent: the web app plus an AI assistant module with web chat, tools, approvals, chat platforms, and evals")
-	if err := fl.Parse(interspersed(args, "single-config")); err != nil || fl.NArg() != 1 {
+	site := fl.Bool("site", false, "a static marketing or docs site: Markdown content, Crest pages, and export and preview commands, with no database")
+	if err := fl.Parse(interspersed(args, "single-config", "site")); err != nil || fl.NArg() != 1 {
 		fmt.Fprintln(stderr, newUsage)
 		return 2
 	}
@@ -41,6 +42,17 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	if !slices.Contains(templates, v.template) {
 		fmt.Fprintf(stderr, "fletch new: --template %q: use one of %s\n", v.template, strings.Join(templates, ", "))
 		return 2
+	}
+	if *site {
+		switch {
+		case v.template != "web":
+			fmt.Fprintln(stderr, "fletch new: --site cannot be combined with --template")
+			return 2
+		case v.single, v.js != "esbuild", v.pm != "":
+			fmt.Fprintln(stderr, "fletch new: --site cannot be combined with --single-config, --js, or --pm")
+			return 2
+		}
+		v.template = siteTemplate
 	}
 	if !slices.Contains(jsModes, v.js) {
 		fmt.Fprintf(stderr, "fletch new: --js %q: use one of %s\n", v.js, strings.Join(jsModes, ", "))
@@ -117,7 +129,9 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	if v.js == "vite" {
 		fmt.Fprintf(stdout, "front end: cd %s && %s install\n", filepath.ToSlash(filepath.Join(*dir, "web")), v.pm)
 	}
-	if v.template == "agent" {
+	if v.template == siteTemplate {
+		fmt.Fprintf(stdout, "next: cd %s && go mod tidy && fletch dev   (fletch export writes dist/, fletch preview serves it)\n", filepath.ToSlash(*dir))
+	} else if v.template == "agent" {
 		fmt.Fprintf(stdout, "next: cd %s && go mod tidy && fletch ax sync && fletch dev   (ax sync adds aikit's agent skills)\n", filepath.ToSlash(*dir))
 	} else if *fletchPath == "" {
 		fmt.Fprintf(stdout, "next: cd %s && go mod tidy && fletch dev\n", filepath.ToSlash(*dir))
@@ -168,8 +182,11 @@ func scaffoldGoMod(module, fletchPath string) (gomod, gosum string, err error) {
 // more Fletch modules.
 func scaffoldGoModWith(module, fletchPath string, v scaffoldVariant) (gomod, gosum string, err error) {
 	mods := scaffoldModules
-	if v.template == "agent" {
+	switch v.template {
+	case "agent":
 		mods = slices.Concat(scaffoldModules, scaffoldAgentModules)
+	case siteTemplate:
+		mods = scaffoldSiteModules
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "module %s\n\ngo %s\n", module, scaffoldGoVersion)
@@ -378,7 +395,7 @@ type scaffoldVariant struct {
 	js string
 	// pm is "npm", "pnpm", or "bun" with js "vite", else "".
 	pm string
-	// template is "web" (or "") or "agent".
+	// template is "web" (or ""), "agent", or "site".
 	template string
 }
 
@@ -414,6 +431,9 @@ func scaffoldReplacer(name, module string, v scaffoldVariant) *strings.Replacer 
 
 // scaffoldTemplatesWith is scaffoldTemplatesFor with the front end of v.
 func scaffoldTemplatesWith(v scaffoldVariant) []scaffoldFile {
+	if v.template == siteTemplate {
+		return scaffoldSite
+	}
 	files := scaffoldFrontEnd(v)
 	if v.template == "agent" {
 		return withAgent(files)

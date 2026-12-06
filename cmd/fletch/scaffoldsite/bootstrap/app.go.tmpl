@@ -1,0 +1,37 @@
+// Package bootstrap builds the app: it loads the docs and mounts the site
+// module. The site needs no database.
+package bootstrap
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/fletchhq/fletch"
+
+	"{{module}}/modules/site"
+)
+
+// App builds the app, or exits when it cannot.
+func App() *fletch.App {
+	app, err := New()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "{{name}}:", err)
+		os.Exit(1)
+	}
+	return app
+}
+
+// New builds the app. Options come after the app's own, so a test can
+// replace a provider.
+func New(opts ...fletch.Option) (*fletch.App, error) {
+	app := fletch.New(opts...)
+	docs, err := site.LoadDocs()
+	if err != nil {
+		return nil, fmt.Errorf("docs: %w", err)
+	}
+	if err := app.Mount(site.New(docs)); err != nil {
+		return nil, fmt.Errorf("mount modules: %w", err)
+	}
+	app.Command(Static(app, docs).Commands()...)
+	return app, nil
+}

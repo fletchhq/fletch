@@ -1,0 +1,23 @@
+---
+title: Getting started
+description: Write Markdown, run the dev server, and export {{name}} to static files.
+---
+
+# Getting started
+
+Every file in `content/docs/` becomes a page at `/docs/<name>`.
+
+## Run it
+
+```sh
+fletch dev
+```
+
+## Export it
+
+```sh
+fletch export
+fletch preview
+```
+
+`export` writes `dist/` and a report at `.fletch/static/last-export.json`, which the dev dashboard shows in its Static tab. Upload `dist/` to any static host.

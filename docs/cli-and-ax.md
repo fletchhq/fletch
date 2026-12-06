@@ -295,6 +295,14 @@ Static tools work from source; runtime tools need `fletch dev`, and say so in a 
 
 `fletch docs` (or `fletch docs list [--json]`) lists the doc topics bundled with this Fletch version, then those of every `github.com/fletchhq/*` module in `go.mod` as `<module>/<topic>` (for example `sight/plugins` or `aikit/agents`). `fletch docs show <topic>` prints one, such as `fletch docs show quiver` or `fletch docs show sight/plugins`. `fletch docs path` prints the docs directory of the Fletch version in `go.mod`. `fletch docs search "<query>" [--json]` searches them all offline; `fletch ax sync` writes the index, and search rebuilds it when the modules in `go.mod` changed since.
 
+## Static Site Scaffolding
+
+```sh
+fletch new <name> --site
+```
+
+Writes a marketing or docs site with no database: `content/docs/*.md` (Markdown collection), Crest pages in `modules/site/` and `ui/layouts/`, and `bootstrap/static.go`, which wires `github.com/fletchhq/static` and registers its `export` and `preview` commands. `fletch dev` serves it live, `fletch export` writes `dist/`, and `fletch preview` serves `dist/` with the host's rules. The last export's report is kept at `.fletch/static/last-export.json` and shown in the dev dashboard's Static tab. `--site` cannot be combined with `--template`, `--single-config`, `--js`, or `--pm`.
+
 ## Agent Kit Scaffolding
 
 Scaffold a new agent application with:

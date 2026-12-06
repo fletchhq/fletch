@@ -109,16 +109,18 @@ const (
 	aikitModule   = "github.com/fletchhq/aikit"
 	sightModule   = "github.com/fletchhq/sight"
 	domainsModule = "github.com/fletchhq/domains"
+	staticModule  = "github.com/fletchhq/static"
 
 	aikitVersion   = "v0.1.0"
 	sightVersion   = "v0.1.0"
 	domainsVersion = "v0.1.0"
+	staticVersion  = "v0.1.0"
 )
 
 // requireVersion is the version a scaffold requires mod at: the pinned
 // release of an ecosystem module, or this Fletch version for Fletch's own.
 func requireVersion(mod string) string {
-	for _, p := range [][2]string{{aikitModule, aikitVersion}, {sightModule, sightVersion}, {domainsModule, domainsVersion}} {
+	for _, p := range [][2]string{{aikitModule, aikitVersion}, {sightModule, sightVersion}, {domainsModule, domainsVersion}, {staticModule, staticVersion}} {
 		if mod == p[0] || strings.HasPrefix(mod, p[0]+"/") {
 			return p[1]
 		}

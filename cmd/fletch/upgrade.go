@@ -860,5 +860,8 @@ func adoptVariant() scaffoldVariant {
 	if pathExists(filepath.Join("modules", "assistant", "bot.go")) {
 		v.template = "agent"
 	}
+	if pathExists(filepath.Join("bootstrap", "static.go")) && pathExists(filepath.Join("modules", "site", "module.go")) {
+		v.template = siteTemplate
+	}
 	return v
 }

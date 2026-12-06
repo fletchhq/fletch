@@ -506,7 +506,7 @@ function seg(options, value, onChange) {
 
 const NAV = [
   ["Runtime", [["overview", "Overview", "overview"], ["routes", "Routes", "routes"], ["requests", "Requests", "requests"], ["exceptions", "Exceptions", "alert"], ["logs", "Logs", "logs"]]],
-  ["Data", [["database", "Database", "database"], ["queries", "Queries", "search"], ["config", "Config", "lock"], ["storage", "Storage", "storage"]]],
+  ["Data", [["database", "Database", "database"], ["queries", "Queries", "search"], ["config", "Config", "lock"], ["storage", "Storage", "storage"], ["static", "Static", "export"]]],
   ["Work", [["jobs", "Jobs", "jobs"], ["commands", "Commands", "terminal"], ["mail", "Mail", "mail"], ["events", "Events", "events"], ["dumps", "Dumps", "dumps"]]],
 ];
 const FIXED = new Set(["overview", "routes", "requests", "jobs", "mail", "commands", "queries"]);
@@ -1550,6 +1550,58 @@ VIEWS.config = {
       el("div", { class: "tblwrap fill" }, el("table", { class: "tbl" },
         el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Path"), el("th", { class: "c-flex" }, "Value"), el("th", { class: "c-fit" }, "Source"), el("th", { class: "c-fit hide-md" }, "Env var"))),
         body)));
+  },
+};
+
+// ------------------------------------------------------------------- static
+
+VIEWS.static = {
+  title: "Static",
+  cls: "view--flush",
+  async mount(c) {
+    c.root.append(loadbar());
+    const info = await get("static");
+    if (c.dead) return;
+    if (!info.available) {
+      c.meta("not exported");
+      c.root.replaceChildren(el("div", { class: "stack" },
+        info.error ? banner("warn", el("span", { class: "mono" }, info.error)) : null,
+        empty("No static export yet", "Run ", code("fletch export"), " (or ", code("./app export"), ") in the app directory. The report is read from ", code(info.path || ".fletch/static/last-export.json"), ".")));
+      return;
+    }
+    const sev = info.severities || {};
+    const diags = info.diagnostics || [];
+    const tone = { error: "err", warning: "warn", info: "" };
+    c.meta(`${info.target || "export"} · ${num(info.counts.pages)} pages`);
+    const stat = (k, v, s) => el("div", { class: "card metric" },
+      el("div", { class: "metric__k" }, k), el("div", { class: "metric__v" }, v), el("div", { class: "metric__s" }, s || " "));
+    const diagRows = diags.map((d) => el("tr", {},
+      el("td", { class: "c-fit" }, pill(d.code, tone[d.severity] || "")),
+      el("td", { class: "c-fit" }, pill(d.severity, tone[d.severity] || "")),
+      el("td", { class: "c-mono c-fit" }, d.path || d.file || ""),
+      el("td", { class: "c-flex" }, d.message, d.hint ? el("div", { class: "c-dim" }, d.hint) : null)));
+    const when = info.exported_at ? new Date(info.exported_at) : null;
+    c.root.replaceChildren(el("div", { class: "stack" },
+      el("div", { class: "kpis" },
+        stat("Pages", num(info.counts.pages), `${num(info.counts.files)} files`),
+        stat("Redirects", num(info.counts.redirects), `${num(info.counts.headers)} header rules`),
+        stat("Size", bytes(info.total_bytes), info.dry_run ? "dry run, nothing written" : info.out),
+        stat("Duration", dur(info.duration_ms), `render ${dur(info.timings && info.timings.render_ms)}`),
+        stat("Diagnostics", num(diags.length), `${sev.error || 0} errors · ${sev.warning || 0} warnings`)),
+      kv([["Target", info.target], ["URL", info.url], ["Base", info.base], ["CSP strategy", info.csp],
+        ["Exported", when && !isNaN(when) ? when.toLocaleString() : ""]]),
+      section("Diagnostics", diags.length
+        ? el("div", { class: "tblwrap" }, el("table", { class: "tbl" },
+          el("thead", {}, el("tr", {}, el("th", { class: "c-fit" }, "Code"), el("th", { class: "c-fit" }, "Severity"), el("th", { class: "c-fit" }, "Path"), el("th", {}, "Message"))),
+          el("tbody", {}, diagRows)))
+        : empty("No diagnostics", "Every S001–S016 and SEO check passed.")),
+      section("Pages", el("div", { class: "tblwrap" }, el("table", { class: "tbl" },
+        el("thead", {}, el("tr", {}, el("th", {}, "URL"), el("th", { class: "hide-md" }, "File"), el("th", { class: "hide-md" }, "Route"))),
+        el("tbody", {}, (info.pages || []).map((p) => el("tr", {}, el("td", { class: "c-mono" }, p.url), el("td", { class: "c-mono c-dim hide-md" }, p.file), el("td", { class: "c-mono c-dim hide-md" }, p.route || ""))))))),
+      section("Redirects", (info.redirects || []).length
+        ? el("div", { class: "tblwrap" }, el("table", { class: "tbl" }, el("tbody", {}, info.redirects.map((r) => el("tr", {}, el("td", { class: "c-mono" }, r.from), el("td", { class: "c-mono" }, r.to), el("td", { class: "c-fit" }, pill(String(r.status), ""))))))) : empty("No redirects")),
+      section("Header rules", (info.headers || []).length
+        ? el("div", { class: "tblwrap" }, el("table", { class: "tbl" }, el("tbody", {}, info.headers.flatMap((h) => (h.headers || []).map((x) => el("tr", {}, el("td", { class: "c-mono c-fit" }, h.path), el("td", { class: "c-mono c-fit" }, x.name), el("td", { class: "c-mono c-flex" }, x.value))))))) : empty("No header rules"))));
   },
 };
 

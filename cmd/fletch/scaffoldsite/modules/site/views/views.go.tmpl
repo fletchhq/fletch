@@ -1,0 +1,14 @@
+// Package views holds the templates of the site module.
+package views
+
+import (
+	_ "{{module}}/ui/layouts"
+)
+
+// Home is the landing page. Its template is home.crest.
+type Home struct {
+	Name string
+}
+
+// NotFound is the 404 page. Its template is not_found.crest.
+type NotFound struct{}
