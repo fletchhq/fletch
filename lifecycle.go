@@ -384,6 +384,10 @@ func (a *App) outerHandler() http.Handler {
 		}
 	}
 	inner := h
+	var cors http.Handler
+	if a.static != nil {
+		cors = a.static.cors(h)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			live, ready := a.healthPaths()
@@ -395,6 +399,10 @@ func (a *App) outerHandler() http.Handler {
 				a.serveReadiness(w, r)
 				return
 			}
+		}
+		if cors != nil && a.staticCORSPath(r.URL.Path) {
+			cors.ServeHTTP(w, r)
+			return
 		}
 		inner.ServeHTTP(w, r)
 	})

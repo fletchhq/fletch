@@ -400,10 +400,10 @@ func (s *state) freeze() {
 					typed(c)
 				})
 			}
-			r.chain = wrap(inner, r.sc)
+			r.chain = wrap(probeGate(inner), r.sc)
 		}
 		for _, m := range s.mounts {
-			m.final = wrap(m.h, m.sc)
+			m.final = wrap(probeGate(m.h), m.sc)
 		}
 		sortMounts(s.mounts)
 		if s.hosts != nil {
@@ -433,6 +433,10 @@ func (m *mount) matches(path string) bool {
 
 func (r *route) serve(c *Ctx) {
 	if r.chain == nil {
+		if isProbe(c.r) {
+			answerProbe(c.w)
+			return
+		}
 		if r.typed != nil {
 			r.typed(c)
 			return

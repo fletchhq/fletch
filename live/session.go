@@ -43,7 +43,11 @@ type session struct {
 	attached bool
 	// stale is set when the view changed before the first attach, so the
 	// dead render the client holds is out of date.
-	stale      bool
+	stale bool
+	// staleMount is set when a remount's client was on another template;
+	// shell is set on a session that renders a shell and then ends.
+	staleMount bool
+	shell      bool
 	recoverErr error
 	enc        *encoder
 	seq        int
@@ -387,6 +391,10 @@ func (s *session) sendMount(rec, sid string) {
 	f := s.withPushed(map[string]any{"t": "mount", "seq": s.seq, "rec": rec, "d": d})
 	if sid != "" {
 		f["sid"] = sid
+	}
+	if s.staleMount {
+		f["stale"] = true
+		s.staleMount = false
 	}
 	s.write(mustJSON(f))
 }

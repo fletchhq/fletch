@@ -89,6 +89,7 @@ type Recoverer interface {
 type Recovery struct {
 	// URL is the page URL the client was on.
 	URL     string
+	fp      string
 	signals map[string]json.RawMessage
 	form    url.Values
 	refs    []any
@@ -161,6 +162,9 @@ type Handler struct {
 	// signalNames reports whether a dead render writes data-f-signals.
 	signalNames func(*http.Request) bool
 	devErrors   bool
+	build       string
+	fpOnce      sync.Once
+	fp          string
 
 	eventLimit int
 	eventPer   time.Duration
@@ -325,6 +329,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if sh, ok := shellFrom(r.Context()); ok {
+		h.serveShell(w, r, sh)
+		return
+	}
 	s, out, err := h.mount(r, nil)
 	sid := ""
 	switch {
@@ -344,7 +352,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var body bytes.Buffer
 	sig, _ := json.Marshal(signalPatch(nil, out.Signals))
-	body.WriteString(`<div data-f-live data-f-sid="` + sid + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `"`)
+	body.WriteString(`<div data-f-live data-f-sid="` + sid + `" data-f-fp="` + out.Fingerprint + `" data-f-sig="` + html.EscapeString(string(sig)) + `" data-f-proto="` + strconv.Itoa(Protocol) + `"`)
 	if h.csrfToken != nil {
 		if tok := h.csrfToken(r); tok != "" {
 			body.WriteString(` data-f-csrf="` + html.EscapeString(tok) + `"`)
@@ -415,11 +423,14 @@ func (h *Handler) logMountError(r *http.Request, view string, err error) {
 		"method", r.Method, "path", r.URL.Path, "error", err)
 }
 
-// mount creates a session, runs Mount once (then Recover when rec is set),
-// renders it, and starts its goroutine in the pending state. It returns the
-// first render, since the session's goroutine owns s.cur from then on.
-// When the handler is full it still renders, and returns errFull with no
-// session.
+// mount creates a session, runs Mount once, renders it, and starts its
+// goroutine in the pending state. It returns the first render, since the
+// session's goroutine owns s.cur from then on. When the handler is full it
+// still renders, and returns errFull with no session.
+//
+// With rec, Recover runs only when the client's fingerprint matches the
+// render: signal ids of another template may name other fields, so a
+// client on another template gets a full render marked stale instead.
 func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered, error) {
 	s := newSession(h, r)
 	registered := h.register(s)
@@ -433,12 +444,18 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		if err := s.comp.Mount(s.vctx); err != nil {
 			return err
 		}
-		if rv, ok := s.comp.(Recoverer); ok && rec != nil {
-			if src, ok := s.comp.(slot.SignalSource); ok {
-				rec.refs = src.CrestSignals()
-			}
-			s.recoverErr = rv.Recover(s.vctx, *rec)
+		rv, ok := s.comp.(Recoverer)
+		if !ok || rec == nil {
+			return nil
 		}
+		mounted, err := s.render()
+		if err != nil || mounted.Fingerprint != rec.fp {
+			return err
+		}
+		if src, ok := s.comp.(slot.SignalSource); ok {
+			rec.refs = src.CrestSignals()
+		}
+		s.recoverErr = rv.Recover(s.vctx, *rec)
 		return nil
 	})
 	if err != nil {
@@ -451,6 +468,7 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		return nil, slot.Rendered{}, err
 	}
 	s.cur = first
+	s.staleMount = rec != nil && rec.fp != "" && rec.fp != first.Fingerprint
 	if hp, ok := s.comp.(HeadProvider); ok {
 		s.head = hp.Head()
 	}
@@ -627,6 +645,10 @@ type clientMsg struct {
 	// N and P are the name and payload of a hook's pushEvent ("push").
 	N string          `json:"n,omitempty"`
 	P json.RawMessage `json:"p,omitempty"`
+	// V is the client's Protocol; Probe asks for a probe frame instead of
+	// a session.
+	V     int  `json:"v,omitempty"`
+	Probe bool `json:"probe,omitempty"`
 }
 
 // event is the evtMsg of an "evt" or "push" frame from conn.
@@ -677,6 +699,16 @@ func (h *Handler) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wc := &wsConn{c}
+	if !protocolOK(j.V) {
+		_ = writeErr(ctx, wc, 0, CodeProtocol, protocolMsg(j.V))
+		c.Close(websocket.StatusPolicyViolation, "protocol mismatch")
+		return
+	}
+	if j.Probe {
+		_ = writeRaw(ctx, c, h.probeFrame())
+		c.Close(websocket.StatusNormalClosure, "probe")
+		return
+	}
 	if h.shuttingDown() {
 		c.Close(websocket.StatusGoingAway, "server shutting down")
 		return

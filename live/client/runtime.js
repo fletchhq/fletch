@@ -489,9 +489,30 @@ export function boot(root) {
   const mode = root.dataset.fTransport;
   // endpoint is where the root attaches when it is not the page's own URL.
   const endpoint = root.dataset.fEndpoint;
-  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, w: [], sse: mode === "sse" || typeof WebSocket === "undefined" };
+  const st = { sid: root.dataset.fSid, fp: root.dataset.fFp, last: 0, ref: 0, retry: 0, ws: null, es: null, c: null, q: null, w: [], dead: false, sse: mode === "sse" || typeof WebSocket === "undefined" };
   const here = () => location.pathname + location.search;
   const target = () => endpoint || here();
+  // A shell on a static site joins a backend on another origin: its socket
+  // goes to that host, and its fetches carry cookies only when data-f-cred
+  // says so.
+  const abs = /^https?:\/\//i.test(endpoint || "") ? endpoint : null;
+  const cred = root.dataset.fCred || "same-origin";
+  const proto = root.dataset.fProto;
+  const state = (s) => { root.dataset.fState = s; };
+  // W6015 means the runtime and the backend speak different protocols: one
+  // reload per build fetches the current static site, then the root gives up.
+  const guard = "fletch.reload." + (root.dataset.fBuild || "");
+  const store = () => { try { return globalThis.sessionStorage; } catch { return null; } };
+  const mismatch = (d) => {
+    st.dead = true;
+    const ss = store();
+    if (ss && !ss.getItem(guard)) {
+      ss.setItem(guard, "1");
+      return location.reload();
+    }
+    state("error");
+    console.error("fletch: " + d.code + " " + d.msg);
+  };
   // POST headers for SSE+POST: CSRF middleware in front of the page wants
   // the token the dead render put on the root, or the page's meta tag.
   const csrf = root.dataset.fCsrf || globalThis.document?.querySelector('meta[name="csrf-token"]')?.content;
@@ -596,7 +617,7 @@ export function boot(root) {
     if (!st.c) return st.w.length < 32 ? st.w.push(m) : lost(m.ref, "too many events before connect");
     const es = st.es;
     m.c = st.c;
-    const post = () => fetch(target(), { method: "POST", headers: hdrs({ "Content-Type": "application/json" }), body: JSON.stringify(m) })
+    const post = () => fetch(target(), { method: "POST", credentials: cred, headers: hdrs({ "Content-Type": "application/json" }), body: JSON.stringify(m) })
       .then((r) => { if (!r.ok) drop(es); }, () => drop(es));
     st.q = st.q ? st.q.then(post) : post();
   };
@@ -642,7 +663,12 @@ export function boot(root) {
     switch (f.t) {
       case "mount":
       case "diff": {
-        if (f.t === "mount") pending.clear();
+        if (f.t === "mount") {
+          pending.clear();
+          store()?.removeItem(guard);
+          state(f.stale ? "stale" : "live");
+          if (f.stale) root.dispatchEvent(new CustomEvent("fletch:skew", { detail: f }));
+        } else if (f.t === "diff" && root.dataset.fState === "stale") state("live");
         if (f.sid) st.sid = f.sid;
         settle(f.ref);
         st.fp = apply(root, f.d, st.fp);
@@ -668,6 +694,7 @@ export function boot(root) {
         st.last = f.seq;
         break;
       case "err":
+        if (f.d?.code === "W6015") return mismatch(f.d);
         fail(f);
         break;
     }
@@ -687,14 +714,16 @@ export function boot(root) {
 
   const join = () => {
     const j = { t: "join", sid: st.sid, fp: st.fp, url: here() };
+    if (proto) j.v = Number(proto);
+    if (!st.sid) j.shell = true;
     if (st.last) j.last = st.last;
     recovery(j);
     return j;
   };
-  const retry = () => setTimeout(connect, Math.min(5000, 200 * 2 ** st.retry++));
+  const retry = () => st.dead || (state("offline"), setTimeout(connect, Math.min(5000, 200 * 2 ** st.retry++)));
 
   const ws = () => {
-    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + target());
+    const ws = new WebSocket(abs ? abs.replace(/^http/i, "ws") : (location.protocol === "https:" ? "wss://" : "ws://") + location.host + target());
     let opened = false;
     st.ws = ws;
     ws.onopen = () => {
@@ -727,7 +756,7 @@ export function boot(root) {
   const sse = () => {
     const s = new AbortController();
     st.es = s;
-    fetch(target(), { method: "POST", signal: s.signal, headers: hdrs({ Accept: "text/event-stream", "Content-Type": "application/json" }), body: JSON.stringify(join()) })
+    fetch(target(), { method: "POST", credentials: cred, signal: s.signal, headers: hdrs({ Accept: "text/event-stream", "Content-Type": "application/json" }), body: JSON.stringify(join()) })
       .then(async (r) => {
         if (!r.ok) {
           // A refused join answers its error frame, such as W0404 from Mount.
@@ -756,7 +785,7 @@ export function boot(root) {
       })
       .catch(() => drop(s));
   };
-  const connect = () => (st.sse ? sse() : ws());
+  const connect = () => st.dead || (state("connecting"), st.sse ? sse() : ws());
 
   for (const type of EVENTS) {
     root.addEventListener(type, (ev) => {

@@ -254,7 +254,7 @@ func (t *hostTable) freeze() {
 			continue
 		}
 		for _, m := range g.mounts {
-			m.final = wrap(m.h, m.sc)
+			m.final = wrap(probeGate(m.h), m.sc)
 		}
 		sortMounts(g.mounts)
 	}

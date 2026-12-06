@@ -28,6 +28,8 @@ type ComponentInfo struct {
 	File    string `json:"file,omitempty"`
 	// Path is where a Live page is mounted.
 	Path string `json:"path,omitempty"`
+	// Endpoint is where a static frontend's shell of the page joins.
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // Registry collects what an app knows about itself and renders it as

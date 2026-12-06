@@ -66,6 +66,9 @@ var errOrigin = errors.New("live: origin not allowed")
 // itself, so WebSocket, SSE, and POST share one rule, and the websocket
 // library's own check is skipped.
 func (h *Handler) acceptSocket(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+	if originTrusted(r) {
+		return accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionDisabled})
+	}
 	if h.originFn == nil {
 		return acceptSocket(w, r, h.origins)
 	}
@@ -173,7 +176,7 @@ func (h *Handler) joinSession(r *http.Request, j clientMsg) (s *session, remount
 	if s != nil {
 		return s, false, nil
 	}
-	rec := &Recovery{URL: j.URL, signals: j.Sig, form: formValues(j.Form)}
+	rec := &Recovery{URL: j.URL, fp: j.FP, signals: j.Sig, form: formValues(j.Form)}
 	s, _, err := h.mount(r, rec)
 	switch {
 	case errors.Is(err, errFull):
@@ -196,7 +199,7 @@ func (h *Handler) joinSession(r *http.Request, j clientMsg) (s *session, remount
 // last, WithOriginCheck.
 func (h *Handler) originOK(r *http.Request) bool {
 	o := r.Header.Get("Origin")
-	if o == "" {
+	if o == "" || originTrusted(r) {
 		return true
 	}
 	u, err := url.Parse(o)
@@ -257,6 +260,19 @@ func (h *Handler) serveSSE(w http.ResponseWriter, r *http.Request) {
 	var j clientMsg
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&j) != nil || j.T != "join" {
 		http.Error(w, "expected join", http.StatusBadRequest)
+		return
+	}
+	if !protocolOK(j.V) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusConflict)
+		_ = writeSSE(w, 0, errFrame(0, map[string]string{"code": CodeProtocol, "msg": protocolMsg(j.V)}))
+		return
+	}
+	if j.Probe {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = writeSSE(w, 0, h.probeFrame())
 		return
 	}
 	if h.shuttingDown() {

@@ -20,7 +20,7 @@ func (e *liveEntry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a := AppFrom(r.Context()); a != nil {
 		a.lives.add(e.Handler)
 	}
-	e.Handler.ServeHTTP(w, r)
+	e.Handler.ServeHTTP(w, liveRequest(r))
 }
 
 // liveSet is the Live pages an app has served.

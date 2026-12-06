@@ -85,6 +85,7 @@ type App struct {
 	db       *sql.DB
 	elements []plugin.ElementPlugin
 	alpine   *alpine.Bundle
+	static   *staticFrontend
 	obs      Observability
 	now      func() time.Time
 	noWorker bool
@@ -351,6 +352,7 @@ func New(opts ...Option) *App {
 	for _, fn := range a.routes {
 		fn(a.router)
 	}
+	a.mountStaticFrontend()
 	if a.openapi != nil {
 		a.ServeOpenAPI("/openapi.json", a.openapi)
 	}
@@ -581,6 +583,7 @@ func Live(fn func() live.Component, opts ...live.Option) http.Handler {
 		live.WithDevErrors(os.Getenv("FLETCH_DEV") == "1"),
 		live.WithCSRFToken(func(r *http.Request) string { return csrfrt.Token(r.Context()) }),
 		live.WithSignalNames(alpineEnabled),
+		live.WithBuildID(BuildID()),
 	}, opts...)
 	return &liveEntry{Handler: live.New(func() live.Component {
 		c := fn()
@@ -689,7 +692,7 @@ func (v *envView) Mount(c *live.Ctx) error {
 		if env, _ := r.Context().Value(renderEnvKey{}).(*renderEnv); env != nil {
 			c.Context = withRenderEnv(c.Context, env)
 		}
-		if tok := csrfrt.Token(r.Context()); tok != "" {
+		if tok := csrfrt.Token(r.Context()); tok != "" && !live.IsShell(c) {
 			c.Context = csrfrt.WithToken(c.Context, tok)
 		}
 	}
@@ -745,7 +748,8 @@ func (v *envView) CrestSignalNames() []string {
 
 // MountLive registers a Live page on r as a named GET route of kind "live",
 // plus an unnamed POST on the same path for the SSE+POST transport's join
-// and events. The page's WebSocket attaches to the GET.
+// and events. The page's WebSocket attaches to the GET. With
+// WithStaticFrontend the page also answers at LivePrefix+path.
 func MountLive(r *router.Router, name, path string, fn func() live.Component, opts ...live.Option) {
 	h := Live(fn, opts...)
 	r.Handle(http.MethodGet, path, h, router.WithName(name), router.WithKind("live"))
@@ -759,9 +763,18 @@ func MountLive(r *router.Router, name, path string, fn func() live.Component, op
 // Live or MountLive carry the token on their root, and the Live runtime
 // sends it in the X-CSRF-Token header, so keep the default header name when
 // the app has Live pages.
+//
+// With WithStaticFrontend, Live endpoints and StaticFrontend.Forms paths
+// check the Origin instead of the token: a request from an allowed origin
+// passes, and a POST with neither an Origin nor Sec-Fetch-Site:
+// same-origin is refused.
 func CSRF(secret []byte, opts ...auth.CSRFOption) (func(http.Handler) http.Handler, error) {
 	opts = append(opts, auth.WithCSRFContext(csrfrt.WithToken))
-	return auth.CSRF(secret, opts...)
+	mw, err := auth.CSRF(secret, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return func(next http.Handler) http.Handler { return staticCSRF(mw(next), next) }, nil
 }
 
 // DB returns the database of the request that reached ctx: the one given to
@@ -917,8 +930,21 @@ func (a *App) Registry() *ax.Registry {
 			if name == "" {
 				name = r.Path
 			}
-			reg.AddComponent(ax.ComponentInfo{Name: name, Kind: "live", Path: r.Path})
+			ci := ax.ComponentInfo{Name: name, Kind: "live", Path: r.Path}
+			if a.static != nil && r.Host == "" {
+				ci.Endpoint = LivePrefix + r.Path
+			}
+			reg.AddComponent(ci)
 		}
+	}
+	if a.static != nil {
+		sf := a.static.cfg
+		reg.SetSubsystem("static_frontend", info("cors", map[string]string{
+			"origins":  strings.Join(sf.Origins, ","),
+			"cookies":  strconv.FormatBool(sf.Credentials),
+			"forms":    strings.Join(sf.Forms, ","),
+			"contract": ContractPath,
+		}))
 	}
 	return reg
 }
