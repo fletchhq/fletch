@@ -61,10 +61,13 @@ type Ctx struct {
 type spanCtx struct{ context.Context }
 
 // Value looks key up in the Observer's context while one is active, and in
-// the session's context otherwise.
+// the session's context otherwise. WithSessionContext also looks up keys
+// missing from the Observer's context in the session's context.
 func (c *Ctx) Value(key any) any {
 	if sp := c.span.Load(); sp != nil {
-		return sp.Value(key)
+		if v := sp.Value(key); v != nil || c.s.h.sessionContext == nil {
+			return v
+		}
 	}
 	return c.Context.Value(key)
 }
@@ -166,6 +169,8 @@ type Handler struct {
 	fpOnce      sync.Once
 	fp          string
 
+	sessionContext func(context.Context, *http.Request) (context.Context, error)
+
 	eventLimit int
 	eventPer   time.Duration
 	authorizer EventAuthorizer
@@ -201,6 +206,23 @@ func WithSecret(key []byte) Option { return func(h *Handler) { h.secret = key } 
 // leaked sid cannot be attached by another user.
 func WithSessionBinding(fn func(*http.Request) string) Option {
 	return func(h *Handler) { h.binding = fn }
+}
+
+// WithSessionContext extracts values once per mount or remount, never on
+// resume, shell renders or probes. Add only immutable values to the clean
+// base using dedicated keys: Observer values take precedence. Do not return
+// the request context; all its values would live until the session ends.
+// The session owns cancellation and ignores the returned context's deadline.
+// A nil extractor panics. An error or nil context fails the mount.
+//
+// Extraction is not authorization. Bind sessions to their host and auth
+// generation with WithHostBinding and WithSessionBinding, and recheck
+// access with WithEventAuthorizer.
+func WithSessionContext(extract func(context.Context, *http.Request) (context.Context, error)) Option {
+	if extract == nil {
+		panic("live: WithSessionContext requires a non-nil extractor")
+	}
+	return func(h *Handler) { h.sessionContext = extract }
 }
 
 // WithOriginPatterns allows WebSocket upgrades from these origin host
@@ -432,7 +454,19 @@ func (h *Handler) logMountError(r *http.Request, view string, err error) {
 // render: signal ids of another template may name other fields, so a
 // client on another template gets a full render marked stale instead.
 func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered, error) {
-	s := newSession(h, r)
+	base := context.Background()
+	if h.sessionContext != nil {
+		values, err := h.sessionContext(base, r)
+		if err == nil && values == nil {
+			err = errors.New("live: session context extractor returned nil")
+		}
+		if err != nil {
+			h.logMountError(r, "", err)
+			return nil, slot.Rendered{}, err
+		}
+		base = context.WithoutCancel(values)
+	}
+	s := newSessionWithContext(h, r, base)
 	registered := h.register(s)
 	started := false
 	defer func() {

@@ -119,7 +119,11 @@ type evtMsg struct {
 type subMsg struct{}
 
 func newSession(h *Handler, r *http.Request) *session {
-	ctx, cancel := context.WithCancel(context.Background())
+	return newSessionWithContext(h, r, context.Background())
+}
+
+func newSessionWithContext(h *Handler, r *http.Request, base context.Context) *session {
+	ctx, cancel := context.WithCancel(base)
 	id := make([]byte, 16)
 	rand.Read(id)
 	comp := h.newView()
