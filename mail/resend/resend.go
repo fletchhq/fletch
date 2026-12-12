@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fletch.page/mail"
 )
@@ -37,10 +38,11 @@ func HTTPClient(c *http.Client) Option { return func(m *Mailer) { m.client = c }
 // Mailer sends mail through Resend.
 type Mailer struct {
 	apiKey, endpoint string
+	domainsEndpoint  *string
 	client           *http.Client
 }
 
-var _ mail.Mailer = (*Mailer)(nil)
+var _ mail.ReceiptMailer = (*Mailer)(nil)
 
 // New returns a Mailer. It does no I/O.
 func New(opts ...Option) *Mailer {
@@ -121,30 +123,42 @@ func buildPayload(msg mail.Message) payload {
 	return p
 }
 
-// Send validates and delivers msg. A Reply-To header is sent as Resend's
-// reply_to field.
-func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
+func (m *Mailer) sendRequest(ctx context.Context, msg mail.Message) (*http.Request, error) {
 	if err := msg.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if m.apiKey == "" {
-		return errNoKey
+		return nil, errNoKey
 	}
 	body, err := json.Marshal(buildPayload(msg))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint, bytes.NewReader(body))
+	return m.request(ctx, http.MethodPost, m.endpoint, body)
+}
+
+func (m *Mailer) request(ctx context.Context, method, endpoint string, body []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "fletch-mail-resend")
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	return req, nil
+}
+
+// Send validates and delivers msg. A Reply-To header is sent as Resend's
+// reply_to field.
+func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
+	req, err := m.sendRequest(ctx, msg)
+	if err != nil {
+		return err
+	}
 	resp, err := m.httpClient().Do(req)
 	if err != nil {
 		if errors.Is(err, errRedirect) {
@@ -192,4 +206,103 @@ func apiFailure(status int, err error) error {
 		return mail.Uncertain(err)
 	}
 	return mail.NotSent(err)
+}
+
+func visibleASCII(s string) bool {
+	for _, c := range s {
+		if c < '!' || c > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// SendWithReceipt returns Resend's acceptance ID. An optional key must be
+// at most 256 visible ASCII characters. Reuse it only for identical payloads
+// within 24 hours. Reconcile conflicts before retrying: the original request
+// may still be in flight or may have used a different payload.
+func (m *Mailer) SendWithReceipt(ctx context.Context, msg mail.Message, opts mail.SendOptions) (mail.Receipt, error) {
+	failed := mail.Receipt{Status: mail.DeliveryNotSent}
+	key := opts.IdempotencyKey
+	if len(key) > 256 || !visibleASCII(key) {
+		return failed, errors.New("resend: invalid idempotency key")
+	}
+	for name := range msg.Headers {
+		if strings.EqualFold(strings.TrimSpace(name), "Idempotency-Key") {
+			return failed, fmt.Errorf("%w: use SendOptions for Idempotency-Key", mail.ErrInvalidMessage)
+		}
+	}
+	req, err := m.sendRequest(ctx, msg)
+	if err != nil {
+		var u *url.Error
+		if errors.As(err, &u) {
+			return failed, errors.New("resend: invalid send endpoint")
+		}
+		return failed, err
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+		// net/http otherwise treats keyed POST bodies as replayable.
+		req.GetBody = nil
+	}
+	var ack struct{ ID string }
+	err = m.doJSON(req, &ack)
+	if err == nil {
+		if strings.TrimSpace(ack.ID) == "" {
+			return mail.Receipt{Status: mail.DeliveryUncertain}, mail.Uncertain(errors.New("resend: missing message ID"))
+		}
+		return mail.Receipt{MessageID: ack.ID, Status: mail.DeliverySent}, nil
+	}
+	if api, ok := err.(*APIError); ok {
+		if api.Status == http.StatusConflict {
+			err = mail.Uncertain(api)
+		} else {
+			err = apiFailure(api.Status, api)
+		}
+	} else {
+		err = mail.HTTPError(err)
+	}
+	if !errors.Is(err, mail.ErrNotSent) {
+		failed.Status = mail.DeliveryUncertain
+	}
+	return failed, err
+}
+
+// doJSON requires a bounded acknowledgement and never follows redirects,
+// even when the supplied client normally allows them.
+func (m *Mailer) doJSON(req *http.Request, out any) error {
+	c := *m.client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.Do(req)
+	if err != nil {
+		var u *url.Error
+		if errors.As(err, &u) {
+			return u.Err
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		api := &APIError{Status: resp.StatusCode}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		var res struct{ Name string }
+		// Provider messages may echo credentials or message data. Only expose
+		// known codes, including the two distinct idempotency conflicts.
+		if json.Unmarshal(b, &res) == nil {
+			switch res.Name {
+			case "invalid_idempotent_request", "concurrent_idempotent_requests", "validation_error", "invalid_api_key", "rate_limit_exceeded", "not_found":
+				api.Name = res.Name
+			}
+		}
+		return api
+	}
+	const limit = 1 << 20
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > limit || !utf8.Valid(b) || json.Unmarshal(b, out) != nil {
+		return errors.New("resend: invalid or oversized response")
+	}
+	return nil
 }
