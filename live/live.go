@@ -466,7 +466,7 @@ func (h *Handler) mount(r *http.Request, rec *Recovery) (*session, slot.Rendered
 		}
 		base = context.WithoutCancel(values)
 	}
-	s := newSessionWithContext(h, r, base)
+	s := newSessionWithContext(base, h, r)
 	registered := h.register(s)
 	started := false
 	defer func() {

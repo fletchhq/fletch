@@ -119,10 +119,10 @@ type evtMsg struct {
 type subMsg struct{}
 
 func newSession(h *Handler, r *http.Request) *session {
-	return newSessionWithContext(h, r, context.Background())
+	return newSessionWithContext(context.Background(), h, r)
 }
 
-func newSessionWithContext(h *Handler, r *http.Request, base context.Context) *session {
+func newSessionWithContext(base context.Context, h *Handler, r *http.Request) *session {
 	ctx, cancel := context.WithCancel(base)
 	id := make([]byte, 16)
 	rand.Read(id)
