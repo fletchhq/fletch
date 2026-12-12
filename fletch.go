@@ -92,6 +92,9 @@ type App struct {
 	commands []cli.Command
 	dash     DevDashboard
 
+	public        []publicFile
+	assetsHandler http.Handler
+
 	handler      http.Handler
 	modules      []string
 	startHooks   []func(context.Context) error
@@ -359,7 +362,7 @@ func New(opts ...Option) *App {
 	if devAX != nil {
 		devAX(a)
 	}
-	a.router.Mount("/assets/", a.assets.Handler())
+	a.mountPublic()
 	if h, ok := a.images.(interface{ Handler() http.Handler }); ok {
 		if ih := h.Handler(); ih != nil {
 			a.router.Mount("/_fletch/img/", ih)

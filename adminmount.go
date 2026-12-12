@@ -153,6 +153,8 @@ func mountAdmin(a *App, fn string, rt *router.Router, hosted bool, panels []Admi
 			if _, ok := p.(adminPrefixer); !ok {
 				errs = append(errs, fmt.Errorf("fletch: %s: a panel at / must list its MountPrefixes", fn))
 			}
+		case a.publicConflict(path):
+			errs = append(errs, fmt.Errorf("fletch: %s: panel path %s collides with a public file route", fn, path))
 		case adminInfraPath(path):
 			errs = append(errs, fmt.Errorf("fletch: %s: panel path %s collides with the app's infrastructure routes", fn, path))
 		}
@@ -175,6 +177,9 @@ func mountAdmin(a *App, fn string, rt *router.Router, hosted bool, panels []Admi
 		for _, prefix := range pp.MountPrefixes() {
 			if prefix == "/" {
 				continue
+			}
+			if a.publicConflict(prefix) {
+				errs = append(errs, fmt.Errorf("fletch: %s: the root panel's %s collides with a public file route", fn, prefix))
 			}
 			if adminInfraPath(prefix) {
 				errs = append(errs, fmt.Errorf("fletch: %s: the root panel's %s collides with the app's infrastructure routes", fn, prefix))
