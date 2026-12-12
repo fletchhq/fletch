@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"fletch.page/live/client"
 	"github.com/coder/websocket"
@@ -127,7 +128,61 @@ func WithEndpoint(path string) Option { return func(h *Handler) { h.endpoint = p
 // endpoint and the view mounts there, rendering into the root. nonce is the
 // page's CSP nonce, or "".
 func EmbedHTML(endpoint, nonce string) template.HTML {
-	return template.HTML(`<div data-f-live data-f-endpoint="` + html.EscapeString(endpoint) + `"></div>` + scriptTag(client.Path(), nonce))
+	return EmbedHTMLWith(endpoint, nonce)
+}
+
+type embedConfig struct {
+	inner template.HTML
+	csrf  string
+}
+
+// EmbedOption configures a root rendered by EmbedHTMLWith.
+type EmbedOption func(*embedConfig)
+
+// WithEmbedHTML inserts trusted, already escaped markup verbatim. The first
+// mount replaces it. Never convert untrusted input to template.HTML.
+func WithEmbedHTML(inner template.HTML) EmbedOption {
+	return func(c *embedConfig) { c.inner = inner }
+}
+
+// WithEmbedCSRF sets the root's token for SSE joins and event POSTs. An
+// empty token leaves the runtime's meta tag fallback in effect. Never cache
+// HTML containing a session's token.
+func WithEmbedCSRF(token string) EmbedOption {
+	return func(c *embedConfig) { c.csrf = token }
+}
+
+// EmbedHTMLWith renders the same root and script as EmbedHTML with optional
+// fallback markup and CSRF token. The last setting for each option wins.
+// With a nonempty token, use a trusted same-origin root-relative endpoint;
+// an invalid endpoint returns empty HTML.
+func EmbedHTMLWith(endpoint, nonce string, opts ...EmbedOption) template.HTML {
+	var cfg embedConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	csrf := ""
+	if cfg.csrf != "" {
+		if !localEmbedEndpoint(endpoint) {
+			return ""
+		}
+		csrf = ` data-f-csrf="` + html.EscapeString(cfg.csrf) + `"`
+	}
+	return template.HTML(`<div data-f-live data-f-endpoint="` + html.EscapeString(endpoint) + `"` + csrf + `>` + string(cfg.inner) + `</div>` + scriptTag(client.Path(), nonce))
+}
+
+func localEmbedEndpoint(endpoint string) bool {
+	if !strings.HasPrefix(endpoint, "/") || strings.HasPrefix(endpoint, "//") {
+		return false
+	}
+	// Parse leaves query escapes unchecked. Check the whole decoded reference
+	// for malformed escapes and ambiguous separators before emitting a token.
+	decoded, err := url.PathUnescape(endpoint)
+	if err != nil || strings.HasPrefix(decoded, "//") || strings.Contains(decoded, `\`) || strings.IndexFunc(decoded, unicode.IsControl) >= 0 {
+		return false
+	}
+	_, err = url.Parse(endpoint)
+	return err == nil
 }
 
 func scriptTag(src, nonce string) string {
