@@ -1266,6 +1266,13 @@ mail: field DeliveryError.Err error
 mail: field DeliveryError.State DeliveryState
 mail: field Description.Provider string `json:"provider"`
 mail: field Description.Settings map[string]string `json:"settings,omitempty"`
+mail: field DomainRecord.Name string
+mail: field DomainRecord.Priority *int
+mail: field DomainRecord.Record string
+mail: field DomainRecord.Status string
+mail: field DomainRecord.TTL string
+mail: field DomainRecord.Type string
+mail: field DomainRecord.Value string
 mail: field Message.Attachments []Attachment `json:"attachments,omitempty"`
 mail: field Message.BCC []string `json:"bcc,omitempty"`
 mail: field Message.CC []string `json:"cc,omitempty"`
@@ -1278,6 +1285,8 @@ mail: field Message.To []string `json:"to,omitempty"`
 mail: field OutboxEntry embeds Message
 mail: field OutboxEntry.ID string `json:"id"`
 mail: field OutboxEntry.SentAt time.Time `json:"sent_at"`
+mail: field Receipt.MessageID string
+mail: field Receipt.Status DeliveryState
 mail: field SMTPConfig.Host string
 mail: field SMTPConfig.ImplicitTLS bool
 mail: field SMTPConfig.Password string
@@ -1286,6 +1295,11 @@ mail: field SMTPConfig.RequireTLS bool
 mail: field SMTPConfig.TLSConfig *crypto/tls.Config
 mail: field SMTPConfig.Timeout time.Duration
 mail: field SMTPConfig.Username string
+mail: field SendOptions.IdempotencyKey string
+mail: field SendingDomain.ID string
+mail: field SendingDomain.Name string
+mail: field SendingDomain.Records []DomainRecord
+mail: field SendingDomain.Status string
 mail: func DevHandler(*OutboxMailer) net/http.Handler
 mail: func HTTPError(error) error
 mail: func NotSent(error) error
@@ -1294,8 +1308,16 @@ mail: func RenderHTML(context.Context, Component) (string, error)
 mail: func SMTP(SMTPConfig) Mailer
 mail: func Uncertain(error) error
 mail: imethod Component.Render(context.Context, io.Writer) error
+mail: imethod DomainManager.CreateDomain(context.Context, string) (SendingDomain, error)
+mail: imethod DomainManager.DeleteDomain(context.Context, string) error
+mail: imethod DomainManager.GetDomain(context.Context, string) (SendingDomain, error)
+mail: imethod DomainManager.VerifyDomain(context.Context, string) error
 mail: imethod Mailer.Describe() Description
 mail: imethod Mailer.Send(context.Context, Message) error
+mail: imethod ReceiptMailer embeds Mailer
+mail: imethod ReceiptMailer.Describe() Description
+mail: imethod ReceiptMailer.Send(context.Context, Message) error
+mail: imethod ReceiptMailer.SendWithReceipt(context.Context, Message, SendOptions) (Receipt, error)
 mail: method (*DeliveryError) Error() string
 mail: method (*DeliveryError) Is(error) bool
 mail: method (*DeliveryError) Unwrap() error
@@ -1318,11 +1340,17 @@ mail: type Component interface
 mail: type DeliveryError struct
 mail: type DeliveryState int
 mail: type Description struct
+mail: type DomainManager interface
+mail: type DomainRecord struct
 mail: type Mailer interface
 mail: type Message struct
 mail: type OutboxEntry struct
 mail: type OutboxMailer struct
+mail: type Receipt struct
+mail: type ReceiptMailer interface
 mail: type SMTPConfig struct
+mail: type SendOptions struct
+mail: type SendingDomain struct
 mail: var ErrInvalidMessage error
 mail: var ErrNotSent error
 data: const MigrationsTable untyped string = "fletch_schema_migrations"
