@@ -114,7 +114,7 @@ type state struct {
 	pool   sync.Pool
 
 	observer      Observer
-	forwarded     func(*http.Request) *http.Request
+	forwarded     func(*http.Request) (*http.Request, bool)
 	forwardedInfo ForwardedInfo
 	errReporter   func(context.Context, error)
 	renderHook    func(ctx context.Context, page string, d time.Duration, err error)
@@ -456,7 +456,12 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	s := rt.st
 	s.freeze()
 	if s.forwarded != nil {
-		req = s.forwarded(req)
+		var ok bool
+		req, ok = s.forwarded(req)
+		if !ok {
+			http.Error(w, "invalid X-Forwarded-Host", http.StatusBadRequest)
+			return
+		}
 	}
 	c := s.acquire(w, req)
 	c.st = s
