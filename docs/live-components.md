@@ -45,7 +45,7 @@ Form field names must be fields of the action's input (W0302).
 - `live.Shared[T]`: state both sides read and write.
 - Templates read and set them as `$name`: `show={$open}`, `on:click={$open = !$open}`, `text={$draft}`, `class:busy={$saving}`.
 - An unknown `$name` is W0303.
-- Alpine.js components can read and write signals with `$fletch.signal("Open")`; see `alpine.md`.
+- Alpine can use `$fletch.signal("Open")` only when the root has a `data-f-signals` name map. See [Alpine and Live](alpine-and-live.md).
 
 ## Keyed lists
 
@@ -54,6 +54,42 @@ Form field names must be fields of the action's input (W0302).
 ## Reconnect and recovery
 
 After a restart or a lost connection, the client rejoins. A page that implements `Recover(*live.Ctx, live.Recovery) error` gets the client's last signals and form values back, for example `r.Signal(&c.Draft)`.
+
+## Session context
+
+A Live session can outlast its first HTTP request. Pass this option to `fletch.MountLive` to keep a tenant ID that middleware has already validated:
+
+```go
+type requestTenantKey struct{}
+type sessionTenantKey struct{}
+
+var tenantContext = live.WithSessionContext(func(base context.Context, r *http.Request) (context.Context, error) {
+	id, _ := r.Context().Value(requestTenantKey{}).(string)
+	if id == "" {
+		return nil, errors.New("missing tenant")
+	}
+	return context.WithValue(base, sessionTenantKey{}, id), nil
+})
+```
+
+Read `ctx.Value(sessionTenantKey{})` in Mount and actions. Copy only immutable IDs onto the clean base. Never retain `*http.Request`, its context, credentials or a database transaction. With extraction enabled, observer span values win and missing keys fall back to the session, so use distinct key types.
+
+Extraction runs once per mount or remount, never on resume, shell renders or fingerprint probes. An error or nil context fails the mount. The session owns cancellation.
+
+Bind the session to the host with `live.WithHostBinding()` and to the tenant, user and auth generation with `live.WithSessionBinding(func(*http.Request) string)`. Recheck access with `live.WithEventAuthorizer` so revocation takes effect between events. Neither extracted values nor client recovery fields authorize a mutation.
+
+## Embedding a Live component
+
+```go
+root := live.EmbedHTMLWith("/cart", nonce,
+	live.WithEmbedHTML(template.HTML(`<p>Loading cart…</p>`)),
+	live.WithEmbedCSRF(token),
+)
+```
+
+`live.EmbedHTMLWith(endpoint, nonce string, opts ...live.EmbedOption) template.HTML` emits a root and runtime script. The first mount replaces the fallback. `WithEmbedHTML` inserts trusted `html/template.HTML` verbatim. Never cast user input. Use a trusted, root-relative same-origin endpoint. With a nonempty token, the helper returns empty HTML for invalid paths or absolute URLs. The root's `data-f-csrf` takes precedence over the page's meta token. Never cache token-bearing HTML.
+
+Without options this matches `live.EmbedHTML(endpoint, nonce)`. Neither helper generates a signal name map.
 
 ## Options
 

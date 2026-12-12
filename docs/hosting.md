@@ -62,6 +62,23 @@ Generate full URLs with `rt.AbsURL(name, pairs...)` and `rt.AbsURLOn(host, name,
 
 Never derive mailer or background-job links from `r.Host`. Store `PrimaryHost` on each tenant record and call `rt.AbsURLOn(tenant.PrimaryHost, name, pairs...)` instead.
 
+### Tenant lookup
+
+Register platform routes on exact hosts. Reuse one guard for tenant subdomains and custom domains:
+
+```go
+func mountSites(rt *router.Router, resolve router.TenantResolver, admin, home http.Handler) {
+	rt.Host("admin.platform.com").Handle(http.MethodGet, "/", admin)
+	guard := router.TenantHosts(resolve, "preview.platform.com")
+	rt.Host("{site}.platform.com", guard).Handle(http.MethodGet, "/", home)
+	rt.Host("*", guard).Handle(http.MethodGet, "/", home)
+}
+```
+
+`router.TenantResolver` is `func(context.Context, string) (context.Context, bool, error)`. It receives the request context and normalized host without a port. Check the platform zone before looking up active custom domains. On success, return a derived context with the tenant ID, `true`, and `nil`. The request retains its authority for origin checks.
+
+Invalid authorities get 400. Exact exclusions, IPs and misses get 404. A lookup error or a match with a nil context gets 503. Root routes reached by fallthrough skip the guard, so keep only shared endpoints there. With `router.WithHostFallthrough(false)`, register required infrastructure on the groups explicitly.
+
 ## Proxy Headers
 
 `router` does not trust `X-Forwarded-Host` or `X-Forwarded-Proto` by default. Configure trusted proxy ranges with `router.WithForwarded`, which runs before host matching:
@@ -78,7 +95,15 @@ router.WithForwarded(
 )
 ```
 
-For multi-value headers, `router` parses the rightmost non-empty value (the entry written by the closest trusted proxy). Client-injected prefixes on the left cannot spoof the scheme or host.
+The permissive options read the rightmost nonempty value. For tenant routing, trust only the immediate proxy's addresses and configure it to replace incoming `X-Forwarded-Host`, never append to it. Enable strict handling before host selection:
+
+```go
+fletch.WithRouterOptions(router.WithForwarded(
+	[]string{"192.0.2.10/32"}, router.WithStrictForwardedHost(),
+))
+```
+
+A trusted peer's repeated, comma-separated, blank or malformed header gets 400 instead of falling back to `Host`. An absent header leaves `Host` intact. The router ignores forwarded headers from untrusted peers. Don't read them again in the resolver.
 
 `router/secure` emits HSTS only when `r.TLS != nil` or `router.TrustedProto(r)` returns `"https"`.
 

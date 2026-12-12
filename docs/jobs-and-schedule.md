@@ -55,6 +55,39 @@ Options: `OnQueue(name)`, `Priority(1..4)` (1 runs first, default 2), `In(d)`, `
 - `quiver.EnqueueTx(ctx, q, tx, args)` enqueues inside a transaction: a `*nock.Transaction`, a `*sql.Tx`, or (on `quiver/postgres`) a `pgx.Tx`. The job exists only if the transaction commits.
 - `quiver.EnqueueMany(ctx, q, quiver.NewEnqueueItem(a), quiver.NewEnqueueItem(b))` enqueues a batch in one round trip.
 
+## Transactional outbox
+
+Use `EnqueueTx` when the queue can join your transaction. If your app needs to track a provider receipt, it can own the outbox instead. This SQLite example records an order and its confirmation together. Give `order_outbox` a unique key on `(tenant_id, order_id)` and store the immutable message as `payload`.
+
+```go
+func placeOrder(ctx context.Context, db *nock.Database, tenant, order, payload string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO orders (tenant_id, id) VALUES (?, ?)`, tenant, order); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO order_outbox
+		(tenant_id, order_id, payload, due_at) VALUES (?, ?, ?, unixepoch())`,
+		tenant, order, payload); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+```
+
+Run a separate dispatch command against the same database:
+
+1. Claim a due, unsent row with one conditional `UPDATE ... RETURNING`. Require an absent or expired lease. Set `lease_until` and a fresh `lease_token`, then commit before contacting the provider.
+2. Send the stored payload with a stable idempotency key derived from the tenant, order and event type. Never use the lease token as the key: it changes on every claim.
+3. Record the receipt and mark the row sent only if the row key and lease token still match and the lease hasn't expired. Check that one row changed. A stale worker must not acknowledge another worker's claim.
+4. Back off and cap retries for confirmed transient failures. If a worker crashes after sending or the outcome is [uncertain](emails-and-mailers.md#receipts-and-retries), reconcile with the provider before resending. A lease alone can't guarantee exactly-once delivery.
+
+Pass `fletch.WithoutQueueWorker()` to `fletch.New` to suppress the in-process Quiver worker that `serve` starts. It doesn't start your dispatcher, disable explicit `work` commands or the pub/sub relay, or bypass the Postgres startup check for an in-memory queue.
+
 ## Queues, heartbeats, retention, middleware
 
 ```go
@@ -99,4 +132,6 @@ A new driver proves itself with `quivertest.RunDriverSuite(t, factory)`.
 
 ## Retrying mail sends
 
-`errors.Is(err, mail.ErrNotSent)` is true when a `Mailer` provably did not hand the message to the transport: dial, TLS, auth, or recipient failures, and API rejections with a 4xx status other than 408. A job can retry those without risking a duplicate. Anything else is `DeliveryUncertain` and the message may have been delivered: HTTP 5xx and 408 responses (a gateway can answer after the provider accepted the message), timeouts, broken connections, and drops after SMTP DATA. Retrying an uncertain send can duplicate the email, so retry it only if a duplicate is acceptable. `errors.As` to `*mail.DeliveryError` for the `State`. Validation errors (`mail.ErrInvalidMessage`) are neither.
+Retry transient failures with backoff when `errors.Is(err, mail.ErrNotSent)` is true. The provider didn't accept the message. Fix validation errors (`mail.ErrInvalidMessage`) before trying again.
+
+Use `errors.As` to inspect `*mail.DeliveryError`. A `mail.DeliveryUncertain` send may already have succeeded. Examples include HTTP 408 or 5xx, a disconnect after SMTP DATA, and HTTP 409 from Resend's `SendWithReceipt`. Reconcile the attempt before retrying to avoid duplicate mail.

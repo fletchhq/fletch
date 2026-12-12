@@ -11,6 +11,22 @@ Source assets live under `assets/`: `app.css`, `js/`, `img/`, `icons/`, `static/
 - The production build (`Build` in `assets/pipeline`) fingerprints, rewrites `url()` references, adds SRI hashes and `.br`/`.gz` siblings, and writes `manifest.json`.
 - `fletch check --json` reports W0401 when `asset("...")` names a file that is not under `assets/`.
 
+## Public files
+
+```go
+app := fletch.New(
+	fletch.WithPublicFile("/favicon.ico", icons, "site.ico"),
+	fletch.WithPublicFS("/downloads", downloads),
+	fletch.WithAssetsHandler(assetHandler),
+)
+```
+
+`WithPublicFile(path string, files fs.FS, name string)` maps an exact GET and HEAD path to one file. `WithPublicFS(prefix string, files fs.FS)` serves regular files relative to a non-root prefix: `/downloads/guide.pdf` reads `guide.pdf`. There are no directory listings or dotfiles. Supply a curated, concurrency-safe filesystem such as `embed.FS`. Symlinks can escape `os.DirFS`.
+
+`WithAssetsHandler(h http.Handler)` replaces the `/assets/` handler without changing the resolver or stripping the path. Check hosts in that handler. An exact public alias below `/assets/` takes precedence and bypasses that check. Both public options apply across hosts. Use `rt.Host(...).Handle` for tenant-specific files.
+
+`fletch.New` panics on overlapping public paths, conflicting non-root mounts or reserved paths. Keep `/_fletch`, `/healthz`, `/readyz`, `/metrics`, their descendants and any configured metrics route clear. Don't mount a second `/assets/` tree. Admin registration rejects overlaps in either direction with a panel path or a hosted root panel's non-root mount prefixes.
+
 ## In dev
 
 `fletch dev` serves `/assets/*` from the dev pipeline. A CSS change, or a `.crest` change that may add classes, rebuilds the stylesheets and pushes a `css` event: the browser swaps the stylesheet without a reload. Other asset changes push a `reload`.

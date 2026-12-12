@@ -34,6 +34,14 @@ Dotenv and OS variables reach a field only through its `env:"NAME"` tag, or thro
 
 The environment name is `config.WithEnv`, else `FLETCH_ENV`, else `APP_ENV` (OS, then `.env`), else `development`.
 
+## Startup banner
+
+`fletch.WithEnvironment("staging")` sets the `serve` banner label only. It doesn't select a config overlay or turn on dev tools. With `serve --dev`, the same label reads `staging (dev mode)`.
+
+The first valid label wins: `WithEnvironment`, the config report's `Env` (`app.ConfigReport().Env` when present), `FLETCH_ENV`, `APP_ENV`, then runtime mode (`dev` or `prod`). Fletch shortens `development` and `production` to `dev` and `prod`.
+
+After trimming surrounding spaces, a label must start with an ASCII letter or digit and contain at most 64 ASCII letters, digits, dots, underscores or hyphens. An invalid explicit label makes `fletch.New` panic. Invalid report and process values are skipped.
+
 ## YAML: single or split
 
 `config/app.yaml` merges at the root. Any other `config/<section>.yaml` mounts under `<section>`, unless its only top-level key is already `<section>`. Both layouts load the same struct:

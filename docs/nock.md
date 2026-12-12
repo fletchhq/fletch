@@ -123,7 +123,7 @@ if err != nil {
 }
 ```
 
-The migrator exposes `Up`, `Down`, `Status`, `Fresh`, and `Seed`. `Up` returns the migrations it applied. By default it refuses to run when an applied migration's checksum no longer matches its file; pass `migrate.WithAllowDrift()` to permit that.
+The migrator exposes `Up`, `Down`, `Status`, `Fresh`, and `Seed`. `Up` returns the migrations it applied. Nock computes SHA-256 over the full file bytes, including comments, the down block and every newline. Even changing line endings can set `Drift` in `Status`. If `errors.Is(err, migrate.ErrChecksumDrift)` after `Up`, restore the applied file from version control and put the change in a new migration. `migrate.WithAllowDrift()` bypasses the check. It doesn't repair history.
 
 ## Opening Databases
 
@@ -134,6 +134,8 @@ db, err := sqlite.Open("file:app.db?_pragma=busy_timeout(5000)")
 ```
 
 In tests, use `sqlite.Memory(t)` for an isolated in-memory database tied to `t.Cleanup`, or `sqlite.NewTemplate(ctx, migrations)` to migrate once and clone fast per-test SQLite instances.
+
+For concurrency and race tests, open `sqlite.Open(filepath.Join(t.TempDir(), "test.db"))` and close the adapter at cleanup. `sqlite.Open(":memory:")` and `sqlite.Open("")` each give the pool a private name, but connections within that pool share a cache with `read_uncommitted` enabled. A concurrent reader can see a write that later rolls back.
 
 ### Postgres (`nock/postgres`)
 
@@ -303,6 +305,25 @@ err := nock.Tx(ctx, db, func(tx nock.Executor) error {
 	return nil
 })
 ```
+
+### Working with `database/sql`
+
+Pass the adapter to `fletch.WithNock(db)` for migration commands and query inspection. `db.StdDB()` lends you the primary pool. Close the owning adapter once, not the borrowed pool.
+
+```go
+func (d *Database) StdDB() *sql.DB
+func (d *Database) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Transaction, error)
+func (t *Transaction) StdTx() *sql.Tx
+func WrapTx(tx *sql.Tx, d Dialect, opts ...Option) *Transaction
+```
+
+If a begin hook sets the tenant for row-level security, start with `db.BeginTx(ctx, nil)`. Pass `tx.StdTx()` to libraries that require a raw transaction. `db.StdDB().BeginTx(ctx, nil)` returns a raw `*sql.Tx` instead. Direct pool calls bypass Nock's error mapping, replica routing and begin hooks.
+
+Use `nock.WrapTx` when another caller already owns a raw transaction. Supply the driver's error mapper for sentinel errors. Wrapping cannot run begin hooks retroactively. Both handles control the same transaction, so only the owner should defer rollback and check the result of commit. Use the transaction for every statement, never the pool. Close rows and check `rows.Err()` before committing. Don't share a transaction across workers.
+
+See [Transactional outbox](jobs-and-schedule.md#transactional-outbox) for a two-write example.
+
+### Sentinel errors
 
 Database driver errors are normalized to package-level sentinels so calling code can check them with `errors.Is`:
 

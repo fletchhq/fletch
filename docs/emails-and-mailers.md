@@ -151,8 +151,8 @@ Network failures during email delivery fall into two categories with different r
 
 | Outcome | Sentinel / Helper | Meaning | Retry guidance |
 | :--- | :--- | :--- | :--- |
-| `mail.DeliveryNotSent` | `errors.Is(err, mail.ErrNotSent)` / `mail.NotSent(err)` | The transport never accepted the message (connection refused, DNS error, auth failure, 4xx rejection). | Safe to retry automatically without risking duplicate email. |
-| `mail.DeliveryUncertain` | `mail.Uncertain(err)` | The request was written to the transport and the connection dropped or timed out before a response arrived. | Retrying may send a duplicate. Log, alert, or check provider state before resending. |
+| `mail.DeliveryNotSent` | `errors.Is(err, mail.ErrNotSent)` / `mail.NotSent(err)` | The transport never accepted the message (connection refused, DNS error, auth failure, definitive API rejection). | Safe to retry automatically without risking duplicate email. |
+| `mail.DeliveryUncertain` | `mail.Uncertain(err)` | The provider may have accepted the message despite a timeout, disconnect or unusable acknowledgement. | Retrying may send a duplicate. Log, alert, or check provider state before resending. |
 
 Transport adapters wrap errors in `*mail.DeliveryError` using `mail.NotSent(err)`, `mail.Uncertain(err)`, and `mail.HTTPError(err)`. Inspect the error in your job worker so uncertain deliveries are not blindly retried:
 
@@ -207,10 +207,32 @@ import "fletch.page/mail/resend"
 m := resend.New(
 	resend.APIKey(cfg.ResendAPIKey),
 	// Optional overrides:
-	// resend.Endpoint("https://api.resend.com"),
+	// resend.Endpoint("https://api.resend.com/emails"),
 	// resend.HTTPClient(customHTTPClient),
 )
 ```
+
+#### Receipts and retries
+
+`*resend.Mailer` implements the optional `mail.ReceiptMailer` interface. It embeds `mail.Mailer` and adds `SendWithReceipt(context.Context, mail.Message, mail.SendOptions) (mail.Receipt, error)`. If you only have a `mail.Mailer`, check the capability before sending.
+
+```go
+receipt, err := m.SendWithReceipt(ctx, msg, mail.SendOptions{IdempotencyKey: eventID})
+```
+
+On success, store `receipt.MessageID` with the event. `receipt.Status == mail.DeliverySent` means provider acceptance, not inbox delivery. Preflight failures return `mail.DeliveryNotSent`. A malformed success response or missing ID leaves the outcome `mail.DeliveryUncertain`.
+
+Set the key in `SendOptions`, never in `msg.Headers`. An empty key omits the HTTP header. Otherwise use up to 256 visible ASCII characters without spaces. Only reuse a key with the identical payload within Resend's 24-hour window.
+
+`SendWithReceipt` treats HTTP 409 as uncertain. Inspect `*resend.APIError` with `errors.As`. A concurrent request may still be in flight. If the key was used with a different payload, compare the stored event with the original request. Reconcile provider records before retrying either case. A fresh key can duplicate the first send.
+
+#### Sending domains
+
+Use a separate `resend.New(resend.APIKey(managementKey))` for `mail.DomainManager` operations. `resend.DomainsEndpoint(u string)` takes the full collection URL. By default the adapter replaces the final `/emails` with `/domains`. Other send paths require an explicit domain endpoint.
+
+- `CreateDomain(ctx, name)` returns `(mail.SendingDomain, error)`. Store the provider `ID` against the authorized tenant and domain `Name`.
+- `VerifyDomain(ctx, id) error` starts verification. Read `GetDomain(ctx, id) (mail.SendingDomain, error)` for the current `Status` and `Records`. Each `mail.DomainRecord` carries `Record`, `Type`, `Name`, `Value`, `Status` and `TTL` strings plus `Priority *int`. Names may be relative, TTL may be `Auto`, and a nil priority means none was supplied.
+- `DeleteDomain(ctx, id) error` removes the provider domain. Check the tenant's rights to the ID before every operation. Provider status doesn't establish tenant ownership.
 
 ### Postmark
 

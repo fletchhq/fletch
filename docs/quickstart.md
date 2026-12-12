@@ -13,6 +13,8 @@ cd myapp
 
 To test against an unreleased local checkout of Fletch, pass `--fletch-path /path/to/fletch` to `fletch new`.
 
+Run `go env GOMOD GOWORK` in `myapp` if Go says the app isn't in the workspace. A parent `go.work` can affect the build. For a standalone app, run `GOWORK=off go mod tidy` and `GOWORK=off fletch dev`. See [Go workspaces](cli-and-ax.md#go-workspaces) for release checks.
+
 A default Fletch application compiles as pure Go with `CGO_ENABLED=0` and requires zero Node tooling. Development runs against an embedded SQLite database at `storage/app.db` with `auto_migrate: true`. Production config in `config/environments/production.yaml` sets `auto_migrate: false` so schema changes run explicitly during deploys.
 
 If a project needs JavaScript bundling or an import map, pass `--js esbuild|importmap|vite` and `--pm npm|pnpm|bun` when running `fletch new`. See [Assets & Images](assets-and-images.md) for frontend pipeline options.

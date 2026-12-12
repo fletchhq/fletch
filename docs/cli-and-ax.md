@@ -39,6 +39,22 @@ Runs the app behind a dev proxy (default `127.0.0.1:3000`, `--addr` to change):
 - A `go.mod` or `go.sum` that is out of sync (`missing go.sum entry`, `updates to go.mod needed`, `no required module provides package`) is shown once, with the raw `go build` output and a hint, in the terminal and in the overlay. When `go.mod` replaces `fletch.page` with a local checkout that has modules `go.mod` does not replace yet, the hint names them. `fletch check` and every command that builds the app give the same hint.
 - `--tidy` runs `fletch mod sync` before the first build.
 
+## Go workspaces
+
+If a build reports a missing workspace member, run `go env GOMOD GOWORK` in the app. Go can discover an ancestor `go.work` or use one named by `GOWORK`. A sibling checkout alone changes nothing. To include the app deliberately, run `go work use ./path/to/app` from the workspace root. Fletch reports membership errors without editing the workspace.
+
+A workspace can also hide stale requirements by selecting local code. Check a standalone release after the initial tidy:
+
+```sh
+GOWORK=off CGO_ENABLED=0 go mod tidy -diff
+GOWORK=off CGO_ENABLED=0 go test ./...
+GOWORK=off CGO_ENABLED=0 go build ./...
+```
+
+`GOWORK=off` ignores workspace overrides, not the app's own `replace` directives. Remove local replacements before checking published versions. Dependencies' replacements don't carry over.
+
+Separate Go modules let a router user avoid pulling in the whole framework and its adapters. The tradeoff is independent versions: replacing `fletch.page` doesn't replace `fletch.page/router`. For local development, use `fletch new demo --fletch-path ../fletch` or review `fletch mod sync --dry-run` after adding a root replacement. Inside the framework checkout, keep its workspace active and test each changed module. A root `go test ./...` stops at nested `go.mod` files.
+
 ## fletch mod sync
 
 `fletch mod sync [--dir <app>] [--dry-run] [--json]` makes `go.mod` and `go.sum` match a local Fletch checkout. When `go.mod` has `replace fletch.page => <path>`, it adds or updates a `replace` for every module under `<path>` (not `examples/`, `bench/`, `testdata/`, or dot directories), with relative paths when the root replace is relative, then runs `go mod tidy`. With no local replace it runs `go mod tidy`. `--dry-run` prints the replaces and writes nothing. `fletch upgrade` does the same replace step for an app with a local checkout (and only plans it under `--dry-run`).
