@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +15,59 @@ import (
 	"fletch.page/mail"
 	"fletch.page/quiver"
 )
+
+// WithEnvironment sets the startup banner label only. It never enables dev
+// tooling. New panics unless the label, trimmed of surrounding spaces, is
+// 1 to 64 ASCII letters, digits, dots, underscores or hyphens and starts
+// with a letter or digit. By default the banner uses ConfigReport.Env,
+// FLETCH_ENV, APP_ENV, then the runtime mode, skipping invalid values.
+func WithEnvironment(name string) Option {
+	return func(a *App) {
+		a.environment = environmentLabel(name)
+		if a.environment == "" {
+			panic("fletch: WithEnvironment: invalid environment label")
+		}
+	}
+}
+
+var bannerLabelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+func environmentLabel(name string) string {
+	name = strings.Trim(name, " ")
+	if !bannerLabelRE.MatchString(name) {
+		return ""
+	}
+	switch strings.ToLower(name) {
+	case "development", "dev":
+		return "dev"
+	case "production", "prod":
+		return "prod"
+	}
+	return name
+}
+
+func (a *App) bannerEnvironment(dev bool) string {
+	label := a.environment
+	if label == "" && a.configReport != nil {
+		label = environmentLabel(a.configReport.Env)
+	}
+	if label == "" {
+		label = environmentLabel(os.Getenv("FLETCH_ENV"))
+	}
+	if label == "" {
+		label = environmentLabel(os.Getenv("APP_ENV"))
+	}
+	if dev {
+		if label == "" || label == "dev" {
+			return "dev"
+		}
+		return label + " (dev mode)"
+	}
+	if label == "" {
+		return "prod"
+	}
+	return label
+}
 
 // banner is what the startup banner reports about one serve call.
 type banner struct {
@@ -31,10 +86,7 @@ type banner struct {
 // listens on every interface.
 func (a *App) writeBanner(w io.Writer, b banner, ifaceAddrs func() ([]net.Addr, error)) {
 	st := cli.StyleFor(w)
-	mode := "prod"
-	if b.dev {
-		mode = "dev"
-	}
+	mode := a.bannerEnvironment(b.dev)
 	arrow := "-"
 	if st.On {
 		arrow = "➜"

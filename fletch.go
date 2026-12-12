@@ -119,6 +119,7 @@ type App struct {
 	lives        liveSet
 	streams      streamSet
 	configReport *config.Report
+	environment  string
 	fastServer   bool
 	fastOpts     []httpengine.Option
 	fast         *fastScope
