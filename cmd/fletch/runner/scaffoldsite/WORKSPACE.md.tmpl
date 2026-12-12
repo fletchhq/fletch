@@ -1,0 +1,32 @@
+# Which Go modules does {{name}} use?
+
+Run `go env GOMOD GOWORK` in the site. Go can find a parent `go.work`
+or use one named by `GOWORK`. A nearby Fletch checkout alone changes nothing.
+If the app belongs in that workspace, run `go work use ./path/to/app` from
+the workspace root.
+
+## Check a release
+
+After the initial `go mod tidy`, check the app without workspace overrides:
+
+```sh
+GOWORK=off CGO_ENABLED=0 go mod tidy -diff
+GOWORK=off CGO_ENABLED=0 go test ./...
+GOWORK=off CGO_ENABLED=0 go build ./...
+```
+
+`GOWORK=off` still honors this app's `go.mod` replacements. Remove local
+replacements before checking published versions. Go ignores replacements
+in dependencies' `go.mod` files.
+
+## Work on Fletch locally
+
+For a new app, run `fletch new demo --site --fletch-path ../fletch`. For an existing
+app, add `replace fletch.page => ../fletch` to its `go.mod`. That covers only
+the root module. Review `fletch mod sync --dry-run` before running
+`fletch mod sync` to update nested modules and tidy the app. Ecosystem modules
+such as `fletch.page/static` have separate checkouts and versions.
+
+Inside the Fletch checkout, keep its `go.work` active. Run `go test ./...`
+from each nested module you change. The root test run doesn't cross `go.mod`
+boundaries.

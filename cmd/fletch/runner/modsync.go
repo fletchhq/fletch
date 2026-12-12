@@ -22,8 +22,8 @@ const modUsage = `usage:
   fletch mod sync [--dir <app>] [--dry-run] [--json]
                   point go.mod's replaces at every module of a local Fletch checkout, then go mod tidy`
 
-// BuildHint is advice for a go build failure that comes from go.mod or
-// go.sum, not from the source.
+// BuildHint is advice for a go build failure that comes from go.work,
+// go.mod or go.sum, not from the source.
 type BuildHint struct {
 	// Text is the one-line hint, starting with "Hint:".
 	Text string `json:"text"`
@@ -68,11 +68,23 @@ func isModuleSyncError(out string) bool {
 	return false
 }
 
-// diagnoseGoBuildError returns a hint when the go build output in stderr
-// is a module sync error, and nil for any other failure. With a local
+// Go reports a directory for a single package and a directory prefix for recursive patterns.
+var workspaceMembershipRE = regexp.MustCompile(`(?m)^(?:go: )?(?:pattern .+?: )?` +
+	`(?:(?:current directory|directory .+) (?:` +
+	`is contained in a module that is not one of the workspace modules listed in go\.work\.(?: You can add the module to the workspace using:)?|` +
+	`outside modules listed in go\.work or their selected dependencies)|` +
+	`directory prefix .+ does not contain modules listed in go\.work or their selected dependencies)\r?$`)
+
+// diagnoseGoBuildError returns a hint for workspace membership and module
+// sync errors, and nil for other failures. With a local
 // replace of the Fletch module in appDir's go.mod, it names the checkout's
 // modules that are not replaced yet.
 func diagnoseGoBuildError(appDir, stderr string) *BuildHint {
+	if workspaceMembershipRE.MatchString(stderr) {
+		return &BuildHint{Text: "Hint: the active go.work excludes this directory. Check 'go env GOMOD GOWORK'. " +
+			"If the app belongs in that workspace, run 'go work use ./path/to/app' from its root. " +
+			"Otherwise prefix this command with GOWORK=off."}
+	}
 	if !isModuleSyncError(stderr) {
 		return nil
 	}
